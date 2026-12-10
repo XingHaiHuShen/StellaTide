@@ -10,7 +10,8 @@
     <RootNamespace>CodexUsageWidget</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\CodexUsageWidget.ico</ApplicationIcon>
-    <Version>1.7.2-local.6</Version>
+    <Version>1.9.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Ognjen Marinković</Authors>
     <Company>ognjeeen</Company>
     <Description>Local Windows widget for Codex subscription usage.</Description>
