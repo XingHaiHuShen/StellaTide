@@ -58,7 +58,11 @@
   <data name="Usage_RemainingPercent" xml:space="preserve"><value>{0}% remaining</value></data>
   <data name="Usage_ResetUnavailable" xml:space="preserve"><value>Reset time unavailable</value></data>
   <data name="Usage_ResetsNow" xml:space="preserve"><value>Resets now</value></data>
+  <data name="Usage_ResetAwaitingUpdate" xml:space="preserve"><value>Reset time reached · Awaiting update</value></data>
+  <data name="Usage_ResetsInLessThanMinute" xml:space="preserve"><value>Resets in under 1m · {0}</value></data>
+  <data name="Usage_ResetsInMinutes" xml:space="preserve"><value>Resets in {0}m · {1}</value></data>
   <data name="Usage_ResetsInHours" xml:space="preserve"><value>Resets in {0}h · {1}</value></data>
+  <data name="Usage_ResetsInHoursAndMinutes" xml:space="preserve"><value>Resets in {0}h {1}m · {2}</value></data>
   <data name="Usage_ResetsAt" xml:space="preserve"><value>Resets {0}</value></data>
   <data name="Usage_CreditsRemaining" xml:space="preserve"><value>{0} remaining</value></data>
   <data name="Usage_ChatGptCredits" xml:space="preserve"><value>ChatGPT credits</value></data>

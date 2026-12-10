@@ -16,6 +16,7 @@
                     <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding HasReference}" Value="True" />
                         <Condition Binding="{Binding ShowWeeklyReference, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True" />
+                        <Condition Binding="{Binding ResetDeadlineReached, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Visibility" Value="Visible" />
                 </MultiDataTrigger>
@@ -87,7 +88,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding ResetText}"
+            <TextBlock x:Name="ResetStatusLabel"
                        TextTrimming="CharacterEllipsis"
                        Style="{StaticResource LimitFooterText}" />
             <TextBlock Grid.Column="1" Margin="8,0,0,0">
@@ -97,6 +98,9 @@
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding Visibility, ElementName=ReferenceGap}" Value="Visible">
                                 <Setter Property="Text" Value="{Binding WeeklyMarginText}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding ResetDeadlineReached, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>

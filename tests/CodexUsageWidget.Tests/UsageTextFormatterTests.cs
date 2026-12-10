@@ -40,6 +40,49 @@ public sealed class UsageTextFormatterTests : IDisposable
     }
 
     [Theory]
+    [InlineData(-1, "Reset time reached · Awaiting update")]
+    [InlineData(0, "Reset time reached · Awaiting update")]
+    [InlineData(59, "Resets in under 1m · 12:00")]
+    [InlineData(60, "Resets in 1m · 12:01")]
+    [InlineData(3599, "Resets in 59m · 12:59")]
+    [InlineData(3600, "Resets in 1h · 13:00")]
+    [InlineData(3659, "Resets in 1h · 13:00")]
+    [InlineData(3660, "Resets in 1h 1m · 13:01")]
+    [InlineData(7800, "Resets in 2h 10m · 14:10")]
+    [InlineData(86399, "Resets in 23h 59m · 11:59")]
+    [InlineData(86400, "Resets Wed 12:00")]
+    public void FormatResetWithPreciseCountdownHandlesTimeBoundaries(int secondsRemaining, string expected)
+    {
+        var culture = CultureInfo.GetCultureInfo("en-US");
+        Strings.Current.SetCulture(culture, culture);
+        var now = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+        var result = UsageTextFormatter.FormatReset(
+            now.AddSeconds(secondsRemaining),
+            now,
+            TimeFormatPreference.TwentyFourHour,
+            preciseCountdown: true);
+
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void FormatResetWithPreciseCountdownHonorsTwelveHourPreference()
+    {
+        var culture = CultureInfo.GetCultureInfo("en-US");
+        Strings.Current.SetCulture(culture, culture);
+        var now = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+        var result = UsageTextFormatter.FormatReset(
+            now.AddMinutes(42),
+            now,
+            TimeFormatPreference.TwelveHour,
+            preciseCountdown: true);
+
+        Assert.Equal("Resets in 42m · 12:42 PM", result);
+    }
+
+    [Theory]
     [InlineData(10, "#E16D76")]
     [InlineData(25, "#DDA56D")]
     [InlineData(26, "#E7E7E7")]

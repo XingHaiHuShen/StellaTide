@@ -58,7 +58,11 @@
   <data name="Usage_RemainingPercent" xml:space="preserve"><value>剩余 {0}%</value></data>
   <data name="Usage_ResetUnavailable" xml:space="preserve"><value>暂无重置时间</value></data>
   <data name="Usage_ResetsNow" xml:space="preserve"><value>现在重置</value></data>
+  <data name="Usage_ResetAwaitingUpdate" xml:space="preserve"><value>已到重置时间 · 等待更新</value></data>
+  <data name="Usage_ResetsInLessThanMinute" xml:space="preserve"><value>不到 1 分钟重置 · {0}</value></data>
+  <data name="Usage_ResetsInMinutes" xml:space="preserve"><value>{0} 分钟后重置 · {1}</value></data>
   <data name="Usage_ResetsInHours" xml:space="preserve"><value>{0} 小时后重置 · {1}</value></data>
+  <data name="Usage_ResetsInHoursAndMinutes" xml:space="preserve"><value>{0} 小时 {1} 分钟后重置 · {2}</value></data>
   <data name="Usage_ResetsAt" xml:space="preserve"><value>{0} 重置</value></data>
   <data name="Usage_CreditsRemaining" xml:space="preserve"><value>剩余 {0}</value></data>
   <data name="Usage_ChatGptCredits" xml:space="preserve"><value>ChatGPT 额度</value></data>

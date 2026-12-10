@@ -7,6 +7,8 @@ namespace CodexUsageWidget.Views.ViewModels;
 
 public sealed class UsageLimitViewModel
 {
+    private readonly TimeFormatPreference _timeFormatPreference;
+
     public UsageLimitViewModel(
         string label,
         UsageWindow window,
@@ -21,16 +23,14 @@ public sealed class UsageLimitViewModel
         RemainingText = Strings.Format(
             "Usage_RemainingPercent",
             Math.Round(window.RemainingPercent));
-        ResetText = window.ResetsAt is null
-            ? Strings.Get("Usage_ResetUnavailable")
-            : UsageTextFormatter.FormatReset(
-                window.ResetsAt.Value,
-                timeFormatPreference: timeFormatPreference);
+        _timeFormatPreference = timeFormatPreference;
+        ResetsAt = window.ResetsAt;
+        var currentTime = now ?? DateTimeOffset.Now;
+        ResetText = FormatResetText(currentTime, preciseCountdown: false);
         ProgressBrush = new SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(
                 UsageTextFormatter.ColorForRemaining(window.RemainingPercent)));
 
-        var currentTime = now ?? DateTimeOffset.Now;
         if (includeWeeklyReference && window.WindowDurationMinutes == 10_080 &&
             window.ResetsAt is { } reset && reset >= currentTime &&
             double.IsFinite(window.UsedPercent))
@@ -64,6 +64,8 @@ public sealed class UsageLimitViewModel
 
     public string ResetText { get; }
 
+    public DateTimeOffset? ResetsAt { get; }
+
     public double? ReferencePercent { get; }
 
     public bool HasReference => ReferencePercent.HasValue;
@@ -79,4 +81,9 @@ public sealed class UsageLimitViewModel
     public System.Windows.GridLength GapTrailing { get; }
 
     public System.Windows.Media.Brush ProgressBrush { get; }
+
+    internal string FormatResetText(DateTimeOffset now, bool preciseCountdown) =>
+        ResetsAt is { } reset
+            ? UsageTextFormatter.FormatReset(reset, now, _timeFormatPreference, preciseCountdown)
+            : Strings.Get("Usage_ResetUnavailable");
 }

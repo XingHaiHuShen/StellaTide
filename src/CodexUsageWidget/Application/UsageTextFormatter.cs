@@ -26,20 +26,36 @@ public static class UsageTextFormatter
     public static string FormatReset(
         DateTimeOffset reset,
         DateTimeOffset? now = null,
-        TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic)
+        TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
+        bool preciseCountdown = false)
     {
         var remaining = reset - (now ?? DateTimeOffset.Now);
         if (remaining <= TimeSpan.Zero)
         {
-            return Strings.Get("Usage_ResetsNow");
+            return Strings.Get(preciseCountdown ? "Usage_ResetAwaitingUpdate" : "Usage_ResetsNow");
         }
 
         if (remaining < TimeSpan.FromHours(24))
         {
-            return Strings.Format(
-                "Usage_ResetsInHours",
-                Math.Max(1, (int)Math.Ceiling(remaining.TotalHours)),
-                TimeTextFormatter.FormatTime(reset, timeFormatPreference));
+            var resetTime = TimeTextFormatter.FormatTime(reset, timeFormatPreference);
+            if (!preciseCountdown)
+            {
+                return Strings.Format("Usage_ResetsInHours", (int)Math.Ceiling(remaining.TotalHours), resetTime);
+            }
+
+            if (remaining < TimeSpan.FromMinutes(1))
+            {
+                return Strings.Format("Usage_ResetsInLessThanMinute", resetTime);
+            }
+
+            if (remaining.Hours == 0)
+            {
+                return Strings.Format("Usage_ResetsInMinutes", remaining.Minutes, resetTime);
+            }
+
+            return remaining.Minutes == 0
+                ? Strings.Format("Usage_ResetsInHours", remaining.Hours, resetTime)
+                : Strings.Format("Usage_ResetsInHoursAndMinutes", remaining.Hours, remaining.Minutes, resetTime);
         }
 
         return Strings.Format(

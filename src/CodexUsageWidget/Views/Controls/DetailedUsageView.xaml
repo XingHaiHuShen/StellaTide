@@ -181,7 +181,8 @@
                     <ItemsControl ItemsSource="{Binding GeneralLimits}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <controls:UsageLimitRow ShowWeeklyReference="True" />
+                                <controls:UsageLimitRow ShowWeeklyReference="True"
+                                                        ShowLiveResetCountdown="True" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
