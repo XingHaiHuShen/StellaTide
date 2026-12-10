@@ -36,7 +36,8 @@
                        Grid.Row="1"
                        Margin="0,7,0,14"
                        TextWrapping="Wrap"
-                       Style="{StaticResource SupportingText}" />
+                       Style="{StaticResource SupportingText}"
+                       FontSize="12" />
             <Border Grid.Row="2"
                     Background="{DynamicResource CodeSurfaceBrush}"
                     BorderBrush="{DynamicResource WidgetBorderBrush}"

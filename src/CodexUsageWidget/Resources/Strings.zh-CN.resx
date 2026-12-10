@@ -40,6 +40,7 @@
   <data name="Error_CliNotFound" xml:space="preserve"><value>在 PATH 中找不到 Codex CLI。</value></data>
   <data name="Error_LoginRequired" xml:space="preserve"><value>请运行 codex login，然后刷新。</value></data>
   <data name="Error_ResponseTimeout" xml:space="preserve"><value>Codex 响应超时。</value></data>
+  <data name="Error_RateLimitConnection" xml:space="preserve"><value>暂时无法连接 ChatGPT 获取额度，将自动重试。</value></data>
   <data name="Error_Unexpected" xml:space="preserve"><value>无法读取 Codex 用量。{0}</value></data>
   <data name="Warning_WorkspaceCreditsDepleted" xml:space="preserve"><value>工作区额度已用尽。</value></data>
   <data name="Warning_WorkspaceUsageLimitReached" xml:space="preserve"><value>已达到工作区用量限制。</value></data>
@@ -101,6 +102,19 @@
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0} 小时 {1} 分钟</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0} 分钟</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>选择 Codex 用量小组件的外观和行为。</value></data>
+  <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
+  <data name="Settings_PageApplied" xml:space="preserve"><value>选项即时生效</value></data>
+  <data name="Settings_TabInterface" xml:space="preserve"><value>界面</value></data>
+  <data name="Settings_TabUsage" xml:space="preserve"><value>用量</value></data>
+  <data name="Settings_TabRuntime" xml:space="preserve"><value>运行</value></data>
+  <data name="Settings_GroupAppearance" xml:space="preserve"><value>外观</value></data>
+  <data name="Settings_GroupDisplay" xml:space="preserve"><value>显示</value></data>
+  <data name="Settings_GroupQuota" xml:space="preserve"><value>额度显示</value></data>
+  <data name="Settings_GroupStartup" xml:space="preserve"><value>启动</value></data>
+  <data name="Settings_GroupCodex" xml:space="preserve"><value>Codex 集成</value></data>
+  <data name="Settings_FollowSystem" xml:space="preserve"><value>跟随系统</value></data>
+  <data name="Settings_FiveHourUnavailableOption" xml:space="preserve"><value>5 小时限制（不可用）</value></data>
+  <data name="Settings_ViewHookConfiguration" xml:space="preserve"><value>查看钩子配置</value></data>
   <data name="Settings_SectionGeneral" xml:space="preserve"><value>常规</value></data>
   <data name="Settings_StartWithWindows" xml:space="preserve"><value>开机启动</value></data>
   <data name="Settings_StartWithWindowsDescription" xml:space="preserve"><value>登录 Windows 时启动小组件</value></data>

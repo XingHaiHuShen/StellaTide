@@ -12,10 +12,12 @@
         AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
+        PreviewKeyDown="MainWindow_OnPreviewKeyDown"
         Topmost="True"
         ShowInTaskbar="False"
         SnapsToDevicePixels="True"
         UseLayoutRounding="True"
+        FontFamily="{StaticResource UiFont}"
         TextOptions.TextFormattingMode="Ideal">
     <Border x:Name="WidgetSurface"
             Margin="12"
@@ -38,7 +40,7 @@
                 <RowDefinition Height="34" />
             </Grid.RowDefinitions>
 
-            <Grid Margin="16,6,8,0">
+            <Grid x:Name="OverviewHeader" Margin="16,6,8,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -128,7 +130,8 @@
                                         Grid.Row="1"
                                         Visibility="Collapsed" />
 
-            <Border Grid.Row="2"
+            <Border x:Name="OverviewFooter"
+                    Grid.Row="2"
                     Margin="16,0,16,0"
                     BorderBrush="{DynamicResource DividerBrush}"
                     BorderThickness="0,1,0,0">
@@ -136,7 +139,6 @@
                     <TextBlock Text="{Binding UpdatedText}"
                                VerticalAlignment="Center"
                                Style="{StaticResource SupportingText}"
-                               FontSize="10.5"
                                Foreground="{DynamicResource TextTertiary}" />
                     <StackPanel HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
@@ -156,6 +158,67 @@
                     </StackPanel>
                 </Grid>
             </Border>
+
+            <Grid x:Name="SettingsPage" Grid.RowSpan="3" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="44" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Margin="8,6,8,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="SettingsBackButton"
+                            VerticalAlignment="Center"
+                            ToolTip="{localization:Loc Settings_BackToUsage}"
+                            AutomationProperties.Name="{localization:Loc Settings_BackToUsage}"
+                            Style="{StaticResource IconButton}"
+                            Click="SettingsBackButton_OnClick">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="16" Height="16">
+                                <Path Data="M7.5,4.5 L4,8 L7.5,11.5 M4,8 L12,8"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.4"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <TextBlock Grid.Column="1"
+                               Text="{localization:Loc Common_Settings}"
+                               Margin="4,0,0,0"
+                               VerticalAlignment="Center"
+                               FontFamily="{StaticResource UiFont}"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimary}" />
+                    <Button Grid.Column="2"
+                            VerticalAlignment="Center"
+                            ToolTip="{localization:Loc Main_UseTaskbarLabel}"
+                            AutomationProperties.Name="{localization:Loc Main_UseTaskbarLabel}"
+                            Style="{StaticResource IconButton}"
+                            Click="HideButton_OnClick">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="16" Height="16">
+                                <Path Data="M5,8 L11,8"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.4"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                </Grid>
+
+                <ContentControl x:Name="SettingsHost"
+                                Grid.Row="1"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch" />
+            </Grid>
         </Grid>
     </Border>
 </Window>

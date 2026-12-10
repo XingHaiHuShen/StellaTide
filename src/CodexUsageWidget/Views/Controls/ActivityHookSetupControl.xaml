@@ -57,7 +57,7 @@
             <TextBlock Text="{localization:Loc Activity_Privacy}"
                        TextWrapping="Wrap"
                        LineHeight="16"
-                       FontSize="10.5"
+                       Style="{StaticResource SupportingText}"
                        Foreground="{DynamicResource TextTertiary}" />
         </Border>
 

@@ -5,22 +5,16 @@ using Forms = System.Windows.Forms;
 
 namespace CodexUsageWidget.Infrastructure.Windows;
 
-public interface IWindowWorkAreaProvider
+public static class WindowWorkAreaProvider
 {
-    double GetAvailableHeightInDips(Window referenceWindow);
-}
-
-public sealed class WindowWorkAreaProvider : IWindowWorkAreaProvider
-{
-    private const double WindowMargin = 24d;
-
-    public double GetAvailableHeightInDips(Window referenceWindow)
+    public static (double Top, double Bottom) GetVerticalBoundsInDips(Window referenceWindow)
     {
-        ArgumentNullException.ThrowIfNull(referenceWindow);
-
-        var handle = new WindowInteropHelper(referenceWindow).EnsureHandle();
+        var handle = new WindowInteropHelper(referenceWindow).Handle;
         var workArea = Forms.Screen.FromHandle(handle).WorkingArea;
+        var origin = referenceWindow.PointToScreen(new System.Windows.Point(0, 0));
         var dpiScale = VisualTreeHelper.GetDpi(referenceWindow).DpiScaleY;
-        return Math.Max(0d, workArea.Height / dpiScale - WindowMargin);
+        return (
+            referenceWindow.Top + (workArea.Top - origin.Y) / dpiScale,
+            referenceWindow.Top + (workArea.Bottom - origin.Y) / dpiScale);
     }
 }

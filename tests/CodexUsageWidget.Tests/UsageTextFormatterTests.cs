@@ -10,6 +10,12 @@ public sealed class UsageTextFormatterTests : IDisposable
     [Theory]
     [InlineData("codex executable not found", "Codex CLI was not found on PATH.")]
     [InlineData("unauthorized: login required", "Run codex login, then refresh.")]
+    [InlineData(
+        "Codex app-server error -32603: failed to fetch codex rate limits: error sending request for url",
+        "Could not reach ChatGPT to read usage. It will retry automatically.")]
+    [InlineData(
+        "Codex app-server error -32603: unexpected error",
+        "Codex usage could not be read. Codex app-server error -32603: unexpected error")]
     public void ToFriendlyErrorMapsCommonFailures(string input, string expected) =>
         Assert.Equal(expected, UsageTextFormatter.ToFriendlyError(input));
 

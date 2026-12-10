@@ -60,8 +60,9 @@ public sealed class UsageWidgetViewModel
     {
         StatusText = Strings.Get("Status_Offline"),
         StatusBrush = BrushFromHex("#E16D76"),
-        HeadlineLabel = message,
-        UpdatedText = Strings.Get("Status_LocalRetry")
+        HeadlineLabel = string.Empty,
+        UpdatedText = Strings.Get("Status_LocalRetry"),
+        WarningText = message
     };
 
     public UsageWidgetViewModel Stale(string message) => new()

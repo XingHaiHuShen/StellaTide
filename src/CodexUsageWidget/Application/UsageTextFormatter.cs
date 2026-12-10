@@ -19,9 +19,18 @@ public static class UsageTextFormatter
             return Strings.Get("Error_LoginRequired");
         }
 
+        if (IsRateLimitConnectionError(message))
+        {
+            return Strings.Get("Error_RateLimitConnection");
+        }
+
         var detail = message.Length > 100 ? message[..100] + "…" : message;
         return Strings.Format("Error_Unexpected", detail);
     }
+
+    internal static bool IsRateLimitConnectionError(string message) =>
+        message.Contains("failed to fetch codex rate limits", StringComparison.OrdinalIgnoreCase) &&
+        message.Contains("error sending request", StringComparison.OrdinalIgnoreCase);
 
     public static string FormatReset(
         DateTimeOffset reset,

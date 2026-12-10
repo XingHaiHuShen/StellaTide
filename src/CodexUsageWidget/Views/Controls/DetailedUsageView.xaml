@@ -13,7 +13,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -175,6 +175,7 @@
                             Background="{DynamicResource NoticeBackgroundBrush}"
                             CornerRadius="6">
                         <TextBlock Text="{Binding WarningText}"
+                                   TextWrapping="Wrap"
                                    Style="{StaticResource SupportingText}"
                                    Foreground="{DynamicResource NoticeForegroundBrush}" />
                     </Border>
@@ -210,7 +211,7 @@
                                                Text="{Binding Value}"
                                                TextAlignment="Right"
                                                FontFamily="{StaticResource UiFont}"
-                                               FontSize="11.5"
+                                               FontSize="12"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource TextPrimary}" />
                                 </Grid>
@@ -235,8 +236,7 @@
                                        ToolTip="{Binding ToolTipText}"
                                        TextAlignment="Right"
                                        FontFamily="{StaticResource UiFont}"
-                                       FontSize="11.5"
-                                       FontWeight="Medium"
+                                       FontSize="12"
                                        Foreground="{DynamicResource TextPrimary}" />
                             <Button x:Name="ResetDetailsButton"
                                     Grid.Column="2"
@@ -287,7 +287,6 @@
                                             <TextBlock VerticalAlignment="Center"
                                                        Text="{Binding ExpirationText}"
                                                        Style="{StaticResource SupportingText}"
-                                                       FontSize="10.5"
                                                        Foreground="{DynamicResource TextSecondary}" />
                                             <Button Grid.Column="1"
                                                     Margin="10,0,0,0"
@@ -315,7 +314,6 @@
                         <TextBlock Grid.Column="1"
                                    Text="{localization:Loc Usage_NotQuotaConsumption}"
                                    Style="{StaticResource SupportingText}"
-                                   FontSize="10.5"
                                    Foreground="{DynamicResource TextTertiary}" />
                     </Grid>
 
@@ -344,7 +342,6 @@
                                                                        RelativeSource={RelativeSource Self}}">
                                             <StackPanel>
                                                 <TextBlock Text="{Binding DateText}"
-                                                           FontSize="10.5"
                                                            Foreground="{DynamicResource TextSecondary}" />
                                                 <TextBlock Margin="0,3,0,0"
                                                            Text="{Binding TokensText}"
@@ -353,7 +350,6 @@
                                                            Foreground="{DynamicResource AccentDataBrush}" />
                                                 <TextBlock Margin="0,2,0,0"
                                                            Text="{Binding PeakComparisonText}"
-                                                           FontSize="10"
                                                            Foreground="{DynamicResource TextTertiary}" />
                                             </StackPanel>
                                         </ToolTip>
@@ -380,7 +376,6 @@
                                 <StackPanel Margin="0,3,10,5">
                                     <TextBlock Text="{Binding Label}"
                                                Style="{StaticResource SupportingText}"
-                                               FontSize="10.5"
                                                Foreground="{DynamicResource TextTertiary}" />
                                     <TextBlock Text="{Binding Value}"
                                                FontFamily="{StaticResource UiFont}"

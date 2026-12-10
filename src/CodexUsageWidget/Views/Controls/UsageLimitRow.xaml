@@ -4,7 +4,6 @@
              MinHeight="56">
     <UserControl.Resources>
         <Style x:Key="LimitFooterText" TargetType="TextBlock" BasedOn="{StaticResource SupportingText}">
-            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei" />
             <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
             <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
@@ -39,7 +38,6 @@
                        TextTrimming="CharacterEllipsis"
                        FontFamily="{StaticResource UiFont}"
                        FontSize="12"
-                       FontWeight="Medium"
                        Foreground="{DynamicResource TextPrimary}" />
             <TextBlock Grid.Column="1"
                        Text="{Binding RemainingText}"

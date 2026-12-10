@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Infrastructure.Settings;
@@ -14,6 +16,8 @@ namespace CodexUsageWidget.Tests;
 [Collection("Localization")]
 public sealed class TaskbarSettingsMenuTests
 {
+    private static readonly string[] SharedTextStyles = ["SectionTitle", "SupportingText", "DialogTitle"];
+
     [Fact]
     public void SettingsUiOffersExpectedActionsAndThemeChoices()
     {
@@ -26,6 +30,14 @@ public sealed class TaskbarSettingsMenuTests
                     LanguagePreference.English,
                     CultureInfo.GetCultureInfo("en-US")));
                 application.InitializeComponent();
+                var uiFont = Assert.IsType<FontFamily>(application.FindResource("UiFont"));
+                Assert.Contains("Microsoft YaHei UI", uiFont.Source);
+                foreach (var styleKey in SharedTextStyles)
+                {
+                    var text = new TextBlock { Style = Assert.IsType<Style>(application.FindResource(styleKey)) };
+                    Assert.Equal(uiFont, text.FontFamily);
+                }
+
                 var themeTestDirectory = Path.Combine(
                     Path.GetTempPath(),
                     "CodexUsageWidget.Tests",
@@ -43,6 +55,8 @@ public sealed class TaskbarSettingsMenuTests
                 try
                 {
                 var window = new TaskbarLabelWindow();
+                var usageText = Assert.IsType<Run>(window.FindName("UsageText"));
+                Assert.Equal(uiFont, usageText.FontFamily);
                 var menu = Assert.IsType<ContextMenu>(window.FindName("TaskbarMenu"));
 
                 window.SetSystemTheme(EffectiveTheme.Light);
@@ -98,7 +112,7 @@ public sealed class TaskbarSettingsMenuTests
                 };
                 foreach (var (preference, expectedOptionName) in cases)
                 {
-                    var settings = new SettingsWindow(
+                    var settings = new SettingsView(
                         themePreference: preference,
                         widgetDensity: WidgetDensity.Compact,
                         displayedLimitPreference: DisplayedLimitPreference.FiveHour,
@@ -109,10 +123,9 @@ public sealed class TaskbarSettingsMenuTests
                     var option = Assert.IsType<RadioButton>(
                         settings.FindName(expectedOptionName));
                     Assert.True(option.IsChecked);
-                    settings.Close();
                 }
 
-                var liveSettings = new SettingsWindow(
+                var liveSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
                     displayedLimitPreference: DisplayedLimitPreference.FiveHour,
@@ -129,9 +142,8 @@ public sealed class TaskbarSettingsMenuTests
                 lightOption.IsChecked = true;
 
                 Assert.Equal(ThemePreference.Light, changedPreference);
-                liveSettings.Close();
 
-                var usageSettings = new SettingsWindow(
+                var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
                     displayedLimitPreference: DisplayedLimitPreference.Weekly,
@@ -142,26 +154,40 @@ public sealed class TaskbarSettingsMenuTests
                     accentPalette: AccentPalette.Violet,
                     timeFormatPreference: TimeFormatPreference.TwentyFourHour);
                 Assert.NotNull(usageSettings.FindName("ActivityDotsSection"));
-                var systemLanguageOption = Assert.IsType<RadioButton>(
+                var languagePicker = Assert.IsType<ComboBox>(
+                    usageSettings.FindName("LanguagePicker"));
+                var popupItem = new ComboBoxItem { Style = languagePicker.ItemContainerStyle };
+                Assert.Equal(uiFont, languagePicker.FontFamily);
+                Assert.Equal(uiFont, popupItem.FontFamily);
+                Assert.Equal(languagePicker.FontSize, popupItem.FontSize);
+                var systemLanguageOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("SystemLanguageOption"));
-                Assert.True(systemLanguageOption.IsChecked);
+                Assert.Same(systemLanguageOption, languagePicker.SelectedItem);
                 LanguagePreference? changedLanguage = null;
                 usageSettings.LanguagePreferenceChanged += preference =>
                     changedLanguage = preference;
-                var chineseLanguageOption = Assert.IsType<RadioButton>(
+                var chineseLanguageOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("SimplifiedChineseLanguageOption"));
-                chineseLanguageOption.IsChecked = true;
+                languagePicker.SelectedItem = chineseLanguageOption;
                 Assert.Equal(LanguagePreference.SimplifiedChinese, changedLanguage);
-                var twentyFourHourOption = Assert.IsType<RadioButton>(
+                languagePicker.SelectedItem = systemLanguageOption;
+                Assert.Equal(LanguagePreference.System, changedLanguage);
+                var timeFormatPicker = Assert.IsType<ComboBox>(
+                    usageSettings.FindName("TimeFormatPicker"));
+                var twentyFourHourOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("TwentyFourHourTimeOption"));
-                Assert.True(twentyFourHourOption.IsChecked);
+                Assert.Same(twentyFourHourOption, timeFormatPicker.SelectedItem);
                 TimeFormatPreference? changedTimeFormat = null;
                 usageSettings.TimeFormatPreferenceChanged += preference =>
                     changedTimeFormat = preference;
-                var twelveHourOption = Assert.IsType<RadioButton>(
+                var twelveHourOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("TwelveHourTimeOption"));
-                twelveHourOption.IsChecked = true;
+                timeFormatPicker.SelectedItem = twelveHourOption;
                 Assert.Equal(TimeFormatPreference.TwelveHour, changedTimeFormat);
+                var automaticTimeOption = Assert.IsType<ComboBoxItem>(
+                    usageSettings.FindName("AutomaticTimeOption"));
+                timeFormatPicker.SelectedItem = automaticTimeOption;
+                Assert.Equal(TimeFormatPreference.Automatic, changedTimeFormat);
                 var activityDotsHost = Assert.IsType<ContentControl>(
                     usageSettings.FindName("ActivityDotsHost"));
                 Assert.IsType<ActivityHookSetupControl>(activityDotsHost.Content);
@@ -180,19 +206,21 @@ public sealed class TaskbarSettingsMenuTests
                 emeraldAccentOption.IsChecked = true;
 
                 Assert.Equal(AccentPalette.Emerald, changedAccentPalette);
-                var weeklyOption = Assert.IsType<RadioButton>(
+                var displayedLimitPicker = Assert.IsType<ComboBox>(
+                    usageSettings.FindName("DisplayedLimitPicker"));
+                var weeklyOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("WeeklyLimitOption"));
-                var fiveHourOption = Assert.IsType<RadioButton>(
+                var fiveHourOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("FiveHourLimitOption"));
-                Assert.True(weeklyOption.IsChecked);
+                Assert.Same(weeklyOption, displayedLimitPicker.SelectedItem);
                 Assert.False(fiveHourOption.IsEnabled);
 
                 DisplayedLimitPreference? changedLimit = null;
                 usageSettings.DisplayedLimitPreferenceChanged += preference =>
                     changedLimit = preference;
-                var mostConstrainedOption = Assert.IsType<RadioButton>(
+                var mostConstrainedOption = Assert.IsType<ComboBoxItem>(
                     usageSettings.FindName("MostConstrainedLimitOption"));
-                mostConstrainedOption.IsChecked = true;
+                displayedLimitPicker.SelectedItem = mostConstrainedOption;
 
                 Assert.Equal(DisplayedLimitPreference.MostConstrained, changedLimit);
 
@@ -217,26 +245,6 @@ public sealed class TaskbarSettingsMenuTests
                 detailedLayoutOption.IsChecked = true;
 
                 Assert.Equal(WidgetDensity.Detailed, changedDensity);
-                usageSettings.Close();
-
-                var constrainedSettings = new SettingsWindow(
-                    themePreference: ThemePreference.System,
-                    widgetDensity: WidgetDensity.Compact,
-                    displayedLimitPreference: DisplayedLimitPreference.FiveHour,
-                    fiveHourLimitAvailable: true,
-                    startWithWindowsEnabled: false,
-                    activityHookSetupService: new StubActivityHookSetupService(),
-                    codexLauncher: new StubCodexLauncher(),
-                    workAreaProvider: new StubWindowWorkAreaProvider(600d));
-                constrainedSettings.Show();
-                try
-                {
-                    Assert.Equal(600d, constrainedSettings.Height);
-                }
-                finally
-                {
-                    constrainedSettings.Close();
-                }
 
                     var accentButton = new AccentButton
                     {
@@ -330,11 +338,5 @@ public sealed class TaskbarSettingsMenuTests
         public void OpenInteractive()
         {
         }
-    }
-
-    private sealed class StubWindowWorkAreaProvider(double availableHeight) : IWindowWorkAreaProvider
-    {
-        public double GetAvailableHeightInDips(System.Windows.Window referenceWindow) =>
-            availableHeight;
     }
 }

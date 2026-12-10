@@ -40,6 +40,7 @@
   <data name="Error_CliNotFound" xml:space="preserve"><value>Codex CLI was not found on PATH.</value></data>
   <data name="Error_LoginRequired" xml:space="preserve"><value>Run codex login, then refresh.</value></data>
   <data name="Error_ResponseTimeout" xml:space="preserve"><value>Codex did not respond in time.</value></data>
+  <data name="Error_RateLimitConnection" xml:space="preserve"><value>Could not reach ChatGPT to read usage. It will retry automatically.</value></data>
   <data name="Error_Unexpected" xml:space="preserve"><value>Codex usage could not be read. {0}</value></data>
   <data name="Warning_WorkspaceCreditsDepleted" xml:space="preserve"><value>Workspace credits are depleted.</value></data>
   <data name="Warning_WorkspaceUsageLimitReached" xml:space="preserve"><value>Workspace usage limit reached.</value></data>
@@ -101,6 +102,19 @@
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0}h {1}m</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0}m</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>Choose how Codex Usage Widget looks and behaves.</value></data>
+  <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
+  <data name="Settings_PageApplied" xml:space="preserve"><value>Changes apply immediately</value></data>
+  <data name="Settings_TabInterface" xml:space="preserve"><value>Interface</value></data>
+  <data name="Settings_TabUsage" xml:space="preserve"><value>Usage</value></data>
+  <data name="Settings_TabRuntime" xml:space="preserve"><value>Run</value></data>
+  <data name="Settings_GroupAppearance" xml:space="preserve"><value>APPEARANCE</value></data>
+  <data name="Settings_GroupDisplay" xml:space="preserve"><value>DISPLAY</value></data>
+  <data name="Settings_GroupQuota" xml:space="preserve"><value>QUOTA DISPLAY</value></data>
+  <data name="Settings_GroupStartup" xml:space="preserve"><value>STARTUP</value></data>
+  <data name="Settings_GroupCodex" xml:space="preserve"><value>CODEX INTEGRATION</value></data>
+  <data name="Settings_FollowSystem" xml:space="preserve"><value>System</value></data>
+  <data name="Settings_FiveHourUnavailableOption" xml:space="preserve"><value>5-hour limit (unavailable)</value></data>
+  <data name="Settings_ViewHookConfiguration" xml:space="preserve"><value>View hook configuration</value></data>
   <data name="Settings_SectionGeneral" xml:space="preserve"><value>GENERAL</value></data>
   <data name="Settings_StartWithWindows" xml:space="preserve"><value>Start with Windows</value></data>
   <data name="Settings_StartWithWindowsDescription" xml:space="preserve"><value>Launch the widget when you sign in</value></data>

@@ -75,14 +75,22 @@ public sealed class UsageMonitor : IAsyncDisposable
                 try
                 {
                     snapshot = await _provider.ReadUsageAsync(timeout.Token).ConfigureAwait(false);
+                    if (attempt > 0)
+                    {
+                        DiagnosticMessage?.Invoke(this, $"Usage refresh recovered on attempt {attempt + 1}.");
+                    }
+
                     break;
                 }
-                catch (Exception ex) when (attempt == 0 && !cancellationToken.IsCancellationRequested &&
-                    !_lifetime.IsCancellationRequested && IsTransient(ex))
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+                    !_lifetime.IsCancellationRequested &&
+                    (attempt == 0 && IsTransient(ex) ||
+                     attempt == 1 && UsageTextFormatter.IsRateLimitConnectionError(ex.Message)))
                 {
-                    DiagnosticMessage?.Invoke(this, "Usage refresh temporarily failed; retrying once.");
+                    DiagnosticMessage?.Invoke(this, "Usage refresh temporarily failed; retrying.");
                     using var retry = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
-                    await Task.Delay(TimeSpan.FromSeconds(1), retry.Token).ConfigureAwait(false);
+                    var delay = TimeSpan.FromSeconds(attempt == 0 ? 1 : 3);
+                    await Task.Delay(delay, retry.Token).ConfigureAwait(false);
                 }
             }
             SnapshotUpdated?.Invoke(snapshot);

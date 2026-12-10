@@ -1,19 +1,15 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Infrastructure.Settings;
-using CodexUsageWidget.Infrastructure.Windows;
-using CodexUsageWidget.Views.Controls;
 
-namespace CodexUsageWidget.Views;
+namespace CodexUsageWidget.Views.Controls;
 
-public partial class SettingsWindow : Window
+public partial class SettingsView : System.Windows.Controls.UserControl
 {
-    private readonly IWindowWorkAreaProvider _workAreaProvider;
     private bool _suppressChangeEvents;
 
-    public SettingsWindow(
+    public SettingsView(
         ThemePreference themePreference,
         WidgetDensity widgetDensity,
         DisplayedLimitPreference displayedLimitPreference,
@@ -23,15 +19,14 @@ public partial class SettingsWindow : Window
         ICodexLauncher codexLauncher,
         AccentPalette accentPalette = AccentPalette.Blue,
         LanguagePreference languagePreference = LanguagePreference.System,
-        TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
-        IWindowWorkAreaProvider? workAreaProvider = null)
+        TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic)
     {
-        _workAreaProvider = workAreaProvider ?? new WindowWorkAreaProvider();
+        _suppressChangeEvents = true;
         InitializeComponent();
         ActivityDotsHost.Content = new ActivityHookSetupControl(
             activityHookSetupService,
             codexLauncher);
-        _suppressChangeEvents = true;
+        InterfaceCategory.IsChecked = true;
         SetSelectedTheme(themePreference);
         SetSelectedAccentPalette(accentPalette);
         SetWidgetDensity(widgetDensity);
@@ -76,9 +71,9 @@ public partial class SettingsWindow : Window
                         : AccentPalette.Blue;
 
     public DisplayedLimitPreference SelectedDisplayedLimit =>
-        WeeklyLimitOption.IsChecked == true
+        DisplayedLimitPicker.SelectedItem == WeeklyLimitOption
             ? DisplayedLimitPreference.Weekly
-            : MostConstrainedLimitOption.IsChecked == true
+            : DisplayedLimitPicker.SelectedItem == MostConstrainedLimitOption
                 ? DisplayedLimitPreference.MostConstrained
                 : DisplayedLimitPreference.FiveHour;
 
@@ -90,41 +85,49 @@ public partial class SettingsWindow : Window
     public bool StartWithWindowsEnabled => StartWithWindowsOption.IsChecked == true;
 
     public LanguagePreference SelectedLanguage =>
-        EnglishLanguageOption.IsChecked == true
+        LanguagePicker.SelectedItem == EnglishLanguageOption
             ? LanguagePreference.English
-            : SimplifiedChineseLanguageOption.IsChecked == true
+            : LanguagePicker.SelectedItem == SimplifiedChineseLanguageOption
                 ? LanguagePreference.SimplifiedChinese
                 : LanguagePreference.System;
 
     public TimeFormatPreference SelectedTimeFormat =>
-        TwentyFourHourTimeOption.IsChecked == true
+        TimeFormatPicker.SelectedItem == TwentyFourHourTimeOption
             ? TimeFormatPreference.TwentyFourHour
-            : TwelveHourTimeOption.IsChecked == true
+            : TimeFormatPicker.SelectedItem == TwelveHourTimeOption
                 ? TimeFormatPreference.TwelveHour
                 : TimeFormatPreference.Automatic;
 
-    protected override void OnSourceInitialized(EventArgs e)
+    public bool HasOpenPicker => LanguagePicker.IsDropDownOpen ||
+        TimeFormatPicker.IsDropDownOpen || DisplayedLimitPicker.IsDropDownOpen;
+
+    public bool CloseOpenPicker()
     {
-        base.OnSourceInitialized(e);
+        var closed = HasOpenPicker;
+        LanguagePicker.IsDropDownOpen = false;
+        TimeFormatPicker.IsDropDownOpen = false;
+        DisplayedLimitPicker.IsDropDownOpen = false;
+        return closed;
+    }
 
-        var availableHeight = _workAreaProvider.GetAvailableHeightInDips(Owner ?? this);
-        if (!double.IsFinite(availableHeight) || availableHeight <= 0d)
-        {
-            return;
-        }
-
-        MaxHeight = Math.Min(MaxHeight, availableHeight);
-        Height = Math.Min(Height, MaxHeight);
+    private void Category_OnChecked(object sender, RoutedEventArgs e)
+    {
+        InterfaceSection.Visibility = InterfaceCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UsageSection.Visibility = UsageCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        RuntimeSection.Visibility = RuntimeCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        SettingsScrollViewer.ScrollToTop();
     }
 
     public void SetDisplayedLimitPreference(DisplayedLimitPreference preference)
     {
         var previousSuppression = _suppressChangeEvents;
         _suppressChangeEvents = true;
-        FiveHourLimitOption.IsChecked = preference == DisplayedLimitPreference.FiveHour;
-        WeeklyLimitOption.IsChecked = preference == DisplayedLimitPreference.Weekly;
-        MostConstrainedLimitOption.IsChecked =
-            preference == DisplayedLimitPreference.MostConstrained;
+        DisplayedLimitPicker.SelectedItem = preference switch
+        {
+            DisplayedLimitPreference.Weekly => WeeklyLimitOption,
+            DisplayedLimitPreference.MostConstrained => MostConstrainedLimitOption,
+            _ => FiveHourLimitOption
+        };
         _suppressChangeEvents = previousSuppression;
     }
 
@@ -155,10 +158,12 @@ public partial class SettingsWindow : Window
     {
         var previousSuppression = _suppressChangeEvents;
         _suppressChangeEvents = true;
-        SystemLanguageOption.IsChecked = preference == LanguagePreference.System;
-        EnglishLanguageOption.IsChecked = preference == LanguagePreference.English;
-        SimplifiedChineseLanguageOption.IsChecked =
-            preference == LanguagePreference.SimplifiedChinese;
+        LanguagePicker.SelectedItem = preference switch
+        {
+            LanguagePreference.English => EnglishLanguageOption,
+            LanguagePreference.SimplifiedChinese => SimplifiedChineseLanguageOption,
+            _ => SystemLanguageOption
+        };
         _suppressChangeEvents = previousSuppression;
     }
 
@@ -166,9 +171,12 @@ public partial class SettingsWindow : Window
     {
         var previousSuppression = _suppressChangeEvents;
         _suppressChangeEvents = true;
-        AutomaticTimeOption.IsChecked = preference == TimeFormatPreference.Automatic;
-        TwentyFourHourTimeOption.IsChecked = preference == TimeFormatPreference.TwentyFourHour;
-        TwelveHourTimeOption.IsChecked = preference == TimeFormatPreference.TwelveHour;
+        TimeFormatPicker.SelectedItem = preference switch
+        {
+            TimeFormatPreference.TwentyFourHour => TwentyFourHourTimeOption,
+            TimeFormatPreference.TwelveHour => TwelveHourTimeOption,
+            _ => AutomaticTimeOption
+        };
         _suppressChangeEvents = previousSuppression;
     }
 
@@ -188,14 +196,6 @@ public partial class SettingsWindow : Window
         PinkAccentOption.IsChecked = palette == AccentPalette.Pink;
     }
 
-    private void Header_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState == MouseButtonState.Pressed)
-        {
-            DragMove();
-        }
-    }
-
     private void ThemeOption_OnChecked(object sender, RoutedEventArgs e)
     {
         if (!_suppressChangeEvents)
@@ -212,9 +212,9 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void DisplayedLimitOption_OnChecked(object sender, RoutedEventArgs e)
+    private void DisplayedLimitPicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_suppressChangeEvents)
+        if (!_suppressChangeEvents && DisplayedLimitPicker.SelectedItem is ComboBoxItem { IsEnabled: true })
         {
             DisplayedLimitPreferenceChanged?.Invoke(SelectedDisplayedLimit);
         }
@@ -236,17 +236,17 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void LanguageOption_OnChecked(object sender, RoutedEventArgs e)
+    private void LanguagePicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_suppressChangeEvents)
+        if (!_suppressChangeEvents && LanguagePicker.SelectedItem is not null)
         {
             LanguagePreferenceChanged?.Invoke(SelectedLanguage);
         }
     }
 
-    private void TimeFormatOption_OnChecked(object sender, RoutedEventArgs e)
+    private void TimeFormatPicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_suppressChangeEvents)
+        if (!_suppressChangeEvents && TimeFormatPicker.SelectedItem is not null)
         {
             TimeFormatPreferenceChanged?.Invoke(SelectedTimeFormat);
         }

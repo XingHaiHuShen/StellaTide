@@ -8,6 +8,7 @@ using CodexUsageWidget.Domain;
 using CodexUsageWidget.Infrastructure.Settings;
 using CodexUsageWidget.Infrastructure.Windows;
 using CodexUsageWidget.Localization;
+using CodexUsageWidget.Views.Controls;
 using CodexUsageWidget.Views.ViewModels;
 
 namespace CodexUsageWidget.Views;
@@ -18,6 +19,7 @@ public partial class MainWindow : Window
     private const double CompactLimitRowHeight = 56d;
     private const double CompactMaximumHeight = 292d;
     private const double DetailedHeight = 620d;
+    private const double SettingsMinimumHeight = 520d;
 
     private readonly UsageMonitor _usageMonitor;
     private readonly RateLimitResetUseCase _resetUseCase;
@@ -35,7 +37,8 @@ public partial class MainWindow : Window
     private readonly TaskbarLabelWindow _taskbarLabel = new();
     private readonly WidgetVisibilityController _widgetVisibility;
     private readonly MainWindowCloseState _closeState = new();
-    private SettingsWindow? _settingsWindow;
+    private SettingsView? _settingsView;
+    private double _overviewScrollOffset;
     private WidgetDisplayMode _displayMode;
     private WidgetDensity _density;
     private DisplayedLimitPreference _displayedLimitPreference;
@@ -46,7 +49,6 @@ public partial class MainWindow : Window
     private bool _isRealActivityActive;
     private bool _isActivityUncertain;
     private bool _isActivityPreviewEnabled;
-    private bool _isSettingsOpen;
     private bool _isResetDialogOpen;
     private bool _resetUsePending;
     private bool _shutdownStarted;
@@ -83,7 +85,7 @@ public partial class MainWindow : Window
         _density = densityStore.Load();
         _displayedLimitPreference = displayedLimitPreferenceStore.Load();
         _timeFormatPreference = timeFormatPreferenceStore.Load();
-        _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, Hide);
+        _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
         _taskbarLabel.SetTimeFormatPreference(_timeFormatPreference);
@@ -205,7 +207,10 @@ public partial class MainWindow : Window
         SetViewModel(_latestRefreshError is { } error ? nextViewModel.Stale(error) : nextViewModel);
         if (_density == WidgetDensity.Detailed)
         {
-            DetailedView.ScrollToTop();
+            if (_settingsView is null)
+            {
+                DetailedView.ScrollToTop();
+            }
         }
         else
         {
@@ -247,7 +252,7 @@ public partial class MainWindow : Window
 
     private void SetDisplayedLimitPreferenceState(DisplayedLimitPreference preference)
     {
-        _settingsWindow?.SetDisplayedLimitPreference(preference);
+        _settingsView?.SetDisplayedLimitPreference(preference);
     }
 
     private UsageWindow? ResolveDisplayedWindow(UsageSnapshot snapshot)
@@ -255,7 +260,7 @@ public partial class MainWindow : Window
         var fiveHourAvailable = DisplayedUsageSelector.IsAvailable(
             snapshot,
             DisplayedLimitPreference.FiveHour);
-        _settingsWindow?.SetFiveHourLimitAvailability(fiveHourAvailable);
+        _settingsView?.SetFiveHourLimitAvailability(fiveHourAvailable);
 
         var resolvedPreference = DisplayedUsageSelector.ResolvePreference(
             snapshot,
@@ -276,16 +281,33 @@ public partial class MainWindow : Window
         DataContext = viewModel;
     }
 
-    private void ApplyDensity(bool repositionBottomEdge)
+    private void ApplyDensity(bool repositionBottomEdge, bool returningFromSettings = false)
     {
+        if (_settingsView is not null)
+        {
+            return;
+        }
+
         var previousBottom = IsLoaded ? Top + ActualHeight : 0d;
         var workArea = SystemParameters.WorkArea;
         var desiredHeight = _density == WidgetDensity.Detailed
             ? Math.Min(DetailedHeight, Math.Max(CompactMaximumHeight, workArea.Height - 40d))
             : CalculateCompactHeight();
 
-        MinHeight = desiredHeight;
-        Height = desiredHeight;
+        if (returningFromSettings)
+        {
+            ResizeForPage(desiredHeight);
+        }
+        else
+        {
+            MinHeight = desiredHeight;
+            Height = desiredHeight;
+            if (repositionBottomEdge && IsLoaded)
+            {
+                Top = Math.Clamp(previousBottom - desiredHeight, workArea.Top, workArea.Bottom - desiredHeight);
+            }
+        }
+
         CompactView.Visibility = _density == WidgetDensity.Compact
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -297,14 +319,9 @@ public partial class MainWindow : Window
             ? Strings.Get("Main_ShowCompact")
             : Strings.Get("Main_ShowDetails");
 
-        if (_density == WidgetDensity.Detailed)
+        if (_density == WidgetDensity.Detailed && !returningFromSettings)
         {
             DetailedView.ScrollToTop();
-        }
-
-        if (repositionBottomEdge && IsLoaded)
-        {
-            Top = Math.Clamp(previousBottom - desiredHeight, workArea.Top, workArea.Bottom - desiredHeight);
         }
     }
 
@@ -340,69 +357,114 @@ public partial class MainWindow : Window
         Show();
         WindowState = WindowState.Normal;
         Activate();
-        if (_density == WidgetDensity.Detailed)
+        if (_settingsView is null && _density == WidgetDensity.Detailed)
         {
             DetailedView.ScrollToTop();
         }
     }
 
+    private void HideWidget()
+    {
+        CloseSettings();
+        Hide();
+    }
+
     private void ShowSettings()
     {
-        if (_settingsWindow is { } existingWindow)
+        if (_settingsView is not null)
         {
-            if (existingWindow.IsVisible)
-            {
-                existingWindow.Activate();
-            }
-
+            Activate();
             return;
         }
 
-        var shouldReturnToTaskbar = _displayMode == WidgetDisplayMode.TaskbarIndicator;
+        var fiveHourLimitAvailable = _latestSnapshot is { } snapshot &&
+            DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.FiveHour);
+        var view = new SettingsView(
+            _themeController.Preference,
+            _density,
+            _displayedLimitPreference,
+            fiveHourLimitAvailable,
+            _startupRegistration.IsEnabled,
+            _activityHookSetupService,
+            _codexLauncher,
+            _themeController.AccentPalette,
+            _languageController.Preference,
+            _timeFormatPreference);
+        view.ThemePreferenceChanged += _themeController.SetPreference;
+        view.AccentPaletteChanged += _themeController.SetAccentPalette;
+        view.WidgetDensityChanged += SetDensity;
+        view.DisplayedLimitPreferenceChanged += SetDisplayedLimitPreference;
+        view.StartWithWindowsChanged += SetStartupRegistration;
+        view.LanguagePreferenceChanged += SetLanguagePreference;
+        view.TimeFormatPreferenceChanged += SetTimeFormatPreference;
+
+        _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
+        _settingsView = view;
+        OverviewHeader.Visibility = Visibility.Collapsed;
+        OverviewFooter.Visibility = Visibility.Collapsed;
+        CompactView.Visibility = Visibility.Collapsed;
+        DetailedView.Visibility = Visibility.Collapsed;
+        SettingsHost.Content = view;
+        SettingsPage.Visibility = Visibility.Visible;
+
         if (!IsVisible)
         {
             ShowWidget();
         }
 
-        _isSettingsOpen = true;
-        try
+        ResizeForPage(Math.Max(SettingsMinimumHeight, Height));
+        SettingsBackButton.Focus();
+    }
+
+    private void CloseSettings()
+    {
+        if (_settingsView is null)
         {
-            var fiveHourLimitAvailable = _latestSnapshot is { } snapshot &&
-                DisplayedUsageSelector.IsAvailable(
-                    snapshot,
-                    DisplayedLimitPreference.FiveHour);
-            var window = new SettingsWindow(
-                _themeController.Preference,
-                _density,
-                _displayedLimitPreference,
-                fiveHourLimitAvailable,
-                _startupRegistration.IsEnabled,
-                _activityHookSetupService,
-                _codexLauncher,
-                _themeController.AccentPalette,
-                _languageController.Preference,
-                _timeFormatPreference)
-            {
-                Owner = this
-            };
-            _settingsWindow = window;
-            window.ThemePreferenceChanged += _themeController.SetPreference;
-            window.AccentPaletteChanged += _themeController.SetAccentPalette;
-            window.WidgetDensityChanged += SetDensity;
-            window.DisplayedLimitPreferenceChanged += SetDisplayedLimitPreference;
-            window.StartWithWindowsChanged += SetStartupRegistration;
-            window.LanguagePreferenceChanged += SetLanguagePreference;
-            window.TimeFormatPreferenceChanged += SetTimeFormatPreference;
-            window.ShowDialog();
+            return;
         }
-        finally
+
+        _settingsView.CloseOpenPicker();
+        SettingsHost.Content = null;
+        SettingsPage.Visibility = Visibility.Collapsed;
+        _settingsView = null;
+        OverviewHeader.Visibility = Visibility.Visible;
+        OverviewFooter.Visibility = Visibility.Visible;
+        ApplyDensity(repositionBottomEdge: true, returningFromSettings: true);
+        if (_density == WidgetDensity.Detailed)
         {
-            _settingsWindow = null;
-            _isSettingsOpen = false;
-            if (shouldReturnToTaskbar)
-            {
-                Hide();
-            }
+            DetailedView.RestoreVerticalOffset(_overviewScrollOffset);
+        }
+    }
+
+    private void ResizeForPage(double requestedHeight)
+    {
+        var bottom = Top + Height;
+        var workArea = WindowWorkAreaProvider.GetVerticalBoundsInDips(this);
+        var height = Math.Min(requestedHeight, workArea.Bottom - workArea.Top);
+        MinHeight = height;
+        Height = height;
+        Top = Math.Clamp(bottom - height, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
+    }
+
+    private void SettingsBackButton_OnClick(object sender, RoutedEventArgs e) => ReturnToOverview();
+
+    private void ReturnToOverview()
+    {
+        CloseSettings();
+        SettingsButton.Focus();
+    }
+
+    private void MainWindow_OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (_settingsView is null || e.Key != Key.Escape)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (!_settingsView.CloseOpenPicker())
+        {
+            ReturnToOverview();
         }
     }
 
@@ -423,7 +485,7 @@ public partial class MainWindow : Window
         }
 
         _taskbarLabel.ShowLabel();
-        Hide();
+        HideWidget();
     }
 
     private void SetStartupRegistration(bool enabled)
@@ -441,6 +503,7 @@ public partial class MainWindow : Window
 
         SetStartupRegistrationState(_startupRegistration.IsEnabled);
         System.Windows.MessageBox.Show(
+            this,
             Strings.Get("Main_StartupPreferenceError"),
             Strings.Get("App_Name"),
             MessageBoxButton.OK,
@@ -449,7 +512,7 @@ public partial class MainWindow : Window
 
     private void SetStartupRegistrationState(bool enabled)
     {
-        _settingsWindow?.SetStartWithWindowsEnabled(enabled);
+        _settingsView?.SetStartWithWindowsEnabled(enabled);
     }
 
     private static void CheckForUpdates()
@@ -585,7 +648,8 @@ public partial class MainWindow : Window
     {
         if (e.ButtonState != MouseButtonState.Pressed ||
             e.OriginalSource is not DependencyObject source ||
-            FindAncestor<System.Windows.Controls.Button>(source) is not null)
+            FindAncestor<System.Windows.Controls.Button>(source) is not null ||
+            (_settingsView is not null && FindAncestor<SettingsView>(source) is not null))
         {
             return;
         }
@@ -626,7 +690,7 @@ public partial class MainWindow : Window
         {
             _widgetVisibility.HideOnDeactivated(
                 _taskbarLabel.IsPointerOver,
-                ownedDialogOpen: _isSettingsOpen || _isResetDialogOpen);
+                ownedDialogOpen: _settingsView is not null || _isResetDialogOpen);
         }
     }
 

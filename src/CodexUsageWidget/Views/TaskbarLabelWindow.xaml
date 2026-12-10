@@ -108,7 +108,7 @@
         </Border.ContextMenu>
         <TextBlock HorizontalAlignment="Center"
                    VerticalAlignment="Center"
-                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                   FontFamily="{StaticResource UiFont}"
                    FontSize="12"
                    TextOptions.TextFormattingMode="Ideal">
             <InlineUIContainer BaselineAlignment="Center">

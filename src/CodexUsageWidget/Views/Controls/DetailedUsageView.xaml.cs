@@ -20,6 +20,19 @@ public partial class DetailedUsageView : System.Windows.Controls.UserControl
         },
         System.Windows.Threading.DispatcherPriority.ContextIdle);
 
+    public double VerticalOffset => DetailsScrollViewer.VerticalOffset;
+
+    public void RestoreVerticalOffset(double offset) => Dispatcher.BeginInvoke(
+        () =>
+        {
+            if (IsVisible)
+            {
+                UpdateLayout();
+                DetailsScrollViewer.ScrollToVerticalOffset(offset);
+            }
+        },
+        System.Windows.Threading.DispatcherPriority.ContextIdle);
+
     public void SetResetUsePending(bool pending)
     {
         ResetCreditsItems.IsEnabled = !pending;
