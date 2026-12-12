@@ -2,7 +2,7 @@
 
 ## Project
 
-Codex Usage Widget is a local-only Windows desktop utility that displays Codex usage in a movable WPF widget and beside the Windows notification area. It targets .NET 10 and obtains rate-limit data through the locally installed Codex CLI and its official app-server protocol.
+StellaTide is a local-only Windows desktop utility that displays Codex usage in a movable WPF widget and beside the Windows notification area. It targets .NET 10 and obtains rate-limit data through the locally installed Codex CLI and its official app-server protocol.
 
 Before changing code, read `README.md`, `docs/ARCHITECTURE.md`, and the files directly involved in the requested behavior. For release work, also read `docs/RELEASING.md`.
 
@@ -51,9 +51,9 @@ Before changing code, read `README.md`, `docs/ARCHITECTURE.md`, and the files di
 Run checks proportional to the change. Start with the narrowest relevant test, then use the repository-level checks for code changes:
 
 ```powershell
-dotnet restore .\CodexUsageWidget.slnx
-dotnet build .\CodexUsageWidget.slnx -c Release --no-restore
-dotnet test .\CodexUsageWidget.slnx -c Release --no-build
+dotnet restore .\StellaTide.slnx
+dotnet build .\StellaTide.slnx -c Release --no-restore
+dotnet test .\StellaTide.slnx -c Release --no-build
 ```
 
 - Add or update regression tests for changed domain, application, parsing, settings, or testable Windows-integration behavior.
@@ -70,7 +70,7 @@ dotnet test .\CodexUsageWidget.slnx -c Release --no-build
 
 ## Release discipline
 
-- The project version in `src/CodexUsageWidget/CodexUsageWidget.csproj` is the release source of truth.
+- The project version in `src/StellaTide/StellaTide.csproj` is the release source of truth.
 - Follow `docs/RELEASING.md`; do not invent a second release path.
 - Create or publish a release only after the requested changes are approved and the required CI checks pass.
 - Never reuse or move an existing release tag.

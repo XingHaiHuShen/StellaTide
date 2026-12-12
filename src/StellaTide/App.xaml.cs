@@ -1,0 +1,214 @@
+using System.Windows;
+using StellaTide.Application;
+using StellaTide.Application.Plugins;
+using StellaTide.Domain;
+using StellaTide.Infrastructure;
+using StellaTide.Infrastructure.Codex;
+using StellaTide.Infrastructure.Codex.Hooks;
+using StellaTide.Infrastructure.Logging;
+using StellaTide.Infrastructure.Preview;
+using StellaTide.Infrastructure.Settings;
+using StellaTide.Infrastructure.Windows;
+using StellaTide.Localization;
+using StellaTide.Views;
+using StellaTide.Views.Controls;
+
+namespace StellaTide;
+
+public partial class App : System.Windows.Application, IDisposable
+{
+    private const string SingleInstanceMutexName = @"Local\StellaTide.SingleInstance";
+    private SingleInstanceGuard? _singleInstanceGuard;
+    private FileLogger? _logger;
+    private GlobalExceptionHandler? _exceptionHandler;
+    private AppThemeController? _themeController;
+    private TrayIconService? _trayIcon;
+    private CodexActivityMonitor? _activityMonitor;
+    private UsagePresenter? _usage;
+    private DetailedPluginCatalog? _plugins;
+    private readonly AppLanguageController _languageController;
+    private bool _disposed;
+
+    public App()
+        : this(new AppLanguageController(new LanguagePreferenceStore()))
+    {
+    }
+
+    public App(AppLanguageController languageController)
+    {
+        ArgumentNullException.ThrowIfNull(languageController);
+        _languageController = languageController;
+    }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _singleInstanceGuard = SingleInstanceGuard.TryAcquire(SingleInstanceMutexName);
+        if (_singleInstanceGuard is null)
+        {
+            Shutdown();
+            return;
+        }
+
+        _logger = new FileLogger(AppPaths.LogDirectory);
+        _exceptionHandler = new GlobalExceptionHandler(this, _logger);
+
+        try
+        {
+            var appServerSession = new CodexAppServerSession();
+            var codexUsageProvider = new CodexUsageProvider(appServerSession);
+            IUsageProvider usageProvider = codexUsageProvider;
+            IRateLimitResetConsumer resetConsumer =
+                new CodexRateLimitResetConsumer(
+                    appServerSession,
+                    new RateLimitResetAttemptStore());
+            var usagePreviewEnabled = false;
+#if DEBUG || USAGE_PREVIEW
+            if (e.Args.Contains("--preview-usage", StringComparer.OrdinalIgnoreCase))
+            {
+                usagePreviewEnabled = true;
+                var previewProvider = new PreviewUsageProvider(codexUsageProvider);
+                usageProvider = previewProvider;
+                resetConsumer = previewProvider;
+                _logger.Info("Usage preview mode is active.");
+            }
+#endif
+            var usageMonitor = new UsageMonitor(usageProvider);
+            usageMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+            var resetUseCase = new RateLimitResetUseCase(resetConsumer, usageMonitor);
+
+            void Post(Action action)
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(action);
+                }
+            }
+
+            void ReportError(Exception error) =>
+                _logger.LogError($"Widget data or presentation error ({error.GetType().Name}).");
+
+            _usage = new UsagePresenter(
+                usageMonitor, new DisplayedLimitPreferenceStore(), new TimeFormatPreferenceStore(), Post, ReportError);
+
+            IDataSource<TokenActivitySummary?> CreateTokenSource()
+            {
+                var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve());
+                var monitor = new TokenActivityMonitor(
+                    new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent);
+                monitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+                return monitor;
+            }
+
+            var tokens = usagePreviewEnabled
+                ? new DataFeed<TokenActivitySummary?>(null, ReportError)
+                : new DataFeed<TokenActivitySummary?>(CreateTokenSource, Post, ReportError);
+            _plugins = BuiltInPlugins.Create(
+                new DetailedViewSectionsStore(), _usage.Quota, tokens,
+                new RateLimitResetController(resetUseCase, () => _usage.TimeFormat), ReportError);
+
+            _activityMonitor = new CodexActivityMonitor(
+                new CodexActivityPipeSignalSource(),
+                new CodexTurnCompletionReader(new CodexAppServerSession()));
+            _activityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+            var processPath = Environment.ProcessPath ??
+                throw new InvalidOperationException("Cannot determine the widget executable path.");
+            var startupRegistrationService = new StartupRegistrationService(
+                processPath,
+                usagePreviewEnabled ? new PreviewStartupRegistrationStore() : null);
+            if (!startupRegistrationService.TryRefreshExecutablePathIfEnabled())
+            {
+                _logger.LogError("The Windows startup registration could not be refreshed.");
+            }
+
+            var activityHookSetupService = new CodexActivityHookSetupService(
+                new CodexHookConfigurationManager(),
+                appServerSession);
+            _themeController = new AppThemeController(
+                this,
+                new ThemePreferenceMonitor(
+                    new ThemePreferenceStore(),
+                    new WindowsThemeMonitor()),
+                new AccentPaletteStore());
+
+            _trayIcon = new TrayIconService(_themeController.SystemTheme);
+            var window = new MainWindow(
+                _usage,
+                _plugins,
+                _activityMonitor,
+                activityHookSetupService,
+                new CodexCliLauncher(),
+                new DisplayModeStore(),
+                new WidgetDensityStore(),
+                startupRegistrationService,
+                _trayIcon,
+                _themeController,
+                _languageController);
+            MainWindow = window;
+            _activityMonitor.StartAsync().GetAwaiter().GetResult();
+            window.Show();
+            if (window.StartsInTaskbarIndicatorMode)
+            {
+                window.Hide();
+            }
+
+            _logger.Info("StellaTide started.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Application startup failed.", ex);
+            System.Windows.MessageBox.Show(
+                Strings.Format("App_StartupFailure", AppPaths.LogDirectory),
+                Strings.Get("App_Name"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown(-1);
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _logger?.Info("StellaTide stopped.");
+        Dispose();
+        base.OnExit(e);
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (!e.Cancel && MainWindow is MainWindow window)
+        {
+            window.NotifySessionEnding();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _trayIcon?.Dispose();
+        try
+        {
+            Task.WhenAll(
+                _plugins?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                _activityMonitor?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                _usage?.DisposeAsync().AsTask() ?? Task.CompletedTask).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError($"Widget shutdown error ({ex.GetType().Name}).");
+        }
+        _exceptionHandler?.Dispose();
+        _exceptionHandler = null;
+        _themeController?.Dispose();
+        _themeController = null;
+        _singleInstanceGuard?.Dispose();
+        _singleInstanceGuard = null;
+        GC.SuppressFinalize(this);
+    }
+}

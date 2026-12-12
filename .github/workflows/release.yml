@@ -27,7 +27,7 @@ jobs:
       - name: Validate release version
         shell: pwsh
         run: |
-          [xml]$project = Get-Content .\src\CodexUsageWidget\CodexUsageWidget.csproj
+          [xml]$project = Get-Content .\src\StellaTide\StellaTide.csproj
           $version = $project.Project.PropertyGroup.Version
           if ($env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag $env:GITHUB_REF_NAME does not match project version v$version."

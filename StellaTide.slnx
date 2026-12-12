@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/StellaTide/StellaTide.csproj" />
+  <Project Path="tests/StellaTide.Tests/StellaTide.Tests.csproj" />
+</Solution>

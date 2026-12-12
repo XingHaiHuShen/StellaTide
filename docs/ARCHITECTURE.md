@@ -2,74 +2,99 @@
 
 The solution uses explicit composition in `App.xaml.cs` and keeps framework,
 application, domain, and infrastructure responsibilities separate without a
-dependency-injection package. The solution, project paths and namespaces retain
-`CodexUsageWidget`. The Windows executable is `StellaTide.exe`.
+dependency-injection package. The solution, project paths and namespaces use
+`StellaTide`. The Windows executable is `StellaTide.exe`.
 
 ## Project layout
 
 ```text
-src/CodexUsageWidget/
-├── Application/             Refresh orchestration, activity state and presentation formatting
+src/StellaTide/
+├── Application/             Refresh scheduling, activity state and use cases
+│   └── Plugins/             Typed sources, subscriptions and plugin selection
 ├── Domain/                  Rate-limit, credit, spend-control and activity models
 ├── Infrastructure/
 │   ├── Codex/               App-server integration plus lifecycle-hook parsing and local IPC
 │   ├── Logging/             Local file diagnostics
 │   ├── Settings/            Persistent preferences and pending reset attempts
 │   └── Windows/             Tray icon and taskbar Win32 integration
-└── Views/                   WPF shell, presentation models and focused controls
-tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
+└── Views/                   WPF shell, presentation models and controllers
+    └── Controls/            Built-in plugin catalog, section views and settings
+tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tests
 ```
 
-## Runtime flow
+## Startup and data ownership
 
-1. `Program` handles activity-hook commands before WPF startup. A launch from a temporary
-   ZIP location copies the executable and embedded license to
-   `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
-   `LegacyPreferenceMigration` fills missing preferences from the eight supported settings
-   in `%LOCALAPPDATA%\CodexUsageWidget`. `App` acquires StellaTide's own single-instance
-   mutex and constructs the widget object graph.
-2. `UsageMonitor` owns refresh scheduling, timeout handling and refresh coalescing.
-3. `CodexUsageProvider` uses separate sessions for rate limits and account token activity.
-   `TokenActivityMonitor` refreshes account and local token usage independently and publishes
-   a daily chart that uses the account value wherever the account has a record.
-4. `RateLimitResetUseCase` coordinates explicit redemption, normalizes failures for the view,
-   and waits for a fresh usage read after every definitive outcome.
-5. `CodexRateLimitResetConsumer` owns the app-server request while
-   `RateLimitResetAttemptStore` durably keeps one idempotency key for retries until the server
-   returns a definitive outcome.
-6. `CodexAppServerSession` owns initialized app-server connection lifetime.
-7. `JsonRpcConnection` owns stdin/stdout request correlation and process lifetime.
-8. Endpoint-specific parsers convert Codex payloads into domain records.
-9. A path-independent PowerShell hook bridge forwards minimal lifecycle signals to
-   `CodexActivityPipeSignalSource` over the current-user-only `StellaTide.Activity.v1` pipe.
-   `CodexActivityMonitor` owns one active turn per session and emits only final boolean
-   transitions.
-10. `CodexActivityHookSetupService` coordinates reviewable hook-file changes and reads
-    trust state through `hooks/list`. `CodexHookTrustStatusParser` owns the protocol shape.
-    `CodexHomeDirectory` resolves `CODEX_HOME` (default `~/.codex`) for hooks and local
-    token history.
-11. `ActivityHookSetupControl` presents setup status inside Settings while a separate review
-    dialog shows the exact proposed file content before installation or removal.
-12. `UsageWidgetViewModel` maps snapshots to immutable presentation state.
-13. `AppThemeController` applies the saved system, light, or dark theme plus the selected
-    accent palette, and observes Windows theme changes without leaking registry access into
-    view code.
-14. `AppLanguageController` resolves the saved system, English, or Simplified Chinese
-    preference, while standard .NET resources and a notifying WPF binding refresh existing UI.
-15. `TimeTextFormatter` applies the saved Windows regional, 24-hour, or 12-hour clock
-    preference to user-visible times while protocol and diagnostic timestamps remain unchanged.
-16. `MainWindow` remains a window-lifecycle shell while the embedded Settings page coordinates
-    activity-hook setup plus immediate theme, accent, time-format, widget-layout,
-    displayed-limit, detail-module, and Windows startup preferences. A built-in catalog
-    supplies the separate detail modules and their switches. The enabled selection is
-    stored locally and applies only to the detailed layout. The Run tab includes About
-    and manages StellaTide's own Windows startup entry.
+`Program` handles activity-hook commands before WPF startup. A launch from a temporary
+ZIP location copies the executable and embedded license to
+`%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
+`LegacyPreferenceMigration` fills missing preferences from the eight supported settings
+in `%LOCALAPPDATA%\CodexUsageWidget`. `App` acquires StellaTide's single-instance mutex
+and wires the following independent paths.
+
+| Data | Lifetime and consumers |
+| --- | --- |
+| Quota | `UsagePresenter` owns `UsageMonitor`, which schedules reads through `IUsageProvider`. `CodexUsageProvider` reads limits and listens for quota notifications. The presenter publishes a `UsageWidgetViewModel` to the shell and both quota plugins. The compact view, taskbar and tray keep updating even with all detail plugins off. |
+| Token Activity | Each run of `TokenActivityMonitor` owns an `IAccountTokenSource` and reads local counts through `LocalTokenUsageSource.ReadRecent`. `CodexAccountTokenSource` uses its own app-server session. The monitor combines 28 days of readings, preferring the account total for each date and using local data for missing dates. |
+| Activity dots | `CodexActivityMonitor` tracks one active turn per session. The PowerShell bridge delivers minimal signals to `CodexActivityPipeSignalSource` via the current-user-only `StellaTide.Activity.v1` pipe. `CodexTurnCompletionReader` uses a separate session for completion checks. |
+
+`CodexRateLimitResetConsumer` and `CodexActivityHookSetupService` borrow the quota
+session for confirmed resets and `hooks/list` respectively. `RateLimitResetController`
+owns the confirmation UI and keeps duplicate actions disabled even if the section is
+recreated during a reset. `RateLimitResetUseCase` waits for a fresh quota read after
+each definitive outcome. `ActivityHookSetupControl` presents hook status and the exact
+proposed file changes for review. `CodexHomeDirectory` resolves `CODEX_HOME` (default
+`~/.codex`) for hooks and local token history.
+
+The quota and token readers each use a `CodexReadSession` to cancel and drain their own
+requests before disposing their session. `CodexAppServerSession` manages connection
+initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
+requests with replies. Endpoint-specific parsers convert payloads into domain records.
+
+## Built-in plugins
+
+Plugins are compiled into StellaTide and run in process. `BuiltInPlugins` registers each
+plugin once with a stable ID, localized title and one or more sections. The same
+`DetailedPluginCatalog` supplies the switches in Settings and the sections in
+`DetailedUsageView`. For example, Credits & Limits controls both the account section
+and the model-specific limits shown at the end of the list.
+
+- **Enable.** The detail view creates each section and subscribes it to its typed
+  `DataFeed<T>`. `PluginSection.Bind` projects each reading into the section's WPF
+  data context. A null result hides the section while it waits for usable data.
+- **Share.** A feed initialized with a value, such as the quota feed, keeps its latest
+  reading even with no subscribers. A feed created with a source factory, such as
+  Token Activity, starts one `IDataSource<T>` when the first subscriber arrives.
+  Further subscribers share that run and receive its latest reading.
+- **Refresh.** The shell requests a quota refresh and the catalog visits each distinct
+  feed once. Only subscribed, factory-backed feeds request work. Workers post results
+  to the WPF dispatcher. Language changes can replay the current readings locally.
+  If a section fails to project a reading, it clears its previous content while the
+  other sections keep receiving updates.
+- **Disable.** The view unsubscribes, removes the controls, clears their binding
+  contexts and disposes controls implementing `IDisposable`. When the last subscriber
+  leaves an optional feed, the feed clears its cached value and disposes the source.
+  A quick re-enable waits for shutdown to finish. Queued results from the old run are
+  ignored. Switching layouts or hiding the panel keeps enabled plugins subscribed.
+- **Exit.** `MainWindow` detaches the detail view and its own quota subscription.
+  `App` waits for the catalog's feeds, activity monitor and usage presenter to finish
+  shutting down before releasing the single-instance lock.
+
+`DetailedViewSectionsStore` preserves the existing decimal bit mask in
+`detail-modules.txt`. In `PluginSelection`, each set bit disables one plugin.
+Overview uses `1`, Credits & Limits uses `2`, and Token Activity uses `4`. A mask of `0`
+enables all three. A mask of `7` disables those three while leaving a future plugin
+with ID `8` enabled. Missing or invalid files default to `0`. Changing one switch
+preserves unknown bits.
+
+`AppThemeController` applies the saved theme and accent palette. `AppLanguageController`
+updates localized bindings, and `TimeTextFormatter` formats user-visible times. The Run
+tab contains About, hook setup and StellaTide's Windows startup setting.
 
 ## Dependency direction
 
 - Domain types do not depend on WPF, WinForms, process APIs, or JSON.
-- Application orchestration depends on domain types and the `IUsageProvider` port.
-- Infrastructure implements that port and owns OS/external-process details.
+- Application defines source contracts and coordinates refreshes without WPF dependencies.
+- Infrastructure implements provider ports and owns OS, storage and external-process details.
 - Views consume application/domain state and do not parse protocol payloads.
 
 ## Reliability decisions
@@ -77,10 +102,9 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
 - All transport awaits use `ConfigureAwait(false)` so shutdown cannot deadlock the
   WPF UI thread.
 - Failed app-server startup is disposed before a later refresh reconnects.
-- Optional token-activity failures degrade only the detailed activity section; core
-  rate-limit monitoring remains available.
-- Usage preview mode owns synthetic reset credits and redemption outcomes, so UI tests and
-  manual preview checks never consume a real account reset.
+- Optional token-activity failures affect only that section. Quota monitoring continues.
+- Usage preview mode supplies synthetic quota and reset credits, simulates redemption
+  and leaves the token feed empty. It never starts the account or local token workers.
 - Redemption writes its idempotency key before contacting Codex, preserves it across app
   restarts after an uncertain response, and removes it only after a definitive outcome.
   Before creating a new key, StellaTide checks for a conflicting pending reset in Codex
@@ -110,10 +134,30 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
 
 ## Extending the app
 
-- Add another usage source by implementing `IUsageProvider`.
+The [data feed tests](../tests/StellaTide.Tests/DataFeedTests.cs) and
+[WPF plugin checks](../tests/StellaTide.Tests/DetailedPluginChecks.cs) use a simulated
+temperature sensor to exercise the plugin contracts with data unrelated to Codex.
+To add a similar built-in plugin, follow these steps.
+
+1. Define the reading type and implement `IDataSource<Temperature>`. Let `Start` schedule
+   work, `RequestRefresh` wake the worker and `DisposeAsync` cancel and await it. Keep
+   device access in Infrastructure and publish only the readings the UI needs.
+   Source shutdown must finish without the UI dispatcher. Use `ConfigureAwait(false)`
+   on asynchronous worker and cleanup operations.
+2. In `App.xaml.cs`, construct a `DataFeed<Temperature>` with a factory for a fresh
+   source per run, the dispatcher callback and the error reporter. Share the same feed
+   instance across sections that need the same readings.
+3. In `BuiltInPlugins`, register a `DetailedPluginDefinition` with an unused power-of-two
+   ID, a title key in both resource files and a `PluginSection.Bind` for the WPF view.
+   Settings builds the switch from that registration. The source and its view can use
+   their own data types without adding fields to `UsageSnapshot` or calling Codex.
+
+For existing features, follow these boundaries.
+
+- Implement `IUsageProvider` for quota reads and `IAccountTokenSource` for account token statistics.
 - Add new Codex payload variants to the parser for that endpoint with fixture-based tests.
 - Keep reusable presentation state in `Views/ViewModels` and focused visual sections in
-  `Views/Controls`; `MainWindow` should not absorb endpoint or rendering responsibilities.
+  `Views/Controls`.
 - Keep Win32 calls under `Infrastructure/Windows` and UI rendering under `Views`.
 - Extend user preferences through the embedded Settings page. Keep appearance application in
   `AppThemeController` instead of placing theme decisions in individual views.

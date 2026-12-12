@@ -34,7 +34,7 @@ function Request($method, $parameters) {
     return $reply.result
 }
 try {
-    [xml]$project = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\CodexUsageWidget\CodexUsageWidget.csproj') -Raw
+    [xml]$project = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\StellaTide\StellaTide.csproj') -Raw
     $init = Request initialize @{clientInfo=@{name='stellatide_diagnostic';version=$project.Project.PropertyGroup.Version};capabilities=@{experimentalApi=$true}}
     $proc.StandardInput.WriteLine('{"method":"initialized"}')
     $proc.StandardInput.Flush()

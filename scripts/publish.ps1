@@ -6,8 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$solution = Join-Path $repositoryRoot 'CodexUsageWidget.slnx'
-$project = Join-Path $repositoryRoot 'src\CodexUsageWidget\CodexUsageWidget.csproj'
+$solution = Join-Path $repositoryRoot 'StellaTide.slnx'
+$project = Join-Path $repositoryRoot 'src\StellaTide\StellaTide.csproj'
 $releaseRoot = [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'artifacts\release'))
 $publishDirectory = [IO.Path]::GetFullPath((Join-Path $releaseRoot $Runtime))
 $archivePath = Join-Path $releaseRoot "StellaTide-$Runtime.zip"

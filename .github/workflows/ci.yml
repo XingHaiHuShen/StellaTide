@@ -22,17 +22,17 @@ jobs:
           global-json-file: global.json
 
       - name: Restore
-        run: dotnet restore .\CodexUsageWidget.slnx
+        run: dotnet restore .\StellaTide.slnx
 
       - name: Build
-        run: dotnet build .\CodexUsageWidget.slnx -c Release --no-restore
+        run: dotnet build .\StellaTide.slnx -c Release --no-restore
 
       - name: Test
-        run: dotnet test .\CodexUsageWidget.slnx -c Release --no-build
+        run: dotnet test .\StellaTide.slnx -c Release --no-build
 
       - name: Publish portable Windows build
         run: >-
-          dotnet publish .\src\CodexUsageWidget\CodexUsageWidget.csproj
+          dotnet publish .\src\StellaTide\StellaTide.csproj
           -c Release
           -r win-x64
           --self-contained true

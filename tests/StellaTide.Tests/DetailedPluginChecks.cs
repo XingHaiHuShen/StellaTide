@@ -1,0 +1,260 @@
+using System.Windows;
+using System.Windows.Controls;
+using StellaTide.Application;
+using StellaTide.Application.Plugins;
+using StellaTide.Domain;
+using StellaTide.Infrastructure.Settings;
+using StellaTide.Localization;
+using StellaTide.Views;
+using StellaTide.Views.Controls;
+using StellaTide.Views.ViewModels;
+
+namespace StellaTide.Tests;
+
+// Run on the settings test's STA with the same WPF Application and theme resources.
+internal static class DetailedPluginChecks
+{
+    public static void Verify(string directory)
+    {
+        VerifyIndependentSource();
+        VerifyFaultIsolation();
+        VerifyBuiltIns(directory);
+    }
+
+    private static void VerifyIndependentSource()
+    {
+        var posts = new Queue<Action>();
+        var errors = new List<Exception>();
+        var sensor = new Sensor();
+        var feed = new DataFeed<Temperature>(() => sensor, posts.Enqueue, errors.Add);
+        var views = new List<ReadingView>();
+        ReadingView CreateView()
+        {
+            var view = new ReadingView();
+            views.Add(view);
+            return view;
+        }
+
+        var current = new DetailedPluginDefinition(new(8, "Settings_GroupDisplay"),
+            PluginSection.Bind(feed, CreateView, reading => reading));
+        var trend = new DetailedPluginDefinition(new(16, "Settings_GroupDisplay"),
+            PluginSection.Bind(feed, CreateView, reading => reading.Celsius));
+        Assert.Throws<ArgumentException>(() => new DetailedPluginCatalog(default, _ => { }, errors.Add, current, current));
+        Assert.Throws<ArgumentException>(() => new DetailedPluginCatalog(default, _ => { }, errors.Add,
+            new DetailedPluginDefinition(new(32, "Settings_GroupDisplay"))));
+        var saved = new List<PluginSelection>();
+        var catalog = new DetailedPluginCatalog(new(8 | 16), saved.Add, errors.Add, current, trend);
+        Assert.Equal([8, 16], catalog.Options.Select(option => option.Id));
+        var host = new DetailedUsageView { DataContext = UsageWidgetViewModel.Loading() };
+        var disabled = Assert.IsType<StackPanel>(host.FindName("AllDisabledPanel"));
+        var noData = Assert.IsType<TextBlock>(host.FindName("NoDataMessage"));
+        host.Attach(catalog);
+        try
+        {
+            Assert.Empty(views);
+            Assert.Equal(0, sensor.Starts);
+            Assert.Equal(Visibility.Visible, disabled.Visibility);
+            var opened = false;
+            host.PluginSettingsRequested += (_, _) => opened = true;
+            disabled.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(opened);
+
+            catalog.Select(new(16));
+            var first = Assert.Single(views);
+            Assert.Null(first.DataContext);
+            Assert.Equal(Visibility.Visible, noData.Visibility);
+            sensor.Send(20);
+            posts.Dequeue()();
+            Assert.Equal(new Temperature(20), first.DataContext);
+            Assert.Equal(Visibility.Collapsed, noData.Visibility);
+
+            catalog.Select(new(8));
+            Assert.True(first.Disposed);
+            Assert.Null(first.DataContext);
+            Assert.Equal(20, views[1].DataContext);
+            Assert.Equal(1, sensor.Starts);
+            Assert.Equal(0, sensor.Stops);
+
+            catalog.Select(default);
+            catalog.RequestRefresh();
+            Assert.Equal(1, sensor.Refreshes);
+            Assert.Equal(new Temperature(20), views[2].DataContext);
+            sensor.Send(21);
+            catalog.Select(new(8 | 16));
+            posts.Dequeue()();
+            Assert.Equal(1, sensor.Stops);
+            Assert.All(views, view =>
+            {
+                Assert.True(view.Disposed);
+                Assert.Null(view.DataContext);
+            });
+            Assert.Equal(Visibility.Visible, disabled.Visibility);
+            Assert.Equal(4, saved.Count);
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            host.Detach();
+            catalog.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private static void VerifyFaultIsolation()
+    {
+        var errors = new List<Exception>();
+        var feed = new DataFeed<int>(1, errors.Add);
+        var broken = new ReadingView { FailOnDispose = true };
+        var healthy = new ReadingView();
+        var catalog = new DetailedPluginCatalog(default, _ => { }, errors.Add,
+            new DetailedPluginDefinition(new(8, "Settings_GroupDisplay"),
+                PluginSection.Bind(feed, () => throw new InvalidOperationException("create"), value => value)),
+            new DetailedPluginDefinition(new(16, "Settings_GroupDisplay"),
+                PluginSection.Bind(feed, () => broken, value =>
+                    value == 1 ? value : throw new InvalidOperationException("project"))),
+            new DetailedPluginDefinition(new(32, "Settings_GroupDisplay"),
+                PluginSection.Bind(feed, () => healthy, value => value)));
+        var host = new DetailedUsageView();
+        host.Attach(catalog);
+        try
+        {
+            Assert.Equal(1, broken.DataContext);
+            feed.Publish(2);
+            Assert.Null(broken.DataContext);
+            Assert.Equal(Visibility.Collapsed, broken.Visibility);
+            Assert.Equal(2, healthy.DataContext);
+            Assert.Equal(Visibility.Visible, healthy.Visibility);
+        }
+        finally
+        {
+            host.Detach();
+            catalog.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        Assert.True(healthy.Disposed);
+        Assert.Equal(["create", "project", "dispose"], errors.Select(error => error.Message));
+    }
+
+    private static void VerifyBuiltIns(string directory)
+    {
+        var preferences = new DetailedViewSectionsStore(Path.Combine(directory, "detail-modules.txt"));
+        var fake = new UnusedProvider();
+        var monitor = new UsageMonitor(fake);
+        var errors = new List<Exception>();
+        var quota = new DataFeed<UsageWidgetViewModel>(UsageWidgetViewModel.Loading(), errors.Add);
+        var tokens = new DataFeed<TokenActivitySummary?>(null, errors.Add);
+        var catalog = BuiltInPlugins.Create(preferences, quota, tokens,
+            new RateLimitResetController(new RateLimitResetUseCase(fake, monitor), () => TimeFormatPreference.Automatic),
+            errors.Add);
+        var host = new DetailedUsageView();
+        var panel = Assert.IsType<StackPanel>(host.FindName("PluginHost"));
+        var warning = Assert.IsType<StackPanel>(host.FindName("WarningHost"));
+        host.Attach(catalog);
+        try
+        {
+            Assert.Equal([1, 2, 4], catalog.Options.Select(option => option.Id));
+            Assert.Equal(4, panel.Children.Count);
+            var overview = Assert.IsType<DetailedOverviewSection>(panel.Children[0]);
+            var credits = Assert.IsType<DetailedCreditsAndLimitsSection>(panel.Children[1]);
+            var chart = Assert.IsType<DetailedTokenActivitySection>(panel.Children[2]);
+            var models = Assert.IsType<DetailedModelLimitsSection>(panel.Children[3]);
+            Assert.Equal(Visibility.Collapsed, warning.Visibility);
+            Assert.Equal(Visibility.Collapsed, chart.Visibility);
+
+            var day = new DateOnly(2030, 8, 31);
+            tokens.Publish(new(123, null, null, null, null, [new(day, 123)]));
+            var activity = Assert.IsType<TokenActivityViewModel>(chart.DataContext);
+            Assert.Equal(28, activity.DailyBars.Count);
+            Assert.True(activity.DailyBars[^1].HasUsage);
+            Assert.Equal(Visibility.Visible, chart.Visibility);
+            quota.Publish(UsageWidgetViewModel.Error("offline"));
+            Assert.Same(activity, chart.DataContext);
+
+            var limit = new UsageWindow("Weekly limit", 35, 10080, null);
+            var general = new UsageLimitBucket("general", "General", true, [limit], null, null, null, null);
+            var model = general with { LimitId = "model", IsGeneral = false };
+            var snapshot = new UsageSnapshot(
+                new UsageRateLimits([general, model], "pro", new ResetCreditSummary(1, [])), DateTimeOffset.Now);
+            var live = UsageWidgetViewModel.FromSnapshot(snapshot, limit);
+            quota.Publish(live);
+            Assert.Same(live, overview.DataContext);
+            Assert.Same(live, credits.DataContext);
+            Assert.Same(live, models.DataContext);
+            quota.Publish(live.Stale("unavailable"));
+            Assert.Null(credits.DataContext);
+            Assert.Equal(Visibility.Collapsed, credits.Visibility);
+            Assert.Equal(Visibility.Visible, models.Visibility);
+
+            catalog.Select(new(1));
+            Assert.Equal(Visibility.Visible, warning.Visibility);
+            Assert.Same(chart, panel.Children[1]);
+            catalog.Select(new(1 | 2));
+            Assert.Same(chart, Assert.Single(panel.Children.Cast<FrameworkElement>()));
+            Assert.Equal(new PluginSelection(3), preferences.Load());
+            catalog.Replay();
+            Assert.NotSame(activity, chart.DataContext);
+            Assert.True(Assert.IsType<TokenActivityViewModel>(chart.DataContext).HasDailyUsage);
+            tokens.Publish(null);
+            Assert.Equal(Visibility.Visible, Assert.IsType<TextBlock>(host.FindName("NoDataMessage")).Visibility);
+            catalog.Select(default);
+            Assert.IsType<DetailedOverviewSection>(panel.Children[0]);
+            Assert.Same(chart, panel.Children[2]);
+            Assert.IsType<DetailedModelLimitsSection>(panel.Children[3]);
+        }
+        finally
+        {
+            host.Detach();
+            catalog.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            monitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        Assert.Empty(panel.Children);
+        Assert.Empty(errors);
+    }
+
+    private sealed record Temperature(int Celsius);
+
+    private sealed class ReadingView : TextBlock, IDisposable
+    {
+        public bool Disposed { get; private set; }
+        public bool FailOnDispose { get; init; }
+        public void Dispose()
+        {
+            Disposed = true;
+            if (FailOnDispose)
+            {
+                throw new InvalidOperationException("dispose");
+            }
+        }
+    }
+
+    private sealed class Sensor : IDataSource<Temperature>
+    {
+        private Action<Temperature>? _publish;
+        public int Starts { get; private set; }
+        public int Stops { get; private set; }
+        public int Refreshes { get; private set; }
+
+        public void Start(Action<Temperature> publish)
+        {
+            _publish = publish;
+            Starts++;
+        }
+
+        public void Send(int celsius) => _publish!(new Temperature(celsius));
+        public void RequestRefresh() => Refreshes++;
+        public ValueTask DisposeAsync()
+        {
+            Stops++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class UnusedProvider : IUsageProvider, IRateLimitResetConsumer
+    {
+        public event EventHandler? RateLimitsChanged { add { } remove { } }
+        public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
+        public Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<RateLimitResetOutcome> ConsumeAsync(string? creditId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

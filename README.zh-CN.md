@@ -68,7 +68,11 @@
 **任务栏标签。** 在 Windows 通知区域旁显示所选用量限制的剩余百分比。悬停在星汐托盘图标上也能查看该数值。
 剩余降至 25% 时，图标上的圆点变为橙色，降至 10% 时变为红色。
 
-在 **设置 → 插件 → 详情模块** 中，可以分别开关概览、额度与限制、Token 活动。
+在 **设置 → 插件 → 详情模块** 中，可以分别开关三个内置插件。
+关闭「概览」或「额度与限制」后，紧凑面板、任务栏和托盘仍会更新额度。
+关闭「Token 活动」后，星汐会停止查询账号 Token 统计和扫描本机会话。
+切换到紧凑布局时，已启用的插件继续运行。
+
 在 **用量显示** 中选择 `5 小时限制`、`每周限制` 或 `剩余额度最少`。默认显示 5 小时周期。
 不同 Codex 账户返回的用量周期可能不同；如果所选周期不可用，小组件会自动使用一个可用周期。
 
@@ -121,7 +125,7 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 - `.legacy-preferences-imported`：标记旧版偏好导入已完成
 - `display-mode.txt`：桌面小组件或任务栏标签的显示偏好
 - `widget-density.txt`：紧凑或详情布局偏好
-- `detail-modules.txt`：启用的详情模块
+- `detail-modules.txt` 记录已关闭的内置插件，升级后沿用已有选择。
 - `displayed-limit.txt`：摘要区域显示的用量限制
 - `theme.txt`：跟随系统、浅色或深色主题偏好
 - `accent-palette.txt`：所选的预设强调色
@@ -144,19 +148,19 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 
 ## 开发
 
-仓库通过 `global.json` 固定 .NET SDK 版本。解决方案和项目保留内部名称
-`CodexUsageWidget`，构建生成的程序名为 `StellaTide.exe`。
+仓库通过 `global.json` 固定 .NET SDK 版本。构建 `StellaTide.slnx` 会生成
+`StellaTide.exe` 和测试程序集。
 
 ```powershell
-dotnet restore .\CodexUsageWidget.slnx
-dotnet test .\CodexUsageWidget.slnx -c Release
-dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj
+dotnet restore .\StellaTide.slnx
+dotnet test .\StellaTide.slnx -c Release
+dotnet run --project .\src\StellaTide\StellaTide.csproj
 ```
 
 如需在不读取 Codex 用量的情况下预览两个通用用量周期，请先退出星汐，然后启动本地预览版本。
 
 ```powershell
-dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj -p:EnableUsagePreview=true -- --preview-usage
+dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=true -- --preview-usage
 ```
 
 预览模式跳过旧版偏好导入，5 小时限制的剩余用量为 80%，每周限制为 15%。标准 Release 构建不接受预览参数。
