@@ -12,10 +12,10 @@ public partial class DetailedCreditsAndLimitsSection : System.Windows.Controls.U
 
     public event EventHandler<RateLimitResetRequestedEventArgs>? ResetUseRequested;
 
-    public void SetResetUsePending(bool pending)
+    internal void BindResetAvailability(System.Windows.Data.Binding availability)
     {
-        ResetCreditsItems.IsEnabled = !pending;
-        ResetDetailsButton.IsEnabled = !pending;
+        ResetCreditsItems.SetBinding(IsEnabledProperty, availability);
+        ResetDetailsButton.SetBinding(IsEnabledProperty, availability);
     }
 
     private void ResetDetailsButton_OnClick(

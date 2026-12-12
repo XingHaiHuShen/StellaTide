@@ -35,8 +35,6 @@ public sealed record UsageWidgetViewModel
 
     public RateLimitResetSummaryViewModel? ResetCredits { get; private init; }
 
-    public TokenActivityViewModel? TokenActivity { get; private init; }
-
     public bool HasWarning => WarningText is not null;
 
     public bool HasModelLimits => ModelLimits.Count > 0;
@@ -45,16 +43,9 @@ public sealed record UsageWidgetViewModel
 
     public bool HasResetCredits => ResetCredits is not null;
 
-    public bool HasTokenActivity => TokenActivity is not null;
-
     public double? HeadlineRemainingPercent { get; private init; }
 
     public DateTimeOffset? HeadlineResetsAt { get; private init; }
-
-    internal UsageWidgetViewModel WithTokenActivity(TokenActivitySummary? activity) => this with
-    {
-        TokenActivity = activity is null ? null : new TokenActivityViewModel(activity)
-    };
 
     public static UsageWidgetViewModel Loading(string? updatedText = null) => new()
     {
@@ -70,38 +61,18 @@ public sealed record UsageWidgetViewModel
         WarningText = message
     };
 
-    public UsageWidgetViewModel Stale(string message) => new()
+    public UsageWidgetViewModel Stale(string message) => this with
     {
         StatusText = Strings.Get("Status_Stale"),
         StatusBrush = BrushFromHex("#D6A15F"),
-        HeadlineRemainingText = HeadlineRemainingText,
-        HeadlineLabel = HeadlineLabel,
-        UpdatedText = UpdatedText,
         WarningText = message,
-        GeneralLimits = GeneralLimits,
-        ModelLimits = ModelLimits,
-        AccountMetrics = AccountMetrics,
-        ResetCredits = null,
-        TokenActivity = TokenActivity,
-        HeadlineRemainingPercent = HeadlineRemainingPercent,
-        HeadlineResetsAt = HeadlineResetsAt
+        ResetCredits = null
     };
 
-    public UsageWidgetViewModel Syncing() => new()
+    public UsageWidgetViewModel Syncing() => this with
     {
         StatusText = Strings.Get("Status_Syncing"),
-        StatusBrush = BrushFromHex("#D6A15F"),
-        HeadlineRemainingText = HeadlineRemainingText,
-        HeadlineLabel = HeadlineLabel,
-        UpdatedText = UpdatedText,
-        WarningText = WarningText,
-        GeneralLimits = GeneralLimits,
-        ModelLimits = ModelLimits,
-        AccountMetrics = AccountMetrics,
-        ResetCredits = ResetCredits,
-        TokenActivity = TokenActivity,
-        HeadlineRemainingPercent = HeadlineRemainingPercent,
-        HeadlineResetsAt = HeadlineResetsAt
+        StatusBrush = BrushFromHex("#D6A15F")
     };
 
     public static UsageWidgetViewModel FromSnapshot(
@@ -145,10 +116,7 @@ public sealed record UsageWidgetViewModel
             AccountMetrics = BuildAccountMetrics(snapshot.RateLimits, timeFormatPreference),
             ResetCredits = BuildResetCredits(
                 snapshot.RateLimits.ResetCredits,
-                timeFormatPreference),
-            TokenActivity = snapshot.TokenActivity is null
-                ? null
-                : new TokenActivityViewModel(snapshot.TokenActivity)
+                timeFormatPreference)
         };
     }
 

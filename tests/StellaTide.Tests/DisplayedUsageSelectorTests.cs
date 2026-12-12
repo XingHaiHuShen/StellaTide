@@ -155,6 +155,5 @@ public sealed class DisplayedUsageSelectorTests
             ],
             "pro",
             ResetCredits: null),
-        TokenActivity: null,
         DateTimeOffset.Now);
 }

@@ -74,8 +74,13 @@ visible below it. Compact mode focuses on limits; Details adds account and token
 The StellaTide tray icon shows a colored dot for the selected limit. Hover over it to see
 the remaining percentage. The dot turns amber at 25% remaining and red at 10%.
 
-Use **Settings → Plugins → Detail modules** to show or hide Overview, Credits & Limits
-and Token Activity. Under **Usage display**, choose `5h limit`, `Weekly limit`, or `Most constrained`.
+Use **Settings → Plugins → Detail modules** to switch the three built-in plugins on or off.
+The compact view, taskbar and tray keep showing fresh quota readings when you disable
+Overview or Credits & Limits.
+Turning off Token Activity stops both account token requests and local session scans.
+Switching to Compact leaves enabled plugins running.
+
+Under **Usage display**, choose `5h limit`, `Weekly limit`, or `Most constrained`.
 The 5-hour window is the default. Available windows depend on the Codex account, so the
 widget falls back to an available window when Codex does not return the selected one.
 
@@ -141,7 +146,7 @@ StellaTide stores the following files under `%LOCALAPPDATA%\StellaTide`.
 - `.legacy-preferences-imported`: records completion of the one-time preference import
 - `display-mode.txt`: desktop or taskbar display preference
 - `widget-density.txt`: compact or detailed widget preference
-- `detail-modules.txt`: enabled detail modules
+- `detail-modules.txt` records which built-in plugins you turned off. Existing selections carry over.
 - `displayed-limit.txt`: selected summary limit
 - `theme.txt`: system, light, or dark theme preference
 - `accent-palette.txt`: selected preset accent color

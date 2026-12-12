@@ -1,5 +1,4 @@
 using StellaTide.Domain;
-using StellaTide.Localization;
 
 namespace StellaTide.Application;
 
@@ -11,8 +10,11 @@ public sealed class UsageMonitor : IAsyncDisposable
     private readonly TimeSpan _requestTimeout;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly Lock _lifetimeLock = new();
     private Task? _periodicRefreshTask;
-    private bool _started;
+    private int _outstandingRefreshes;
+    private TaskCompletionSource? _drained;
+    private Task? _disposeTask;
 
     public UsageMonitor(
         IUsageProvider provider,
@@ -28,54 +30,93 @@ public sealed class UsageMonitor : IAsyncDisposable
 
     public event Action<UsageSnapshot>? SnapshotUpdated;
 
-    public event Action<string>? RefreshFailed;
+    internal event Action<UsageRefreshError>? RefreshFailed;
 
     public event EventHandler<string>? DiagnosticMessage;
 
-    public async Task StartAsync(CancellationToken cancellationToken = default)
+    public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        if (_started)
+        lock (_lifetimeLock)
         {
-            return;
+            if (_periodicRefreshTask is not null || _lifetime.IsCancellationRequested)
+            {
+                return Task.CompletedTask;
+            }
+
+            _provider.DiagnosticMessage += ProviderOnDiagnosticMessage;
+            _provider.RateLimitsChanged += ProviderOnRateLimitsChanged;
+            _periodicRefreshTask = RunPeriodicRefreshAsync(_lifetime.Token);
         }
 
-        _started = true;
-        _provider.DiagnosticMessage += ProviderOnDiagnosticMessage;
-        _provider.RateLimitsChanged += ProviderOnRateLimitsChanged;
-        _periodicRefreshTask = RunPeriodicRefreshAsync(_lifetime.Token);
-        await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        return RefreshAsync(cancellationToken);
     }
 
-    public async Task RefreshAsync(CancellationToken cancellationToken = default)
+    public Task RefreshAsync(CancellationToken cancellationToken = default) =>
+        RefreshCoreAsync(waitForCurrent: false, cancellationToken);
+
+    public Task RefreshAfterCurrentAsync(CancellationToken cancellationToken = default) =>
+        RefreshCoreAsync(waitForCurrent: true, cancellationToken);
+
+    private async Task RefreshCoreAsync(bool waitForCurrent, CancellationToken cancellationToken)
     {
-        if (!await _refreshGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        // Include queued post-redemption reads as well as the current gate owner.
+        lock (_lifetimeLock)
         {
-            return;
+            if (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _outstandingRefreshes++;
         }
 
-        await RefreshWithGateHeldAsync(cancellationToken).ConfigureAwait(false);
-    }
+        var entered = false;
+        try
+        {
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+            entered = await _refreshGate.WaitAsync(waitForCurrent ? Timeout.Infinite : 0, request.Token)
+                .ConfigureAwait(false);
+            if (entered && !_lifetime.IsCancellationRequested)
+            {
+                await RefreshWithGateHeldAsync(request.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // Shutdown cancels queued reads without reporting an outage.
+        }
+        finally
+        {
+            if (entered)
+            {
+                _refreshGate.Release();
+            }
 
-    public async Task RefreshAfterCurrentAsync(CancellationToken cancellationToken = default)
-    {
-        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        await RefreshWithGateHeldAsync(cancellationToken).ConfigureAwait(false);
+            lock (_lifetimeLock)
+            {
+                if (--_outstandingRefreshes == 0)
+                {
+                    _drained?.TrySetResult();
+                }
+            }
+        }
     }
 
     private async Task RefreshWithGateHeldAsync(CancellationToken cancellationToken)
     {
         try
         {
-            RefreshStarted?.Invoke();
+            NotifyIfRunning(() => RefreshStarted?.Invoke());
             UsageSnapshot snapshot;
             for (var attempt = 0; ; attempt++)
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+                cancellationToken.ThrowIfCancellationRequested();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(_requestTimeout);
                 try
                 {
                     snapshot = await _provider.ReadUsageAsync(timeout.Token).ConfigureAwait(false);
-                    if (attempt > 0)
+                    if (attempt > 0 && !_lifetime.IsCancellationRequested)
                     {
                         DiagnosticMessage?.Invoke(this, $"Usage refresh recovered on attempt {attempt + 1}.");
                     }
@@ -83,31 +124,41 @@ public sealed class UsageMonitor : IAsyncDisposable
                     break;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
-                    !_lifetime.IsCancellationRequested &&
                     (attempt == 0 && IsTransient(ex) ||
                      attempt == 1 && UsageTextFormatter.IsRateLimitConnectionError(ex.Message)))
                 {
                     DiagnosticMessage?.Invoke(this, "Usage refresh temporarily failed; retrying.");
-                    using var retry = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
                     var delay = TimeSpan.FromSeconds(attempt == 0 ? 1 : 3);
-                    await Task.Delay(delay, retry.Token).ConfigureAwait(false);
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }
             }
-            SnapshotUpdated?.Invoke(snapshot);
+            NotifyIfRunning(() => SnapshotUpdated?.Invoke(snapshot));
         }
-        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
+        catch (Exception) when (_lifetime.IsCancellationRequested)
+        {
+            // A provider may throw a transport error while cancelling a pending read.
+        }
+        catch (OperationCanceledException)
         {
             DiagnosticMessage?.Invoke(this, "Usage refresh timed out; retaining the last successful reading.");
-            RefreshFailed?.Invoke(Strings.Get("Error_ResponseTimeout"));
+            NotifyIfRunning(() => RefreshFailed?.Invoke(new UsageRefreshError("Error_ResponseTimeout")));
         }
         catch (Exception ex)
         {
-            DiagnosticMessage?.Invoke(this, $"Usage refresh failed: {ex.Message}");
-            RefreshFailed?.Invoke(UsageTextFormatter.ToFriendlyError(ex.Message));
+            var error = UsageTextFormatter.DescribeError(ex.Message);
+            DiagnosticMessage?.Invoke(this, $"Usage refresh failed ({error.ResourceKey}, {ex.GetType().Name}).");
+            NotifyIfRunning(() => RefreshFailed?.Invoke(error));
         }
-        finally
+    }
+
+    private void NotifyIfRunning(Action notify)
+    {
+        lock (_lifetimeLock)
         {
-            _refreshGate.Release();
+            if (!_lifetime.IsCancellationRequested)
+            {
+                notify();
+            }
         }
     }
 
@@ -115,10 +166,11 @@ public sealed class UsageMonitor : IAsyncDisposable
         TransientErrors
             .Any(value => ex.Message.Contains(value, StringComparison.OrdinalIgnoreCase));
 
-    private void ProviderOnDiagnosticMessage(object? sender, string message) => DiagnosticMessage?.Invoke(this, message);
+    private void ProviderOnDiagnosticMessage(object? sender, string message) =>
+        NotifyIfRunning(() => DiagnosticMessage?.Invoke(this, message));
 
     private void ProviderOnRateLimitsChanged(object? sender, EventArgs e) =>
-        _ = RefreshAsync(_lifetime.Token);
+        _ = RefreshAsync();
 
     private async Task RunPeriodicRefreshAsync(CancellationToken cancellationToken)
     {
@@ -135,25 +187,48 @@ public sealed class UsageMonitor : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
+        lock (_lifetimeLock)
+        {
+            if (_disposeTask is null)
+            {
+                if (_outstandingRefreshes > 0)
+                {
+                    _drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+
+                _disposeTask = DisposeCoreAsync();
+            }
+
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        // CancelAsync marks the lifetime cancelled synchronously, before any provider teardown.
+        var cancellation = _lifetime.CancelAsync();
         _provider.RateLimitsChanged -= ProviderOnRateLimitsChanged;
         _provider.DiagnosticMessage -= ProviderOnDiagnosticMessage;
-        await _lifetime.CancelAsync().ConfigureAwait(false);
-
-        if (_periodicRefreshTask is not null)
+        try
         {
-            try
+            await cancellation.ConfigureAwait(false);
+            if (_periodicRefreshTask is not null)
             {
                 await _periodicRefreshTask.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-            }
         }
+        finally
+        {
+            if (_drained is not null)
+            {
+                await _drained.Task.ConfigureAwait(false);
+            }
 
-        await _provider.DisposeAsync().ConfigureAwait(false);
-        _refreshGate.Dispose();
-        _lifetime.Dispose();
+            _refreshGate.Dispose();
+            _lifetime.Dispose();
+            await _provider.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

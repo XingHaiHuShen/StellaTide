@@ -11,14 +11,14 @@ public sealed class CodexUsageProviderTests
     {
         var quotaSession = new FakeCodexAppServerSession();
         var tokenSession = new FakeCodexAppServerSession(slow: true);
-        await using var provider = new CodexUsageProvider(quotaSession, tokenSession);
+        await using var provider = new CodexUsageProvider(quotaSession);
+        await using var tokens = new CodexAccountTokenSource(tokenSession);
         using var caller = new CancellationTokenSource();
 
-        var tokenRead = provider.ReadTokenActivityAsync(caller.Token);
+        var tokenRead = tokens.ReadAsync(caller.Token);
         var snapshot = await provider.ReadUsageAsync().WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Single(snapshot.GeneralWindows);
-        Assert.Null(snapshot.TokenActivity);
         Assert.False(tokenRead.IsCompleted);
         Assert.Equal(1, quotaSession.QuotaRequests);
         Assert.Equal(0, quotaSession.TokenRequests);
@@ -34,10 +34,11 @@ public sealed class CodexUsageProviderTests
     {
         var quotaSession = new FakeCodexAppServerSession(error: new InvalidOperationException("quota unavailable"));
         var tokenSession = new FakeCodexAppServerSession();
-        await using var provider = new CodexUsageProvider(quotaSession, tokenSession);
+        await using var provider = new CodexUsageProvider(quotaSession);
+        await using var tokens = new CodexAccountTokenSource(tokenSession);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ReadUsageAsync());
-        var activity = Assert.IsType<TokenActivitySummary>(await provider.ReadTokenActivityAsync());
+        var activity = Assert.IsType<TokenActivitySummary>(await tokens.ReadAsync());
 
         Assert.Equal(100, activity.LifetimeTokens);
     }
@@ -47,30 +48,56 @@ public sealed class CodexUsageProviderTests
     {
         var quotaSession = new FakeCodexAppServerSession();
         var tokenSession = new FakeCodexAppServerSession(error: new InvalidOperationException("token activity unavailable"));
-        await using var provider = new CodexUsageProvider(quotaSession, tokenSession);
+        await using var provider = new CodexUsageProvider(quotaSession);
+        await using var tokens = new CodexAccountTokenSource(tokenSession);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ReadTokenActivityAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => tokens.ReadAsync());
         var snapshot = await provider.ReadUsageAsync();
 
         Assert.Single(snapshot.GeneralWindows);
     }
 
     [Fact]
-    public async Task DisposalCancelsActiveReadsBeforeDisposingEitherSession()
+    public async Task TokenDisposalDrainsAllItsReadsWithoutCancellingQuota()
     {
         var quotaSession = new FakeCodexAppServerSession(slow: true);
         var tokenSession = new FakeCodexAppServerSession(slow: true);
-        var provider = new CodexUsageProvider(quotaSession, tokenSession);
+        await using var provider = new CodexUsageProvider(quotaSession);
+        await using var tokens = new CodexAccountTokenSource(tokenSession);
         var quotaRead = provider.ReadUsageAsync();
-        var tokenRead = provider.ReadTokenActivityAsync();
+        var first = tokens.ReadAsync();
+        var second = tokens.ReadAsync();
+
+        await tokens.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => tokens.ReadAsync());
+        Assert.True(tokenSession.Disposed);
+        Assert.False(quotaSession.Disposed);
+        Assert.False(quotaRead.IsCompleted);
 
         await provider.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => quotaRead);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tokenRead);
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => provider.ReadTokenActivityAsync());
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => provider.ReadUsageAsync());
         Assert.True(quotaSession.Disposed);
-        Assert.True(tokenSession.Disposed);
+    }
+
+    [Fact]
+    public async Task QuotaDisposalDoesNotCloseTheAccountTokenSession()
+    {
+        var quotaSession = new FakeCodexAppServerSession();
+        var tokenSession = new FakeCodexAppServerSession();
+        await using var provider = new CodexUsageProvider(quotaSession);
+        await using var tokens = new CodexAccountTokenSource(tokenSession);
+
+        await provider.DisposeAsync();
+
+        Assert.True(quotaSession.Disposed);
+        Assert.False(tokenSession.Disposed);
+        var activity = Assert.IsType<TokenActivitySummary>(await tokens.ReadAsync());
+        Assert.Equal(100, activity.LifetimeTokens);
     }
 
     [Fact]

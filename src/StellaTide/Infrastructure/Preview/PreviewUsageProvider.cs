@@ -78,7 +78,6 @@ public sealed class PreviewUsageProvider : IUsageProvider, IRateLimitResetConsum
                 ],
                 PlanType: "preview",
                 ResetCredits: resetCredits),
-            TokenActivity: null,
             FetchedAt: now);
 
         return Task.FromResult(snapshot);

@@ -7,9 +7,13 @@ credentials, redeem credits automatically, or send lifecycle data to a remote se
 
 ## Usage refresh
 
-- Required quota reads no longer await optional token statistics. Token statistics
-  refresh separately with their own connection, timeout and five-minute cache.
-- Refreshes retry a transient transport failure once. Cancelled or unresponsive
+- Quota reads run independently of Token Activity. While enabled, Token Activity checks
+  local counts every five seconds and queries account statistics over a separate connection
+  with an eight-second timeout. It waits five minutes after a successful read or one minute
+  after an empty or failed read. Manual refresh wakes both workers. Turning the plugin off
+  stops both workers and closes the token connection.
+- Quota refreshes retry transient transport failures once, with an extra retry for a
+  failed rate-limit request caused by a connection error. Cancelled or unresponsive
   app-server connections are discarded, and closed output streams fail pending
   requests instead of leaving them waiting forever.
 - Windows system proxy settings are applied to child CLI processes when there is

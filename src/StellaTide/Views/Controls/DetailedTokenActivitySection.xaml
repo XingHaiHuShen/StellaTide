@@ -21,7 +21,7 @@
                           Margin="0,0,0,9"
                           HorizontalAlignment="Center"
                           VerticalAlignment="Bottom"
-                          ItemsSource="{Binding TokenActivity.DailyBars}">
+                          ItemsSource="{Binding DailyBars}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Orientation="Horizontal" />
@@ -84,7 +84,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <ItemsControl ItemsSource="{Binding TokenActivity.Metrics}">
+            <ItemsControl ItemsSource="{Binding Metrics}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <UniformGrid Columns="2" />

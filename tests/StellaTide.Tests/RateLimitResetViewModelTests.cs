@@ -47,7 +47,6 @@ public sealed class RateLimitResetViewModelTests : IDisposable
                             "Rate-limit reset",
                             null)
                     ])),
-            TokenActivity: null,
             FetchedAt: new DateTimeOffset(2030, 8, 31, 9, 0, 0, TimeSpan.Zero));
 
         var viewModel = UsageWidgetViewModel.FromSnapshot(snapshot, window);

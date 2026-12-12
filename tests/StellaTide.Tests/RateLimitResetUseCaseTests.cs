@@ -60,7 +60,6 @@ public sealed class RateLimitResetUseCaseTests
             Interlocked.Increment(ref _readCount);
             return Task.FromResult(new UsageSnapshot(
                 new UsageRateLimits([], PlanType: null, ResetCredits: null),
-                TokenActivity: null,
                 FetchedAt: DateTimeOffset.Now));
         }
 

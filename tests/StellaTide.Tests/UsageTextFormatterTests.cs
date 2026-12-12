@@ -16,8 +16,8 @@ public sealed class UsageTextFormatterTests : IDisposable
     [InlineData(
         "Codex app-server error -32603: unexpected error",
         "Codex usage could not be read. Codex app-server error -32603: unexpected error")]
-    public void ToFriendlyErrorMapsCommonFailures(string input, string expected) =>
-        Assert.Equal(expected, UsageTextFormatter.ToFriendlyError(input));
+    public void DescribeErrorMapsCommonFailures(string input, string expected) =>
+        Assert.Equal(expected, UsageTextFormatter.DescribeError(input).Format());
 
     [Fact]
     public void FormatResetUsesCeilingForRemainingHours()

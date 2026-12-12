@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
@@ -120,7 +121,8 @@ public sealed class TaskbarSettingsMenuTests
                         fiveHourLimitAvailable: true,
                         startWithWindowsEnabled: false,
                         activityHookSetupService: new StubActivityHookSetupService(),
-                        codexLauncher: new StubCodexLauncher());
+                        codexLauncher: new StubCodexLauncher(),
+                        plugins: []);
                     var option = Assert.IsType<RadioButton>(
                         settings.FindName(expectedOptionName));
                     Assert.True(option.IsChecked);
@@ -133,7 +135,8 @@ public sealed class TaskbarSettingsMenuTests
                     fiveHourLimitAvailable: true,
                     startWithWindowsEnabled: false,
                     activityHookSetupService: new StubActivityHookSetupService(),
-                    codexLauncher: new StubCodexLauncher());
+                    codexLauncher: new StubCodexLauncher(),
+                    plugins: []);
                 ThemePreference? changedPreference = null;
                 liveSettings.ThemePreferenceChanged += preference =>
                     changedPreference = preference;
@@ -152,10 +155,18 @@ public sealed class TaskbarSettingsMenuTests
                     startWithWindowsEnabled: true,
                     activityHookSetupService: new StubActivityHookSetupService(),
                     codexLauncher: new StubCodexLauncher(),
+                    plugins:
+                    [
+                        new(1, "Usage_SectionOverview"),
+                        new(2, "Usage_SectionCreditsLimits"),
+                        new(4, "Usage_SectionTokenActivity"),
+                        new(8, "Settings_GroupDisplay")
+                    ],
                     accentPalette: AccentPalette.Violet,
                     timeFormatPreference: TimeFormatPreference.TwentyFourHour,
-                    enabledSections: DetailedViewSections.All & ~DetailedViewSections.TokenActivity);
+                    selection: new PluginSelection(4 | 16));
                 VerifyDetailedModuleOptions(usageSettings);
+                DetailedPluginChecks.Verify(themeTestDirectory);
                 Assert.NotNull(usageSettings.FindName("ActivityDotsSection"));
                 var languagePicker = Assert.IsType<ComboBox>(
                     usageSettings.FindName("LanguagePicker"));
@@ -328,25 +339,32 @@ public sealed class TaskbarSettingsMenuTests
         var options = optionsPanel.Children.OfType<CheckBox>().ToArray();
         Assert.Collection(
             options,
-            option => Assert.Equal(DetailedViewSections.Overview, option.Tag),
-            option => Assert.Equal(DetailedViewSections.CreditsAndLimits, option.Tag),
-            option => Assert.Equal(DetailedViewSections.TokenActivity, option.Tag));
+            option => Assert.Equal(1, option.Tag),
+            option => Assert.Equal(2, option.Tag),
+            option => Assert.Equal(4, option.Tag),
+            option => Assert.Equal(8, option.Tag));
         var tokenOption = options[2];
         Assert.Equal(Assert.IsType<string>(tokenOption.Content), AutomationProperties.GetName(tokenOption));
         Assert.False(tokenOption.IsChecked);
-        Assert.Equal(DetailedViewSections.All & ~DetailedViewSections.TokenActivity, settings.EnabledSections);
+        Assert.Equal(new PluginSelection(4 | 16), settings.Selection);
+        var extraOption = options[3];
+        Assert.True(extraOption.IsChecked);
+        Assert.Equal(Strings.Get("Settings_GroupDisplay"), extraOption.Content);
+        Assert.Equal(Strings.Get("Settings_GroupDisplay"), AutomationProperties.GetName(extraOption));
 
-        var changes = new List<DetailedViewSections>();
-        settings.DetailedSectionsChanged += changes.Add;
+        var changes = new List<PluginSelection>();
+        settings.SelectionChanged += changes.Add;
         tokenOption.IsChecked = true;
-        Assert.Equal(DetailedViewSections.All, Assert.Single(changes));
+        Assert.Equal(new PluginSelection(16), Assert.Single(changes));
         foreach (var option in options)
         {
             option.IsChecked = false;
         }
 
-        Assert.Equal(DetailedViewSections.None, settings.EnabledSections);
-        Assert.Equal(DetailedViewSections.None, changes[^1]);
+        Assert.Equal(new PluginSelection(1 | 2 | 4 | 8 | 16), settings.Selection);
+        Assert.Equal(settings.Selection, changes[^1]);
+        extraOption.IsChecked = true;
+        Assert.Equal(new PluginSelection(1 | 2 | 4 | 16), changes[^1]);
     }
 
     private static Color GetButtonSurfaceColor(Button button)

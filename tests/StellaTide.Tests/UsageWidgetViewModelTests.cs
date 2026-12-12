@@ -14,7 +14,7 @@ public sealed class UsageWidgetViewModelTests
     {
         var weekly = new UsageWindow("Weekly limit", 45, 10_080, DateTimeOffset.Now.AddDays(3));
         var bucket = new UsageLimitBucket("codex", "Codex", true, [weekly], null, null, null, null);
-        var snapshot = new UsageSnapshot(new UsageRateLimits([bucket], plan, null), null, DateTimeOffset.Now);
+        var snapshot = new UsageSnapshot(new UsageRateLimits([bucket], plan, null), DateTimeOffset.Now);
 
         Assert.Equal($"Live · {label}", UsageWidgetViewModel.FromSnapshot(snapshot, weekly).StatusText);
     }
@@ -110,7 +110,6 @@ public sealed class UsageWidgetViewModelTests
                 ],
                 "preview",
                 ResetCredits: null),
-            TokenActivity: null,
             DateTimeOffset.Now);
 
         var viewModel = UsageWidgetViewModel.FromSnapshot(snapshot, window);
@@ -139,7 +138,6 @@ public sealed class UsageWidgetViewModelTests
                     SpendControlReached: null)],
                 "pro",
                 ResetCredits: null),
-            TokenActivity: null,
             new DateTimeOffset(2030, 8, 31, 14, 5, 9, TimeSpan.Zero));
 
         var viewModel = UsageWidgetViewModel.FromSnapshot(
@@ -201,6 +199,5 @@ public sealed class UsageWidgetViewModelTests
 
     private static UsageSnapshot CreateSnapshot(params UsageLimitBucket[] limits) => new(
         new UsageRateLimits(limits, "pro", ResetCredits: null),
-        TokenActivity: null,
         DateTimeOffset.Now);
 }

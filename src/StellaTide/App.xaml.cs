@@ -1,5 +1,7 @@
 using System.Windows;
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
+using StellaTide.Domain;
 using StellaTide.Infrastructure;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Codex.Hooks;
@@ -9,6 +11,7 @@ using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
 using StellaTide.Views;
+using StellaTide.Views.Controls;
 
 namespace StellaTide;
 
@@ -19,6 +22,10 @@ public partial class App : System.Windows.Application, IDisposable
     private FileLogger? _logger;
     private GlobalExceptionHandler? _exceptionHandler;
     private AppThemeController? _themeController;
+    private TrayIconService? _trayIcon;
+    private CodexActivityMonitor? _activityMonitor;
+    private UsagePresenter? _usage;
+    private DetailedPluginCatalog? _plugins;
     private readonly AppLanguageController _languageController;
     private bool _disposed;
 
@@ -47,12 +54,10 @@ public partial class App : System.Windows.Application, IDisposable
         _logger = new FileLogger(AppPaths.LogDirectory);
         _exceptionHandler = new GlobalExceptionHandler(this, _logger);
 
-        CodexActivityMonitor? activityMonitor = null;
-        TokenActivityMonitor? tokenActivityMonitor = null;
         try
         {
             var appServerSession = new CodexAppServerSession();
-            var codexUsageProvider = new CodexUsageProvider(appServerSession, new CodexAppServerSession());
+            var codexUsageProvider = new CodexUsageProvider(appServerSession);
             IUsageProvider usageProvider = codexUsageProvider;
             IRateLimitResetConsumer resetConsumer =
                 new CodexRateLimitResetConsumer(
@@ -73,18 +78,40 @@ public partial class App : System.Windows.Application, IDisposable
             usageMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
             var resetUseCase = new RateLimitResetUseCase(resetConsumer, usageMonitor);
 
-            if (!usagePreviewEnabled)
+            void Post(Action action)
             {
-                var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve());
-                tokenActivityMonitor = new TokenActivityMonitor(
-                    codexUsageProvider.ReadTokenActivityAsync, localTokenUsage.ReadRecent);
-                tokenActivityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(action);
+                }
             }
 
-            activityMonitor = new CodexActivityMonitor(
+            void ReportError(Exception error) =>
+                _logger.LogError($"Widget data or presentation error ({error.GetType().Name}).");
+
+            _usage = new UsagePresenter(
+                usageMonitor, new DisplayedLimitPreferenceStore(), new TimeFormatPreferenceStore(), Post, ReportError);
+
+            IDataSource<TokenActivitySummary?> CreateTokenSource()
+            {
+                var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve());
+                var monitor = new TokenActivityMonitor(
+                    new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent);
+                monitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+                return monitor;
+            }
+
+            var tokens = usagePreviewEnabled
+                ? new DataFeed<TokenActivitySummary?>(null, ReportError)
+                : new DataFeed<TokenActivitySummary?>(CreateTokenSource, Post, ReportError);
+            _plugins = BuiltInPlugins.Create(
+                new DetailedViewSectionsStore(), _usage.Quota, tokens,
+                new RateLimitResetController(resetUseCase, () => _usage.TimeFormat), ReportError);
+
+            _activityMonitor = new CodexActivityMonitor(
                 new CodexActivityPipeSignalSource(),
                 new CodexTurnCompletionReader(new CodexAppServerSession()));
-            activityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+            _activityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
             var processPath = Environment.ProcessPath ??
                 throw new InvalidOperationException("Cannot determine the widget executable path.");
             var startupRegistrationService = new StartupRegistrationService(
@@ -105,24 +132,21 @@ public partial class App : System.Windows.Application, IDisposable
                     new WindowsThemeMonitor()),
                 new AccentPaletteStore());
 
+            _trayIcon = new TrayIconService(_themeController.SystemTheme);
             var window = new MainWindow(
-                usageMonitor,
-                resetUseCase,
-                activityMonitor,
+                _usage,
+                _plugins,
+                _activityMonitor,
                 activityHookSetupService,
                 new CodexCliLauncher(),
                 new DisplayModeStore(),
                 new WidgetDensityStore(),
-                new DisplayedLimitPreferenceStore(),
                 startupRegistrationService,
-                new TrayIconService(_themeController.SystemTheme),
+                _trayIcon,
                 _themeController,
-                _languageController,
-                new TimeFormatPreferenceStore(),
-                new DetailedViewSectionsStore(),
-                tokenActivityMonitor);
+                _languageController);
             MainWindow = window;
-            activityMonitor.StartAsync().GetAwaiter().GetResult();
+            _activityMonitor.StartAsync().GetAwaiter().GetResult();
             window.Show();
             if (window.StartsInTaskbarIndicatorMode)
             {
@@ -133,8 +157,6 @@ public partial class App : System.Windows.Application, IDisposable
         }
         catch (Exception ex)
         {
-            tokenActivityMonitor?.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            activityMonitor?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _logger.LogError("Application startup failed.", ex);
             System.Windows.MessageBox.Show(
                 Strings.Format("App_StartupFailure", AppPaths.LogDirectory),
@@ -169,6 +191,18 @@ public partial class App : System.Windows.Application, IDisposable
         }
 
         _disposed = true;
+        _trayIcon?.Dispose();
+        try
+        {
+            Task.WhenAll(
+                _plugins?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                _activityMonitor?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                _usage?.DisposeAsync().AsTask() ?? Task.CompletedTask).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError($"Widget shutdown error ({ex.GetType().Name}).");
+        }
         _exceptionHandler?.Dispose();
         _exceptionHandler = null;
         _themeController?.Dispose();

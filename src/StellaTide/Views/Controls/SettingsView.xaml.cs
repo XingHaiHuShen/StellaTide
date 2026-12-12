@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media.Imaging;
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
@@ -16,7 +17,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 {
     private bool _suppressChangeEvents;
 
-    public SettingsView(
+    internal SettingsView(
         ThemePreference themePreference,
         WidgetDensity widgetDensity,
         DisplayedLimitPreference displayedLimitPreference,
@@ -24,10 +25,11 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         bool startWithWindowsEnabled,
         IActivityHookSetupService activityHookSetupService,
         ICodexLauncher codexLauncher,
+        IReadOnlyList<PluginOption> plugins,
         AccentPalette accentPalette = AccentPalette.Blue,
         LanguagePreference languagePreference = LanguagePreference.System,
         TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
-        DetailedViewSections enabledSections = DetailedViewSections.All)
+        PluginSelection selection = default)
     {
         _suppressChangeEvents = true;
         InitializeComponent();
@@ -49,7 +51,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetStartWithWindowsEnabled(startWithWindowsEnabled);
         SetLanguagePreference(languagePreference);
         SetTimeFormatPreference(timeFormatPreference);
-        InitializeDetailedSectionOptions(enabledSections);
+        InitializeDetailedSectionOptions(plugins, selection);
         _suppressChangeEvents = false;
     }
 
@@ -61,7 +63,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     public event Action<DisplayedLimitPreference>? DisplayedLimitPreferenceChanged;
 
-    public event Action<DetailedViewSections>? DetailedSectionsChanged;
+    internal event Action<PluginSelection>? SelectionChanged;
 
     public event Action<bool>? StartWithWindowsChanged;
 
@@ -87,7 +89,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                         ? AccentPalette.Pink
                         : AccentPalette.Blue;
 
-    public DetailedViewSections EnabledSections { get; private set; }
+    internal PluginSelection Selection { get; private set; }
 
     internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
 
@@ -217,13 +219,13 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         _suppressChangeEvents = previousSuppression;
     }
 
-    private void InitializeDetailedSectionOptions(DetailedViewSections enabledSections)
+    private void InitializeDetailedSectionOptions(IReadOnlyList<PluginOption> plugins, PluginSelection selection)
     {
-        EnabledSections = enabledSections & DetailedViewSections.All;
+        Selection = selection;
         var switchStyle = (Style)FindResource("SettingsSwitch");
         var dividerStyle = (Style)FindResource("PreferenceDivider");
 
-        foreach (var plugin in DetailedPluginCatalog.All)
+        foreach (var plugin in plugins)
         {
             if (DetailedSectionOptions.Children.Count > 0)
             {
@@ -234,7 +236,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             {
                 Style = switchStyle,
                 Tag = plugin.Id,
-                IsChecked = (EnabledSections & plugin.Id) != DetailedViewSections.None
+                IsChecked = Selection.IsEnabled(plugin.Id)
             };
             var title = new Binding($"[{plugin.TitleResourceKey}]")
             {
@@ -251,15 +253,13 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void DetailedSectionOption_OnChanged(object sender, RoutedEventArgs e)
     {
-        if (_suppressChangeEvents || sender is not CheckBox { Tag: DetailedViewSections section } option)
+        if (_suppressChangeEvents || sender is not CheckBox { Tag: int id } option)
         {
             return;
         }
 
-        EnabledSections = option.IsChecked == true
-            ? EnabledSections | section
-            : EnabledSections & ~section;
-        DetailedSectionsChanged?.Invoke(EnabledSections);
+        Selection = Selection.WithEnabled(id, option.IsChecked == true);
+        SelectionChanged?.Invoke(Selection);
     }
 
     private void SetSelectedTheme(ThemePreference preference)

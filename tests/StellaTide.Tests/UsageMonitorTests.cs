@@ -56,7 +56,6 @@ public sealed class UsageMonitorTests
                 2 => Task.FromException<UsageSnapshot>(new InvalidOperationException(secondError)),
                 _ => Task.FromResult(new UsageSnapshot(
                     new UsageRateLimits([], PlanType: null, ResetCredits: null),
-                    TokenActivity: null,
                     FetchedAt: DateTimeOffset.Now))
             };
         }
@@ -72,7 +71,7 @@ public sealed class UsageMonitorTests
         public async Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
         {
             if (++ReadCount == 1) { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
-            return new UsageSnapshot(new UsageRateLimits([], null, null), null, DateTimeOffset.Now);
+            return new UsageSnapshot(new UsageRateLimits([], null, null), DateTimeOffset.Now);
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -94,6 +93,121 @@ public sealed class UsageMonitorTests
             .WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(2, provider.ReadCount);
+    }
+
+    [Fact]
+    public async Task CancellingQueuedRefreshDoesNotInterruptActiveReadOrQueueOrdinaryRefresh()
+    {
+        var provider = new BlockingUsageProvider();
+        await using var monitor = new UsageMonitor(provider);
+        using var caller = new CancellationTokenSource();
+        var active = monitor.RefreshAsync();
+        await provider.FirstReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var queued = monitor.RefreshAfterCurrentAsync(caller.Token);
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => queued.WaitAsync(TimeSpan.FromSeconds(5)));
+        await monitor.RefreshAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(active.IsCompleted);
+
+        provider.ReleaseFirstRead.TrySetResult();
+        await active.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, provider.ReadCount);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ShutdownDrainsManualAndPushedReadsWithoutPublishingLateResults(
+        bool fromNotification, bool failAfterCancellation)
+    {
+        var provider = new LateCompletionProvider(failAfterCancellation);
+        await using var monitor = new UsageMonitor(provider);
+        await monitor.StartAsync();
+        var notifications = 0;
+        monitor.SnapshotUpdated += _ => Interlocked.Increment(ref notifications);
+        monitor.RefreshFailed += _ => Interlocked.Increment(ref notifications);
+        var notify = provider.CaptureNotification();
+        var active = fromNotification ? Task.CompletedTask : monitor.RefreshAsync();
+        if (fromNotification)
+        {
+            notify();
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task stopping;
+        Task alsoStopping;
+        try
+        {
+            await provider.ReadStarted.Task.WaitAsync(timeout.Token);
+            var queued = monitor.RefreshAfterCurrentAsync();
+            Assert.False(queued.IsCompleted);
+            stopping = monitor.DisposeAsync().AsTask();
+            alsoStopping = monitor.DisposeAsync().AsTask();
+            await provider.CancellationObserved.Task.WaitAsync(timeout.Token);
+            await queued.WaitAsync(timeout.Token);
+
+            Assert.False(stopping.IsCompleted);
+            Assert.False(alsoStopping.IsCompleted);
+            Assert.Equal(0, provider.DisposeCount);
+        }
+        finally
+        {
+            provider.ReleaseRead.TrySetResult();
+        }
+
+        await Task.WhenAll(active, stopping, alsoStopping).WaitAsync(timeout.Token);
+        // Simulate an event captured by the provider just before unsubscription.
+        notify();
+        await monitor.RefreshAfterCurrentAsync();
+        await monitor.RefreshAsync();
+        Assert.Equal(0, notifications);
+        Assert.Equal(2, provider.ReadCount);
+        Assert.Equal(1, provider.DisposeCount);
+    }
+
+    private sealed class LateCompletionProvider(bool failAfterCancellation) : IUsageProvider
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int ReadCount { get; private set; }
+        public int DisposeCount { get; private set; }
+
+        public event EventHandler? RateLimitsChanged;
+        public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
+
+        public Action CaptureNotification()
+        {
+            var handler = RateLimitsChanged;
+            return () => handler?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
+        {
+            if (++ReadCount == 2)
+            {
+                using var registration = cancellationToken.Register(() => CancellationObserved.TrySetResult());
+                ReadStarted.TrySetResult();
+                // A real transport can continue unwinding after cancellation was requested.
+                await ReleaseRead.Task;
+                if (failAfterCancellation)
+                {
+                    throw new InvalidOperationException("transport stopped");
+                }
+            }
+
+            return new UsageSnapshot(new UsageRateLimits([], null, null), DateTimeOffset.Now);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            DisposeCount++;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class BlockingUsageProvider : IUsageProvider
@@ -132,7 +246,6 @@ public sealed class UsageMonitorTests
 
             return new UsageSnapshot(
                 new UsageRateLimits([], PlanType: null, ResetCredits: null),
-                TokenActivity: null,
                 FetchedAt: DateTimeOffset.Now);
         }
 

@@ -1,3 +1,4 @@
+using StellaTide.Application.Plugins;
 using StellaTide.Infrastructure;
 using StellaTide.Infrastructure.Settings;
 
@@ -52,7 +53,7 @@ public sealed class LegacyPreferenceMigrationTests : IDisposable
         }
 
         Assert.Equal(
-            DetailedViewSections.None,
+            new PluginSelection(7),
             new DetailedViewSectionsStore(Path.Combine(Target, "detail-modules.txt")).Load());
         Assert.False(Path.Exists(Path.Combine(Target, "pending-rate-limit-reset.json")));
         Assert.False(Path.Exists(Path.Combine(Target, "hooks.json")));

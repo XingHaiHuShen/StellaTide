@@ -45,14 +45,13 @@ public sealed class TokenActivityMonitorTests
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var accountFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var monitor = new TokenActivityMonitor(
-            async stopping => await (await accountResponses.Reader.ReadAsync(stopping)).WaitAsync(stopping),
+            new AccountSource(async stopping => await (await accountResponses.Reader.ReadAsync(stopping)).WaitAsync(stopping)),
             (_, _, _) => Volatile.Read(ref local),
             clock);
-        monitor.Updated += activity => updates.Writer.TryWrite(activity);
         monitor.DiagnosticMessage += (_, _) => accountFailed.TrySetResult();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
-        monitor.SetEnabled(true);
+        monitor.Start(activity => updates.Writer.TryWrite(activity));
 
         var localOnly = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         Assert.Null(localOnly.LifetimeTokens);
@@ -72,6 +71,70 @@ public sealed class TokenActivityMonitorTests
         var afterFailure = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         Assert.Equal(new DailyTokenUsage(yesterday, 100), afterFailure.DailyUsage[0]);
         Assert.Equal(new DailyTokenUsage(today, 25) { Source = TokenUsageSource.Local }, afterFailure.DailyUsage[1]);
+    }
+
+    [Fact]
+    public async Task ShutdownCancelsBothWorkersAndDiscardsLateResultsBeforeClosingTheSession()
+    {
+        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var localCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = 0;
+        var source = new AccountSource(async stopping =>
+        {
+            using var registration = stopping.Register(() => cancelled.TrySetResult());
+            await readStarted.Task;
+            await release.Task;
+            return AccountSummary();
+        });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(source, (_, _, stopping) =>
+        {
+            readStarted.TrySetResult();
+            if (stopping.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
+            {
+                localCancelled.TrySetResult();
+            }
+            return [new DailyTokenUsage(DateOnly.FromDateTime(DateTime.Today), 42)];
+        });
+        monitor.Start(_ => Interlocked.Increment(ref updates));
+        try
+        {
+            await readStarted.Task.WaitAsync(timeout.Token);
+            await source.Started.Task.WaitAsync(timeout.Token);
+            var stop = monitor.DisposeAsync().AsTask();
+            await Task.WhenAll(cancelled.Task, localCancelled.Task).WaitAsync(timeout.Token);
+            Assert.False(stop.IsCompleted);
+            Assert.False(source.Disposed);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await monitor.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        monitor.RequestRefresh();
+        Assert.True(source.Disposed);
+        Assert.Equal(0, updates);
+    }
+
+    private sealed class AccountSource(Func<CancellationToken, Task<TokenActivitySummary?>> read) : IAccountTokenSource
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Disposed { get; private set; }
+        public Task<TokenActivitySummary?> ReadAsync(CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            return read(cancellationToken);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Assert.False(Disposed);
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static TokenActivitySummary AccountSummary(params DailyTokenUsage[] daily) =>

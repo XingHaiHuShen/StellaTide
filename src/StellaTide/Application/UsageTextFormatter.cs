@@ -3,29 +3,35 @@ using StellaTide.Localization;
 
 namespace StellaTide.Application;
 
+// Keep the reason, not a pretranslated sentence, while showing a cached reading.
+internal sealed record UsageRefreshError(string ResourceKey, string? Detail = null)
+{
+    public string Format() => Detail is null ? Strings.Get(ResourceKey) : Strings.Format(ResourceKey, Detail);
+}
+
 public static class UsageTextFormatter
 {
-    public static string ToFriendlyError(string message)
+    internal static UsageRefreshError DescribeError(string message)
     {
         if (message.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("cannot find", StringComparison.OrdinalIgnoreCase))
         {
-            return Strings.Get("Error_CliNotFound");
+            return new("Error_CliNotFound");
         }
 
         if (message.Contains("login", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("unauthorized", StringComparison.OrdinalIgnoreCase))
         {
-            return Strings.Get("Error_LoginRequired");
+            return new("Error_LoginRequired");
         }
 
         if (IsRateLimitConnectionError(message))
         {
-            return Strings.Get("Error_RateLimitConnection");
+            return new("Error_RateLimitConnection");
         }
 
         var detail = message.Length > 100 ? message[..100] + "…" : message;
-        return Strings.Format("Error_Unexpected", detail);
+        return new("Error_Unexpected", detail);
     }
 
     internal static bool IsRateLimitConnectionError(string message) =>

@@ -2,7 +2,6 @@ namespace StellaTide.Domain;
 
 public sealed record UsageSnapshot(
     UsageRateLimits RateLimits,
-    TokenActivitySummary? TokenActivity,
     DateTimeOffset FetchedAt)
 {
     public IReadOnlyList<UsageLimitBucket> GeneralLimits => RateLimits.Limits

@@ -4,7 +4,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using StellaTide.Application;
-using StellaTide.Domain;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
@@ -21,17 +20,14 @@ public partial class MainWindow : Window
     private const double DetailedHeight = 620d;
     private const double SettingsMinimumHeight = 520d;
 
-    private readonly UsageMonitor _usageMonitor;
-    private readonly TokenActivityMonitor? _tokenActivityMonitor;
-    private readonly RateLimitResetUseCase _resetUseCase;
+    private readonly UsagePresenter _usage;
+    private readonly DetailedPluginCatalog _plugins;
+    private readonly IDisposable _quotaSubscription;
     private readonly CodexActivityMonitor _activityMonitor;
     private readonly IActivityHookSetupService _activityHookSetupService;
     private readonly ICodexLauncher _codexLauncher;
     private readonly DisplayModeStore _displayModeStore;
     private readonly WidgetDensityStore _densityStore;
-    private readonly DisplayedLimitPreferenceStore _displayedLimitPreferenceStore;
-    private readonly TimeFormatPreferenceStore _timeFormatPreferenceStore;
-    private readonly DetailedViewSectionsStore _detailedSectionsStore;
     private readonly StartupRegistrationService _startupRegistration;
     private readonly TrayIconService _trayIcon;
     private readonly AppThemeController _themeController;
@@ -43,63 +39,43 @@ public partial class MainWindow : Window
     private double _overviewScrollOffset;
     private WidgetDisplayMode _displayMode;
     private WidgetDensity _density;
-    private DisplayedLimitPreference _displayedLimitPreference;
-    private TimeFormatPreference _timeFormatPreference;
-    private DetailedViewSections _enabledDetailedSections;
-    private UsageSnapshot? _latestSnapshot;
-    private TokenActivitySummary? _latestTokenActivity;
-    private string? _latestRefreshError;
-    private UsageWidgetViewModel _viewModel = UsageWidgetViewModel.Loading();
     private bool _isRealActivityActive;
     private bool _isActivityUncertain;
     private bool _isActivityPreviewEnabled;
-    private bool _isResetDialogOpen;
-    private bool _resetUsePending;
     private bool _shutdownStarted;
 
-    public MainWindow(
-        UsageMonitor usageMonitor,
-        RateLimitResetUseCase resetUseCase,
+    internal MainWindow(
+        UsagePresenter usage,
+        DetailedPluginCatalog plugins,
         CodexActivityMonitor activityMonitor,
         IActivityHookSetupService activityHookSetupService,
         ICodexLauncher codexLauncher,
         DisplayModeStore displayModeStore,
         WidgetDensityStore densityStore,
-        DisplayedLimitPreferenceStore displayedLimitPreferenceStore,
         StartupRegistrationService startupRegistration,
         TrayIconService trayIcon,
         AppThemeController themeController,
-        AppLanguageController languageController,
-        TimeFormatPreferenceStore timeFormatPreferenceStore,
-        DetailedViewSectionsStore detailedSectionsStore,
-        TokenActivityMonitor? tokenActivityMonitor = null)
+        AppLanguageController languageController)
     {
-        _usageMonitor = usageMonitor;
-        _tokenActivityMonitor = tokenActivityMonitor;
-        _resetUseCase = resetUseCase;
+        _usage = usage;
+        _plugins = plugins;
         _activityMonitor = activityMonitor;
         _activityHookSetupService = activityHookSetupService;
         _codexLauncher = codexLauncher;
         _displayModeStore = displayModeStore;
         _densityStore = densityStore;
-        _displayedLimitPreferenceStore = displayedLimitPreferenceStore;
         _startupRegistration = startupRegistration;
         _trayIcon = trayIcon;
         _themeController = themeController;
         _languageController = languageController;
-        _timeFormatPreferenceStore = timeFormatPreferenceStore;
-        _detailedSectionsStore = detailedSectionsStore;
         _displayMode = displayModeStore.Load();
         _density = densityStore.Load();
-        _displayedLimitPreference = displayedLimitPreferenceStore.Load();
-        _timeFormatPreference = timeFormatPreferenceStore.Load();
-        _enabledDetailedSections = _detailedSectionsStore.Load();
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
-        _taskbarLabel.SetTimeFormatPreference(_timeFormatPreference);
-        DataContext = _viewModel;
-        DetailedView.SetEnabledSections(_enabledDetailedSections);
+        _taskbarLabel.SetTimeFormatPreference(_usage.TimeFormat);
+        DataContext = _usage.Current;
+        _quotaSubscription = _usage.Quota.Subscribe(ApplyUsage);
         ApplyDensity(repositionBottomEdge: false);
         WireEvents();
     }
@@ -112,14 +88,6 @@ public partial class MainWindow : Window
         Deactivated += MainWindowOnDeactivated;
         Closing += MainWindowOnClosing;
 
-        _usageMonitor.RefreshStarted += UsageMonitorOnRefreshStarted;
-        _usageMonitor.SnapshotUpdated += UsageMonitorOnSnapshotUpdated;
-        _usageMonitor.RefreshFailed += UsageMonitorOnRefreshFailed;
-        if (_tokenActivityMonitor is not null)
-        {
-            _tokenActivityMonitor.Updated += TokenActivityMonitorOnUpdated;
-        }
-        DetailedView.ResetUseRequested += DetailedViewOnResetUseRequested;
         DetailedView.PluginSettingsRequested += (_, _) =>
         {
             ShowSettings();
@@ -168,40 +136,20 @@ public partial class MainWindow : Window
 
     private async void MainWindowOnLoaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= MainWindowOnLoaded;
         PositionNearWorkAreaEdge();
         _trayIcon.SetDisplayMode(_displayMode);
         _trayIcon.SetTheme(_themeController.EffectiveTheme);
         _taskbarLabel.SetSystemTheme(_themeController.SystemTheme);
-        SetDisplayedLimitPreferenceState(_displayedLimitPreference);
         SetStartupRegistrationState(_startupRegistration.IsEnabled);
         if (_displayMode == WidgetDisplayMode.TaskbarIndicator)
         {
             _taskbarLabel.ShowLabel();
         }
 
-        _tokenActivityMonitor?.SetEnabled(_enabledDetailedSections.HasFlag(DetailedViewSections.TokenActivity));
-        await _usageMonitor.StartAsync();
+        DetailedView.Attach(_plugins);
+        await _usage.StartAsync();
     }
-
-    private void UsageMonitorOnRefreshStarted() =>
-        Dispatcher.BeginInvoke(() => SetViewModel(_viewModel.Syncing()));
-
-    private void UsageMonitorOnSnapshotUpdated(UsageSnapshot snapshot) =>
-        Dispatcher.BeginInvoke(() =>
-        {
-            _latestRefreshError = null;
-            RenderSnapshot(snapshot);
-        });
-
-    private void UsageMonitorOnRefreshFailed(string message) =>
-        Dispatcher.BeginInvoke(() => RenderError(message));
-
-    private void TokenActivityMonitorOnUpdated(TokenActivitySummary? activity) =>
-        Dispatcher.BeginInvoke(() =>
-        {
-            _latestTokenActivity = activity;
-            SetViewModel(_viewModel);
-        });
 
     private void ActivityMonitorOnActivityChanged(bool isActive) =>
         Dispatcher.BeginInvoke(() =>
@@ -227,89 +175,34 @@ public partial class MainWindow : Window
         ApplyActivityIndicatorState();
     });
 
-    private void RenderSnapshot(UsageSnapshot snapshot)
+    private void ApplyUsage(UsageWidgetViewModel model)
     {
-        _latestSnapshot = snapshot;
-        var displayedWindow = ResolveDisplayedWindow(snapshot);
-        var nextViewModel = UsageWidgetViewModel.FromSnapshot(
-            snapshot,
-            displayedWindow,
-            _timeFormatPreference);
-        SetViewModel(_latestRefreshError is { } error ? nextViewModel.Stale(error) : nextViewModel);
-        if (_density == WidgetDensity.Detailed)
+        if (ReferenceEquals(DataContext, model))
         {
-            if (_settingsView is null)
+            return;
+        }
+
+        DataContext = model;
+        _settingsView?.SetFiveHourLimitAvailability(_usage.FiveHourAvailable);
+        _settingsView?.SetDisplayedLimitPreference(_usage.DisplayedLimit);
+        if (_usage.IsSyncing)
+        {
+            return;
+        }
+
+        _trayIcon.UpdateUsage(model.HeadlineRemainingPercent);
+        _taskbarLabel.UpdateUsage(_usage.TaskbarLabel, model.HeadlineRemainingPercent, model.HeadlineResetsAt);
+        if (_usage.IsLive && _settingsView is null)
+        {
+            if (_density == WidgetDensity.Detailed)
             {
                 DetailedView.ScrollToTop();
             }
+            else
+            {
+                ApplyDensity(repositionBottomEdge: true);
+            }
         }
-        else
-        {
-            ApplyDensity(repositionBottomEdge: true);
-        }
-
-        _trayIcon.UpdateUsage(displayedWindow?.RemainingPercent);
-        _taskbarLabel.UpdateUsage(
-            _latestRefreshError is null ? displayedWindow?.Label : Strings.Get("Status_Stale"),
-            displayedWindow?.RemainingPercent,
-            displayedWindow?.ResetsAt);
-    }
-
-    private void RenderError(string message)
-    {
-        _latestRefreshError = message;
-        if (_latestSnapshot is { } snapshot)
-        {
-            SetViewModel(UsageWidgetViewModel.FromSnapshot(snapshot, ResolveDisplayedWindow(snapshot), _timeFormatPreference).Stale(message));
-            _taskbarLabel.UpdateUsage(Strings.Get("Status_Stale"), _viewModel.HeadlineRemainingPercent, _viewModel.HeadlineResetsAt);
-            return;
-        }
-        SetViewModel(UsageWidgetViewModel.Error(message));
-        _trayIcon.UpdateUsage(null);
-        _taskbarLabel.UpdateUsage(null, null, null);
-    }
-
-    private void SetDisplayedLimitPreference(DisplayedLimitPreference preference)
-    {
-        _displayedLimitPreference = preference;
-        _displayedLimitPreferenceStore.Save(preference);
-        SetDisplayedLimitPreferenceState(preference);
-
-        if (_latestSnapshot is { } snapshot)
-        {
-            RenderSnapshot(snapshot);
-        }
-    }
-
-    private void SetDisplayedLimitPreferenceState(DisplayedLimitPreference preference)
-    {
-        _settingsView?.SetDisplayedLimitPreference(preference);
-    }
-
-    private UsageWindow? ResolveDisplayedWindow(UsageSnapshot snapshot)
-    {
-        var fiveHourAvailable = DisplayedUsageSelector.IsAvailable(
-            snapshot,
-            DisplayedLimitPreference.FiveHour);
-        _settingsView?.SetFiveHourLimitAvailability(fiveHourAvailable);
-
-        var resolvedPreference = DisplayedUsageSelector.ResolvePreference(
-            snapshot,
-            _displayedLimitPreference);
-        if (resolvedPreference != _displayedLimitPreference)
-        {
-            _displayedLimitPreference = resolvedPreference;
-            _displayedLimitPreferenceStore.Save(resolvedPreference);
-            SetDisplayedLimitPreferenceState(resolvedPreference);
-        }
-
-        return DisplayedUsageSelector.Select(snapshot, _displayedLimitPreference);
-    }
-
-    private void SetViewModel(UsageWidgetViewModel viewModel)
-    {
-        _viewModel = _tokenActivityMonitor is null ? viewModel : viewModel.WithTokenActivity(_latestTokenActivity);
-        DataContext = _viewModel;
     }
 
     private void ApplyDensity(bool repositionBottomEdge, bool returningFromSettings = false)
@@ -358,7 +251,7 @@ public partial class MainWindow : Window
 
     private double CalculateCompactHeight()
     {
-        var additionalRows = Math.Max(0, _viewModel.GeneralLimits.Count - 1);
+        var additionalRows = Math.Max(0, _usage.Current.GeneralLimits.Count - 1);
         return Math.Min(
             CompactMaximumHeight,
             CompactBaseHeight + additionalRows * CompactLimitRowHeight);
@@ -408,28 +301,27 @@ public partial class MainWindow : Window
             return;
         }
 
-        var fiveHourLimitAvailable = _latestSnapshot is { } snapshot &&
-            DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.FiveHour);
         var view = new SettingsView(
             _themeController.Preference,
             _density,
-            _displayedLimitPreference,
-            fiveHourLimitAvailable,
+            _usage.DisplayedLimit,
+            _usage.FiveHourAvailable,
             _startupRegistration.IsEnabled,
             _activityHookSetupService,
             _codexLauncher,
+            _plugins.Options,
             _themeController.AccentPalette,
             _languageController.Preference,
-            _timeFormatPreference,
-            _enabledDetailedSections);
+            _usage.TimeFormat,
+            _plugins.Selection);
         view.ThemePreferenceChanged += _themeController.SetPreference;
         view.AccentPaletteChanged += _themeController.SetAccentPalette;
         view.WidgetDensityChanged += SetDensity;
-        view.DisplayedLimitPreferenceChanged += SetDisplayedLimitPreference;
+        view.DisplayedLimitPreferenceChanged += _usage.SetDisplayedLimit;
         view.StartWithWindowsChanged += SetStartupRegistration;
         view.LanguagePreferenceChanged += SetLanguagePreference;
         view.TimeFormatPreferenceChanged += SetTimeFormatPreference;
-        view.DetailedSectionsChanged += SetDetailedSections;
+        view.SelectionChanged += _plugins.Select;
 
         _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
         _settingsView = view;
@@ -447,14 +339,6 @@ public partial class MainWindow : Window
 
         ResizeForPage(Math.Max(SettingsMinimumHeight, Height));
         SettingsBackButton.Focus();
-    }
-
-    private void SetDetailedSections(DetailedViewSections sections)
-    {
-        _enabledDetailedSections = sections;
-        _detailedSectionsStore.Save(sections);
-        DetailedView.SetEnabledSections(sections);
-        _tokenActivityMonitor?.SetEnabled(sections.HasFlag(DetailedViewSections.TokenActivity));
     }
 
     private void CloseSettings()
@@ -574,115 +458,14 @@ public partial class MainWindow : Window
     {
         _languageController.SetPreference(preference);
         ApplyDensity(repositionBottomEdge: false);
-        if (_latestSnapshot is { } snapshot)
-        {
-            RenderSnapshot(snapshot);
-            return;
-        }
-
-        SetViewModel(UsageWidgetViewModel.Loading());
-        _ = _usageMonitor.RefreshAsync();
+        _usage.UpdateLanguage();
+        _plugins.Replay();
     }
 
     private void SetTimeFormatPreference(TimeFormatPreference preference)
     {
-        _timeFormatPreference = preference;
-        _timeFormatPreferenceStore.Save(preference);
         _taskbarLabel.SetTimeFormatPreference(preference);
-        if (_latestSnapshot is { } snapshot)
-        {
-            RenderSnapshot(snapshot);
-        }
-    }
-
-    private async void DetailedViewOnResetUseRequested(
-        object? sender,
-        Controls.RateLimitResetRequestedEventArgs e)
-    {
-        if (_resetUsePending)
-        {
-            return;
-        }
-
-        if (!ShowResetConfirmation(e.Credit))
-        {
-            return;
-        }
-
-        _resetUsePending = true;
-        DetailedView.SetResetUsePending(pending: true);
-        try
-        {
-            var result = await _resetUseCase.UseAsync(e.Credit.CreditId);
-            if (result.Status is RateLimitResetUseStatus.NothingToReset)
-            {
-                ShowResetMessage(
-                    Strings.Get("Usage_ResetNothingToReset"),
-                    MessageBoxImage.Information);
-            }
-            else if (result.Status is RateLimitResetUseStatus.NoCredit)
-            {
-                ShowResetMessage(
-                    Strings.Get("Usage_ResetNoCredit"),
-                    MessageBoxImage.Warning);
-            }
-            else if (result.Status is RateLimitResetUseStatus.TimedOut)
-            {
-                ShowResetMessage(
-                    Strings.Get("Error_ResponseTimeout"),
-                    MessageBoxImage.Warning);
-            }
-            else if (result.Status is RateLimitResetUseStatus.Failed)
-            {
-                ShowResetMessage(
-                    Strings.Format(
-                        "Usage_ResetFailure",
-                        result.ErrorMessage ?? string.Empty),
-                    MessageBoxImage.Warning);
-            }
-        }
-        finally
-        {
-            _resetUsePending = false;
-            DetailedView.SetResetUsePending(pending: false);
-        }
-    }
-
-    private bool ShowResetConfirmation(RateLimitResetCreditViewModel credit)
-    {
-        _isResetDialogOpen = true;
-        try
-        {
-            var confirmation = new RateLimitResetConfirmationWindow(
-                credit,
-                _timeFormatPreference)
-            {
-                Owner = this
-            };
-            return confirmation.ShowDialog() == true;
-        }
-        finally
-        {
-            _isResetDialogOpen = false;
-        }
-    }
-
-    private void ShowResetMessage(string message, MessageBoxImage image)
-    {
-        _isResetDialogOpen = true;
-        try
-        {
-            System.Windows.MessageBox.Show(
-                this,
-                message,
-                Strings.Get("Usage_RateLimitResets"),
-                MessageBoxButton.OK,
-                image);
-        }
-        finally
-        {
-            _isResetDialogOpen = false;
-        }
+        _usage.SetTimeFormat(preference);
     }
 
     private void Widget_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -716,8 +499,8 @@ public partial class MainWindow : Window
 
     private Task RefreshAsync()
     {
-        _tokenActivityMonitor?.RequestRefresh();
-        return _usageMonitor.RefreshAsync();
+        _plugins.RequestRefresh();
+        return _usage.RefreshAsync();
     }
 
     private void DensityButton_OnClick(object sender, RoutedEventArgs e) =>
@@ -737,7 +520,7 @@ public partial class MainWindow : Window
         {
             _widgetVisibility.HideOnDeactivated(
                 _taskbarLabel.IsPointerOver,
-                ownedDialogOpen: _settingsView is not null || _isResetDialogOpen);
+                ownedDialogOpen: _settingsView is not null || _plugins.HasOpenDialog);
         }
     }
 
@@ -767,14 +550,10 @@ public partial class MainWindow : Window
         _shutdownStarted = true;
         _taskbarLabel.HideLabel();
         _taskbarLabel.CloseLabel();
-        _trayIcon.Dispose();
-        if (_tokenActivityMonitor is not null)
-        {
-            _tokenActivityMonitor.Updated -= TokenActivityMonitorOnUpdated;
-            _tokenActivityMonitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        }
-        _activityMonitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        _usageMonitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        _quotaSubscription.Dispose();
+        DetailedView.Detach();
+        _activityMonitor.ActivityChanged -= ActivityMonitorOnActivityChanged;
+        _activityMonitor.ActivityUncertainChanged -= ActivityMonitorOnUncertaintyChanged;
         if (closeAction == MainWindowCloseAction.CloseAndShutdownApplication)
         {
             System.Windows.Application.Current.Shutdown();
