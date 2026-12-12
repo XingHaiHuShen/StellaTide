@@ -144,19 +144,19 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 
 ## 开发
 
-仓库通过 `global.json` 固定 .NET SDK 版本。解决方案和项目保留内部名称
-`CodexUsageWidget`，构建生成的程序名为 `StellaTide.exe`。
+仓库通过 `global.json` 固定 .NET SDK 版本。构建 `StellaTide.slnx` 会生成
+`StellaTide.exe` 和测试程序集。
 
 ```powershell
-dotnet restore .\CodexUsageWidget.slnx
-dotnet test .\CodexUsageWidget.slnx -c Release
-dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj
+dotnet restore .\StellaTide.slnx
+dotnet test .\StellaTide.slnx -c Release
+dotnet run --project .\src\StellaTide\StellaTide.csproj
 ```
 
 如需在不读取 Codex 用量的情况下预览两个通用用量周期，请先退出星汐，然后启动本地预览版本。
 
 ```powershell
-dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj -p:EnableUsagePreview=true -- --preview-usage
+dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=true -- --preview-usage
 ```
 
 预览模式跳过旧版偏好导入，5 小时限制的剩余用量为 80%，每周限制为 15%。标准 Release 构建不接受预览参数。

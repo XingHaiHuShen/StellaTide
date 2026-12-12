@@ -165,20 +165,20 @@ billing or API-key usage.
 
 ## Development
 
-The repository pins the .NET SDK in `global.json`. The solution and project retain the
-internal name `CodexUsageWidget` and build `StellaTide.exe`.
+The repository pins the .NET SDK in `global.json`. Build `StellaTide.slnx` to produce
+`StellaTide.exe` and the test assembly.
 
 ```powershell
-dotnet restore .\CodexUsageWidget.slnx
-dotnet test .\CodexUsageWidget.slnx -c Release
-dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj
+dotnet restore .\StellaTide.slnx
+dotnet test .\StellaTide.slnx -c Release
+dotnet run --project .\src\StellaTide\StellaTide.csproj
 ```
 
 To preview both general rate-limit windows without reading Codex usage, close any running
 StellaTide instance and start a local preview build.
 
 ```powershell
-dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj -p:EnableUsagePreview=true -- --preview-usage
+dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=true -- --preview-usage
 ```
 
 Preview data reports 80% remaining for the 5-hour limit and 15% remaining for the weekly

@@ -1,7 +1,7 @@
 # Releasing StellaTide
 
 Pushing a `v*` tag to `XingHaiHuShen/StellaTide` starts the GitHub Release
-workflow. Use the version in `src/CodexUsageWidget/CodexUsageWidget.csproj`.
+workflow. Use the version in `src/StellaTide/StellaTide.csproj`.
 Keep upstream tags out of this repository.
 
 ## Check the portable package
@@ -22,13 +22,13 @@ the explicit `-UpdateHooks` switch and separate trust approval in Codex.
 
 ## Publish a version
 
-1. Update `<Version>` in `CodexUsageWidget.csproj`.
+1. Update `<Version>` in `StellaTide.csproj`.
 2. Submit a pull request to `main` in `XingHaiHuShen/StellaTide`. Merge it after the required checks pass.
 3. Verify that `build-test-package` passed on the merged commit and check out that commit.
 4. Once the release is approved, create and push an annotated tag from that commit.
 
    ```powershell
-   [xml]$project = Get-Content -LiteralPath .\src\CodexUsageWidget\CodexUsageWidget.csproj -Raw
+   [xml]$project = Get-Content -LiteralPath .\src\StellaTide\StellaTide.csproj -Raw
    $tag = 'v' + $project.Project.PropertyGroup.Version
    git tag -a $tag -m "StellaTide $tag"
    if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }

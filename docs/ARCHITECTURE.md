@@ -2,13 +2,13 @@
 
 The solution uses explicit composition in `App.xaml.cs` and keeps framework,
 application, domain, and infrastructure responsibilities separate without a
-dependency-injection package. The solution, project paths and namespaces retain
-`CodexUsageWidget`. The Windows executable is `StellaTide.exe`.
+dependency-injection package. The solution, project paths and namespaces use
+`StellaTide`. The Windows executable is `StellaTide.exe`.
 
 ## Project layout
 
 ```text
-src/CodexUsageWidget/
+src/StellaTide/
 ├── Application/             Refresh orchestration, activity state and presentation formatting
 ├── Domain/                  Rate-limit, credit, spend-control and activity models
 ├── Infrastructure/
@@ -17,7 +17,7 @@ src/CodexUsageWidget/
 │   ├── Settings/            Persistent preferences and pending reset attempts
 │   └── Windows/             Tray icon and taskbar Win32 integration
 └── Views/                   WPF shell, presentation models and focused controls
-tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
+tests/StellaTide.Tests/ Unit tests for parsing, formatting and persistence
 ```
 
 ## Runtime flow

@@ -83,9 +83,9 @@ git diff --stat main...upstream/master
 Apply selected commits on a topic branch, then run the checks below.
 
 ```powershell
-dotnet restore .\CodexUsageWidget.slnx
-dotnet build .\CodexUsageWidget.slnx -c Release --no-restore
-dotnet test .\CodexUsageWidget.slnx -c Release --no-build
+dotnet restore .\StellaTide.slnx
+dotnet build .\StellaTide.slnx -c Release --no-restore
+dotnet test .\StellaTide.slnx -c Release --no-build
 ```
 
 Keep upstream release tags out of StellaTide. Pushing a `v*` tag starts the release workflow.
