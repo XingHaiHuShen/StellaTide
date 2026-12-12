@@ -84,7 +84,7 @@ public static class CodexActivityCommandLine
                 return 0;
             }
 
-            await output.WriteLineAsync(Strings.Get("Activity_CommandProposed"))
+            await output.WriteLineAsync(Strings.Format("Activity_CommandProposed", manager.HooksPath))
                 .ConfigureAwait(false);
             await output.WriteLineAsync(plan.ProposedContent).ConfigureAwait(false);
             await output.WriteAsync(Strings.Get("Activity_CommandApplyPrompt"))

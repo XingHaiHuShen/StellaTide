@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Infrastructure;
@@ -15,7 +14,7 @@ namespace CodexUsageWidget;
 
 public partial class App : System.Windows.Application, IDisposable
 {
-    private const string SingleInstanceMutexName = @"Local\CodexUsageWidget.SingleInstance";
+    private const string SingleInstanceMutexName = @"Local\StellaTide.SingleInstance";
     private SingleInstanceGuard? _singleInstanceGuard;
     private FileLogger? _logger;
     private GlobalExceptionHandler? _exceptionHandler;
@@ -76,13 +75,7 @@ public partial class App : System.Windows.Application, IDisposable
 
             if (!usagePreviewEnabled)
             {
-                var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
-                if (string.IsNullOrWhiteSpace(codexHome))
-                {
-                    codexHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-                }
-
-                var localTokenUsage = new LocalTokenUsageSource(codexHome);
+                var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve());
                 tokenActivityMonitor = new TokenActivityMonitor(
                     codexUsageProvider.ReadTokenActivityAsync, localTokenUsage.ReadRecent);
                 tokenActivityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
@@ -122,7 +115,7 @@ public partial class App : System.Windows.Application, IDisposable
                 new WidgetDensityStore(),
                 new DisplayedLimitPreferenceStore(),
                 startupRegistrationService,
-                new TrayIconService(),
+                new TrayIconService(_themeController.SystemTheme),
                 _themeController,
                 _languageController,
                 new TimeFormatPreferenceStore(),
@@ -136,7 +129,7 @@ public partial class App : System.Windows.Application, IDisposable
                 window.Hide();
             }
 
-            _logger.Info("Codex Usage Widget started.");
+            _logger.Info("StellaTide started.");
         }
         catch (Exception ex)
         {
@@ -154,7 +147,7 @@ public partial class App : System.Windows.Application, IDisposable
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _logger?.Info("Codex Usage Widget stopped.");
+        _logger?.Info("StellaTide stopped.");
         Dispose();
         base.OnExit(e);
     }

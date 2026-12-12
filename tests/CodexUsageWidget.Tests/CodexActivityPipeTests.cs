@@ -10,6 +10,18 @@ namespace CodexUsageWidget.Tests;
 public sealed class CodexActivityPipeTests
 {
     [Fact]
+    public void DefaultBridgeUsesStellaTidePipeStateAndMutex()
+    {
+        var command = CodexActivityHookBridge.Command;
+
+        Assert.Equal("StellaTide.Activity.v1", CodexActivityPipeClient.DefaultPipeName);
+        Assert.Contains("'StellaTide.Activity.v1'", command, StringComparison.Ordinal);
+        Assert.Contains("'StellaTide','activity-state'", command, StringComparison.Ordinal);
+        Assert.Contains(@"Local\StellaTide.ActivityState.", command, StringComparison.Ordinal);
+        Assert.DoesNotContain("CodexUsageWidget", command, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task PowerShellBridgeDeliversLifecycleSignalWithoutWidgetExecutable()
     {
         var pipeName = UniquePipeName();
@@ -169,7 +181,7 @@ public sealed class CodexActivityPipeTests
         await source.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
     }
 
-    private static string UniquePipeName() => $"CodexUsageWidget.Tests.{Guid.NewGuid():N}";
+    private static string UniquePipeName() => $"StellaTide.Tests.{Guid.NewGuid():N}";
 
     private static NamedPipeClientStream CreateClient(string pipeName) => new(
         ".",

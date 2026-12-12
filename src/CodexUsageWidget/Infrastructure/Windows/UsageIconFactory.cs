@@ -1,17 +1,25 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using CodexUsageWidget.Infrastructure.Settings;
 
 namespace CodexUsageWidget.Infrastructure.Windows;
 
 internal static class UsageIconFactory
 {
-    public static System.Drawing.Icon Create(double? remainingPercent)
+    public static System.Drawing.Icon Create(double? remainingPercent, EffectiveTheme systemTheme, int size)
     {
-        using var bitmap = new System.Drawing.Bitmap(64, 64);
+        var resource = systemTheme == EffectiveTheme.Light
+            ? "StellaTide.Tray.OnLight.ico"
+            : "StellaTide.Tray.OnDark.ico";
+        using var stream = typeof(UsageIconFactory).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Missing tray icon resource: {resource}");
+        using var icon = new System.Drawing.Icon(stream, size, size);
+        using var bitmap = icon.ToBitmap();
         using var graphics = System.Drawing.Graphics.FromImage(bitmap);
         graphics.CompositingQuality = CompositingQuality.HighQuality;
         graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
         graphics.SmoothingMode = SmoothingMode.HighQuality;
+        graphics.ScaleTransform(bitmap.Width / 64f, bitmap.Height / 64f);
 
         var indicatorColor = remainingPercent switch
         {
@@ -21,45 +29,13 @@ internal static class UsageIconFactory
             _ => System.Drawing.Color.FromArgb(101, 216, 146)
         };
 
-        using var backgroundBrush = new System.Drawing.SolidBrush(
-            System.Drawing.Color.FromArgb(22, 29, 39));
-        graphics.FillEllipse(backgroundBrush, 1, 1, 62, 62);
-
-        DrawTerminalPrompt(graphics);
-        DrawStatusIndicator(graphics, indicatorColor);
-        return CloneIcon(bitmap);
-    }
-
-    private static void DrawTerminalPrompt(System.Drawing.Graphics graphics)
-    {
-        using var promptPen = new System.Drawing.Pen(
-            System.Drawing.Color.FromArgb(246, 248, 252),
-            7f)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
-
-        graphics.DrawLines(
-            promptPen,
-            [
-                new System.Drawing.PointF(19f, 18f),
-                new System.Drawing.PointF(34f, 32f),
-                new System.Drawing.PointF(19f, 46f)
-            ]);
-    }
-
-    private static void DrawStatusIndicator(
-        System.Drawing.Graphics graphics,
-        System.Drawing.Color indicatorColor)
-    {
-        using var outlineBrush = new System.Drawing.SolidBrush(
-            System.Drawing.Color.FromArgb(22, 29, 39));
+        // Leave a transparent gap so the dot stays separate from the tide on either taskbar.
+        graphics.CompositingMode = CompositingMode.SourceCopy;
+        graphics.FillEllipse(System.Drawing.Brushes.Transparent, 39, 39, 26, 26);
+        graphics.CompositingMode = CompositingMode.SourceOver;
         using var indicatorBrush = new System.Drawing.SolidBrush(indicatorColor);
-
-        graphics.FillEllipse(outlineBrush, 37, 37, 26, 26);
-        graphics.FillEllipse(indicatorBrush, 41, 41, 18, 18);
+        graphics.FillEllipse(indicatorBrush, 43, 43, 18, 18);
+        return CloneIcon(bitmap);
     }
 
     private static System.Drawing.Icon CloneIcon(System.Drawing.Bitmap bitmap)

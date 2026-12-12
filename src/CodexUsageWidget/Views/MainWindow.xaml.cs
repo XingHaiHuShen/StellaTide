@@ -159,7 +159,11 @@ public partial class MainWindow : Window
         _themeController.EffectiveThemeChanged += theme =>
             Dispatcher.BeginInvoke(() => _trayIcon.SetTheme(theme));
         _themeController.SystemThemeChanged += theme =>
-            Dispatcher.BeginInvoke(() => _taskbarLabel.SetSystemTheme(theme));
+            Dispatcher.BeginInvoke(() =>
+            {
+                _taskbarLabel.SetSystemTheme(theme);
+                _trayIcon.SetSystemTheme(theme);
+            });
     }
 
     private async void MainWindowOnLoaded(object sender, RoutedEventArgs e)
@@ -554,7 +558,7 @@ public partial class MainWindow : Window
 
     private static void CheckForUpdates()
     {
-        if (GitHubReleaseLauncher.TryOpenLatestRelease())
+        if (GitHubReleaseLauncher.TryOpenReleases())
         {
             return;
         }

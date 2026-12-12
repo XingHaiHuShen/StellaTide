@@ -10,14 +10,17 @@ $solution = Join-Path $repositoryRoot 'CodexUsageWidget.slnx'
 $project = Join-Path $repositoryRoot 'src\CodexUsageWidget\CodexUsageWidget.csproj'
 $releaseRoot = [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'artifacts\release'))
 $publishDirectory = [IO.Path]::GetFullPath((Join-Path $releaseRoot $Runtime))
-$archivePath = Join-Path $releaseRoot "codex-usage-widget-$Runtime.zip"
+$archivePath = Join-Path $releaseRoot "StellaTide-$Runtime.zip"
 
 if (-not $publishDirectory.StartsWith($releaseRoot, [StringComparison]::OrdinalIgnoreCase)) {
     throw "Unsafe publish directory: $publishDirectory"
 }
 
-if ([IO.Directory]::Exists($publishDirectory)) {
-    [IO.Directory]::Delete($publishDirectory, $true)
+foreach ($path in @($releaseRoot, $publishDirectory, $archivePath)) {
+    if ((Test-Path -LiteralPath $path) -and
+        ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Release output must not be a link: $path"
+    }
 }
 
 [IO.Directory]::CreateDirectory($releaseRoot) | Out-Null
@@ -39,11 +42,16 @@ try {
         -o $publishDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 
-    if ([IO.File]::Exists($archivePath)) {
-        [IO.File]::Delete($archivePath)
+    # Reuse the publish directory without deleting it or packaging unrelated files.
+    $packageFiles = foreach ($name in 'StellaTide.exe', 'LICENSE', 'README.md') {
+        $file = Join-Path $publishDirectory $name
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Missing package file: $name"
+        }
+        $file
     }
 
-    Compress-Archive -Path (Join-Path $publishDirectory '*') -DestinationPath $archivePath
+    Compress-Archive -LiteralPath $packageFiles -DestinationPath $archivePath -Force
     Write-Host "Portable release created: $archivePath"
 }
 finally {

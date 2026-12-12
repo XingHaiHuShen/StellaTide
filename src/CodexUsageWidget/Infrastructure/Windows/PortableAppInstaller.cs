@@ -5,7 +5,7 @@ namespace CodexUsageWidget.Infrastructure.Windows;
 
 public static class PortableAppInstaller
 {
-    private const string ExecutableName = "CodexUsageWidget.exe";
+    private const string ExecutableName = "StellaTide.exe";
 
     public static bool TryInstallFromTemporaryLocation(
         string currentExecutablePath,
@@ -54,10 +54,12 @@ public static class PortableAppInstaller
             version);
         var targetPath = Path.Combine(installDirectory, ExecutableName);
         Directory.CreateDirectory(installDirectory);
-        if (!FilesHaveSameContent(sourcePath, targetPath))
-        {
-            CopyAtomically(sourcePath, targetPath);
-        }
+        // Windows may extract only the executable when launched directly from a ZIP.
+        using var license = typeof(PortableAppInstaller).Assembly.GetManifestResourceStream("StellaTide.LICENSE")
+            ?? throw new IOException("The embedded StellaTide license is missing.");
+        using var executable = File.OpenRead(sourcePath);
+        InstallIfChanged(license, Path.Combine(installDirectory, "LICENSE"));
+        InstallIfChanged(executable, targetPath);
 
         installedExecutablePath = targetPath;
         return true;
@@ -79,33 +81,30 @@ public static class PortableAppInstaller
         !value.Contains(Path.DirectorySeparatorChar) &&
         !value.Contains(Path.AltDirectorySeparatorChar);
 
-    private static bool FilesHaveSameContent(string sourcePath, string targetPath)
+    private static void InstallIfChanged(Stream source, string targetPath)
     {
-        if (!File.Exists(targetPath))
+        if (File.Exists(targetPath))
         {
-            return false;
+            using var target = File.OpenRead(targetPath);
+            if (source.Length == target.Length &&
+                SHA256.HashData(source).AsSpan().SequenceEqual(SHA256.HashData(target)))
+            {
+                return;
+            }
+
+            source.Position = 0;
         }
 
-        var sourceInfo = new FileInfo(sourcePath);
-        var targetInfo = new FileInfo(targetPath);
-        if (sourceInfo.Length != targetInfo.Length)
-        {
-            return false;
-        }
-
-        using var source = File.OpenRead(sourcePath);
-        using var target = File.OpenRead(targetPath);
-        return SHA256.HashData(source).AsSpan().SequenceEqual(SHA256.HashData(target));
-    }
-
-    private static void CopyAtomically(string sourcePath, string targetPath)
-    {
         var temporaryPath = Path.Combine(
             Path.GetDirectoryName(targetPath)!,
             $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            File.Copy(sourcePath, temporaryPath, overwrite: false);
+            using (var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write))
+            {
+                source.CopyTo(output);
+            }
+
             File.Move(temporaryPath, targetPath, overwrite: true);
         }
         finally

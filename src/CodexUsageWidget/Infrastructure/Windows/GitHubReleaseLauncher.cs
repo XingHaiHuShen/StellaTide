@@ -5,19 +5,27 @@ namespace CodexUsageWidget.Infrastructure.Windows;
 
 internal static class GitHubReleaseLauncher
 {
-    private const string LatestReleaseUrl =
-        "https://github.com/ognjeeen/codex-usage-widget/releases/latest";
+    internal const string RepositoryUrl = "https://github.com/XingHaiHuShen/StellaTide";
+    internal const string ReleasesUrl = RepositoryUrl + "/releases";
+    internal const string LicenseUrl = RepositoryUrl + "/blob/main/LICENSE";
 
-    public static bool TryOpenLatestRelease()
+    public static bool TryOpenReleases() => TryOpen(ReleasesUrl);
+
+    public static bool TryOpenRepository() => TryOpen(RepositoryUrl);
+
+    public static bool TryOpenLicense() => TryOpen(LicenseUrl);
+
+    private static bool TryOpen(string url)
     {
         try
         {
-            var startInfo = new ProcessStartInfo(LatestReleaseUrl)
+            var startInfo = new ProcessStartInfo(url)
             {
                 UseShellExecute = true
             };
 
-            return Process.Start(startInfo) is not null;
+            using var process = Process.Start(startInfo);
+            return true;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {

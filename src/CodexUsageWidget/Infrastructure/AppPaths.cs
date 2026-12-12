@@ -4,9 +4,14 @@ namespace CodexUsageWidget.Infrastructure;
 
 public static class AppPaths
 {
-    public static string LocalDataDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CodexUsageWidget");
+    private const string PendingResetFileName = "pending-rate-limit-reset.json";
+
+    private static string LocalAppData =>
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+    public static string LocalDataDirectory => Path.Combine(LocalAppData, "StellaTide");
+
+    internal static string LegacyDataDirectory => Path.Combine(LocalAppData, "CodexUsageWidget");
 
     public static string DisplayModeFile => Path.Combine(LocalDataDirectory, "display-mode.txt");
 
@@ -28,9 +33,9 @@ public static class AppPaths
 
     public static string AccentPaletteFile => Path.Combine(LocalDataDirectory, "accent-palette.txt");
 
-    public static string PendingRateLimitResetAttemptFile => Path.Combine(
-        LocalDataDirectory,
-        "pending-rate-limit-reset.json");
+    public static string PendingRateLimitResetAttemptFile => Path.Combine(LocalDataDirectory, PendingResetFileName);
+
+    internal static string LegacyPendingResetFile => Path.Combine(LegacyDataDirectory, PendingResetFileName);
 
     public static string LogDirectory => Path.Combine(LocalDataDirectory, "logs");
 }

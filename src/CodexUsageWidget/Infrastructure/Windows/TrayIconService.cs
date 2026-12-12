@@ -17,10 +17,11 @@ public sealed class TrayIconService : IDisposable
     private readonly Forms.ToolStripMenuItem _updateItem;
     private readonly Forms.ToolStripMenuItem _exitItem;
     private System.Drawing.Icon _currentIcon;
+    private EffectiveTheme _systemTheme;
     private double? _remainingPercent;
     private bool _disposed;
 
-    public TrayIconService()
+    public TrayIconService(EffectiveTheme systemTheme = EffectiveTheme.Dark)
     {
         var menu = new Forms.ContextMenuStrip
         {
@@ -68,12 +69,13 @@ public sealed class TrayIconService : IDisposable
             (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add(_exitItem);
 
-        _currentIcon = UsageIconFactory.Create(null);
+        _systemTheme = systemTheme;
+        _currentIcon = UsageIconFactory.Create(null, systemTheme, Forms.SystemInformation.SmallIconSize.Width);
         _menu = menu;
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _currentIcon,
-            Text = "Codex Usage Widget",
+            Text = Strings.Get("Tray_Unavailable"),
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -101,6 +103,14 @@ public sealed class TrayIconService : IDisposable
     {
         _desktopWidgetModeItem.Checked = mode == WidgetDisplayMode.DesktopWidget;
         _taskbarIndicatorModeItem.Checked = mode == WidgetDisplayMode.TaskbarIndicator;
+    }
+
+    public void SetSystemTheme(EffectiveTheme theme)
+    {
+        if (!_disposed)
+        {
+            UpdateIcon(_remainingPercent, theme);
+        }
     }
 
     public void SetTheme(EffectiveTheme theme)
@@ -138,15 +148,40 @@ public sealed class TrayIconService : IDisposable
 
     public void UpdateUsage(double? remainingPercent)
     {
-        _remainingPercent = remainingPercent;
+        if (_disposed)
+        {
+            return;
+        }
+
         _notifyIcon.Text = remainingPercent is null
             ? Strings.Get("Tray_Unavailable")
             : Strings.Format("Tray_Remaining", Math.Round(remainingPercent.Value));
+        UpdateIcon(remainingPercent, _systemTheme);
+    }
 
-        var nextIcon = UsageIconFactory.Create(remainingPercent);
+    private void UpdateIcon(double? remainingPercent, EffectiveTheme systemTheme)
+    {
+        var size = Forms.SystemInformation.SmallIconSize.Width;
+        if (_systemTheme == systemTheme && _remainingPercent == remainingPercent && _currentIcon.Width == size)
+        {
+            return;
+        }
+
+        var nextIcon = UsageIconFactory.Create(remainingPercent, systemTheme, size);
+        try
+        {
+            _notifyIcon.Icon = nextIcon;
+        }
+        catch
+        {
+            nextIcon.Dispose();
+            throw;
+        }
+
         var previousIcon = _currentIcon;
         _currentIcon = nextIcon;
-        _notifyIcon.Icon = nextIcon;
+        _remainingPercent = remainingPercent;
+        _systemTheme = systemTheme;
         previousIcon.Dispose();
     }
 

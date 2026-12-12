@@ -26,7 +26,7 @@ public sealed class FileLogger : IAppLogger
                 Directory.CreateDirectory(_logDirectory);
                 var path = Path.Combine(
                     _logDirectory,
-                    $"codex-usage-widget-{DateTime.UtcNow:yyyyMMdd}.log");
+                    $"stellatide-{DateTime.UtcNow:yyyyMMdd}.log");
                 var entry = $"{DateTimeOffset.Now:O} [{level}] {message}";
                 if (exception is not null)
                 {
@@ -52,7 +52,7 @@ public sealed class FileLogger : IAppLogger
             }
 
             var cutoff = DateTime.UtcNow.AddDays(-14);
-            foreach (var path in Directory.EnumerateFiles(_logDirectory, "codex-usage-widget-*.log"))
+            foreach (var path in Directory.EnumerateFiles(_logDirectory, "stellatide-*.log"))
             {
                 if (File.GetLastWriteTimeUtc(path) < cutoff)
                 {

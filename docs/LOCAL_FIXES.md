@@ -14,7 +14,7 @@ credentials, redeem credits automatically, or send lifecycle data to a remote se
   requests instead of leaving them waiting forever.
 - Windows system proxy settings are applied to child CLI processes when there is
   no explicit proxy environment variable. System proxy configuration is unchanged.
-- Overrides pointing inside the managed Codex installation follow the newest
+- `STELLATIDE_CODEX_PATH` overrides inside the managed Codex installation follow the newest
   installed executable, so a desktop update does not leave the widget on an old CLI.
 - Failed refreshes retain the last successful percentages and timestamp with a
   visible stale-data warning. Earned-reset controls are withheld until a successful
@@ -22,10 +22,10 @@ credentials, redeem credits automatically, or send lifecycle data to a remote se
 
 ## Lifecycle delivery
 
-The updated bridge handles `UserPromptSubmit`, `Stop`, `Interrupt` and `SessionEnd`.
-It retries short local pipe connections and saves only the latest minimal state
-per session under `%LOCALAPPDATA%\CodexUsageWidget\activity-state`:
-event kind, session id, turn id and timestamp. Prompts, answers and transcript
+StellaTide's bridge handles `UserPromptSubmit`, `Stop`, `Interrupt` and `SessionEnd`.
+It retries short local connections to `StellaTide.Activity.v1` and saves only the latest
+event kind, session id, turn id and timestamp per session under
+`%LOCALAPPDATA%\StellaTide\activity-state`. Prompts, answers and transcript
 contents are excluded. Files are overwritten with current state, not appended as
 conversation history. The widget checks for changed state files every 500 ms,
 deduplicates live/recovered signals and can recover delivery after a brief outage
@@ -39,22 +39,29 @@ is uncertain. Recovered starts from before the widget launched are unconfirmed
 until a new live event or explicit completion arrives; they are never assumed
 to be active solely because a file exists.
 
-Installing the updated definitions changes hook commands. Codex must trust them
-through `/hooks`; the widget does not edit trust hashes. Hook setup preserves
-unrelated definitions and removes exact recognized older widget handlers.
+[Hook setup](ACTIVITY_DOTS.md) uses `hooks.json` in `CODEX_HOME` (default `~/.codex`).
+Approve the four StellaTide definitions through `/hooks` even if you trusted Codex Usage
+Widget. Both apps can keep their own handlers. Only Codex manages trust.
 
 ## Validation and maintenance
 
-Run the repository restore/build/test checks and `scripts/publish.ps1` for a
-portable build. `scripts/diagnose-local.ps1 -CodexPath <path>` performs read-only
+Run the repository restore/build/test checks and `.\scripts\publish.ps1 -Runtime win-x64`
+to build `artifacts/release/StellaTide-win-x64.zip`.
+`scripts/diagnose-local.ps1 -CodexPath <path>` performs read-only
 checks of quotas, hook trust and recent turn metadata without starting a model
 turn or printing credentials or conversation text.
 
-Install a built portable folder with `scripts/install-local.ps1 -PublishDirectory
-<publish-folder> -InstallDirectory <existing-install-folder> -UpdateHooks`.
-The script backs up the old executable and hook file, stops only a widget running
-from that exact installation path, installs the replacement and restarts it.
-Approving changed hook definitions through `/hooks` remains a separate Codex action.
+Choose an existing empty directory or a StellaTide installation separate from Codex
+Usage Widget. Replace `<install-folder>` with that directory.
+
+```powershell
+.\scripts\install-local.ps1 -PublishDirectory .\artifacts\release\win-x64 -InstallDirectory "<install-folder>"
+```
+
+The script backs up existing package files, stops only `StellaTide.exe` running from
+that path, installs the new build and starts it. The optional `-UpdateHooks` switch
+backs up any existing `hooks.json` and confirms the hook installation automatically.
+Trust new definitions separately in Codex with `/hooks`.
 
 ## Reviewing upstream changes
 

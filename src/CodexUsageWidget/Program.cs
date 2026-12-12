@@ -39,6 +39,15 @@ internal static class Program
             return -1;
         }
 
+#if DEBUG || USAGE_PREVIEW
+        if (!args.Contains("--preview-usage", StringComparer.OrdinalIgnoreCase))
+        {
+            LegacyPreferenceMigration.ImportOnce();
+        }
+#else
+        LegacyPreferenceMigration.ImportOnce();
+#endif
+
         var application = new App();
         application.InitializeComponent();
         return application.Run();

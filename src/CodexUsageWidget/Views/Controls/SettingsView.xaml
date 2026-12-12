@@ -97,6 +97,7 @@
         </Style>
 
         <Style x:Key="SettingsSwitch" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -466,6 +467,30 @@
                             </ContentControl.Style>
                         </ContentControl>
                     </StackPanel>
+                    <TextBlock Text="{localization:Loc Settings_GroupAbout}" Margin="1,12,0,5"
+                               Style="{StaticResource PreferenceHeading}" />
+                    <Border Style="{StaticResource PreferenceCard}">
+                        <StackPanel>
+                            <DockPanel Margin="0,9">
+                                <Image x:Name="AboutIcon" Width="34" Height="34"
+                                       Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                                <TextBlock x:Name="AboutVersion" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                           Style="{StaticResource SupportingText}" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{localization:Loc Settings_AboutName}" FontWeight="SemiBold" />
+                                    <TextBlock Text="XingHaiHuShen" Style="{StaticResource SupportingText}" />
+                                </StackPanel>
+                            </DockPanel>
+                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <TextBlock Margin="0,8,0,5">
+                                <Hyperlink Click="Repository_OnClick" Foreground="{DynamicResource AccentDataBrush}">GitHub</Hyperlink>
+                                <Run Text="   ·   " Foreground="{DynamicResource TextSecondary}" />
+                                <Hyperlink Click="License_OnClick" Foreground="{DynamicResource AccentDataBrush}"><Run Text="{localization:Loc Settings_AboutLicense}" /></Hyperlink>
+                            </TextBlock>
+                            <TextBlock Text="{localization:Loc Settings_AboutOrigin}" TextWrapping="Wrap"
+                                       Margin="0,0,0,9" Style="{StaticResource SupportingText}" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

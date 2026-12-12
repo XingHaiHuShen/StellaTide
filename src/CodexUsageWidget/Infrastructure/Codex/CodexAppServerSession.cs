@@ -99,8 +99,8 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
                 {
                     clientInfo = new
                     {
-                        name = "codex_usage_widget",
-                        title = "Codex Usage Widget",
+                        name = "stellatide",
+                        title = "StellaTide",
                         version = typeof(CodexAppServerSession).Assembly
                             .GetName()
                             .Version?

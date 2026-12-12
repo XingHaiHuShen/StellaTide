@@ -40,9 +40,9 @@ jobs:
       - name: Create SHA-256 checksum
         shell: pwsh
         run: |
-          $archive = '.\artifacts\release\codex-usage-widget-win-x64.zip'
+          $archive = '.\artifacts\release\StellaTide-win-x64.zip'
           $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$checksum  codex-usage-widget-win-x64.zip" |
+          "$checksum  $([IO.Path]::GetFileName($archive))" |
             Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
 
       - name: Publish GitHub release
@@ -51,8 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create $env:GITHUB_REF_NAME `
-            .\artifacts\release\codex-usage-widget-win-x64.zip `
-            .\artifacts\release\codex-usage-widget-win-x64.zip.sha256 `
+            .\artifacts\release\StellaTide-win-x64.zip `
+            .\artifacts\release\StellaTide-win-x64.zip.sha256 `
             --verify-tag `
             --generate-notes `
-            --title "Codex Usage Widget $env:GITHUB_REF_NAME"
+            --title "StellaTide $env:GITHUB_REF_NAME"

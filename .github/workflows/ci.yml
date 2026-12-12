@@ -43,9 +43,18 @@ jobs:
           -p:DebugSymbols=false
           -o .\artifacts\ci\win-x64
 
+      - name: Verify StellaTide package contents
+        shell: pwsh
+        run: |
+          foreach ($file in 'StellaTide.exe', 'LICENSE', 'README.md') {
+            if (-not (Test-Path -LiteralPath ".\artifacts\ci\win-x64\$file" -PathType Leaf)) {
+              throw "Missing package file: $file"
+            }
+          }
+
       - name: Upload portable build
         uses: actions/upload-artifact@v7
         with:
-          name: codex-usage-widget-win-x64
+          name: StellaTide-win-x64
           path: .\artifacts\ci\win-x64\
           if-no-files-found: error

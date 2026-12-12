@@ -10,7 +10,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
 {
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(),
-        "CodexUsageWidget.Tests",
+        "StellaTide.Tests",
         Guid.NewGuid().ToString("N"));
 
     private string HooksPath => Path.Combine(_directory, "hooks.json");
@@ -30,7 +30,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LegacyHandlersAreReportedAsRequiringAnUpdate()
+    public async Task OriginalWidgetHandlersDoNotOfferAnUpdateOrRemoval()
     {
         Directory.CreateDirectory(_directory);
         var legacyCommand =
@@ -49,12 +49,65 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         var status = await CreateService(session).GetStatusAsync();
         var viewModel = ActivityHookSetupViewModel.FromStatus(status);
 
+        Assert.Equal(ActivityHookSetupState.NotInstalled, status.State);
+        Assert.True(viewModel.CanInstall);
+        Assert.False(viewModel.CanUninstall);
+        Assert.Equal(0, session.RequestCount);
+    }
+
+    [Fact]
+    public async Task PartialStellaTideInstallationOffersUpdateAndRemoval()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var configuration = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(HooksPath))!;
+        configuration["hooks"]!.AsObject().Remove("Interrupt");
+        File.WriteAllText(HooksPath, configuration.ToJsonString());
+        var session = new FakeAppServerSession();
+
+        var status = await CreateService(session).GetStatusAsync();
+        var viewModel = ActivityHookSetupViewModel.FromStatus(status);
+
         Assert.Equal(ActivityHookSetupState.UpdateRequired, status.State);
-        Assert.Equal("Update available", viewModel.StatusLabel);
-        Assert.Equal("Review update", viewModel.InstallActionLabel);
         Assert.True(viewModel.CanInstall);
         Assert.True(viewModel.CanUninstall);
         Assert.Equal(0, session.RequestCount);
+    }
+
+    [Fact]
+    public async Task OriginalWidgetTrustCannotSatisfyMissingStellaTideInterrupt()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var originalCommand = CodexActivityHookBridge.Command.Replace(
+            "StellaTide", "CodexUsageWidget", StringComparison.Ordinal);
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(
+                CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+                interruptCommand: originalCommand)
+        };
+
+        var status = await CreateService(session).GetStatusAsync();
+
+        Assert.Equal(ActivityHookSetupState.InstalledStatusUnavailable, status.State);
+    }
+
+    [Fact]
+    public async Task UntrustedStellaTideInterruptRequiresApproval()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(
+                CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+                interruptStatus: "untrusted")
+        };
+
+        var status = await CreateService(session).GetStatusAsync();
+
+        Assert.Equal(ActivityHookSetupState.ApprovalRequired, status.State);
     }
 
     [Theory]
@@ -250,7 +303,9 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         bool enabled = true,
         string? sessionMatcher = null,
         string warningsJson = "[]",
-        string errorsJson = "[]")
+        string errorsJson = "[]",
+        string interruptStatus = "trusted",
+        string? interruptCommand = null)
     {
         var serializedCommand = JsonSerializer.Serialize(command);
         return ParseElement($$"""
@@ -262,6 +317,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
                 "hooks": [
                   {{CreateHookJson("userPromptSubmit", serializedCommand, promptStatus, enabled, null)}},
                   {{CreateHookJson("stop", serializedCommand, stopStatus, enabled, null)}},
+                  {{CreateHookJson("interrupt", JsonSerializer.Serialize(interruptCommand ?? command), interruptStatus, enabled, null)}},
                   {{CreateHookJson("sessionEnd", serializedCommand, sessionStatus, enabled, sessionMatcher)}}
                 ]
               }]

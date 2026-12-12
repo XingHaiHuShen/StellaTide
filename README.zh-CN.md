@@ -11,8 +11,8 @@
 [Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget) 开发，
 保留原项目的 Git 提交历史和 [MIT 许可证](LICENSE)。本项目与 OpenAI 无隶属关系。
 
-> **开发状态**　星汐尚未发布独立安装包。当前构建仍沿用 Codex Usage Widget 的程序名，
-> 与原版共用设置目录和单实例锁。应用内的更新入口仍指向原项目。
+> **星汐 1.0.0** 正在开发中，尚未正式发布。
+> 下方截图展示的是早期 Codex Usage Widget 界面。
 
 [用量与活动状态修复说明](docs/LOCAL_FIXES.md) · [从源码运行](#开发)
 
@@ -20,21 +20,30 @@
 
 ## 快速开始
 
-本小组件需要 Windows 10 1809 或更高版本，Codex CLI 需要位于 `PATH` 中，并且已在本机完成登录。
+星汐需要 Windows 10 1809 或更高版本，以及已在本机登录的 Codex CLI。
+如果 Codex CLI 不在 `PATH` 中，请将环境变量 `STELLATIDE_CODEX_PATH` 设置为
+`codex.cmd` 或 `codex.exe` 的完整路径。
 
 1. 安装 [global.json](global.json) 指定的 .NET SDK。
 2. 克隆本仓库，按[开发说明](#开发)从源码运行。
 3. 如果没有显示用量，请确认 PowerShell 中可以运行 `codex --version`，然后执行 `codex login`。
+   使用自定义 CLI 路径时，将命令中的 `codex` 替换为 `& $env:STELLATIDE_CODEX_PATH`。
 
-也可以自行[构建便携版](#构建便携版)，解压后启动 `CodexUsageWidget.exe`。
+也可以自行[构建便携版](#构建便携版)，解压后启动 `StellaTide.exe`。
 便携版包含 .NET 运行时。当前可执行文件尚未签名，Windows 可能会提示发布者未知。
 
-如果 Windows 从 ZIP 临时目录启动可执行文件，小组件会将当前版本复制到
-`%LOCALAPPDATA%\CodexUsageWidget\app\<version>`，然后重新启动。从解压后的文件夹启动时，
-程序会继续在原位置运行。同一时间只会运行一个小组件实例。
+如果 Windows 从 ZIP 临时目录启动星汐，星汐会将程序和许可证复制到
+`%LOCALAPPDATA%\StellaTide\app\<version>`，然后从该目录重新启动。
+从解压后的文件夹启动时，程序会继续在原位置运行。
 
-如果 Codex 没有安装在 `PATH` 中，请将环境变量 `CODEX_USAGE_WIDGET_CODEX_PATH` 设置为
-`codex.cmd` 或 `codex.exe` 的完整路径。
+### 从 Codex Usage Widget 切换到星汐
+
+星汐可以与旧版同时运行，原有安装会保留。首次启动时，星汐从
+`%LOCALAPPDATA%\CodexUsageWidget` 导入最多八项显示偏好，只补齐缺失的设置。
+此后两个程序各自保存偏好。
+
+如需开机启动，请在星汐的 **设置 → 运行** 中单独开启。若要启用[运行状态点](#运行状态点)，
+即使已信任旧版钩子，也要安装星汐的四项钩子并在 Codex 中重新确认信任。
 
 ## 功能
 
@@ -56,8 +65,8 @@
 **桌面小组件。** 顶部显示所选用量限制的摘要，其余通用限制列在下方。紧凑模式重点显示用量限制；
 详情模式还会显示账户和 Token 活动信息。
 
-**任务栏标签。** 在 Windows 通知区域旁显示同一用量限制的剩余百分比。托盘图标及其提示信息也会
-跟随该选择。
+**任务栏标签。** 在 Windows 通知区域旁显示所选用量限制的剩余百分比。悬停在星汐托盘图标上也能查看该数值。
+剩余降至 25% 时，图标上的圆点变为橙色，降至 10% 时变为红色。
 
 在 **设置 → 插件 → 详情模块** 中，可以分别开关概览、额度与限制、Token 活动。
 在 **用量显示** 中选择 `5 小时限制`、`每周限制` 或 `剩余额度最少`。默认显示 5 小时周期。
@@ -74,23 +83,26 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 
 当有可用的用量限制重置时，可在详情模式中展开**用量限制重置次数**查看到期时间。选择**使用重置**后，
 小组件始终要求确认，再使用所选重置，并由 Codex 将其应用到符合条件的用量限制。
+如果旧版对同一次重置的请求仍在等待确认，请先在旧版中确认结果，再回到星汐重试。
 
 ![Codex Usage Widget 任务栏标签预览](docs/images/taskbar-label.png)
 
 点击 `−` 按钮可将小组件移至任务栏。右键单击任务栏标签或托盘图标，可以刷新、切换显示模式、
 打开设置、检查更新或退出。也可以通过小组件上的齿轮按钮打开设置。语言、时间格式、主题、强调色、小组件布局、
 显示的用量限制和开机启动设置会在选择后立即生效。
+**关于** 位于 **设置 → 运行** 底部。选择 **检查更新** 会打开
+[星汐发布页](https://github.com/XingHaiHuShen/StellaTide/releases)。
 
 ## 运行状态点
 
 运行状态点用于显示本机是否至少有一个 Codex 任务正在运行。状态更新来自官方 Codex 生命周期钩子，
-并通过仅限当前 Windows 用户的命名管道传递。小组件不会读取提示词、回复、对话记录路径或模型输出。
+并通过仅限当前 Windows 用户的命名管道传递。钩子信号不包含提示词、回复、对话记录路径或模型输出。
 
-启用方法：
+星汐优先从 `CODEX_HOME` 指定的目录读取钩子配置和本机会话日志，默认目录为 `~/.codex`。
 
 1. 打开 **设置 → 运行 → Codex 集成**，找到 **Codex 运行状态**。
-2. 选择**安装钩子**，检查即将写入 `~/.codex/hooks.json` 的确切改动。
-3. 选择**复制 /hooks 并打开 Codex**，粘贴 `/hooks`，核对后信任
+2. 选择 **检查钩子**，核对 `hooks.json` 的改动后选择 **安装钩子**。
+3. 选择 **在 Codex 中批准**，输入 `/hooks`，核对后信任星汐的
    `UserPromptSubmit`、`Stop`、`Interrupt` 和 `SessionEnd` 四项钩子。
 4. 返回小组件并选择**重新检查**。
 
@@ -103,9 +115,10 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 对话正文留在原日志中。小组件不会抓取浏览器内容、读取身份验证密钥、发送遥测数据或使用
 远程后端。身份验证始终由 Codex 管理。
 
-应用只会在 `%LOCALAPPDATA%\CodexUsageWidget` 中写入以下内容：
+星汐将以下文件保存在 `%LOCALAPPDATA%\StellaTide` 中。
 
-- `app\<version>\CodexUsageWidget.exe`：直接从 ZIP 启动时使用的稳定副本
+- `app\<version>\StellaTide.exe` 和 `LICENSE`：直接从 ZIP 启动时使用的程序副本和许可证
+- `.legacy-preferences-imported`：标记旧版偏好导入已完成
 - `display-mode.txt`：桌面小组件或任务栏标签的显示偏好
 - `widget-density.txt`：紧凑或详情布局偏好
 - `detail-modules.txt`：启用的详情模块
@@ -116,21 +129,23 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 - `time-format.txt`：Windows 区域时间格式、24 小时制或 12 小时制偏好
 - `pending-rate-limit-reset.json`：在 Codex 返回明确结果前保存未完成的重置尝试，
   防止重试时使用另一个重置
-- `logs\codex-usage-widget-YYYYMMDD.log`：诊断日志，保留 14 天
+- `logs\stellatide-YYYYMMDD.log`：诊断日志，保留 14 天
+- `activity-state\<session-id>.json`：每个会话最近一次活动事件的恢复信息
 
 小组件显示 ChatGPT 和 Codex 订阅用量限制，不显示 OpenAI API 账单或 API Key 用量。
 
 ## 卸载
 
-1. 如果其他版本也不再使用这些钩子，在 **设置 → 运行 → Codex 集成** 中选择**移除钩子**。
-2. 如果不再使用共用的启动项，在 **设置 → 运行** 中关闭**开机启动**。
-3. 退出小组件。
-4. 删除解压后的应用文件夹。如果还在使用原版，请保留 `%LOCALAPPDATA%\CodexUsageWidget`，
-   以免丢失共用的程序副本、偏好和诊断日志。
+1. 如果安装了星汐的钩子，在 **设置 → 运行 → Codex 集成** 中选择 **移除钩子**。
+2. 在 **设置 → 运行** 中关闭 **开机启动**。
+3. 退出星汐并删除解压后的星汐文件夹。
+4. 如需清除星汐的设置、日志和程序副本，可删除 `%LOCALAPPDATA%\StellaTide`。
+   旧版 Codex Usage Widget 的文件和启动项会保留。
 
 ## 开发
 
-仓库通过 `global.json` 固定 .NET SDK 版本。
+仓库通过 `global.json` 固定 .NET SDK 版本。解决方案和项目保留内部名称
+`CodexUsageWidget`，构建生成的程序名为 `StellaTide.exe`。
 
 ```powershell
 dotnet restore .\CodexUsageWidget.slnx
@@ -138,13 +153,13 @@ dotnet test .\CodexUsageWidget.slnx -c Release
 dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj
 ```
 
-如需在不读取 Codex 用量的情况下预览两个通用用量周期，请先关闭正在运行的小组件实例，然后启动本地预览版本：
+如需在不读取 Codex 用量的情况下预览两个通用用量周期，请先退出星汐，然后启动本地预览版本。
 
 ```powershell
 dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj -p:EnableUsagePreview=true -- --preview-usage
 ```
 
-预览数据中，5 小时限制的剩余用量为 80%，每周限制为 15%。标准 Release 构建不接受预览参数。
+预览模式跳过旧版偏好导入，5 小时限制的剩余用量为 80%，每周限制为 15%。标准 Release 构建不接受预览参数。
 
 每次构建都会将警告视为错误，并运行推荐的 .NET 分析器。
 
@@ -154,7 +169,7 @@ dotnet run --project .\src\CodexUsageWidget\CodexUsageWidget.csproj -p:EnableUsa
 .\scripts\publish.ps1 -Runtime win-x64
 ```
 
-脚本会运行完整测试套件，并创建 `artifacts/release/codex-usage-widget-win-x64.zip`。
+脚本会运行完整测试套件，并创建 `artifacts/release/StellaTide-win-x64.zip`。
 通过 `-Runtime` 参数也可以构建 `win-arm64` 版本。完整的维护者发布流程请参阅[发布说明](docs/RELEASING.md)。
 
 ## 架构

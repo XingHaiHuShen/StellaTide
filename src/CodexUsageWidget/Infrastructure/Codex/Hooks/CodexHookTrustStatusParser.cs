@@ -4,7 +4,7 @@ namespace CodexUsageWidget.Infrastructure.Codex.Hooks;
 
 internal static class CodexHookTrustStatusParser
 {
-    private static readonly string[] RequiredEvents = ["userPromptSubmit", "stop", "sessionEnd"];
+    private static readonly string[] RequiredEvents = ["userPromptSubmit", "stop", "interrupt", "sessionEnd"];
 
     public static CodexHookTrustEvaluation Parse(JsonElement result, string expectedCommand)
     {
