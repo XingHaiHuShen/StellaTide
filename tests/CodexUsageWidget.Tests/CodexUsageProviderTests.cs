@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CodexUsageWidget.Domain;
 using CodexUsageWidget.Infrastructure.Codex;
 
 namespace CodexUsageWidget.Tests;
@@ -6,108 +7,144 @@ namespace CodexUsageWidget.Tests;
 public sealed class CodexUsageProviderTests
 {
     [Fact]
-    public async Task SlowTokenStatisticsNeverBlockLimitsOrCallerCancellation()
+    public async Task SlowTokenReadDoesNotDelayQuotaRead()
     {
-        await using var session = new FakeCodexAppServerSession(
-            """{ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 30 } } }""",
-            slowTokenUsage: true);
-        await using var provider = new CodexUsageProvider(session);
+        var quotaSession = new FakeCodexAppServerSession();
+        var tokenSession = new FakeCodexAppServerSession(slow: true);
+        await using var provider = new CodexUsageProvider(quotaSession, tokenSession);
         using var caller = new CancellationTokenSource();
-        var snapshot = await provider.ReadUsageAsync(caller.Token).WaitAsync(TimeSpan.FromSeconds(2));
-        caller.Cancel();
-        var second = await provider.ReadUsageAsync().WaitAsync(TimeSpan.FromSeconds(2));
+
+        var tokenRead = provider.ReadTokenActivityAsync(caller.Token);
+        var snapshot = await provider.ReadUsageAsync().WaitAsync(TimeSpan.FromSeconds(2));
+
         Assert.Single(snapshot.GeneralWindows);
-        Assert.Single(second.GeneralWindows);
         Assert.Null(snapshot.TokenActivity);
-        Assert.Equal(1, session.TokenRequests);
+        Assert.False(tokenRead.IsCompleted);
+        Assert.Equal(1, quotaSession.QuotaRequests);
+        Assert.Equal(0, quotaSession.TokenRequests);
+        Assert.Equal(0, tokenSession.QuotaRequests);
+        Assert.Equal(1, tokenSession.TokenRequests);
+
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tokenRead);
     }
 
     [Fact]
-    public async Task ReadUsageKeepsRateLimitsWhenTokenActivityFails()
+    public async Task TokenReadSucceedsWhenQuotaReadFails()
     {
-        await using var session = new FakeCodexAppServerSession(
-            """{ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 30 } } }""",
-            tokenUsageError: new InvalidOperationException("not supported"));
-        await using var provider = new CodexUsageProvider(session);
-        string? diagnostic = null;
-        provider.DiagnosticMessage += (_, message) => diagnostic = message;
+        var quotaSession = new FakeCodexAppServerSession(error: new InvalidOperationException("quota unavailable"));
+        var tokenSession = new FakeCodexAppServerSession();
+        await using var provider = new CodexUsageProvider(quotaSession, tokenSession);
 
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ReadUsageAsync());
+        var activity = Assert.IsType<TokenActivitySummary>(await provider.ReadTokenActivityAsync());
+
+        Assert.Equal(100, activity.LifetimeTokens);
+    }
+
+    [Fact]
+    public async Task QuotaReadSucceedsWhenTokenReadFails()
+    {
+        var quotaSession = new FakeCodexAppServerSession();
+        var tokenSession = new FakeCodexAppServerSession(error: new InvalidOperationException("token activity unavailable"));
+        await using var provider = new CodexUsageProvider(quotaSession, tokenSession);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ReadTokenActivityAsync());
         var snapshot = await provider.ReadUsageAsync();
 
         Assert.Single(snapshot.GeneralWindows);
-        Assert.Null(snapshot.TokenActivity);
-        Assert.Contains("rate limits remain active", diagnostic, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DisposalCancelsActiveReadsBeforeDisposingEitherSession()
+    {
+        var quotaSession = new FakeCodexAppServerSession(slow: true);
+        var tokenSession = new FakeCodexAppServerSession(slow: true);
+        var provider = new CodexUsageProvider(quotaSession, tokenSession);
+        var quotaRead = provider.ReadUsageAsync();
+        var tokenRead = provider.ReadTokenActivityAsync();
+
+        await provider.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => quotaRead);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tokenRead);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => provider.ReadTokenActivityAsync());
+        Assert.True(quotaSession.Disposed);
+        Assert.True(tokenSession.Disposed);
     }
 
     [Fact]
     public async Task ProviderForwardsRateLimitNotificationsOnly()
     {
-        await using var session = new FakeCodexAppServerSession(
-            """{ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 30 } } }""");
+        var session = new FakeCodexAppServerSession();
         await using var provider = new CodexUsageProvider(session);
         var notifications = 0;
         provider.RateLimitsChanged += (_, _) => notifications++;
-
         session.RaiseNotification("thread/updated");
         session.RaiseNotification("account/rateLimits/updated");
 
         Assert.Equal(1, notifications);
     }
 
-    private sealed class FakeCodexAppServerSession : ICodexAppServerSession
+    private sealed class FakeCodexAppServerSession(bool slow = false, Exception? error = null)
+        : ICodexAppServerSession
     {
-        private readonly JsonElement _rateLimits;
-        private readonly JsonElement _tokenUsage;
-        private readonly Exception? _tokenUsageError;
-        private readonly bool _slowTokenUsage;
+        private readonly JsonElement _rateLimits = ParseAndClone(
+            """{ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 30 } } }""");
+        private readonly JsonElement _tokenUsage = ParseAndClone("""{ "summary": { "lifetimeTokens": 100 } }""");
+        private int _activeRequests;
+        public int QuotaRequests { get; private set; }
         public int TokenRequests { get; private set; }
-
-        public FakeCodexAppServerSession(string rateLimits, Exception? tokenUsageError = null, bool slowTokenUsage = false)
-        {
-            _rateLimits = ParseAndClone(rateLimits);
-            _tokenUsage = ParseAndClone("""{ "summary": {} }""");
-            _tokenUsageError = tokenUsageError;
-            _slowTokenUsage = slowTokenUsage;
-        }
+        public bool Disposed { get; private set; }
 
         public event EventHandler<string>? NotificationReceived;
-
         public event EventHandler<string>? DiagnosticMessage
         {
             add { }
             remove { }
         }
 
-        public Task<JsonElement> RequestAsync(
+        public async Task<JsonElement> RequestAsync(
             string method,
             object? parameters,
             CancellationToken cancellationToken)
         {
-            _ = parameters;
+            Assert.Null(parameters);
             cancellationToken.ThrowIfCancellationRequested();
-            if (method == "account/rateLimits/read")
+            JsonElement response;
+            switch (method)
             {
-                return Task.FromResult(_rateLimits);
+                case "account/rateLimits/read":
+                    QuotaRequests++;
+                    response = _rateLimits;
+                    break;
+                case "account/usage/read":
+                    TokenRequests++;
+                    response = _tokenUsage;
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unexpected method {method}");
             }
 
-            if (_tokenUsageError is not null)
+            Interlocked.Increment(ref _activeRequests);
+            try
             {
-                return Task.FromException<JsonElement>(_tokenUsageError);
-            }
+                if (slow)
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
 
-            TokenRequests++;
-            if (_slowTokenUsage)
+                if (error is not null)
+                {
+                    throw error;
+                }
+
+                return response;
+            }
+            finally
             {
-                return DelayTokenAsync(cancellationToken);
+                Interlocked.Decrement(ref _activeRequests);
             }
-
-            return Task.FromResult(_tokenUsage);
-        }
-
-        private async Task<JsonElement> DelayTokenAsync(CancellationToken token)
-        {
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return _tokenUsage;
         }
 
         public void RaiseNotification(string method) =>
@@ -115,6 +152,9 @@ public sealed class CodexUsageProviderTests
 
         public ValueTask DisposeAsync()
         {
+            Assert.Equal(0, Volatile.Read(ref _activeRequests));
+            Assert.False(Disposed);
+            Disposed = true;
             NotificationReceived = null;
             return ValueTask.CompletedTask;
         }

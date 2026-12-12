@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private const double SettingsMinimumHeight = 520d;
 
     private readonly UsageMonitor _usageMonitor;
+    private readonly TokenActivityMonitor? _tokenActivityMonitor;
     private readonly RateLimitResetUseCase _resetUseCase;
     private readonly CodexActivityMonitor _activityMonitor;
     private readonly IActivityHookSetupService _activityHookSetupService;
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
     private readonly WidgetDensityStore _densityStore;
     private readonly DisplayedLimitPreferenceStore _displayedLimitPreferenceStore;
     private readonly TimeFormatPreferenceStore _timeFormatPreferenceStore;
+    private readonly DetailedViewSectionsStore _detailedSectionsStore;
     private readonly StartupRegistrationService _startupRegistration;
     private readonly TrayIconService _trayIcon;
     private readonly AppThemeController _themeController;
@@ -43,7 +45,9 @@ public partial class MainWindow : Window
     private WidgetDensity _density;
     private DisplayedLimitPreference _displayedLimitPreference;
     private TimeFormatPreference _timeFormatPreference;
+    private DetailedViewSections _enabledDetailedSections;
     private UsageSnapshot? _latestSnapshot;
+    private TokenActivitySummary? _latestTokenActivity;
     private string? _latestRefreshError;
     private UsageWidgetViewModel _viewModel = UsageWidgetViewModel.Loading();
     private bool _isRealActivityActive;
@@ -66,9 +70,12 @@ public partial class MainWindow : Window
         TrayIconService trayIcon,
         AppThemeController themeController,
         AppLanguageController languageController,
-        TimeFormatPreferenceStore timeFormatPreferenceStore)
+        TimeFormatPreferenceStore timeFormatPreferenceStore,
+        DetailedViewSectionsStore detailedSectionsStore,
+        TokenActivityMonitor? tokenActivityMonitor = null)
     {
         _usageMonitor = usageMonitor;
+        _tokenActivityMonitor = tokenActivityMonitor;
         _resetUseCase = resetUseCase;
         _activityMonitor = activityMonitor;
         _activityHookSetupService = activityHookSetupService;
@@ -81,15 +88,18 @@ public partial class MainWindow : Window
         _themeController = themeController;
         _languageController = languageController;
         _timeFormatPreferenceStore = timeFormatPreferenceStore;
+        _detailedSectionsStore = detailedSectionsStore;
         _displayMode = displayModeStore.Load();
         _density = densityStore.Load();
         _displayedLimitPreference = displayedLimitPreferenceStore.Load();
         _timeFormatPreference = timeFormatPreferenceStore.Load();
+        _enabledDetailedSections = _detailedSectionsStore.Load();
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
         _taskbarLabel.SetTimeFormatPreference(_timeFormatPreference);
         DataContext = _viewModel;
+        DetailedView.SetEnabledSections(_enabledDetailedSections);
         ApplyDensity(repositionBottomEdge: false);
         WireEvents();
     }
@@ -105,14 +115,23 @@ public partial class MainWindow : Window
         _usageMonitor.RefreshStarted += UsageMonitorOnRefreshStarted;
         _usageMonitor.SnapshotUpdated += UsageMonitorOnSnapshotUpdated;
         _usageMonitor.RefreshFailed += UsageMonitorOnRefreshFailed;
+        if (_tokenActivityMonitor is not null)
+        {
+            _tokenActivityMonitor.Updated += TokenActivityMonitorOnUpdated;
+        }
         DetailedView.ResetUseRequested += DetailedViewOnResetUseRequested;
+        DetailedView.PluginSettingsRequested += (_, _) =>
+        {
+            ShowSettings();
+            _settingsView?.ShowPluginPage();
+        };
         _activityMonitor.ActivityChanged += ActivityMonitorOnActivityChanged;
         _activityMonitor.ActivityUncertainChanged += ActivityMonitorOnUncertaintyChanged;
         _taskbarLabel.OpenRequested += (_, _) =>
             Dispatcher.BeginInvoke(_widgetVisibility.Show, DispatcherPriority.ApplicationIdle);
         _taskbarLabel.ToggleRequested += (_, _) => _widgetVisibility.Toggle();
         _taskbarLabel.RefreshRequested += (_, _) =>
-            Dispatcher.BeginInvoke(() => _ = _usageMonitor.RefreshAsync());
+            Dispatcher.BeginInvoke(() => _ = RefreshAsync());
         _taskbarLabel.SettingsRequested += (_, _) => Dispatcher.BeginInvoke(ShowSettings);
         _taskbarLabel.ActivityPreviewChanged += (_, _) =>
             Dispatcher.BeginInvoke(() =>
@@ -128,7 +147,7 @@ public partial class MainWindow : Window
 
         _trayIcon.OpenRequested += (_, _) => Dispatcher.BeginInvoke(_widgetVisibility.Show);
         _trayIcon.RefreshRequested += (_, _) =>
-            Dispatcher.BeginInvoke(() => _ = _usageMonitor.RefreshAsync());
+            Dispatcher.BeginInvoke(() => _ = RefreshAsync());
         _trayIcon.SettingsRequested += (_, _) => Dispatcher.BeginInvoke(ShowSettings);
         _trayIcon.DesktopModeRequested += (_, _) =>
             Dispatcher.BeginInvoke(() => SetDisplayMode(WidgetDisplayMode.DesktopWidget));
@@ -156,6 +175,7 @@ public partial class MainWindow : Window
             _taskbarLabel.ShowLabel();
         }
 
+        _tokenActivityMonitor?.SetEnabled(_enabledDetailedSections.HasFlag(DetailedViewSections.TokenActivity));
         await _usageMonitor.StartAsync();
     }
 
@@ -171,6 +191,13 @@ public partial class MainWindow : Window
 
     private void UsageMonitorOnRefreshFailed(string message) =>
         Dispatcher.BeginInvoke(() => RenderError(message));
+
+    private void TokenActivityMonitorOnUpdated(TokenActivitySummary? activity) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            _latestTokenActivity = activity;
+            SetViewModel(_viewModel);
+        });
 
     private void ActivityMonitorOnActivityChanged(bool isActive) =>
         Dispatcher.BeginInvoke(() =>
@@ -277,8 +304,8 @@ public partial class MainWindow : Window
 
     private void SetViewModel(UsageWidgetViewModel viewModel)
     {
-        _viewModel = viewModel;
-        DataContext = viewModel;
+        _viewModel = _tokenActivityMonitor is null ? viewModel : viewModel.WithTokenActivity(_latestTokenActivity);
+        DataContext = _viewModel;
     }
 
     private void ApplyDensity(bool repositionBottomEdge, bool returningFromSettings = false)
@@ -389,7 +416,8 @@ public partial class MainWindow : Window
             _codexLauncher,
             _themeController.AccentPalette,
             _languageController.Preference,
-            _timeFormatPreference);
+            _timeFormatPreference,
+            _enabledDetailedSections);
         view.ThemePreferenceChanged += _themeController.SetPreference;
         view.AccentPaletteChanged += _themeController.SetAccentPalette;
         view.WidgetDensityChanged += SetDensity;
@@ -397,6 +425,7 @@ public partial class MainWindow : Window
         view.StartWithWindowsChanged += SetStartupRegistration;
         view.LanguagePreferenceChanged += SetLanguagePreference;
         view.TimeFormatPreferenceChanged += SetTimeFormatPreference;
+        view.DetailedSectionsChanged += SetDetailedSections;
 
         _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
         _settingsView = view;
@@ -414,6 +443,14 @@ public partial class MainWindow : Window
 
         ResizeForPage(Math.Max(SettingsMinimumHeight, Height));
         SettingsBackButton.Focus();
+    }
+
+    private void SetDetailedSections(DetailedViewSections sections)
+    {
+        _enabledDetailedSections = sections;
+        _detailedSectionsStore.Save(sections);
+        DetailedView.SetEnabledSections(sections);
+        _tokenActivityMonitor?.SetEnabled(sections.HasFlag(DetailedViewSections.TokenActivity));
     }
 
     private void CloseSettings()
@@ -671,7 +708,13 @@ public partial class MainWindow : Window
     }
 
     private async void RefreshButton_OnClick(object sender, RoutedEventArgs e) =>
-        await _usageMonitor.RefreshAsync();
+        await RefreshAsync();
+
+    private Task RefreshAsync()
+    {
+        _tokenActivityMonitor?.RequestRefresh();
+        return _usageMonitor.RefreshAsync();
+    }
 
     private void DensityButton_OnClick(object sender, RoutedEventArgs e) =>
         SetDensity(
@@ -721,6 +764,11 @@ public partial class MainWindow : Window
         _taskbarLabel.HideLabel();
         _taskbarLabel.CloseLabel();
         _trayIcon.Dispose();
+        if (_tokenActivityMonitor is not null)
+        {
+            _tokenActivityMonitor.Updated -= TokenActivityMonitorOnUpdated;
+            _tokenActivityMonitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
         _activityMonitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _usageMonitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
         if (closeAction == MainWindowCloseAction.CloseAndShutdownApplication)

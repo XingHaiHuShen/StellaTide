@@ -6,7 +6,7 @@ using CodexUsageWidget.Localization;
 
 namespace CodexUsageWidget.Views.ViewModels;
 
-public sealed class UsageWidgetViewModel
+public sealed record UsageWidgetViewModel
 {
     private UsageWidgetViewModel()
     {
@@ -50,6 +50,11 @@ public sealed class UsageWidgetViewModel
     public double? HeadlineRemainingPercent { get; private init; }
 
     public DateTimeOffset? HeadlineResetsAt { get; private init; }
+
+    internal UsageWidgetViewModel WithTokenActivity(TokenActivitySummary? activity) => this with
+    {
+        TokenActivity = activity is null ? null : new TokenActivityViewModel(activity)
+    };
 
     public static UsageWidgetViewModel Loading(string? updatedText = null) => new()
     {

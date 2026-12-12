@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Domain;
 
@@ -7,11 +8,10 @@ public sealed class CodexUsageProvider : IUsageProvider
 {
     private readonly ICodexAppServerSession _session;
     private readonly ICodexAppServerSession _tokenSession;
-    private readonly object _tokenLock = new();
+    private readonly Lock _lifetimeLock = new();
     private readonly CancellationTokenSource _lifetime = new();
-    private Task? _tokenRefresh;
-    private TokenActivitySummary? _tokenActivity;
-    private DateTimeOffset _nextTokenRefresh;
+    private readonly HashSet<Task> _activeRequests = [];
+    private Task? _disposeTask;
     private bool _disposed;
 
     public CodexUsageProvider(ICodexAppServerSession session, ICodexAppServerSession? tokenSession = null)
@@ -23,61 +23,51 @@ public sealed class CodexUsageProvider : IUsageProvider
     }
 
     public event EventHandler? RateLimitsChanged;
-
     public event EventHandler<string>? DiagnosticMessage;
 
     public async Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        var result = await RequestAsync(_session, "account/rateLimits/read", cancellationToken)
+            .ConfigureAwait(false);
+        var rateLimits = CodexRateLimitsParser.Parse(result);
 
-        var rateLimitsTask = _session.RequestAsync(
-            "account/rateLimits/read",
-            parameters: null,
-            cancellationToken);
-        var rateLimits = CodexRateLimitsParser.Parse(
-            await rateLimitsTask.ConfigureAwait(false));
-        lock (_tokenLock)
-        {
-            if ((_tokenRefresh is null || _tokenRefresh.IsCompleted) && DateTimeOffset.UtcNow >= _nextTokenRefresh)
-            {
-                _nextTokenRefresh = DateTimeOffset.UtcNow.AddMinutes(5);
-                _tokenRefresh = RefreshTokenActivityAsync();
-            }
-
-            return new UsageSnapshot(rateLimits, _tokenActivity, DateTimeOffset.Now);
-        }
+        return new UsageSnapshot(rateLimits, TokenActivity: null, DateTimeOffset.Now);
     }
 
-    private async Task RefreshTokenActivityAsync()
+    public async Task<TokenActivitySummary?> ReadTokenActivityAsync(CancellationToken cancellationToken = default)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        var result = await RequestAsync(_tokenSession, "account/usage/read", cancellationToken)
+            .ConfigureAwait(false);
+        return CodexTokenUsageParser.Parse(result);
+    }
+
+    private async Task<JsonElement> RequestAsync(
+        ICodexAppServerSession session,
+        string method,
+        CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationTokenSource linkedCancellation;
+        lock (_lifetimeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+            _activeRequests.Add(completion.Task);
+        }
+
         try
         {
-            var result = await _tokenSession.RequestAsync(
-                    "account/usage/read",
-                    parameters: null,
-                    timeout.Token)
+            return await session.RequestAsync(method, parameters: null, linkedCancellation.Token)
                 .ConfigureAwait(false);
-            var activity = CodexTokenUsageParser.Parse(result);
-            lock (_tokenLock)
-            {
-                _tokenActivity = activity;
-            }
-            // A later normal refresh includes the cached statistics. Core limits never wait for them.
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        finally
         {
-        }
-        catch (Exception ex)
-        {
-            lock (_tokenLock)
+            linkedCancellation.Dispose();
+            lock (_lifetimeLock)
             {
-                _nextTokenRefresh = DateTimeOffset.UtcNow.AddMinutes(1);
+                _activeRequests.Remove(completion.Task);
+                completion.SetResult();
             }
-            DiagnosticMessage?.Invoke(
-                this,
-                $"Token activity is unavailable; rate limits remain active. {ex.Message}");
         }
     }
 
@@ -92,26 +82,41 @@ public sealed class CodexUsageProvider : IUsageProvider
     private void SessionOnDiagnosticMessage(object? sender, string message) =>
         DiagnosticMessage?.Invoke(this, message);
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_disposed)
+        lock (_lifetimeLock)
         {
-            return;
-        }
+            if (_disposeTask is null)
+            {
+                _disposed = true;
+                _disposeTask = DisposeCoreAsync(_activeRequests.ToArray());
+            }
 
-        _disposed = true;
-        await _lifetime.CancelAsync().ConfigureAwait(false);
-        if (_tokenRefresh is { } refresh)
-        {
-            await refresh.ConfigureAwait(false);
+            return new ValueTask(_disposeTask);
         }
+    }
+
+    private async Task DisposeCoreAsync(Task[] activeRequests)
+    {
         _session.NotificationReceived -= SessionOnNotificationReceived;
         _session.DiagnosticMessage -= SessionOnDiagnosticMessage;
-        await _session.DisposeAsync().ConfigureAwait(false);
-        if (!ReferenceEquals(_tokenSession, _session))
+
+        using (_lifetime)
         {
-            await _tokenSession.DisposeAsync().ConfigureAwait(false);
+            await _lifetime.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(activeRequests).ConfigureAwait(false);
+
+            try
+            {
+                await _session.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (!ReferenceEquals(_tokenSession, _session))
+                {
+                    await _tokenSession.DisposeAsync().ConfigureAwait(false);
+                }
+            }
         }
-        _lifetime.Dispose();
     }
 }

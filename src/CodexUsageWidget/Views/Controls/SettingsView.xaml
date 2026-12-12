@@ -274,8 +274,8 @@
                 <RadioButton x:Name="InterfaceCategory" GroupName="SettingsCategory"
                              Content="{localization:Loc Settings_TabInterface}"
                              Checked="Category_OnChecked" Style="{StaticResource SettingsSegment}" />
-                <RadioButton x:Name="UsageCategory" GroupName="SettingsCategory"
-                             Content="{localization:Loc Settings_TabUsage}"
+                <RadioButton x:Name="PluginsCategory" GroupName="SettingsCategory"
+                             Content="{localization:Loc Settings_TabPlugins}"
                              Checked="Category_OnChecked" Style="{StaticResource SettingsSegment}" />
                 <RadioButton x:Name="RuntimeCategory" GroupName="SettingsCategory"
                              Content="{localization:Loc Settings_TabRuntime}"
@@ -384,8 +384,14 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <StackPanel x:Name="UsageSection" Visibility="Collapsed">
-                    <TextBlock Text="{localization:Loc Settings_GroupQuota}" Style="{StaticResource PreferenceHeading}" />
+                <StackPanel x:Name="PluginsSection" Visibility="Collapsed">
+                    <TextBlock Text="{localization:Loc Settings_GroupDetailedModules}" Style="{StaticResource PreferenceHeading}" />
+                    <Border Style="{StaticResource PreferenceCard}">
+                        <StackPanel x:Name="DetailedSectionOptions" />
+                    </Border>
+
+                    <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
+                               Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
                     <Border Style="{StaticResource PreferenceCard}">
                         <DockPanel Style="{StaticResource PreferenceRow}">
                             <ComboBox x:Name="DisplayedLimitPicker" DockPanel.Dock="Right"

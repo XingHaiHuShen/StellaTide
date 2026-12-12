@@ -12,6 +12,8 @@ public static class AppPaths
 
     public static string WidgetDensityFile => Path.Combine(LocalDataDirectory, "widget-density.txt");
 
+    public static string DetailedViewSectionsFile => Path.Combine(LocalDataDirectory, "detail-modules.txt");
+
     public static string DisplayedLimitPreferenceFile => Path.Combine(
         LocalDataDirectory,
         "displayed-limit.txt");

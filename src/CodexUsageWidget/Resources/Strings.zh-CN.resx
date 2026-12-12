@@ -99,17 +99,24 @@
   <data name="Token_Days" xml:space="preserve"><value>{0} 天</value></data>
   <data name="Token_Count" xml:space="preserve"><value>{0} Token</value></data>
   <data name="Token_ChartPeak" xml:space="preserve"><value>图表峰值的 {0}%</value></data>
+  <data name="Token_ChartSourceAccount" xml:space="preserve"><value>账号统计</value></data>
+  <data name="Token_ChartSourceLocal" xml:space="preserve"><value>本机统计</value></data>
+  <data name="Token_ChartUnavailable" xml:space="preserve"><value>暂无数据</value></data>
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0} 小时 {1} 分钟</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0} 分钟</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>选择 Codex 用量小组件的外观和行为。</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
   <data name="Settings_PageApplied" xml:space="preserve"><value>选项即时生效</value></data>
   <data name="Settings_TabInterface" xml:space="preserve"><value>界面</value></data>
-  <data name="Settings_TabUsage" xml:space="preserve"><value>用量</value></data>
+  <data name="Settings_TabPlugins" xml:space="preserve"><value>插件</value></data>
   <data name="Settings_TabRuntime" xml:space="preserve"><value>运行</value></data>
   <data name="Settings_GroupAppearance" xml:space="preserve"><value>外观</value></data>
   <data name="Settings_GroupDisplay" xml:space="preserve"><value>显示</value></data>
-  <data name="Settings_GroupQuota" xml:space="preserve"><value>额度显示</value></data>
+  <data name="Settings_GroupDetailedModules" xml:space="preserve"><value>详情模块</value></data>
+  <data name="Settings_GroupUsageDisplay" xml:space="preserve"><value>用量显示</value></data>
+  <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>详情模块已全部关闭。</value></data>
+  <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>打开插件设置</value></data>
+  <data name="DetailPlugins_NoData" xml:space="preserve"><value>所选详情模块暂无可显示的数据。</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>启动</value></data>
   <data name="Settings_GroupCodex" xml:space="preserve"><value>Codex 集成</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>跟随系统</value></data>

@@ -99,17 +99,24 @@
   <data name="Token_Days" xml:space="preserve"><value>{0} days</value></data>
   <data name="Token_Count" xml:space="preserve"><value>{0} tokens</value></data>
   <data name="Token_ChartPeak" xml:space="preserve"><value>{0}% of chart peak</value></data>
+  <data name="Token_ChartSourceAccount" xml:space="preserve"><value>Account statistics</value></data>
+  <data name="Token_ChartSourceLocal" xml:space="preserve"><value>Local statistics</value></data>
+  <data name="Token_ChartUnavailable" xml:space="preserve"><value>No data</value></data>
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0}h {1}m</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0}m</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>Choose how Codex Usage Widget looks and behaves.</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
   <data name="Settings_PageApplied" xml:space="preserve"><value>Changes apply immediately</value></data>
   <data name="Settings_TabInterface" xml:space="preserve"><value>Interface</value></data>
-  <data name="Settings_TabUsage" xml:space="preserve"><value>Usage</value></data>
+  <data name="Settings_TabPlugins" xml:space="preserve"><value>Plugins</value></data>
   <data name="Settings_TabRuntime" xml:space="preserve"><value>Run</value></data>
   <data name="Settings_GroupAppearance" xml:space="preserve"><value>APPEARANCE</value></data>
   <data name="Settings_GroupDisplay" xml:space="preserve"><value>DISPLAY</value></data>
-  <data name="Settings_GroupQuota" xml:space="preserve"><value>QUOTA DISPLAY</value></data>
+  <data name="Settings_GroupDetailedModules" xml:space="preserve"><value>DETAIL MODULES</value></data>
+  <data name="Settings_GroupUsageDisplay" xml:space="preserve"><value>USAGE DISPLAY</value></data>
+  <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>All detail modules are turned off.</value></data>
+  <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>Open plugin settings</value></data>
+  <data name="DetailPlugins_NoData" xml:space="preserve"><value>The selected detail modules have no data to display.</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>STARTUP</value></data>
   <data name="Settings_GroupCodex" xml:space="preserve"><value>CODEX INTEGRATION</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>System</value></data>

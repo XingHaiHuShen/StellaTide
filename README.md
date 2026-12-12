@@ -66,8 +66,9 @@ widget falls back to an available window when Codex does not return the selected
 
 ![Codex Usage Widget detailed preview](docs/images/detailed-widget.png)
 
-Token activity is informational. Token counts do not map directly to the remaining
-subscription percentage.
+Token activity shows the last 28 calendar days. Each day uses the account total when
+available, with local Codex session counts filling missing days. Hover over a day to see
+its source. The summary metrics come from the account. Token counts are informational.
 
 In the detailed Overview, the weekly limit shows a signed margin such as `Margin +15%`.
 A positive margin means more quota remains than an even pace through the account's
@@ -107,7 +108,9 @@ and recovery behavior.
 
 ## Privacy and local data
 
-The widget talks only to the locally installed Codex CLI. It does not scrape a browser,
+The widget talks only to the locally installed Codex CLI. For Token activity, it also
+reads timestamps and token-count events from local Codex session logs. It does not store
+or send transcript content. It does not scrape a browser,
 read authentication secrets, send telemetry, or use a remote backend. Codex remains the
 owner of authentication.
 

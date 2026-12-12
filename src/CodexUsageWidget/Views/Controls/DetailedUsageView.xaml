@@ -3,150 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:CodexUsageWidget.Views.Controls"
              xmlns:localization="clr-namespace:CodexUsageWidget.Views.Localization">
-    <UserControl.Resources>
-        <Style x:Key="CompactInlineActionButton" TargetType="Button">
-            <Setter Property="MinWidth" Value="66" />
-            <Setter Property="Height" Value="24" />
-            <Setter Property="Padding" Value="8,0" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-            <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid x:Name="ButtonRoot">
-                            <Border Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"
-                                    SnapsToDevicePixels="True" />
-                            <Border x:Name="AccentSurface"
-                                    Background="{DynamicResource AccentPrimaryBrush}"
-                                    BorderBrush="{DynamicResource AccentPrimaryBorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"
-                                    IsHitTestVisible="False"
-                                    Opacity="0"
-                                    SnapsToDevicePixels="True" />
-                            <Border x:Name="PressedSurface"
-                                    BorderBrush="{DynamicResource AccentPrimaryBorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"
-                                    IsHitTestVisible="False"
-                                    Opacity="0"
-                                    SnapsToDevicePixels="True">
-                                <Border.Background>
-                                    <SolidColorBrush Color="{DynamicResource AccentPrimaryPressedColor}" />
-                                </Border.Background>
-                            </Border>
-                            <Border x:Name="FocusBorder"
-                                    BorderBrush="{DynamicResource AccentPrimaryBorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"
-                                    IsHitTestVisible="False"
-                                    Opacity="0"
-                                    SnapsToDevicePixels="True" />
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              Margin="{TemplateBinding Padding}"
-                                              VerticalAlignment="Center">
-                                <ContentPresenter.RenderTransform>
-                                    <TranslateTransform Y="-1" />
-                                </ContentPresenter.RenderTransform>
-                            </ContentPresenter>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard HandoffBehavior="SnapshotAndReplace">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="AccentSurface"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="1"
-                                                             Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard HandoffBehavior="SnapshotAndReplace">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="AccentSurface"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0"
-                                                             Duration="0:0:0.12">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard HandoffBehavior="SnapshotAndReplace">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="FocusBorder"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="1"
-                                                             Duration="0:0:0.12" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard HandoffBehavior="SnapshotAndReplace">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="FocusBorder"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0"
-                                                             Duration="0:0:0.10" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard HandoffBehavior="SnapshotAndReplace">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="PressedSurface"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="1"
-                                                             Duration="0:0:0.06" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard HandoffBehavior="SnapshotAndReplace">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="PressedSurface"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0"
-                                                             Duration="0:0:0.08" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ButtonRoot" Property="Opacity" Value="0.45" />
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </UserControl.Resources>
     <ScrollViewer x:Name="DetailsScrollViewer"
                   Margin="16,4,10,8"
                   Padding="0,0,4,0"
@@ -154,256 +10,40 @@
                   HorizontalScrollBarVisibility="Disabled"
                   Style="{StaticResource SlimScrollViewer}">
         <StackPanel>
-            <Border Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{localization:Loc Usage_SectionOverview}" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding HeadlineRemainingText}"
-                                   FontFamily="{StaticResource UiFont}"
-                                   FontSize="16"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimary}" />
-                    </Grid>
-                    <Border Visibility="{Binding HasWarning, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            Margin="0,0,0,8"
-                            Padding="9,6"
-                            Background="{DynamicResource NoticeBackgroundBrush}"
-                            CornerRadius="6">
-                        <TextBlock Text="{Binding WarningText}"
-                                   TextWrapping="Wrap"
-                                   Style="{StaticResource SupportingText}"
-                                   Foreground="{DynamicResource NoticeForegroundBrush}" />
-                    </Border>
-                    <ItemsControl ItemsSource="{Binding GeneralLimits}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <controls:UsageLimitRow ShowWeeklyReference="True"
-                                                        ShowLiveResetCountdown="True" />
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
+            <Border x:Name="StandaloneWarning"
+                    Margin="0,0,0,8"
+                    Padding="9,6"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource NoticeBackgroundBrush}"
+                    CornerRadius="6">
+                <TextBlock Text="{Binding WarningText}"
+                           TextWrapping="Wrap"
+                           Style="{StaticResource SupportingText}"
+                           Foreground="{DynamicResource NoticeForegroundBrush}" />
             </Border>
-
-            <Border Visibility="{Binding HasAccountMetrics, Converter={StaticResource BooleanToVisibilityConverter}}"
-                    Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <TextBlock Text="{localization:Loc Usage_SectionCreditsLimits}"
-                               Margin="0,0,0,9"
-                               Style="{StaticResource SectionTitle}" />
-                    <ItemsControl ItemsSource="{Binding AccountMetrics}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,3">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Label}"
-                                               Style="{StaticResource SupportingText}" />
-                                    <TextBlock Grid.Column="1"
-                                               Margin="12,0,0,0"
-                                               Text="{Binding Value}"
-                                               TextAlignment="Right"
-                                               FontFamily="{StaticResource UiFont}"
-                                               FontSize="12"
-                                               FontWeight="Medium"
-                                               Foreground="{DynamicResource TextPrimary}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <StackPanel Visibility="{Binding HasResetCredits, Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <Grid Margin="0,3,0,0"
-                              DataContext="{Binding ResetCredits}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{localization:Loc Usage_RateLimitResets}"
-                                       VerticalAlignment="Center"
-                                       Style="{StaticResource SupportingText}" />
-                            <TextBlock Grid.Column="1"
-                                       Margin="12,0,0,0"
-                                       VerticalAlignment="Center"
-                                       Text="{Binding AvailableText}"
-                                       ToolTip="{Binding ToolTipText}"
-                                       TextAlignment="Right"
-                                       FontFamily="{StaticResource UiFont}"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource TextPrimary}" />
-                            <Button x:Name="ResetDetailsButton"
-                                    Grid.Column="2"
-                                    Width="24"
-                                    Height="24"
-                                    Margin="4,0,-5,0"
-                                    Visibility="{Binding HasSelectableCredits, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                    ToolTip="{localization:Loc Usage_ResetExpandTooltip}"
-                                    AutomationProperties.Name="{localization:Loc Usage_ResetExpandTooltip}"
-                                    Style="{StaticResource IconButton}"
-                                    Click="ResetDetailsButton_OnClick">
-                                <Viewbox Width="14" Height="14">
-                                    <Canvas Width="14" Height="14">
-                                        <Path Data="M3.5,5 L7,8 L10.5,5"
-                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                              StrokeThickness="1.4"
-                                              StrokeStartLineCap="Round"
-                                              StrokeEndLineCap="Round"
-                                              StrokeLineJoin="Round">
-                                            <Path.RenderTransform>
-                                                <RotateTransform x:Name="ResetDetailsGlyphRotation"
-                                                                 CenterX="7"
-                                                                 CenterY="7" />
-                                            </Path.RenderTransform>
-                                        </Path>
-                                    </Canvas>
-                                </Viewbox>
-                            </Button>
-                        </Grid>
-                        <Border x:Name="ResetDetailsPanel"
-                                Margin="0,7,0,2"
-                                Padding="8,5"
-                                Visibility="Collapsed"
-                                Background="{DynamicResource SubtleSurfaceBrush}"
-                                BorderBrush="{DynamicResource CardBorder}"
-                                BorderThickness="1"
-                                CornerRadius="7"
-                                DataContext="{Binding ResetCredits}">
-                            <ItemsControl x:Name="ResetCreditsItems"
-                                          ItemsSource="{Binding Credits}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,3">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock VerticalAlignment="Center"
-                                                       Text="{Binding ExpirationText}"
-                                                       Style="{StaticResource SupportingText}"
-                                                       Foreground="{DynamicResource TextSecondary}" />
-                                            <Button Grid.Column="1"
-                                                    Margin="10,0,0,0"
-                                                    Content="{Binding UseButtonText}"
-                                                    Style="{StaticResource CompactInlineActionButton}"
-                                                    Click="UseResetButton_OnClick" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Border>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <Border Visibility="{Binding HasTokenActivity, Converter={StaticResource BooleanToVisibilityConverter}}"
-                    Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <Grid Margin="0,0,0,9">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{localization:Loc Usage_SectionTokenActivity}" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Grid.Column="1"
-                                   Text="{localization:Loc Usage_NotQuotaConsumption}"
-                                   Style="{StaticResource SupportingText}"
-                                   Foreground="{DynamicResource TextTertiary}" />
-                    </Grid>
-
-                    <ItemsControl Height="48"
-                                  Margin="0,0,0,9"
-                                  HorizontalAlignment="Center"
-                                  VerticalAlignment="Bottom"
-                                  ItemsSource="{Binding TokenActivity.DailyBars}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Width="10"
-                                      Height="48"
-                                      ToolTipService.InitialShowDelay="150"
-                                      ToolTipService.BetweenShowDelay="0"
-                                      ToolTipService.ShowDuration="15000"
-                                      ToolTipService.Placement="MousePoint"
-                                      ToolTipService.HorizontalOffset="10"
-                                      ToolTipService.VerticalOffset="10">
-                                    <Grid.ToolTip>
-                                        <ToolTip DataContext="{Binding PlacementTarget.DataContext,
-                                                                       RelativeSource={RelativeSource Self}}">
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding DateText}"
-                                                           Foreground="{DynamicResource TextSecondary}" />
-                                                <TextBlock Margin="0,3,0,0"
-                                                           Text="{Binding TokensText}"
-                                                           FontSize="13"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource AccentDataBrush}" />
-                                                <TextBlock Margin="0,2,0,0"
-                                                           Text="{Binding PeakComparisonText}"
-                                                           Foreground="{DynamicResource TextTertiary}" />
-                                            </StackPanel>
-                                        </ToolTip>
-                                    </Grid.ToolTip>
-                                    <Border Width="8"
-                                            Height="{Binding Height}"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Bottom"
-                                            Background="{DynamicResource AccentDataBrush}"
-                                            CornerRadius="2,2,0,0" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-
-                    <ItemsControl ItemsSource="{Binding TokenActivity.Metrics}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <UniformGrid Columns="2" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="0,3,10,5">
-                                    <TextBlock Text="{Binding Label}"
-                                               Style="{StaticResource SupportingText}"
-                                               Foreground="{DynamicResource TextTertiary}" />
-                                    <TextBlock Text="{Binding Value}"
-                                               FontFamily="{StaticResource UiFont}"
-                                               FontSize="12"
-                                               FontWeight="Medium"
-                                               Foreground="{DynamicResource TextPrimary}" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Border>
-
-            <Border Visibility="{Binding HasModelLimits, Converter={StaticResource BooleanToVisibilityConverter}}"
-                    Style="{StaticResource SectionCard}">
-                <StackPanel>
-                    <TextBlock Text="{localization:Loc Usage_SectionModelLimits}"
-                               Margin="0,0,0,8"
-                               Style="{StaticResource SectionTitle}" />
-                    <ItemsControl ItemsSource="{Binding ModelLimits}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <controls:UsageLimitRow />
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Border>
+            <StackPanel x:Name="PluginHost" />
+            <controls:DetailedModelLimitsSection x:Name="ModelLimitsSection" />
+            <StackPanel x:Name="AllDisabledPanel"
+                        Margin="0,48,0,0"
+                        HorizontalAlignment="Center"
+                        Visibility="Collapsed">
+                <TextBlock x:Name="AllDisabledMessage"
+                           Text="{localization:Loc DetailPlugins_AllDisabled}"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Style="{StaticResource SupportingText}" />
+                <Button Content="{localization:Loc DetailPlugins_OpenSettings}"
+                        Margin="0,8,0,0"
+                        HorizontalAlignment="Center"
+                        Style="{StaticResource DialogButton}"
+                        Click="OpenPluginSettingsButton_OnClick" />
+            </StackPanel>
+            <TextBlock x:Name="NoDataMessage"
+                       Margin="0,6,0,0"
+                       Text="{localization:Loc DetailPlugins_NoData}"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed"
+                       Style="{StaticResource SupportingText}" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

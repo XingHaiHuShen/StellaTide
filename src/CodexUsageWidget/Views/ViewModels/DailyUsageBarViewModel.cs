@@ -4,4 +4,8 @@ public sealed record DailyUsageBarViewModel(
     double Height,
     string DateText,
     string TokensText,
-    string PeakComparisonText);
+    string? SourceText,
+    string? PeakComparisonText)
+{
+    public bool HasUsage => SourceText is not null;
+}

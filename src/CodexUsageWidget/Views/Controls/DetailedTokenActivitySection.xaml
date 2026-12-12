@@ -1,0 +1,110 @@
+<UserControl x:Class="CodexUsageWidget.Views.Controls.DetailedTokenActivitySection"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:CodexUsageWidget.Views.Controls"
+             xmlns:localization="clr-namespace:CodexUsageWidget.Views.Localization">
+    <Border Style="{StaticResource SectionCard}">
+        <StackPanel>
+            <Grid Margin="0,0,0,9">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{localization:Loc Usage_SectionTokenActivity}" Style="{StaticResource SectionTitle}" />
+                <TextBlock Grid.Column="1"
+                           Text="{localization:Loc Usage_NotQuotaConsumption}"
+                           Style="{StaticResource SupportingText}"
+                           Foreground="{DynamicResource TextTertiary}" />
+            </Grid>
+
+            <ItemsControl Height="48"
+                          Margin="0,0,0,9"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Bottom"
+                          ItemsSource="{Binding TokenActivity.DailyBars}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Width="10"
+                              Height="48"
+                              Background="Transparent"
+                              ToolTipService.InitialShowDelay="150"
+                              ToolTipService.BetweenShowDelay="0"
+                              ToolTipService.ShowDuration="15000"
+                              ToolTipService.Placement="MousePoint"
+                              ToolTipService.HorizontalOffset="10"
+                              ToolTipService.VerticalOffset="10">
+                            <Grid.ToolTip>
+                                <ToolTip DataContext="{Binding PlacementTarget.DataContext,
+                                                               RelativeSource={RelativeSource Self}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding DateText}"
+                                                   Foreground="{DynamicResource TextSecondary}" />
+                                        <TextBlock Margin="0,3,0,0"
+                                                   Text="{Binding TokensText}"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentDataBrush}" />
+                                        <StackPanel Visibility="{Binding HasUsage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                            <TextBlock Margin="0,2,0,0"
+                                                       Text="{Binding SourceText}"
+                                                       Foreground="{DynamicResource TextSecondary}" />
+                                            <TextBlock Margin="0,2,0,0"
+                                                       Text="{Binding PeakComparisonText}"
+                                                       Foreground="{DynamicResource TextTertiary}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </ToolTip>
+                            </Grid.ToolTip>
+                            <Border Width="8"
+                                    Height="{Binding Height}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Bottom"
+                                    CornerRadius="2,2,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource AccentDataBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasUsage}" Value="False">
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource TextTertiary}" />
+                                                <Setter Property="BorderThickness" Value="1" />
+                                                <Setter Property="Opacity" Value="0.65" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding TokenActivity.Metrics}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,3,10,5">
+                            <TextBlock Text="{Binding Label}"
+                                       Style="{StaticResource SupportingText}"
+                                       Foreground="{DynamicResource TextTertiary}" />
+                            <TextBlock Text="{Binding Value}"
+                                       FontFamily="{StaticResource UiFont}"
+                                       FontSize="12"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextPrimary}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</UserControl>

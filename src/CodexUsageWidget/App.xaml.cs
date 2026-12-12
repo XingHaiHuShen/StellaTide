@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Infrastructure;
@@ -48,6 +49,7 @@ public partial class App : System.Windows.Application, IDisposable
         _exceptionHandler = new GlobalExceptionHandler(this, _logger);
 
         CodexActivityMonitor? activityMonitor = null;
+        TokenActivityMonitor? tokenActivityMonitor = null;
         try
         {
             var appServerSession = new CodexAppServerSession();
@@ -71,6 +73,20 @@ public partial class App : System.Windows.Application, IDisposable
             var usageMonitor = new UsageMonitor(usageProvider);
             usageMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
             var resetUseCase = new RateLimitResetUseCase(resetConsumer, usageMonitor);
+
+            if (!usagePreviewEnabled)
+            {
+                var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+                if (string.IsNullOrWhiteSpace(codexHome))
+                {
+                    codexHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+                }
+
+                var localTokenUsage = new LocalTokenUsageSource(codexHome);
+                tokenActivityMonitor = new TokenActivityMonitor(
+                    codexUsageProvider.ReadTokenActivityAsync, localTokenUsage.ReadRecent);
+                tokenActivityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+            }
 
             activityMonitor = new CodexActivityMonitor(
                 new CodexActivityPipeSignalSource(),
@@ -109,7 +125,9 @@ public partial class App : System.Windows.Application, IDisposable
                 new TrayIconService(),
                 _themeController,
                 _languageController,
-                new TimeFormatPreferenceStore());
+                new TimeFormatPreferenceStore(),
+                new DetailedViewSectionsStore(),
+                tokenActivityMonitor);
             MainWindow = window;
             activityMonitor.StartAsync().GetAwaiter().GetResult();
             window.Show();
@@ -122,6 +140,7 @@ public partial class App : System.Windows.Application, IDisposable
         }
         catch (Exception ex)
         {
+            tokenActivityMonitor?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             activityMonitor?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _logger.LogError("Application startup failed.", ex);
             System.Windows.MessageBox.Show(

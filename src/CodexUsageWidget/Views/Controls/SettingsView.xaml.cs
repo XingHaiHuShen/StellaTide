@@ -1,7 +1,12 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Infrastructure.Settings;
+using CodexUsageWidget.Localization;
+using Binding = System.Windows.Data.Binding;
+using CheckBox = System.Windows.Controls.CheckBox;
 
 namespace CodexUsageWidget.Views.Controls;
 
@@ -19,7 +24,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         ICodexLauncher codexLauncher,
         AccentPalette accentPalette = AccentPalette.Blue,
         LanguagePreference languagePreference = LanguagePreference.System,
-        TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic)
+        TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
+        DetailedViewSections enabledSections = DetailedViewSections.All)
     {
         _suppressChangeEvents = true;
         InitializeComponent();
@@ -35,6 +41,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetStartWithWindowsEnabled(startWithWindowsEnabled);
         SetLanguagePreference(languagePreference);
         SetTimeFormatPreference(timeFormatPreference);
+        InitializeDetailedSectionOptions(enabledSections);
         _suppressChangeEvents = false;
     }
 
@@ -45,6 +52,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     public event Action<WidgetDensity>? WidgetDensityChanged;
 
     public event Action<DisplayedLimitPreference>? DisplayedLimitPreferenceChanged;
+
+    public event Action<DetailedViewSections>? DetailedSectionsChanged;
 
     public event Action<bool>? StartWithWindowsChanged;
 
@@ -69,6 +78,10 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                     : PinkAccentOption.IsChecked == true
                         ? AccentPalette.Pink
                         : AccentPalette.Blue;
+
+    public DetailedViewSections EnabledSections { get; private set; }
+
+    internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
 
     public DisplayedLimitPreference SelectedDisplayedLimit =>
         DisplayedLimitPicker.SelectedItem == WeeklyLimitOption
@@ -113,7 +126,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     private void Category_OnChecked(object sender, RoutedEventArgs e)
     {
         InterfaceSection.Visibility = InterfaceCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        UsageSection.Visibility = UsageCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PluginsSection.Visibility = PluginsCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         RuntimeSection.Visibility = RuntimeCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         SettingsScrollViewer.ScrollToTop();
     }
@@ -178,6 +191,51 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             _ => AutomaticTimeOption
         };
         _suppressChangeEvents = previousSuppression;
+    }
+
+    private void InitializeDetailedSectionOptions(DetailedViewSections enabledSections)
+    {
+        EnabledSections = enabledSections & DetailedViewSections.All;
+        var switchStyle = (Style)FindResource("SettingsSwitch");
+        var dividerStyle = (Style)FindResource("PreferenceDivider");
+
+        foreach (var plugin in DetailedPluginCatalog.All)
+        {
+            if (DetailedSectionOptions.Children.Count > 0)
+            {
+                DetailedSectionOptions.Children.Add(new Border { Style = dividerStyle });
+            }
+
+            var option = new CheckBox
+            {
+                Style = switchStyle,
+                Tag = plugin.Id,
+                IsChecked = (EnabledSections & plugin.Id) != DetailedViewSections.None
+            };
+            var title = new Binding($"[{plugin.TitleResourceKey}]")
+            {
+                Source = Strings.Current,
+                Mode = BindingMode.OneWay
+            };
+            option.SetBinding(ContentControl.ContentProperty, title);
+            option.SetBinding(AutomationProperties.NameProperty, title);
+            option.Checked += DetailedSectionOption_OnChanged;
+            option.Unchecked += DetailedSectionOption_OnChanged;
+            DetailedSectionOptions.Children.Add(option);
+        }
+    }
+
+    private void DetailedSectionOption_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressChangeEvents || sender is not CheckBox { Tag: DetailedViewSections section } option)
+        {
+            return;
+        }
+
+        EnabledSections = option.IsChecked == true
+            ? EnabledSections | section
+            : EnabledSections & ~section;
+        DetailedSectionsChanged?.Invoke(EnabledSections);
     }
 
     private void SetSelectedTheme(ThemePreference preference)

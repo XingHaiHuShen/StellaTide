@@ -6,19 +6,17 @@ namespace CodexUsageWidget.Views.ViewModels;
 
 public sealed class TokenActivityViewModel
 {
-    private const int MaximumChartDays = 28;
-
     public TokenActivityViewModel(TokenActivitySummary activity)
     {
         Metrics = BuildMetrics(activity);
-        DailyBars = BuildDailyBars(activity.DailyUsage);
+        DailyBars = BuildDailyBars(activity);
     }
 
     public IReadOnlyList<DetailMetricViewModel> Metrics { get; }
 
     public IReadOnlyList<DailyUsageBarViewModel> DailyBars { get; }
 
-    public bool HasDailyUsage => DailyBars.Count > 0;
+    public bool HasDailyUsage => DailyBars.Any(bar => bar.HasUsage);
 
     private static List<DetailMetricViewModel> BuildMetrics(TokenActivitySummary activity)
     {
@@ -46,25 +44,59 @@ public sealed class TokenActivityViewModel
         return metrics;
     }
 
-    private static DailyUsageBarViewModel[] BuildDailyBars(
-        IReadOnlyList<DailyTokenUsage> dailyUsage)
+    private static DailyUsageBarViewModel[] BuildDailyBars(TokenActivitySummary activity)
     {
-        var recent = dailyUsage.TakeLast(MaximumChartDays).ToArray();
-        if (recent.Length == 0)
+        if (activity.WindowEndDate is null && activity.DailyUsage.Count == 0)
         {
             return Array.Empty<DailyUsageBarViewModel>();
         }
 
-        var maximum = Math.Max(1L, recent.Max(item => item.Tokens));
-        return recent
-            .Select(item => new DailyUsageBarViewModel(
-                Math.Max(3d, 44d * item.Tokens / maximum),
-                item.Date.ToString("dddd, MMMM d", CultureInfo.CurrentCulture),
-                Strings.Format(
-                    "Token_Count",
-                    item.Tokens.ToString("N0", CultureInfo.CurrentCulture)),
-                Strings.Format("Token_ChartPeak", Math.Round(100d * item.Tokens / maximum))))
+        var endDate = activity.WindowEndDate ?? activity.DailyUsage.Max(item => item.Date);
+        var firstDay = Math.Max(DateOnly.MinValue.DayNumber, endDate.DayNumber - TokenActivitySummary.HistoryDays + 1);
+        var usageByDay = new Dictionary<int, DailyTokenUsage>();
+        foreach (var usage in activity.DailyUsage)
+        {
+            var day = usage.Date.DayNumber;
+            if (day >= firstDay && day <= endDate.DayNumber)
+            {
+                usageByDay[day] = usage;
+            }
+        }
+
+        var maximum = usageByDay.Count == 0
+            ? 1L
+            : Math.Max(1L, usageByDay.Values.Max(usage => usage.Tokens));
+        return Enumerable.Range(firstDay, endDate.DayNumber - firstDay + 1)
+            .Select(day => CreateDailyBar(
+                DateOnly.FromDayNumber(day),
+                usageByDay.GetValueOrDefault(day),
+                maximum))
             .ToArray();
+    }
+
+    private static DailyUsageBarViewModel CreateDailyBar(DateOnly date, DailyTokenUsage? usage, long maximum)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var dateText = date.ToString("dddd, MMMM d", culture);
+        if (usage is null)
+        {
+            return new DailyUsageBarViewModel(
+                3d,
+                dateText,
+                Strings.Get("Token_ChartUnavailable"),
+                SourceText: null,
+                PeakComparisonText: null);
+        }
+
+        var sourceKey = usage.Source == TokenUsageSource.Local
+            ? "Token_ChartSourceLocal"
+            : "Token_ChartSourceAccount";
+        return new DailyUsageBarViewModel(
+            Math.Max(3d, 44d * usage.Tokens / maximum),
+            dateText,
+            Strings.Format("Token_Count", usage.Tokens.ToString("N0", culture)),
+            Strings.Get(sourceKey),
+            Strings.Format("Token_ChartPeak", Math.Round(100d * usage.Tokens / maximum)));
     }
 
     private static void AddMetric(

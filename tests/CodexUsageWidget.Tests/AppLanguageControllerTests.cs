@@ -66,7 +66,7 @@ public sealed class AppLanguageControllerTests : IDisposable
 
         var viewModel = new TokenActivityViewModel(activity);
 
-        Assert.Equal("星期二, 八月 11", viewModel.DailyBars[0].DateText);
+        Assert.Equal("星期二, 八月 11", viewModel.DailyBars[^1].DateText);
     }
 
     [Fact]

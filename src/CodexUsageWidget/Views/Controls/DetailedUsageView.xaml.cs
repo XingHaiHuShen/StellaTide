@@ -1,16 +1,42 @@
+using System.Windows;
+using CodexUsageWidget.Infrastructure.Settings;
+using CodexUsageWidget.Views.ViewModels;
+
 namespace CodexUsageWidget.Views.Controls;
 
 public partial class DetailedUsageView : System.Windows.Controls.UserControl
 {
-    private bool _resetDetailsExpanded;
+    private readonly (DetailedPluginDefinition Definition, FrameworkElement View)[] _plugins;
+    private readonly DetailedCreditsAndLimitsSection _creditsAndLimits;
+    private DetailedViewSections _enabledSections = DetailedViewSections.All;
 
     public DetailedUsageView()
     {
         InitializeComponent();
-        DataContextChanged += (_, _) => UpdateResetDetailsState();
+
+        _plugins = DetailedPluginCatalog.All
+            .Select(definition => (Definition: definition, View: definition.CreateView()))
+            .ToArray();
+        foreach (var (_, view) in _plugins)
+        {
+            PluginHost.Children.Add(view);
+        }
+
+        _creditsAndLimits = _plugins.Select(plugin => plugin.View).OfType<DetailedCreditsAndLimitsSection>().Single();
+        _creditsAndLimits.ResetUseRequested += (_, args) => ResetUseRequested?.Invoke(this, args);
+        DataContextChanged += (_, _) => UpdatePluginVisibility();
+        UpdatePluginVisibility();
     }
 
     public event EventHandler<RateLimitResetRequestedEventArgs>? ResetUseRequested;
+
+    public event EventHandler? PluginSettingsRequested;
+
+    public void SetEnabledSections(DetailedViewSections sections)
+    {
+        _enabledSections = sections & DetailedViewSections.All;
+        UpdatePluginVisibility();
+    }
 
     public void ScrollToTop() => Dispatcher.BeginInvoke(
         () =>
@@ -33,53 +59,36 @@ public partial class DetailedUsageView : System.Windows.Controls.UserControl
         },
         System.Windows.Threading.DispatcherPriority.ContextIdle);
 
-    public void SetResetUsePending(bool pending)
-    {
-        ResetCreditsItems.IsEnabled = !pending;
-        ResetDetailsButton.IsEnabled = !pending;
-    }
+    public void SetResetUsePending(bool pending) => _creditsAndLimits.SetResetUsePending(pending);
 
-    private void ResetDetailsButton_OnClick(
-        object sender,
-        System.Windows.RoutedEventArgs e)
+    private void UpdatePluginVisibility()
     {
-        _resetDetailsExpanded = !_resetDetailsExpanded;
-        UpdateResetDetailsState();
-    }
-
-    private void UpdateResetDetailsState()
-    {
-        if (DataContext is not ViewModels.UsageWidgetViewModel
-            {
-                ResetCredits.HasSelectableCredits: true
-            })
+        var viewModel = DataContext as UsageWidgetViewModel;
+        var showModelLimits = IsSectionEnabled(DetailedViewSections.CreditsAndLimits) &&
+            viewModel?.HasModelLimits == true;
+        var hasVisibleSections = showModelLimits;
+        foreach (var (definition, view) in _plugins)
         {
-            _resetDetailsExpanded = false;
+            var isVisible = IsSectionEnabled(definition.Id) && definition.IsAvailable(viewModel);
+            view.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+            hasVisibleSections |= isVisible;
         }
 
-        ResetDetailsPanel.Visibility = _resetDetailsExpanded
-            ? System.Windows.Visibility.Visible
-            : System.Windows.Visibility.Collapsed;
-        ResetDetailsGlyphRotation.Angle = _resetDetailsExpanded ? 180d : 0d;
-        var tooltip = _resetDetailsExpanded
-            ? CodexUsageWidget.Localization.Strings.Get("Usage_ResetCollapseTooltip")
-            : CodexUsageWidget.Localization.Strings.Get("Usage_ResetExpandTooltip");
-        ResetDetailsButton.ToolTip = tooltip;
-        System.Windows.Automation.AutomationProperties.SetName(ResetDetailsButton, tooltip);
+        ModelLimitsSection.Visibility = showModelLimits ? Visibility.Visible : Visibility.Collapsed;
+        StandaloneWarning.Visibility = !IsSectionEnabled(DetailedViewSections.Overview) && viewModel?.HasWarning == true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        AllDisabledPanel.Visibility = _enabledSections == DetailedViewSections.None
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        NoDataMessage.Visibility = _enabledSections != DetailedViewSections.None && !hasVisibleSections
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
-    private void UseResetButton_OnClick(
-        object sender,
-        System.Windows.RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.Button
-            {
-                DataContext: ViewModels.RateLimitResetCreditViewModel credit
-            })
-        {
-            ResetUseRequested?.Invoke(
-                this,
-                new RateLimitResetRequestedEventArgs(credit));
-        }
-    }
+    private bool IsSectionEnabled(DetailedViewSections section) =>
+        (_enabledSections & section) != DetailedViewSections.None;
+
+    private void OpenPluginSettingsButton_OnClick(object sender, RoutedEventArgs e) =>
+        PluginSettingsRequested?.Invoke(this, EventArgs.Empty);
 }

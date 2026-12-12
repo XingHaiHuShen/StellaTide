@@ -8,12 +8,7 @@ public static class CodexTokenUsageParser
 {
     public static TokenActivitySummary? Parse(JsonElement result)
     {
-        if (!result.TryGetProperty("summary", out var summary) ||
-            summary.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
+        var summary = ReadProperty(result, "summary");
         var dailyUsage = ParseDailyUsage(result);
         var parsed = new TokenActivitySummary(
             ReadInt64(summary, "lifetimeTokens"),
@@ -35,18 +30,19 @@ public static class CodexTokenUsageParser
 
     private static DailyTokenUsage[] ParseDailyUsage(JsonElement result)
     {
-        if (!result.TryGetProperty("dailyUsageBuckets", out var buckets) ||
-            buckets.ValueKind != JsonValueKind.Array)
+        var buckets = ReadProperty(result, "dailyUsageBuckets");
+        if (buckets.ValueKind != JsonValueKind.Array)
         {
-            return Array.Empty<DailyTokenUsage>();
+            return [];
         }
 
-        var usage = new List<DailyTokenUsage>();
+        var usage = new Dictionary<DateOnly, long>();
         foreach (var bucket in buckets.EnumerateArray())
         {
-            if (ReadString(bucket, "startDate") is not { } dateText ||
+            var dateText = ReadProperty(bucket, "startDate");
+            if (dateText.ValueKind != JsonValueKind.String ||
                 !DateOnly.TryParseExact(
-                    dateText,
+                    dateText.GetString(),
                     "yyyy-MM-dd",
                     CultureInfo.InvariantCulture,
                     DateTimeStyles.None,
@@ -56,19 +52,24 @@ public static class CodexTokenUsageParser
                 continue;
             }
 
-            usage.Add(new DailyTokenUsage(date, Math.Max(0, tokens)));
+            usage[date] = tokens;
         }
 
-        return usage.OrderBy(item => item.Date).ToArray();
+        return usage.OrderBy(item => item.Key)
+            .Select(item => new DailyTokenUsage(item.Key, item.Value))
+            .ToArray();
     }
 
-    private static long? ReadInt64(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out var property) && property.TryGetInt64(out var value)
+    private static long? ReadInt64(JsonElement element, string propertyName)
+    {
+        var property = ReadProperty(element, propertyName);
+        return property.ValueKind == JsonValueKind.Number && property.TryGetInt64(out var value) && value >= 0
             ? value
             : null;
+    }
 
-    private static string? ReadString(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out var property) && property.ValueKind == JsonValueKind.String
-            ? property.GetString()
-            : null;
+    private static JsonElement ReadProperty(JsonElement element, string propertyName) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out var property)
+            ? property
+            : default;
 }

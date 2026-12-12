@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -152,7 +153,9 @@ public sealed class TaskbarSettingsMenuTests
                     activityHookSetupService: new StubActivityHookSetupService(),
                     codexLauncher: new StubCodexLauncher(),
                     accentPalette: AccentPalette.Violet,
-                    timeFormatPreference: TimeFormatPreference.TwentyFourHour);
+                    timeFormatPreference: TimeFormatPreference.TwentyFourHour,
+                    enabledSections: DetailedViewSections.All & ~DetailedViewSections.TokenActivity);
+                VerifyDetailedModuleOptions(usageSettings);
                 Assert.NotNull(usageSettings.FindName("ActivityDotsSection"));
                 var languagePicker = Assert.IsType<ComboBox>(
                     usageSettings.FindName("LanguagePicker"));
@@ -311,6 +314,39 @@ public sealed class TaskbarSettingsMenuTests
         {
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"));
         }
+    }
+
+    private static void VerifyDetailedModuleOptions(SettingsView settings)
+    {
+        var pluginsCategory = Assert.IsType<RadioButton>(settings.FindName("PluginsCategory"));
+        Assert.Equal("Plugins", Assert.IsType<string>(pluginsCategory.Content));
+        pluginsCategory.IsChecked = true;
+        var section = Assert.IsType<StackPanel>(settings.FindName("PluginsSection"));
+        Assert.Equal(Visibility.Visible, section.Visibility);
+
+        var optionsPanel = Assert.IsType<StackPanel>(settings.FindName("DetailedSectionOptions"));
+        var options = optionsPanel.Children.OfType<CheckBox>().ToArray();
+        Assert.Collection(
+            options,
+            option => Assert.Equal(DetailedViewSections.Overview, option.Tag),
+            option => Assert.Equal(DetailedViewSections.CreditsAndLimits, option.Tag),
+            option => Assert.Equal(DetailedViewSections.TokenActivity, option.Tag));
+        var tokenOption = options[2];
+        Assert.Equal(Assert.IsType<string>(tokenOption.Content), AutomationProperties.GetName(tokenOption));
+        Assert.False(tokenOption.IsChecked);
+        Assert.Equal(DetailedViewSections.All & ~DetailedViewSections.TokenActivity, settings.EnabledSections);
+
+        var changes = new List<DetailedViewSections>();
+        settings.DetailedSectionsChanged += changes.Add;
+        tokenOption.IsChecked = true;
+        Assert.Equal(DetailedViewSections.All, Assert.Single(changes));
+        foreach (var option in options)
+        {
+            option.IsChecked = false;
+        }
+
+        Assert.Equal(DetailedViewSections.None, settings.EnabledSections);
+        Assert.Equal(DetailedViewSections.None, changes[^1]);
     }
 
     private static Color GetButtonSurfaceColor(Button button)

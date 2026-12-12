@@ -26,7 +26,9 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
    directory and relaunched; `App` then acquires the single-instance mutex and constructs
    the widget object graph.
 2. `UsageMonitor` owns refresh scheduling, timeout handling and refresh coalescing.
-3. `CodexUsageProvider` coordinates required rate-limit reads and optional token-activity reads.
+3. `CodexUsageProvider` uses separate sessions for rate limits and account token activity.
+   `TokenActivityMonitor` refreshes account and local token usage independently and publishes
+   a daily chart that uses the account value wherever the account has a record.
 4. `RateLimitResetUseCase` coordinates explicit redemption, normalizes failures for the view,
    and waits for a fresh usage read after every definitive outcome.
 5. `CodexRateLimitResetConsumer` owns the app-server request while
@@ -51,10 +53,11 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
     preference, while standard .NET resources and a notifying WPF binding refresh existing UI.
 15. `TimeTextFormatter` applies the saved Windows regional, 24-hour, or 12-hour clock
     preference to user-visible times while protocol and diagnostic timestamps remain unchanged.
-16. `MainWindow` remains a window-lifecycle shell while the Settings window coordinates
+16. `MainWindow` remains a window-lifecycle shell while the embedded Settings page coordinates
     activity-hook setup plus immediate theme, accent, time-format, widget-layout,
-    displayed-limit, and Windows startup preferences. Focused user controls render compact,
-    detailed, and repeated limit-row content.
+    displayed-limit, detail-module, and Windows startup preferences. A built-in catalog
+    supplies the separate detail modules and their switches. The enabled selection is
+    stored locally and applies only to the detailed layout.
 
 ## Dependency direction
 
