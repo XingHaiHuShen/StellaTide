@@ -12,6 +12,18 @@ public sealed partial class LocalizationResourceTests
         "CodexUsageWidget.Resources.Strings",
         typeof(Strings).Assembly);
 
+    [Theory]
+    [InlineData("en-US", "About")]
+    [InlineData("zh-CN", "关于")]
+    public void LocalizedIdentityMatchesTheExecutable(string language, string about)
+    {
+        var culture = CultureInfo.GetCultureInfo(language);
+        Assert.Equal("StellaTide", typeof(Strings).Assembly.GetName().Name);
+        Assert.Equal("StellaTide", Resources.GetString("App_MainTitle", culture));
+        Assert.Equal(about, Resources.GetString("Settings_GroupAbout", culture));
+        Assert.Contains("StellaTide", Resources.GetString("Settings_AboutName", culture));
+    }
+
     [Fact]
     public void EnglishAndSimplifiedChineseHaveMatchingKeysAndPlaceholders()
     {

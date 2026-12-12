@@ -4,10 +4,10 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="App_Name" xml:space="preserve"><value>Codex Usage Widget</value></data>
-  <data name="App_MainTitle" xml:space="preserve"><value>Codex Usage</value></data>
-  <data name="App_InstallFailure" xml:space="preserve"><value>Codex Usage Widget could not install itself for the current user. {0}</value></data>
-  <data name="App_StartupFailure" xml:space="preserve"><value>Codex Usage Widget could not start. See the log under {0}</value></data>
+  <data name="App_Name" xml:space="preserve"><value>StellaTide</value></data>
+  <data name="App_MainTitle" xml:space="preserve"><value>StellaTide</value></data>
+  <data name="App_InstallFailure" xml:space="preserve"><value>StellaTide could not install itself for the current user. {0}</value></data>
+  <data name="App_StartupFailure" xml:space="preserve"><value>StellaTide could not start. See the log under {0}</value></data>
   <data name="Common_Available" xml:space="preserve"><value>Available</value></data>
   <data name="Common_Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Common_CheckAgain" xml:space="preserve"><value>Check again</value></data>
@@ -104,7 +104,13 @@
   <data name="Token_ChartUnavailable" xml:space="preserve"><value>No data</value></data>
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0}h {1}m</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0}m</value></data>
-  <data name="Settings_Description" xml:space="preserve"><value>Choose how Codex Usage Widget looks and behaves.</value></data>
+  <data name="Error_LegacyResetPending" xml:space="preserve"><value>Check the previous reset in Codex Usage Widget before retrying. Its status could not be verified.</value></data>
+  <data name="Settings_GroupAbout" xml:space="preserve"><value>About</value></data>
+  <data name="Settings_AboutName" xml:space="preserve"><value>StellaTide</value></data>
+  <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT License</value></data>
+  <data name="Settings_AboutOrigin" xml:space="preserve"><value>Based on Codex Usage Widget by Ognjen Marinković</value></data>
+  <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows could not open the GitHub page.</value></data>
+  <data name="Settings_Description" xml:space="preserve"><value>Choose how StellaTide looks and behaves.</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
   <data name="Settings_PageApplied" xml:space="preserve"><value>Changes apply immediately</value></data>
   <data name="Settings_TabInterface" xml:space="preserve"><value>Interface</value></data>
@@ -200,7 +206,7 @@
   <data name="Activity_OpenInCodex" xml:space="preserve"><value>Open in Codex</value></data>
   <data name="Activity_ReviewHooks" xml:space="preserve"><value>Review hooks</value></data>
   <data name="Activity_SetupRequired" xml:space="preserve"><value>Setup required</value></data>
-  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>Install three local lifecycle hooks to animate the taskbar dots while Codex works. You can review the exact hooks.json change before it is written.</value></data>
+  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>Install four local StellaTide hooks to show activity dots while Codex works. Review the changes to hooks.json before installing.</value></data>
   <data name="Activity_UpdateAvailable" xml:space="preserve"><value>Update available</value></data>
   <data name="Activity_UpdateDescription" xml:space="preserve"><value>Activity handlers from an older widget version are installed. Update them to the faster, path-independent bridge after reviewing the exact change.</value></data>
   <data name="Activity_ReviewUpdate" xml:space="preserve"><value>Review update</value></data>
@@ -208,7 +214,7 @@
   <data name="Activity_ApprovalDescription" xml:space="preserve"><value>Hooks are installed. Approve their exact definitions once in Codex before they can run.</value></data>
   <data name="Activity_ApproveInCodex" xml:space="preserve"><value>Approve in Codex</value></data>
   <data name="Activity_Ready" xml:space="preserve"><value>Activity dots are ready</value></data>
-  <data name="Activity_ReadyDescription" xml:space="preserve"><value>All three hooks are installed and trusted.</value></data>
+  <data name="Activity_ReadyDescription" xml:space="preserve"><value>All four StellaTide hooks are installed and trusted.</value></data>
   <data name="Activity_ReviewRequired" xml:space="preserve"><value>Review required</value></data>
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex paused the changed definitions. Review them again before activity reporting resumes.</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>Review in Codex</value></data>
@@ -222,17 +228,17 @@
   <data name="Activity_SetupUnavailableDescription" xml:space="preserve"><value>The activity hook configuration could not be read.</value></data>
   <data name="Activity_SetupErrorDetail" xml:space="preserve"><value>The activity hook setup could not be completed. {0}</value></data>
   <data name="Activity_StatusTimeout" xml:space="preserve"><value>Codex did not report hook status in time. Check that the CLI is available, then try again.</value></data>
-  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Codex is open. Paste /hooks and approve the three definitions. Status refreshes when you return here.</value></data>
-  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Codex is open. Type /hooks and approve the three definitions. Status refreshes when you return here.</value></data>
+  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Codex is open. Paste /hooks and approve the four StellaTide hooks. Status refreshes when you return here.</value></data>
+  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Codex is open. Type /hooks and approve the four StellaTide hooks. Status refreshes when you return here.</value></data>
   <data name="Activity_ReviewTitle" xml:space="preserve"><value>Review Codex activity hooks</value></data>
   <data name="Activity_ReviewInstallHeading" xml:space="preserve"><value>Review activity hook installation</value></data>
   <data name="Activity_ReviewRemoveHeading" xml:space="preserve"><value>Review activity hook removal</value></data>
-  <data name="Activity_ReviewInstallDescription" xml:space="preserve"><value>The widget will write this exact ~/.codex/hooks.json content. Existing hooks and unknown fields are preserved.</value></data>
-  <data name="Activity_ReviewRemoveDescription" xml:space="preserve"><value>Only handlers that exactly match this widget executable will be removed. Other hook definitions are preserved.</value></data>
+  <data name="Activity_ReviewInstallDescription" xml:space="preserve"><value>StellaTide will write the following content to hooks.json. Other hooks and unknown fields are preserved.</value></data>
+  <data name="Activity_ReviewRemoveDescription" xml:space="preserve"><value>Only handlers that exactly match the StellaTide definitions will be removed. Other hooks are preserved.</value></data>
   <data name="Activity_InstallHooks" xml:space="preserve"><value>Install hooks</value></data>
   <data name="Activity_CommandAlreadyInstalled" xml:space="preserve"><value>Activity hooks are already installed.</value></data>
   <data name="Activity_CommandNoMatching" xml:space="preserve"><value>No matching activity hooks are installed.</value></data>
-  <data name="Activity_CommandProposed" xml:space="preserve"><value>Proposed ~/.codex/hooks.json:</value></data>
+  <data name="Activity_CommandProposed" xml:space="preserve"><value>Proposed {0}:</value></data>
   <data name="Activity_CommandApplyPrompt" xml:space="preserve"><value>Apply this change? [y/N] </value></data>
   <data name="Activity_CommandNoChanges" xml:space="preserve"><value>No changes were made.</value></data>
   <data name="Activity_CommandInstalled" xml:space="preserve"><value>Activity hooks installed. Review and trust the exact definitions with /hooks.</value></data>
@@ -244,8 +250,8 @@
   <data name="Tray_DesktopWidget" xml:space="preserve"><value>Desktop widget</value></data>
   <data name="Tray_TaskbarLabel" xml:space="preserve"><value>Taskbar label</value></data>
   <data name="Tray_CheckUpdates" xml:space="preserve"><value>Check for updates...</value></data>
-  <data name="Tray_Unavailable" xml:space="preserve"><value>Codex Usage · unavailable</value></data>
-  <data name="Tray_Remaining" xml:space="preserve"><value>Codex · {0}% remaining</value></data>
+  <data name="Tray_Unavailable" xml:space="preserve"><value>StellaTide · Codex · unavailable</value></data>
+  <data name="Tray_Remaining" xml:space="preserve"><value>StellaTide · Codex · {0}% remaining</value></data>
   <data name="Taskbar_OpenWidget" xml:space="preserve"><value>Open widget</value></data>
   <data name="Taskbar_PreviewActivity" xml:space="preserve"><value>Preview activity animation</value></data>
   <data name="Taskbar_UseDesktopWidget" xml:space="preserve"><value>Use desktop widget</value></data>

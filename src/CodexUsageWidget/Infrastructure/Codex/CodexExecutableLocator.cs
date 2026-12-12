@@ -4,7 +4,7 @@ namespace CodexUsageWidget.Infrastructure.Codex;
 
 internal static class CodexExecutableLocator
 {
-    private const string OverrideVariable = "CODEX_USAGE_WIDGET_CODEX_PATH";
+    private const string OverrideVariable = "STELLATIDE_CODEX_PATH";
 
     public static string Resolve()
     {

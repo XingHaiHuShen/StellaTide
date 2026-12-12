@@ -34,7 +34,8 @@ function Request($method, $parameters) {
     return $reply.result
 }
 try {
-    $init = Request initialize @{clientInfo=@{name='codex_usage_widget_diagnostic';version='1.0'};capabilities=@{experimentalApi=$true}}
+    [xml]$project = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\CodexUsageWidget\CodexUsageWidget.csproj') -Raw
+    $init = Request initialize @{clientInfo=@{name='stellatide_diagnostic';version=$project.Project.PropertyGroup.Version};capabilities=@{experimentalApi=$true}}
     $proc.StandardInput.WriteLine('{"method":"initialized"}')
     $proc.StandardInput.Flush()
     [pscustomobject]@{Stage='initialize';Result=$init} | ConvertTo-Json -Depth 5 -Compress

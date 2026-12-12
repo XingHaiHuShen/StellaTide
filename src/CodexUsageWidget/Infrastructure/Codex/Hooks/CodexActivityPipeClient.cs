@@ -9,7 +9,7 @@ namespace CodexUsageWidget.Infrastructure.Codex.Hooks;
 public static class CodexActivityPipeClient
 {
     private const int MaximumPayloadBytes = 4096;
-    public const string DefaultPipeName = "CodexUsageWidget.Activity.v1";
+    public const string DefaultPipeName = "StellaTide.Activity.v1";
     public const int DefaultConnectTimeoutMilliseconds = 1000;
 
     public static async Task<bool> TrySendAsync(

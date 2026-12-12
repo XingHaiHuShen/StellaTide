@@ -21,9 +21,7 @@ public sealed partial class CodexHookConfigurationManager
 
     public CodexHookConfigurationManager(string? hooksPath = null, string? configPath = null)
     {
-        var codexHome = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".codex");
+        var codexHome = CodexHomeDirectory.Resolve();
         _hooksPath = hooksPath ?? Path.Combine(codexHome, "hooks.json");
         _configPath = configPath ?? Path.Combine(codexHome, "config.toml");
     }
@@ -82,8 +80,7 @@ public sealed partial class CodexHookConfigurationManager
         }
     }
 
-    public static string BuildLegacyHookCommand(string processPath) =>
-        CodexActivityHookDefinition.BuildLegacyCommand(processPath);
+    internal string HooksPath => _hooksPath;
 
     private CodexHookConfigurationPlan PlanChange(bool install)
     {
@@ -152,8 +149,7 @@ public sealed partial class CodexHookConfigurationManager
             {
                 groups ??= new JsonArray();
                 hooks[eventName] = groups;
-                var currentCount = CountExactHandlers(groups);
-                if (recognizedCount != 1 || currentCount != 1)
+                if (recognizedCount != 1)
                 {
                     RemoveRecognizedHandlers(groups);
                     groups.Add(new JsonObject
@@ -220,17 +216,6 @@ public sealed partial class CodexHookConfigurationManager
         {
             return $"Cannot verify whether Codex hooks are enabled in '{_configPath}': {ex.Message}";
         }
-    }
-
-    private static int CountExactHandlers(JsonArray groups)
-    {
-        var expected = CodexActivityHookDefinition.CreateCurrentHandler();
-        return groups
-            .OfType<JsonObject>()
-            .Select(group => group["hooks"])
-            .OfType<JsonArray>()
-            .SelectMany(handlers => handlers)
-            .Count(handler => JsonNode.DeepEquals(handler, expected));
     }
 
     private static int CountRecognizedHandlers(JsonArray groups) =>

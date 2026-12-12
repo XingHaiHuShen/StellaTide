@@ -9,7 +9,7 @@ public sealed class CodexActivityCommandLineTests : IDisposable
 {
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(),
-        "CodexUsageWidget.Tests",
+        "StellaTide.Tests",
         Guid.NewGuid().ToString("N"));
 
     [Fact]
@@ -47,7 +47,8 @@ public sealed class CodexActivityCommandLineTests : IDisposable
             manager);
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("拟写入的 ~/.codex/hooks.json：", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"拟写入的 {Path.Combine(_directory, "hooks.json")}：", output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_directory, "hooks.json")));
         Assert.Contains("应用此更改？[y/N] ", output.ToString(), StringComparison.Ordinal);
         Assert.EndsWith("未进行任何更改。", output.ToString().Trim(), StringComparison.Ordinal);
     }

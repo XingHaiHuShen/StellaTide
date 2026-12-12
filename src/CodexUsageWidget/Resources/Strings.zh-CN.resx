@@ -4,10 +4,10 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="App_Name" xml:space="preserve"><value>Codex 用量小组件</value></data>
-  <data name="App_MainTitle" xml:space="preserve"><value>Codex 用量</value></data>
-  <data name="App_InstallFailure" xml:space="preserve"><value>Codex 用量小组件无法为当前用户完成安装。{0}</value></data>
-  <data name="App_StartupFailure" xml:space="preserve"><value>Codex 用量小组件无法启动。请查看以下目录中的日志：{0}</value></data>
+  <data name="App_Name" xml:space="preserve"><value>星汐 StellaTide</value></data>
+  <data name="App_MainTitle" xml:space="preserve"><value>StellaTide</value></data>
+  <data name="App_InstallFailure" xml:space="preserve"><value>星汐无法为当前用户完成安装。{0}</value></data>
+  <data name="App_StartupFailure" xml:space="preserve"><value>星汐无法启动。请查看以下目录中的日志：{0}</value></data>
   <data name="Common_Available" xml:space="preserve"><value>可用</value></data>
   <data name="Common_Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="Common_CheckAgain" xml:space="preserve"><value>重新检查</value></data>
@@ -104,7 +104,13 @@
   <data name="Token_ChartUnavailable" xml:space="preserve"><value>暂无数据</value></data>
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0} 小时 {1} 分钟</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0} 分钟</value></data>
-  <data name="Settings_Description" xml:space="preserve"><value>选择 Codex 用量小组件的外观和行为。</value></data>
+  <data name="Error_LegacyResetPending" xml:space="preserve"><value>暂时无法确认旧版 Codex Usage Widget 的重置状态。请先在旧版中核实上次重置结果，再重试。</value></data>
+  <data name="Settings_GroupAbout" xml:space="preserve"><value>关于</value></data>
+  <data name="Settings_AboutName" xml:space="preserve"><value>星汐 StellaTide</value></data>
+  <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT 许可证</value></data>
+  <data name="Settings_AboutOrigin" xml:space="preserve"><value>基于 Ognjen Marinković 的 Codex Usage Widget</value></data>
+  <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows 无法打开 GitHub 页面。</value></data>
+  <data name="Settings_Description" xml:space="preserve"><value>选择星汐的外观和行为。</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
   <data name="Settings_PageApplied" xml:space="preserve"><value>选项即时生效</value></data>
   <data name="Settings_TabInterface" xml:space="preserve"><value>界面</value></data>
@@ -200,7 +206,7 @@
   <data name="Activity_OpenInCodex" xml:space="preserve"><value>在 Codex 中打开</value></data>
   <data name="Activity_ReviewHooks" xml:space="preserve"><value>检查钩子</value></data>
   <data name="Activity_SetupRequired" xml:space="preserve"><value>需要设置</value></data>
-  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>安装三个本地生命周期钩子，以便 Codex 工作时显示任务栏状态点。写入前可以检查 hooks.json 的确切改动。</value></data>
+  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>安装星汐的四项本地钩子，在 Codex 工作时显示任务栏状态点。安装前可查看 hooks.json 的改动。</value></data>
   <data name="Activity_UpdateAvailable" xml:space="preserve"><value>有可用更新</value></data>
   <data name="Activity_UpdateDescription" xml:space="preserve"><value>已安装旧版小组件的活动处理程序。检查确切改动后，可将其更新为更快且不依赖路径的桥接程序。</value></data>
   <data name="Activity_ReviewUpdate" xml:space="preserve"><value>检查更新</value></data>
@@ -208,7 +214,7 @@
   <data name="Activity_ApprovalDescription" xml:space="preserve"><value>钩子已安装。需要在 Codex 中批准一次确切定义，钩子才能运行。</value></data>
   <data name="Activity_ApproveInCodex" xml:space="preserve"><value>在 Codex 中批准</value></data>
   <data name="Activity_Ready" xml:space="preserve"><value>运行状态点已就绪</value></data>
-  <data name="Activity_ReadyDescription" xml:space="preserve"><value>三个钩子均已安装并受信任。</value></data>
+  <data name="Activity_ReadyDescription" xml:space="preserve"><value>星汐的四项钩子均已安装并受信任。</value></data>
   <data name="Activity_ReviewRequired" xml:space="preserve"><value>需要检查</value></data>
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex 已暂停改动过的定义。请重新检查，活动报告随后会恢复。</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>在 Codex 中检查</value></data>
@@ -222,17 +228,17 @@
   <data name="Activity_SetupUnavailableDescription" xml:space="preserve"><value>无法读取活动钩子配置。</value></data>
   <data name="Activity_SetupErrorDetail" xml:space="preserve"><value>无法完成活动钩子设置。{0}</value></data>
   <data name="Activity_StatusTimeout" xml:space="preserve"><value>Codex 未及时返回钩子状态。请检查 CLI 是否可用，然后重试。</value></data>
-  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Codex 已打开。请粘贴 /hooks 并批准三个定义。返回此处时会刷新状态。</value></data>
-  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Codex 已打开。请输入 /hooks 并批准三个定义。返回此处时会刷新状态。</value></data>
+  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Codex 已打开。请粘贴 /hooks 并批准星汐的四项钩子。返回此处时会刷新状态。</value></data>
+  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Codex 已打开。请输入 /hooks 并批准星汐的四项钩子。返回此处时会刷新状态。</value></data>
   <data name="Activity_ReviewTitle" xml:space="preserve"><value>检查 Codex 活动钩子</value></data>
   <data name="Activity_ReviewInstallHeading" xml:space="preserve"><value>检查活动钩子安装</value></data>
   <data name="Activity_ReviewRemoveHeading" xml:space="preserve"><value>检查活动钩子移除</value></data>
-  <data name="Activity_ReviewInstallDescription" xml:space="preserve"><value>小组件将写入以下确切的 ~/.codex/hooks.json 内容。现有钩子和未知字段会保留。</value></data>
-  <data name="Activity_ReviewRemoveDescription" xml:space="preserve"><value>只会移除与此小组件可执行文件完全匹配的处理程序。其他钩子定义会保留。</value></data>
+  <data name="Activity_ReviewInstallDescription" xml:space="preserve"><value>星汐将把以下内容写入 hooks.json。其他钩子和未知字段会保留。</value></data>
+  <data name="Activity_ReviewRemoveDescription" xml:space="preserve"><value>只会移除与星汐定义完全匹配的处理程序。其他钩子会保留。</value></data>
   <data name="Activity_InstallHooks" xml:space="preserve"><value>安装钩子</value></data>
   <data name="Activity_CommandAlreadyInstalled" xml:space="preserve"><value>活动钩子已安装。</value></data>
   <data name="Activity_CommandNoMatching" xml:space="preserve"><value>未找到已安装的匹配活动钩子。</value></data>
-  <data name="Activity_CommandProposed" xml:space="preserve"><value>拟写入的 ~/.codex/hooks.json：</value></data>
+  <data name="Activity_CommandProposed" xml:space="preserve"><value>拟写入的 {0}：</value></data>
   <data name="Activity_CommandApplyPrompt" xml:space="preserve"><value>应用此更改？[y/N] </value></data>
   <data name="Activity_CommandNoChanges" xml:space="preserve"><value>未进行任何更改。</value></data>
   <data name="Activity_CommandInstalled" xml:space="preserve"><value>活动钩子已安装。请使用 /hooks 检查并信任确切定义。</value></data>
@@ -244,8 +250,8 @@
   <data name="Tray_DesktopWidget" xml:space="preserve"><value>桌面小组件</value></data>
   <data name="Tray_TaskbarLabel" xml:space="preserve"><value>任务栏标签</value></data>
   <data name="Tray_CheckUpdates" xml:space="preserve"><value>检查更新...</value></data>
-  <data name="Tray_Unavailable" xml:space="preserve"><value>Codex 用量 · 暂不可用</value></data>
-  <data name="Tray_Remaining" xml:space="preserve"><value>Codex · 剩余 {0}%</value></data>
+  <data name="Tray_Unavailable" xml:space="preserve"><value>星汐 · Codex · 暂不可用</value></data>
+  <data name="Tray_Remaining" xml:space="preserve"><value>星汐 · Codex · 剩余 {0}%</value></data>
   <data name="Taskbar_OpenWidget" xml:space="preserve"><value>打开小组件</value></data>
   <data name="Taskbar_PreviewActivity" xml:space="preserve"><value>预览活动动画</value></data>
   <data name="Taskbar_UseDesktopWidget" xml:space="preserve"><value>使用桌面小组件</value></data>

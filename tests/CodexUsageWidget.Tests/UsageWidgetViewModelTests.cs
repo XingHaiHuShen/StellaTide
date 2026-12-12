@@ -6,6 +6,19 @@ namespace CodexUsageWidget.Tests;
 
 public sealed class UsageWidgetViewModelTests
 {
+    [Theory]
+    [InlineData("plus", "Plus")]
+    [InlineData("pro", "Pro")]
+    [InlineData("prolite", "Pro")]
+    public void LiveStatusKeepsTheSubscriptionPlan(string plan, string label)
+    {
+        var weekly = new UsageWindow("Weekly limit", 45, 10_080, DateTimeOffset.Now.AddDays(3));
+        var bucket = new UsageLimitBucket("codex", "Codex", true, [weekly], null, null, null, null);
+        var snapshot = new UsageSnapshot(new UsageRateLimits([bucket], plan, null), null, DateTimeOffset.Now);
+
+        Assert.Equal($"Live · {label}", UsageWidgetViewModel.FromSnapshot(snapshot, weekly).StatusText);
+    }
+
     [Fact]
     public void ReferenceIsAvailableOnlyForGeneralWeeklyLimits()
     {

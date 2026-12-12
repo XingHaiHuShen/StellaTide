@@ -10,7 +10,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
 {
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(),
-        "CodexUsageWidget.Tests",
+        "StellaTide.Tests",
         Guid.NewGuid().ToString("N"));
 
     private string HooksPath => Path.Combine(_directory, "hooks.json");
@@ -20,7 +20,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
     [Fact]
     public async Task HookWhileWidgetClosedRecoversStartAndStopFromMinimalState()
     {
-        var pipeName = "CodexUsageWidget.Tests." + Guid.NewGuid().ToString("N");
+        var pipeName = "StellaTide.Tests." + Guid.NewGuid().ToString("N");
         var info = new ProcessStartInfo("powershell.exe")
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -73,10 +73,12 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         var hooks = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!.AsObject();
         Assert.Single(hooks["UserPromptSubmit"]!.AsArray());
         Assert.Single(hooks["Stop"]!.AsArray());
+        Assert.Single(hooks["Interrupt"]!.AsArray());
         Assert.Single(hooks["SessionEnd"]!.AsArray());
         var content = File.ReadAllText(HooksPath);
         Assert.Contains("NamedPipeClientStream", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("CodexUsageWidget.exe", content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("CodexUsageWidget", content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("StellaTide.exe", content, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -121,7 +123,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         var secondWidgetPath = Path.Combine(
             _directory,
             "Another Temporary Extraction",
-            "CodexUsageWidget.exe");
+            "StellaTide.exe");
         var manager = CreateManager();
         manager.Apply(manager.PlanInstall());
 
@@ -176,193 +178,79 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
     }
 
     [Fact]
-    public void HookCommandRunsThroughPowerShellFromAPowerShellHookShell()
+    public void InstallationAndRemovalPreserveOriginalWidgetCommandsAndTrustPositions()
     {
-        var hookDirectory = Path.Combine(_directory, "Hook's Folder");
-        Directory.CreateDirectory(hookDirectory);
-        var hookPath = Path.Combine(hookDirectory, "activity hook.cmd");
-        File.WriteAllText(
-            hookPath,
-            "@echo off\r\nif not \"%~1\"==\"--codex-activity-hook\" exit /B 7\r\nexit /B 0\r\n");
-        var startInfo = new System.Diagnostics.ProcessStartInfo
+        var originalPath = Path.Combine(_directory, "Old Portable's Folder", "CodexUsageWidget.exe");
+        var escapedPath = originalPath.Replace("'", "''", StringComparison.Ordinal);
+        var originalBridge = CodexActivityHookBridge.Command.Replace(
+            "StellaTide", "CodexUsageWidget", StringComparison.Ordinal);
+        WriteActivityHandlers(
+            (originalBridge, 3),
+            ($"\"{originalPath}\" --codex-activity-hook", 1),
+            ($"& '{escapedPath}' --codex-activity-hook", 3),
+            ("powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command " +
+                $"\"& '{escapedPath}' --codex-activity-hook\"", 3),
+            ("another command", 7));
+        var original = File.ReadAllText(HooksPath);
+        var originalRoot = JsonNode.Parse(original)!;
+        var manager = CreateManager();
+
+        Assert.False(manager.PlanUninstall().HasChanges);
+        var install = manager.PlanInstall();
+
+        Assert.False(install.HasRecognizedHandlers);
+        Assert.Equal(original, File.ReadAllText(HooksPath));
+        var preview = JsonNode.Parse(install.ProposedContent)!;
+        foreach (var (eventName, groups) in originalRoot["hooks"]!.AsObject())
         {
-            FileName = "powershell.exe",
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        startInfo.ArgumentList.Add("-NoLogo");
-        startInfo.ArgumentList.Add("-NoProfile");
-        startInfo.ArgumentList.Add("-NonInteractive");
-        startInfo.ArgumentList.Add("-Command");
-        startInfo.ArgumentList.Add(CodexHookConfigurationManager.BuildLegacyHookCommand(hookPath));
-
-        using var process = System.Diagnostics.Process.Start(startInfo)!;
-        process.WaitForExit();
-
-        Assert.Equal(0, process.ExitCode);
-    }
-
-    [Fact]
-    public void HookCommandDoesNotSpawnNestedPowerShell()
-    {
-        var command = CodexHookConfigurationManager.BuildLegacyHookCommand(WidgetPath());
-
-        Assert.StartsWith("& '", command, StringComparison.Ordinal);
-        Assert.DoesNotContain("powershell.exe", command, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void InstallReplacesLegacyDirectExecutableHandlers()
-    {
-        Directory.CreateDirectory(_directory);
-        var legacyCommand = $"\"{WidgetPath()}\" --codex-activity-hook";
-        File.WriteAllText(HooksPath, $$"""
+            var proposed = preview["hooks"]![eventName]!.AsArray();
+            Assert.Equal(groups!.AsArray().Count + 1, proposed.Count);
+            for (var index = 0; index < groups.AsArray().Count; index++)
             {
-              "hooks": {
-                "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": {{JsonValue.Create(legacyCommand)!.ToJsonString()}}, "timeout": 1 }] }],
-                "Stop": [{ "hooks": [{ "type": "command", "command": {{JsonValue.Create(legacyCommand)!.ToJsonString()}}, "timeout": 1 }] }],
-                "SessionEnd": [{ "hooks": [{ "type": "command", "command": {{JsonValue.Create(legacyCommand)!.ToJsonString()}}, "timeout": 1 }] }]
-              }
+                Assert.True(JsonNode.DeepEquals(groups[index], proposed[index]));
             }
-            """);
 
+            var added = Assert.Single(proposed[^1]!["hooks"]!.AsArray());
+            Assert.Equal(CodexActivityHookBridge.Command, added!["command"]!.GetValue<string>());
+        }
+
+        manager.Apply(install);
+        Assert.False(manager.PlanInstall().HasChanges);
+        manager.Apply(manager.PlanUninstall());
+
+        Assert.True(JsonNode.DeepEquals(originalRoot, JsonNode.Parse(File.ReadAllText(HooksPath))));
+    }
+
+    [Fact]
+    public void DuplicateStellaTideHandlersAreConsolidatedWithoutChangingCustomDefinitions()
+    {
+        var command = CodexActivityHookBridge.Command;
+        var timeout = CodexActivityHookBridge.HookTimeoutSeconds;
+        WriteActivityHandlers((command, timeout), (command, 19), (command, timeout));
         var manager = CreateManager();
         var plan = manager.PlanInstall();
-
         Assert.True(plan.HasRecognizedHandlers);
+        Assert.True(plan.HasChanges);
         manager.Apply(plan);
-
-        var content = File.ReadAllText(HooksPath);
-        Assert.DoesNotContain(legacyCommand, content, StringComparison.Ordinal);
-        var hooks = JsonNode.Parse(content)!["hooks"]!.AsObject();
-        foreach (var eventName in new[] { "UserPromptSubmit", "Stop", "SessionEnd" })
-        {
-            var groups = hooks[eventName]!.AsArray();
-            var handler = groups.Single()!["hooks"]!.AsArray().Single()!;
-            Assert.Equal(
-                CodexActivityHookBridge.Command,
-                handler["command"]!.GetValue<string>());
-            Assert.Equal(
-                CodexActivityHookBridge.HookTimeoutSeconds,
-                handler["timeout"]!.GetValue<int>());
-        }
-    }
-
-    [Fact]
-    public void InstallReplacesNestedPowerShellHandlers()
-    {
-        Directory.CreateDirectory(_directory);
-        var escapedPath = WidgetPath().Replace("'", "''", StringComparison.Ordinal);
-        var nestedCommand = "powershell.exe -NoLogo -NoProfile -NonInteractive " +
-            "-ExecutionPolicy Bypass -Command " +
-            $"\"& '{escapedPath}' --codex-activity-hook\"";
-        File.WriteAllText(HooksPath, $$"""
-            {
-              "hooks": {
-                "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": {{JsonValue.Create(nestedCommand)!.ToJsonString()}}, "timeout": 3 }] }],
-                "Stop": [{ "hooks": [{ "type": "command", "command": {{JsonValue.Create(nestedCommand)!.ToJsonString()}}, "timeout": 3 }] }],
-                "SessionEnd": [{ "hooks": [{ "type": "command", "command": {{JsonValue.Create(nestedCommand)!.ToJsonString()}}, "timeout": 3 }] }]
-              }
-            }
-            """);
-
-        var manager = CreateManager();
-        manager.Apply(manager.PlanInstall());
-
-        var content = File.ReadAllText(HooksPath);
-        Assert.DoesNotContain("powershell.exe", content, StringComparison.OrdinalIgnoreCase);
-        var hooks = JsonNode.Parse(content)!["hooks"]!.AsObject();
-        foreach (var eventName in new[] { "UserPromptSubmit", "Stop", "SessionEnd" })
-        {
-            var handler = hooks[eventName]!.AsArray().Single()!["hooks"]!.AsArray().Single()!;
-            Assert.Equal(
-                CodexActivityHookBridge.Command,
-                handler["command"]!.GetValue<string>());
-        }
-    }
-
-    [Fact]
-    public void InstallFromNewPathMigratesRecognizedHandlersFromOldPath()
-    {
-        var oldWidgetPath = Path.Combine(
-            _directory,
-            "Old Portable's Folder",
-            "CodexUsageWidget.exe");
-        var oldCommand = CodexHookConfigurationManager.BuildLegacyHookCommand(oldWidgetPath);
-        WriteActivityHandlers((oldCommand, 3));
-
-        var manager = CreateManager();
-        manager.Apply(manager.PlanInstall());
-
-        var content = File.ReadAllText(HooksPath);
-        Assert.DoesNotContain(oldCommand, content, StringComparison.Ordinal);
-        var hooks = JsonNode.Parse(content)!["hooks"]!.AsObject();
-        foreach (var eventName in new[] { "UserPromptSubmit", "Stop", "SessionEnd" })
-        {
-            var handler = hooks[eventName]!.AsArray().Single()!["hooks"]!.AsArray().Single()!;
-            Assert.Equal(
-                CodexActivityHookBridge.Command,
-                handler["command"]!.GetValue<string>());
-        }
-    }
-
-    [Fact]
-    public void MultipleRecognizedOldCopiesProduceOneCurrentHandlerPerEvent()
-    {
-        var oldWidgetPath = Path.Combine(_directory, "Old Folder", "CodexUsageWidget.exe");
-        var escapedOldPath = oldWidgetPath.Replace("'", "''", StringComparison.Ordinal);
-        var oldPowerShellCommand = CodexHookConfigurationManager.BuildLegacyHookCommand(oldWidgetPath);
-        var oldLegacyCommand = $"\"{oldWidgetPath}\" --codex-activity-hook";
-        var oldNestedCommand = "powershell.exe -NoLogo -NoProfile -NonInteractive " +
-            "-ExecutionPolicy Bypass -Command " +
-            $"\"& '{escapedOldPath}' --codex-activity-hook\"";
-        WriteActivityHandlers(
-            (oldPowerShellCommand, 3),
-            (oldLegacyCommand, 1),
-            (oldNestedCommand, 3));
-
-        var manager = CreateManager();
-        manager.Apply(manager.PlanInstall());
-
-        var hooks = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!.AsObject();
-        foreach (var eventName in new[] { "UserPromptSubmit", "Stop", "SessionEnd" })
-        {
-            var groups = hooks[eventName]!.AsArray();
-            var handlers = groups
-                .Select(group => group!["hooks"]!.AsArray())
-                .SelectMany(items => items)
-                .ToArray();
-            var handler = Assert.Single(handlers);
-            Assert.Equal(
-                CodexActivityHookBridge.Command,
-                handler!["command"]!.GetValue<string>());
-        }
-    }
-
-    [Fact]
-    public void UninstallRemovesCurrentAndRecognizedOldWidgetHandlers()
-    {
-        var oldWidgetPath = Path.Combine(_directory, "Old Folder", "CodexUsageWidget.exe");
-        var oldLegacyCommand = $"\"{oldWidgetPath}\" --codex-activity-hook";
-        WriteActivityHandlers(
-            (CodexActivityHookBridge.Command, CodexActivityHookBridge.HookTimeoutSeconds),
-            (CodexHookConfigurationManager.BuildLegacyHookCommand(oldWidgetPath), 3),
-            (oldLegacyCommand, 1));
-        var manager = CreateManager();
+        Assert.False(manager.PlanInstall().HasChanges);
 
         manager.Apply(manager.PlanUninstall());
 
-        var content = File.ReadAllText(HooksPath);
-        Assert.DoesNotContain("CodexUsageWidget.exe", content, StringComparison.OrdinalIgnoreCase);
+        var hooks = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!.AsObject();
+        foreach (var (_, groups) in hooks)
+        {
+            var group = Assert.Single(groups!.AsArray());
+            var custom = Assert.Single(group!["hooks"]!.AsArray());
+            Assert.Equal(command, custom!["command"]!.GetValue<string>());
+            Assert.Equal(19, custom["timeout"]!.GetValue<int>());
+        }
     }
 
     [Fact]
     public void UninstallPreservesOtherApplicationsAndUnknownDefinitions()
     {
-        var otherCommand = CodexHookConfigurationManager.BuildLegacyHookCommand(
-            Path.Combine(_directory, "OtherApp.exe"));
-        var unknownCommand =
-            CodexHookConfigurationManager.BuildLegacyHookCommand(WidgetPath()) + " --unknown";
+        const string otherCommand = "other-app --codex-activity-hook";
+        var unknownCommand = CodexActivityHookBridge.Command + " --unknown";
         WriteActivityHandlers(
             (CodexActivityHookBridge.Command, CodexActivityHookBridge.HookTimeoutSeconds),
             (otherCommand, 3),
@@ -424,7 +312,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         Assert.True(plan.HasChanges);
         Assert.Null(plan.Error);
         Assert.DoesNotContain(
-            "CodexUsageWidget.exe",
+            CodexActivityPipeClient.DefaultPipeName,
             File.ReadAllText(HooksPath),
             StringComparison.OrdinalIgnoreCase);
     }
@@ -435,7 +323,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
     {
         Directory.CreateDirectory(_directory);
         var hooks = new JsonObject();
-        foreach (var eventName in new[] { "UserPromptSubmit", "Stop", "SessionEnd" })
+        foreach (var eventName in new[] { "UserPromptSubmit", "Stop", "Interrupt", "SessionEnd" })
         {
             var groups = new JsonArray();
             foreach (var (command, timeout) in handlers)
@@ -460,7 +348,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
     private string WidgetPath() => Path.Combine(
         _directory,
         "Widget's Folder",
-        "CodexUsageWidget.exe");
+        "StellaTide.exe");
 
     public void Dispose()
     {

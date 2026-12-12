@@ -2,8 +2,10 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media.Imaging;
 using CodexUsageWidget.Application;
 using CodexUsageWidget.Infrastructure.Settings;
+using CodexUsageWidget.Infrastructure.Windows;
 using CodexUsageWidget.Localization;
 using Binding = System.Windows.Data.Binding;
 using CheckBox = System.Windows.Controls.CheckBox;
@@ -29,6 +31,12 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     {
         _suppressChangeEvents = true;
         InitializeComponent();
+        // WPF otherwise scales up the first (16px) frame of the multi-size icon.
+        var icon = new IconBitmapDecoder(
+            new Uri("pack://application:,,,/StellaTide;component/Assets/StellaTide.ico"),
+            BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        AboutIcon.Source = icon.Frames.MaxBy(frame => frame.PixelWidth);
+        AboutVersion.Text = typeof(SettingsView).Assembly.GetName().Version?.ToString(3);
         ActivityDotsHost.Content = new ActivityHookSetupControl(
             activityHookSetupService,
             codexLauncher);
@@ -82,6 +90,22 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     public DetailedViewSections EnabledSections { get; private set; }
 
     internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
+
+    private void Repository_OnClick(object sender, RoutedEventArgs e) =>
+        CheckLinkOpened(GitHubReleaseLauncher.TryOpenRepository());
+
+    private void License_OnClick(object sender, RoutedEventArgs e) =>
+        CheckLinkOpened(GitHubReleaseLauncher.TryOpenLicense());
+
+    private void CheckLinkOpened(bool opened)
+    {
+        if (!opened)
+        {
+            System.Windows.MessageBox.Show(Window.GetWindow(this),
+                Strings.Get("Settings_AboutOpenError"), Strings.Get("App_Name"),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     public DisplayedLimitPreference SelectedDisplayedLimit =>
         DisplayedLimitPicker.SelectedItem == WeeklyLimitOption

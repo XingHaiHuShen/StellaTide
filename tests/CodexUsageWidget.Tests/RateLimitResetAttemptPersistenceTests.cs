@@ -48,6 +48,81 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         Assert.Throws<IOException>(() => store.GetOrCreate(creditId: null));
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(null, "credit")]
+    [InlineData("credit", null)]
+    [InlineData("credit", "credit")]
+    public async Task ConflictingLegacyResetBlocksSubmissionUntilTheOldAppConfirmsIt(
+        string? previousCredit,
+        string? requestedCredit)
+    {
+        var legacyPath = Path.Combine(_directory, "old", "pending-rate-limit-reset.json");
+        var path = Path.Combine(_directory, "new", "pending-rate-limit-reset.json");
+        var legacy = new RateLimitResetAttemptStore(legacyPath);
+        var previousKey = legacy.GetOrCreate(previousCredit);
+        var snapshot = File.ReadAllText(legacyPath);
+        await using var session = new RecordingSession("reset");
+        var consumer = new CodexRateLimitResetConsumer(session, new RateLimitResetAttemptStore(path, legacyPath));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => consumer.ConsumeAsync(requestedCredit));
+        Assert.Null(session.IdempotencyKey);
+        Assert.False(File.Exists(path));
+        Assert.Equal(snapshot, File.ReadAllText(legacyPath));
+
+        legacy.Complete(previousCredit);
+        Assert.Equal(RateLimitResetOutcome.Reset, await consumer.ConsumeAsync(requestedCredit));
+        Assert.NotNull(session.IdempotencyKey);
+        Assert.NotEqual(previousKey, session.IdempotencyKey);
+    }
+
+    [Fact]
+    public void UnrelatedLegacyCreditDoesNotBlockAnExplicitlySelectedCredit()
+    {
+        var legacyPath = Path.Combine(_directory, "old", "pending-rate-limit-reset.json");
+        var path = Path.Combine(_directory, "new", "pending-rate-limit-reset.json");
+        var previousKey = new RateLimitResetAttemptStore(legacyPath).GetOrCreate("first");
+        var store = new RateLimitResetAttemptStore(path, legacyPath);
+
+        var key = store.GetOrCreate("second");
+
+        Assert.NotEqual(previousKey, key);
+        Assert.Equal(key, new RateLimitResetAttemptStore(path, legacyPath).GetOrCreate("second"));
+        Assert.Equal(previousKey, new RateLimitResetAttemptStore(legacyPath).GetOrCreate("first"));
+    }
+
+    [Fact]
+    public void ANewLegacyAttemptIsDetectedButDoesNotPreventRetryingAnExistingKey()
+    {
+        var legacyPath = Path.Combine(_directory, "old", "pending-rate-limit-reset.json");
+        var path = Path.Combine(_directory, "new", "pending-rate-limit-reset.json");
+        var store = new RateLimitResetAttemptStore(path, legacyPath);
+        var key = store.GetOrCreate("first");
+        Assert.False(Directory.Exists(Path.GetDirectoryName(legacyPath)));
+
+        new RateLimitResetAttemptStore(legacyPath).GetOrCreate(null);
+
+        Assert.Equal(key, store.GetOrCreate("first"));
+        Assert.Throws<InvalidOperationException>(() => store.GetOrCreate("second"));
+    }
+
+    [Theory]
+    [InlineData("invalid")]
+    [InlineData("[null]")]
+    [InlineData("[{}]")]
+    public void InvalidLegacyStateBlocksNewKeysWithoutChangingEitherFile(string content)
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyPath = Path.Combine(_directory, "legacy.json");
+        var path = Path.Combine(_directory, "pending-rate-limit-reset.json");
+        File.WriteAllText(legacyPath, content);
+        var store = new RateLimitResetAttemptStore(path, legacyPath);
+
+        Assert.Throws<InvalidOperationException>(() => store.GetOrCreate(null));
+        Assert.False(File.Exists(path));
+        Assert.Equal(content, File.ReadAllText(legacyPath));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

@@ -41,7 +41,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         _pipeName = pipeName;
         _readTimeout = TimeSpan.FromMilliseconds(readTimeoutMilliseconds);
         _stateDirectory = stateDirectory ?? (pipeName == CodexActivityPipeClient.DefaultPipeName
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexUsageWidget", "activity-state")
+            ? Path.Combine(AppPaths.LocalDataDirectory, "activity-state")
             : null);
     }
 

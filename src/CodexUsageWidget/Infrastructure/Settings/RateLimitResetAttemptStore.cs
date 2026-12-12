@@ -1,5 +1,7 @@
 using System.IO;
+using System.Security;
 using System.Text.Json;
+using CodexUsageWidget.Localization;
 
 namespace CodexUsageWidget.Infrastructure.Settings;
 
@@ -7,11 +9,18 @@ public sealed class RateLimitResetAttemptStore
 {
     private readonly object _sync = new();
     private readonly string _path;
+    private readonly string? _legacyPath;
     private List<PersistedRateLimitResetAttempt>? _attempts;
 
     public RateLimitResetAttemptStore(string? path = null)
+        : this(path ?? AppPaths.PendingRateLimitResetAttemptFile, path is null ? AppPaths.LegacyPendingResetFile : null)
     {
-        _path = Path.GetFullPath(path ?? AppPaths.PendingRateLimitResetAttemptFile);
+    }
+
+    internal RateLimitResetAttemptStore(string path, string? legacyPath)
+    {
+        _path = Path.GetFullPath(path);
+        _legacyPath = legacyPath is null ? null : Path.GetFullPath(legacyPath);
     }
 
     public string GetOrCreate(string? creditId)
@@ -26,6 +35,7 @@ public sealed class RateLimitResetAttemptStore
                 return existing.IdempotencyKey;
             }
 
+            CheckLegacyAttempt(creditId);
             var created = new PersistedRateLimitResetAttempt(
                 creditId,
                 Guid.NewGuid().ToString());
@@ -52,23 +62,46 @@ public sealed class RateLimitResetAttemptStore
         }
     }
 
-    private List<PersistedRateLimitResetAttempt> GetAttempts() =>
-        _attempts ??= Load();
-
-    private List<PersistedRateLimitResetAttempt> Load()
+    private void CheckLegacyAttempt(string? creditId)
     {
-        if (!File.Exists(_path))
+        if (_legacyPath is null)
         {
-            return [];
+            return;
         }
 
+        // A reset without a credit ID can overlap any pending credit. Recheck
+        // before issuing a new key so completion in the old app takes effect immediately.
         try
         {
-            var attempts = JsonSerializer.Deserialize<List<PersistedRateLimitResetAttempt>>(
-                    File.ReadAllText(_path)) ??
+            var content = LegacyWidgetFiles.ReadIfPresent(_legacyPath, 64 * 1024);
+            if (content is null || !Parse(content).Exists(attempt =>
+                creditId is null || attempt.CreditId is null ||
+                string.Equals(attempt.CreditId, creditId, StringComparison.Ordinal)))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or SecurityException)
+        {
+            throw new InvalidOperationException(Strings.Get("Error_LegacyResetPending"), ex);
+        }
+
+        throw new InvalidOperationException(Strings.Get("Error_LegacyResetPending"));
+    }
+
+    private List<PersistedRateLimitResetAttempt> GetAttempts() =>
+        _attempts ??= File.Exists(_path) ? Parse(File.ReadAllText(_path)) : [];
+
+    private static List<PersistedRateLimitResetAttempt> Parse(string content)
+    {
+        try
+        {
+            var attempts = JsonSerializer.Deserialize<List<PersistedRateLimitResetAttempt>>(content) ??
                 throw new InvalidDataException(
                     "The pending rate-limit reset attempt file is empty.");
             if (attempts.Any(attempt =>
+                    attempt is null ||
+                    (attempt.CreditId is not null && string.IsNullOrWhiteSpace(attempt.CreditId)) ||
                     string.IsNullOrWhiteSpace(attempt.IdempotencyKey)) ||
                 attempts.GroupBy(attempt => attempt.CreditId, StringComparer.Ordinal)
                     .Any(group => group.Count() > 1))

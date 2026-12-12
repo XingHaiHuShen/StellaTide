@@ -1,8 +1,9 @@
-# Architecture
+# StellaTide architecture
 
 The solution uses explicit composition in `App.xaml.cs` and keeps framework,
 application, domain, and infrastructure responsibilities separate without a
-dependency-injection package.
+dependency-injection package. The solution, project paths and namespaces retain
+`CodexUsageWidget`. The Windows executable is `StellaTide.exe`.
 
 ## Project layout
 
@@ -21,10 +22,12 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
 
 ## Runtime flow
 
-1. `Program` handles activity-hook/configuration command modes before WPF startup. A normal
-   launch from a temporary ZIP location is copied atomically to a versioned per-user app
-   directory and relaunched; `App` then acquires the single-instance mutex and constructs
-   the widget object graph.
+1. `Program` handles activity-hook commands before WPF startup. A launch from a temporary
+   ZIP location copies the executable and embedded license to
+   `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
+   `LegacyPreferenceMigration` fills missing preferences from the eight supported settings
+   in `%LOCALAPPDATA%\CodexUsageWidget`. `App` acquires StellaTide's own single-instance
+   mutex and constructs the widget object graph.
 2. `UsageMonitor` owns refresh scheduling, timeout handling and refresh coalescing.
 3. `CodexUsageProvider` uses separate sessions for rate limits and account token activity.
    `TokenActivityMonitor` refreshes account and local token usage independently and publishes
@@ -38,13 +41,15 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
 7. `JsonRpcConnection` owns stdin/stdout request correlation and process lifetime.
 8. Endpoint-specific parsers convert Codex payloads into domain records.
 9. A path-independent PowerShell hook bridge forwards minimal lifecycle signals to
-   `CodexActivityPipeSignalSource` over a current-user-only named pipe;
+   `CodexActivityPipeSignalSource` over the current-user-only `StellaTide.Activity.v1` pipe.
    `CodexActivityMonitor` owns one active turn per session and emits only final boolean
    transitions.
 10. `CodexActivityHookSetupService` coordinates reviewable hook-file changes and reads
-   trust state through `hooks/list`; `CodexHookTrustStatusParser` owns the protocol shape.
+    trust state through `hooks/list`. `CodexHookTrustStatusParser` owns the protocol shape.
+    `CodexHomeDirectory` resolves `CODEX_HOME` (default `~/.codex`) for hooks and local
+    token history.
 11. `ActivityHookSetupControl` presents setup status inside Settings while a separate review
-   dialog shows the exact proposed file content before installation or removal.
+    dialog shows the exact proposed file content before installation or removal.
 12. `UsageWidgetViewModel` maps snapshots to immutable presentation state.
 13. `AppThemeController` applies the saved system, light, or dark theme plus the selected
     accent palette, and observes Windows theme changes without leaking registry access into
@@ -57,7 +62,8 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
     activity-hook setup plus immediate theme, accent, time-format, widget-layout,
     displayed-limit, detail-module, and Windows startup preferences. A built-in catalog
     supplies the separate detail modules and their switches. The enabled selection is
-    stored locally and applies only to the detailed layout.
+    stored locally and applies only to the detailed layout. The Run tab includes About
+    and manages StellaTide's own Windows startup entry.
 
 ## Dependency direction
 
@@ -77,6 +83,8 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
   manual preview checks never consume a real account reset.
 - Redemption writes its idempotency key before contacting Codex, preserves it across app
   restarts after an uncertain response, and removes it only after a definitive outcome.
+  Before creating a new key, StellaTide checks for a conflicting pending reset in Codex
+  Usage Widget. It leaves the older application's records untouched.
 - Post-redemption refresh waits behind an active usage read instead of discarding the request,
   so the view cannot offer a consumed credit again from a stale snapshot.
 - A semaphore prevents concurrent refreshes and a mutex prevents duplicate apps.
@@ -107,6 +115,6 @@ tests/CodexUsageWidget.Tests/ Unit tests for parsing, formatting and persistence
 - Keep reusable presentation state in `Views/ViewModels` and focused visual sections in
   `Views/Controls`; `MainWindow` should not absorb endpoint or rendering responsibilities.
 - Keep Win32 calls under `Infrastructure/Windows` and UI rendering under `Views`.
-- Extend user preferences through the Settings window. Keep appearance application in
+- Extend user preferences through the embedded Settings page. Keep appearance application in
   `AppThemeController` instead of placing theme decisions in individual views.
 - Avoid placing persistence, process management, or protocol parsing in code-behind.
