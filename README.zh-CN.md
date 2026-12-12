@@ -1,12 +1,20 @@
-# Codex Usage Widget
+<img src="assets/brand/StellaTide.svg" width="72" height="72" alt="星汐">
+
+# 星汐 · StellaTide
 
 [English](README.md) | 简体中文
 
-无需打开浏览器，即可查看账户可用的 Codex 用量限制，包括 5 小时和每周周期。
-Codex Usage Widget 是一款在 Windows 本地运行的小组件，通过官方 Codex CLI app server
-读取用量信息。
+星汐是一款 Windows 桌面与任务栏小组件。你可以随时查看 Codex 的 5 小时和每周剩余额度，
+对照本周进度判断用量是否超前，回顾最近 28 天的 Token 活动。星汐通过官方 Codex CLI 在本机读取用量。
 
-> 这是一个独立工具，并非 OpenAI 官方应用。
+星汐由 [XingHaiHuShen](https://github.com/XingHaiHuShen) 独立维护，基于 Ognjen Marinković 的
+[Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget) 开发，
+保留原项目的 Git 提交历史和 [MIT 许可证](LICENSE)。本项目与 OpenAI 无隶属关系。
+
+> **开发状态**　星汐尚未发布独立安装包。当前构建仍沿用 Codex Usage Widget 的程序名，
+> 与原版共用设置目录和单实例锁。应用内的更新入口仍指向原项目。
+
+[用量与活动状态修复说明](docs/LOCAL_FIXES.md) · [从源码运行](#开发)
 
 ![Codex Usage Widget 显示 5 小时和每周用量限制](docs/images/desktop-widget-limits.png)
 
@@ -14,12 +22,12 @@ Codex Usage Widget 是一款在 Windows 本地运行的小组件，通过官方 
 
 本小组件需要 Windows 10 1809 或更高版本，Codex CLI 需要位于 `PATH` 中，并且已在本机完成登录。
 
-1. 下载[最新的 Windows x64 便携版](https://github.com/ognjeeen/codex-usage-widget/releases/latest/download/codex-usage-widget-win-x64.zip)。
-2. 解压后启动 `CodexUsageWidget.exe`，也可以直接从 ZIP 中启动。
+1. 安装 [global.json](global.json) 指定的 .NET SDK。
+2. 克隆本仓库，按[开发说明](#开发)从源码运行。
 3. 如果没有显示用量，请确认 PowerShell 中可以运行 `codex --version`，然后执行 `codex login`。
 
-便携版已经包含 .NET 运行时。当前可执行文件尚未进行代码签名，因此 Windows 可能会显示未知发布者警告。
-每个 GitHub Release 都附有 SHA-256 校验和，可用于验证文件。
+也可以自行[构建便携版](#构建便携版)，解压后启动 `CodexUsageWidget.exe`。
+便携版包含 .NET 运行时。当前可执行文件尚未签名，Windows 可能会提示发布者未知。
 
 如果 Windows 从 ZIP 临时目录启动可执行文件，小组件会将当前版本复制到
 `%LOCALAPPDATA%\CodexUsageWidget\app\<version>`，然后重新启动。从解压后的文件夹启动时，
@@ -51,7 +59,8 @@ Codex Usage Widget 是一款在 Windows 本地运行的小组件，通过官方 
 **任务栏标签。** 在 Windows 通知区域旁显示同一用量限制的剩余百分比。托盘图标及其提示信息也会
 跟随该选择。
 
-在**设置**的**用量**区域中选择 `5 小时限制`、`每周限制` 或 `剩余额度最少`。默认显示 5 小时周期。
+在 **设置 → 插件 → 详情模块** 中，可以分别开关概览、额度与限制、Token 活动。
+在 **用量显示** 中选择 `5 小时限制`、`每周限制` 或 `剩余额度最少`。默认显示 5 小时周期。
 不同 Codex 账户返回的用量周期可能不同；如果所选周期不可用，小组件会自动使用一个可用周期。
 
 ![Codex Usage Widget 详情模式预览](docs/images/detailed-widget.png)
@@ -59,7 +68,7 @@ Codex Usage Widget 是一款在 Windows 本地运行的小组件，通过官方 
 Token 活动按最近 28 个自然日展示。每天优先使用账号记录，账号缺失的日期以本机 Codex 会话记录补齐。
 悬停可以查看数据来源，汇总指标来自账号。Token 数量仅供参考。
 
-详情模式的“概览 → 每周限制”显示带正负号的余量，例如“余量 +15%”。正数表示实际剩余
+紧凑模式与详情模式的概览都会显示每周余量，例如“余量 +15%”。正数表示实际剩余
 高于按七天周期均匀使用时的参考剩余，负数表示低于参考。进度条用斜纹标出差额，悬停可查看
 实际已用和参考已用。参考值按账户的重置时间计算，周期时间缺失或已过期时隐藏余量。
 
@@ -79,9 +88,10 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 
 启用方法：
 
-1. 打开**设置**，在**功能**区域中找到 **Codex 运行状态**。
+1. 打开 **设置 → 运行 → Codex 集成**，找到 **Codex 运行状态**。
 2. 选择**安装钩子**，检查即将写入 `~/.codex/hooks.json` 的确切改动。
-3. 选择**复制 /hooks 并打开 Codex**，粘贴 `/hooks`，然后信任这三个定义。
+3. 选择**复制 /hooks 并打开 Codex**，粘贴 `/hooks`，核对后信任
+   `UserPromptSubmit`、`Stop`、`Interrupt` 和 `SessionEnd` 四项钩子。
 4. 返回小组件并选择**重新检查**。
 
 钩子只会在用户明确确认后安装，小组件不会在正常启动时自动安装。有关隐私、命令行设置、移除和恢复行为，
@@ -98,6 +108,7 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 - `app\<version>\CodexUsageWidget.exe`：直接从 ZIP 启动时使用的稳定副本
 - `display-mode.txt`：桌面小组件或任务栏标签的显示偏好
 - `widget-density.txt`：紧凑或详情布局偏好
+- `detail-modules.txt`：启用的详情模块
 - `displayed-limit.txt`：摘要区域显示的用量限制
 - `theme.txt`：跟随系统、浅色或深色主题偏好
 - `accent-palette.txt`：所选的预设强调色
@@ -111,11 +122,11 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 
 ## 卸载
 
-1. 如果安装了运行状态钩子，请打开**设置**，在**功能**区域找到 **Codex 运行状态**，然后选择**移除钩子**。
-2. 在**设置**的**常规**区域关闭**开机启动**。
+1. 如果其他版本也不再使用这些钩子，在 **设置 → 运行 → Codex 集成** 中选择**移除钩子**。
+2. 如果不再使用共用的启动项，在 **设置 → 运行** 中关闭**开机启动**。
 3. 退出小组件。
-4. 删除解压后的应用文件夹和 `%LOCALAPPDATA%\CodexUsageWidget`。本地数据目录包含稳定副本、
-   已保存的偏好和诊断日志。
+4. 删除解压后的应用文件夹。如果还在使用原版，请保留 `%LOCALAPPDATA%\CodexUsageWidget`，
+   以免丢失共用的程序副本、偏好和诊断日志。
 
 ## 开发
 

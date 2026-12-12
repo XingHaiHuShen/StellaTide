@@ -1,8 +1,9 @@
-# Reliability fixes in the personal branch
+# StellaTide reliability fixes
 
-This branch extends upstream 1.7.1. It keeps authentication owned by the local
-Codex CLI and does not change account credentials, redeem credits automatically,
-or send lifecycle data to a remote service.
+StellaTide grew out of [a personal branch](https://github.com/XingHaiHuShen/codex-usage-widget/commit/26f54ffc0e79f21f2c6cbde7284e783059090cee)
+based on Codex Usage Widget 1.7.1, with selected changes from 1.8.0.
+The local Codex CLI handles authentication. The widget does not change account
+credentials, redeem credits automatically, or send lifecycle data to a remote service.
 
 ## Usage refresh
 
@@ -55,16 +56,29 @@ The script backs up the old executable and hook file, stops only a widget runnin
 from that exact installation path, installs the replacement and restarts it.
 Approving changed hook definitions through `/hooks` remains a separate Codex action.
 
-Keep the fork as `origin` and the original repository as `upstream`. To bring
-upstream changes into the personal branch:
+## Reviewing upstream changes
+
+Keep `origin` pointed at `https://github.com/XingHaiHuShen/StellaTide.git`.
+For a fresh clone, add the original repository once with
+`git remote add --no-tags upstream https://github.com/ognjeeen/codex-usage-widget.git`.
+The previous fork is available at [XingHaiHuShen/codex-usage-widget](https://github.com/XingHaiHuShen/codex-usage-widget/tree/fix/reliable-usage-and-activity).
+
+Review upstream changes before importing them. Some fixes were already
+backported in `203fdc5` and have different commit IDs here.
 
 ```powershell
-git fetch upstream
-git switch fix/reliable-usage-and-activity
-git merge upstream/master
+git switch main
+git fetch --no-tags upstream
+git log --oneline main..upstream/master
+git diff --stat main...upstream/master
+```
+
+Apply selected commits on a topic branch, then run the checks below.
+
+```powershell
 dotnet restore .\CodexUsageWidget.slnx
 dotnet build .\CodexUsageWidget.slnx -c Release --no-restore
 dotnet test .\CodexUsageWidget.slnx -c Release --no-build
 ```
 
-Commit and push only after resolving any conflicts and verifying the merged build.
+Keep upstream release tags out of StellaTide. Pushing a `v*` tag starts the release workflow.

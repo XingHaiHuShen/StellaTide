@@ -1,14 +1,23 @@
-# Codex Usage Widget
+<img src="assets/brand/StellaTide.svg" width="72" height="72" alt="StellaTide">
+
+# StellaTide · 星汐
 
 English | [简体中文](README.zh-CN.md)
 
-See the Codex limits available to your account, including 5-hour and weekly windows,
-without opening a browser. Codex Usage Widget runs locally on Windows and reads usage
-through the official Codex CLI app server.
+StellaTide is a Windows desktop and taskbar widget for Codex. See how much of your
+5-hour and weekly limits remains, compare weekly usage with an even pace, and
+review 28 days of token activity. It runs locally through the official Codex CLI.
 
-> This is an independent utility and is not an official OpenAI application.
+[XingHaiHuShen](https://github.com/XingHaiHuShen) maintains StellaTide independently.
+It builds on [Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget)
+by Ognjen Marinković under the [MIT License](LICENSE) and preserves the original
+Git history. This project is unaffiliated with OpenAI.
 
-This personal branch includes [usage and activity reliability fixes](docs/LOCAL_FIXES.md).
+> **Development status** — StellaTide has no standalone release yet. Current builds
+> still use the Codex Usage Widget executable, settings folder and single-instance
+> lock. The in-app update link still opens upstream releases.
+
+[Reliability notes](docs/LOCAL_FIXES.md) · [Build from source](#development)
 
 ![Codex Usage Widget showing 5-hour and weekly limits](docs/images/desktop-widget-limits.png)
 
@@ -17,15 +26,13 @@ This personal branch includes [usage and activity reliability fixes](docs/LOCAL_
 The widget requires Windows 10 version 1809 or newer, the Codex CLI on `PATH`, and a
 completed local sign-in.
 
-1. Download the
-   [latest Windows x64 portable release](https://github.com/ognjeeen/codex-usage-widget/releases/latest/download/codex-usage-widget-win-x64.zip).
-2. Start `CodexUsageWidget.exe` after extraction or directly from the ZIP.
-3. If usage does not appear, confirm that `codex --version` works in PowerShell and run
-   `codex login`.
+1. Install the .NET SDK specified in [global.json](global.json).
+2. Clone this repository and [run the widget from source](#development).
+3. If usage does not appear, check `codex --version` in PowerShell and run `codex login`.
 
-The portable release includes the .NET runtime. The executable is not currently
-code-signed, so Windows may show an unknown-publisher warning. Each GitHub release includes
-a SHA-256 checksum for verification.
+You can also [build a portable ZIP](#build-a-portable-release) and run
+`CodexUsageWidget.exe` from the extracted folder. The build includes the .NET
+runtime and is unsigned, so Windows may show an unknown-publisher warning.
 
 When Windows starts the executable from a temporary ZIP location, the widget copies that
 version to `%LOCALAPPDATA%\CodexUsageWidget\app\<version>` and relaunches it. An executable
@@ -60,7 +67,8 @@ visible below it. Compact mode focuses on limits; Details adds account and token
 **Taskbar label.** Shows the same selected percentage beside the Windows notification area.
 The tray icon and its tooltip follow that selection too.
 
-Choose `5h limit`, `Weekly limit`, or `Most constrained` in **Settings** under **Usage**.
+Use **Settings → Plugins → Detail modules** to show or hide Overview, Credits & Limits
+and Token Activity. Under **Usage display**, choose `5h limit`, `Weekly limit`, or `Most constrained`.
 The 5-hour window is the default. Available windows depend on the Codex account, so the
 widget falls back to an available window when Codex does not return the selected one.
 
@@ -70,7 +78,7 @@ Token activity shows the last 28 calendar days. Each day uses the account total 
 available, with local Codex session counts filling missing days. Hover over a day to see
 its source. The summary metrics come from the account. Token counts are informational.
 
-In the detailed Overview, the weekly limit shows a signed margin such as `Margin +15%`.
+In compact mode and the detailed Overview, the weekly limit shows a signed margin such as `Margin +15%`.
 A positive margin means more quota remains than an even pace through the account's
 seven-day cycle would leave. A negative margin means less remains. Diagonal stripes mark
 the gap, and hovering over the progress bar shows the actual and reference usage.
@@ -85,7 +93,7 @@ selected earned reset, and lets Codex apply it to an eligible rate-limit window.
 
 Select the `−` button to move the widget to the taskbar. Right-click the taskbar label or
 tray icon to refresh, change the display mode, open Settings, check for updates, or exit.
-The Settings window opens from the gear button on the widget too. Language, time format,
+The gear button opens Settings inside the widget. Language, time format,
 theme, accent color, widget layout, displayed limit, and Start with Windows changes apply as
 soon as they are selected.
 
@@ -97,9 +105,10 @@ read prompt text, responses, transcript paths, or model output.
 
 To enable them:
 
-1. Open **Settings**, then find **Codex activity** under **Features**.
+1. Open **Settings → Run → Codex integration** and find **Codex activity**.
 2. Select **Install hooks** and review the exact proposed `~/.codex/hooks.json` change.
-3. Select **Copy /hooks and open Codex**, paste `/hooks`, and trust the three definitions.
+3. Select **Copy /hooks and open Codex**, paste `/hooks`, and review the four hooks
+   (`UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd`) before trusting them.
 4. Return to the widget and select **Check again**.
 
 Installation is always explicit. The widget never installs hooks during normal startup.
@@ -119,6 +128,7 @@ The application writes only under `%LOCALAPPDATA%\CodexUsageWidget`:
 - `app\<version>\CodexUsageWidget.exe`: stable copy used after a direct ZIP launch
 - `display-mode.txt`: desktop or taskbar display preference
 - `widget-density.txt`: compact or detailed widget preference
+- `detail-modules.txt`: enabled detail modules
 - `displayed-limit.txt`: selected summary limit
 - `theme.txt`: system, light, or dark theme preference
 - `accent-palette.txt`: selected preset accent color
@@ -134,12 +144,11 @@ billing or API-key usage.
 
 ## Uninstall
 
-1. If activity hooks are installed, open **Settings**, find **Codex activity** under
-   **Features**, and select **Remove hooks**.
-2. Turn off **Start with Windows** in **Settings** under **General**.
+1. If you no longer use the shared activity hooks, select **Remove hooks** under **Settings → Run → Codex integration**.
+2. Turn off **Start with Windows** under **Settings → Run** if you no longer use the shared startup entry.
 3. Exit the widget.
-4. Delete the extracted application folder and `%LOCALAPPDATA%\CodexUsageWidget`. The local
-   data folder contains any stable copy, saved preferences, and diagnostic logs.
+4. Remove the extracted folder. Keep `%LOCALAPPDATA%\CodexUsageWidget` if you use
+   another build that shares its preferences, logs or installed executable.
 
 ## Development
 

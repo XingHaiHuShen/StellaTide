@@ -7,7 +7,7 @@ truth.
 ## Publish a version
 
 1. Update `<Version>` in `CodexUsageWidget.csproj`.
-2. Commit and push the change to `master`.
+2. Commit and push the change to `main` in `XingHaiHuShen/StellaTide`.
 3. Wait for the CI workflow to pass.
 4. Create and push an annotated tag matching the project version:
 

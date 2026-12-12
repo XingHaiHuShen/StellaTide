@@ -21,7 +21,7 @@ prompts, responses, transcript contents, transcript paths, or model output.
 ## Set up in the widget
 
 1. Open **Settings** from the desktop widget, taskbar-label menu, or tray menu, then find
-   **Codex activity** under **Features**.
+   **Codex activity** under **Run → Codex integration**.
 2. Select **Install hooks**.
 3. Review the exact proposed `~/.codex/hooks.json` content and confirm the change.
 4. Select **Copy /hooks and open Codex**.
@@ -32,7 +32,7 @@ prompts, responses, transcript contents, transcript paths, or model output.
 Codex owns hook trust. New or changed definitions require approval in Codex. The widget only
 reads the reported trust state.
 
-To remove the handlers, return to **Codex activity** under **Features** in Settings and
+To remove the handlers, return to **Codex activity** under **Settings → Run → Codex integration** and
 select **Remove hooks**. The widget preserves unrelated hooks and unknown configuration fields.
 
 ## Command-line setup and removal
