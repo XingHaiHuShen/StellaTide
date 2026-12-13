@@ -103,6 +103,202 @@ function fixture(conversationId = "internal", syncEnabled, isCurrentProvider) {
         get compatible() { return adapter.compatible; } };
 }
 
+const titleKey = id => id === threadId ? "wanted" : "other";
+const lookup = f => f.titles(titleKey, new Set(["wanted"]));
+
+function tabFixture() {
+    const f = fixture();
+    f.metadata.title = "保存的会话名";
+    const tab = {
+        id: "tab", providerId: "codex", conversationId: f.rt.conversationId, lifecycleState: "open",
+        session: { runtime: f.rt }, label: "自定义标签", get state() { return forbidden(); }
+    };
+    const manager = { getTabIdentities: () => [tab], isTabLive: id => id === tab.id };
+    f.plugin.chatHost.getAllViews = () => [{ getTabManager: () => manager }];
+    return { f, tab, manager };
+}
+
+test("hover follows the exact live tab label and reverts to the saved title after reset", () => {
+    const { f, tab, manager } = tabFixture();
+    const unrelated = Object.create(tab);
+    unrelated.conversationId = "another";
+    Object.defineProperty(unrelated, "label", { get: forbidden });
+    manager.getTabIdentities = () => [unrelated, tab];
+    assert.equal(lookup(f).get("wanted"), "自定义标签");
+    tab.label = "  改名后\n的标签  ";
+    assert.equal(lookup(f).get("wanted"), "改名后 的标签");
+    f.start();
+    assert.equal(lookup(f).get("wanted"), "改名后 的标签");
+    tab.label = null;
+    assert.equal(lookup(f).get("wanted"), f.metadata.title);
+    tab.label = "新的标签";
+    f.metadata.title = null;
+    assert.equal(lookup(f).get("wanted"), "新的标签");
+    assert.deepEqual(f.reads, []);
+    assert.equal(f.listeners.size, 0);
+});
+
+test("unrequested labels are not read and ambiguous or unavailable tabs fall back to metadata", () => {
+    for (const change of [
+        (f, tab) => tab.session.runtime = {},
+        (f, tab) => tab.providerId = "claude",
+        (f, tab) => tab.lifecycleState = "closing",
+        (f, tab) => tab.conversationId = "another",
+        (f, tab) => tab.label = "  ",
+        (f, tab, manager) => manager.isTabLive = () => false,
+        (f, tab, manager) => manager.getTabIdentities = () => { throw Error("view detached"); },
+        (f, tab) => Object.defineProperty(tab, "label", { get() { throw Error("tab closed"); } }),
+        (f, tab) => {
+            const [first] = f.plugin.chatHost.getAllViews();
+            const second = Object.create(tab);
+            second.label = "另一个窗口的标签";
+            f.plugin.chatHost.getAllViews = () => [first, { getTabManager: () =>
+                ({ getTabIdentities: () => [second], isTabLive: () => true }) }];
+        }
+    ]) {
+        const { f, tab, manager } = tabFixture();
+        change(f, tab, manager);
+        assert.equal(lookup(f).get("wanted"), f.metadata.title, String(change));
+    }
+    const { f, tab } = tabFixture();
+    let checked = 0;
+    Object.defineProperty(tab, "label", { get() { checked++; return "ignored"; } });
+    assert.deepEqual(f.titles(titleKey, new Set(["other"])), new Map());
+    f.metadata.providerState.threadId = otherId;
+    assert.deepEqual(lookup(f), new Map());
+    assert.equal(checked, 0);
+});
+
+test("hover reads only the requested metadata title, follows renames and never visits the chat", () => {
+    const f = fixture();
+    Object.defineProperty(f.rt, "peekModel", { get: forbidden });
+    Object.defineProperty(f.metadata, "preview", { get: forbidden });
+    Object.defineProperty(f.metadata, "messages", { get: forbidden });
+    let title = "  星汐\r\n面板\t标题  ";
+    let reads = 0;
+    Object.defineProperty(f.metadata, "title", { get() { reads++; return title; } });
+    assert.deepEqual(f.titles(titleKey, new Set()), new Map());
+    assert.deepEqual(f.titles(titleKey, new Set(["other"])), new Map());
+    assert.equal(reads, 0);
+    assert.deepEqual(lookup(f), new Map([["wanted", "星汐 面板 标题"]]));
+    f.start();
+    title = "新名字";
+    assert.deepEqual(lookup(f), new Map([["wanted", "新名字"]]));
+    for (title of [undefined, null, "  \t", 123]) assert.deepEqual(lookup(f), new Map());
+    assert.equal(f.listeners.size, 0);
+    assert.deepEqual(f.reads, []);
+    assert.equal(f.changes(), 0);
+    f.dispose();
+    title = "closed";
+    assert.deepEqual(lookup(f), new Map());
+});
+
+test("a stale, ambiguous, fork or side runtime cannot supply a title through the summary list", () => {
+    for (const change of [
+        f => delete f.metadata.providerState.threadId,
+        f => f.metadata.sessionId = otherId,
+        f => f.metadata.providerState.threadId = "invalid",
+        f => f.metadata.id = "wrong",
+        f => f.metadata.providerId = "claude",
+        f => f.metadata.providerState.forkSource = {},
+        f => f.metadata.providerState.pendingForkTarget = {},
+        f => f.metadata.origin = { kind: "session-tool", conversationId: "main" },
+        f => f.rt.isDisposed = true,
+        f => f.rt.providerId = "claude",
+        f => f.rt.executionCoordinator.snapshot.providerSessionId = otherId,
+        f => f.rt.executionCoordinator.snapshot.status = "invalidated",
+        f => f.binding.closed = true,
+        f => f.lease.owner = "side",
+        f => f.thread.parentId = otherId,
+        f => f.thread.abandoned = true,
+        f => f.leases.add({ ...f.lease }),
+        f => f.session.config.lifecycle = "ephemeral",
+        f => f.session.activeRun.nativeThreadId = otherId,
+        f => f.session.activeRun.run.sessionInstanceId = "side",
+        f => f.rt.executionCoordinator.isEventContextCurrent = () => false,
+        f => f.plugin.chatHost.getConversationMetadata = () => { f.rt.identityRevision++; return f.metadata; },
+        f => f.plugin.chatHost.getConversationMetadata = () => { f.pool.clear(); return f.metadata; },
+        f => f.plugin.chatHost.getConversationMetadata = () => { f.plugin._loaded = false; return f.metadata; }
+    ]) {
+        const f = fixture();
+        f.start();
+        f.metadata.title = "wrong";
+        f.plugin.chatHost.getConversationList = () => [{ id: f.rt.conversationId, providerId: "codex" }];
+        change(f);
+        assert.deepEqual(lookup(f), new Map(), String(change));
+    }
+});
+
+test("hover accepts only loaded Codex main-chat metadata for closed tabs and rejects conflicting names", () => {
+    const f = fixture();
+    const closed = { id: "closed", providerId: "codex", get title() { return forbidden(); } };
+    const meta = { id: closed.id, providerId: "codex", providerState: { threadId }, title: "来自已关闭标签" };
+    const host = f.plugin.chatHost;
+    host.getConversationList = () => [
+        { id: "missing", providerId: "codex" }, { id: "other", providerId: "claude" }, closed
+    ];
+    host.getConversationMetadata = id => {
+        if (id === "missing") throw Error("unavailable");
+        if (id === closed.id) return meta;
+        return f.metadata;
+    };
+    host.ensureConversationMetadataLoaded = forbidden;
+    f.pool.clear();
+    assert.deepEqual(lookup(f), new Map([["wanted", meta.title]]));
+    closed.origin = { kind: "fork" };
+    assert.deepEqual(lookup(f), new Map());
+    delete closed.origin;
+    meta.providerState.pendingForkTarget = {};
+    assert.deepEqual(lookup(f), new Map());
+    delete meta.providerState.pendingForkTarget;
+    f.pool.set(f.rt.conversationId, f.rt);
+    f.metadata.title = meta.title;
+    assert.deepEqual(lookup(f), new Map([["wanted", meta.title]]));
+    f.metadata.title = "同一线程的其他名称";
+    assert.deepEqual(lookup(f), new Map([["wanted", null]]));
+});
+
+test("a group hover keeps current and closed titles paired to their exact requested thread", () => {
+    const f = fixture();
+    f.metadata.title = "打开的会话";
+    const closed = { id: "closed", providerId: "codex", sessionId: otherId,
+        providerState: { threadId: otherId }, title: "另一个会话" };
+    const host = f.plugin.chatHost;
+    host.getConversationList = () => [{ id: closed.id, providerId: "codex" }];
+    host.getConversationMetadata = id => id === closed.id ? closed : f.metadata;
+    const requested = new Set(["other", "wanted"]);
+    assert.deepEqual(f.titles(titleKey, requested), new Map([["wanted", f.metadata.title], ["other", closed.title]]));
+    closed.title = "改名后的会话";
+    assert.deepEqual(f.titles(titleKey, new Set(["other"])), new Map([["other", closed.title]]));
+    closed.sessionId = threadId;
+    assert.deepEqual(f.titles(titleKey, requested), new Map([["wanted", f.metadata.title]]));
+});
+
+test("optional title lookups are bounded and isolated from normal receipt delivery", () => {
+    const f = fixture();
+    let inspected = 0;
+    const host = f.plugin.chatHost;
+    f.plugin.getConversationList = () => Array.from({ length: 600 }, (_, index) =>
+        ({ id: "closed-" + index, providerId: "codex" }));
+    host.getConversationMetadata = id => {
+        if (id === f.rt.conversationId) return f.metadata;
+        inspected++;
+        return null;
+    };
+    assert.deepEqual(lookup(f), new Map());
+    assert.equal(inspected, 256);
+    f.plugin.getConversationList = () => { throw Error("unavailable"); };
+    f.metadata.title = "当前会话";
+    assert.deepEqual(lookup(f), new Map([["wanted", f.metadata.title]]));
+    f.sample();
+    f.start(otherId);
+    f.sample();
+    f.finish();
+    f.sample();
+    assert.deepEqual(f.reads, [{ ...completed, turnId: otherId }]);
+    assert.equal(f.compatible, true);
+});
+
 test("already open history is only acknowledged on a later visible visit, once", () => {
     const f = fixture();
     f.model.state.messages[0].turnId = "turn-7"; // Restored local index is not the native ID.
@@ -343,6 +539,98 @@ test("an attached session can sync exact completed and failed outcomes", async (
         assert.deepEqual(f.reads, [{ threadId, turnId, outcome: status }]);
         assert.deepEqual(f.writes, [markRead]);
         assert.equal(f.retained(), 0);
+    }
+});
+
+test("a completed background run survives session release and restored history numbering", async () => {
+    for (const mode of ["released", "renumbered", "both", "released before finish sample"]) {
+        const f = codexFixture();
+        f.doc.hasFocus = () => false;
+        f.sample();
+        f.start();
+        f.sample();
+        f.finish();
+        if (mode === "released before finish sample") f.rt.executionCoordinator.snapshot = null;
+        f.sample();
+        if (mode !== "renumbered") f.rt.executionCoordinator.snapshot = null;
+        if (mode !== "released") f.model.state.messages[0].turnId = "turn-271";
+        f.doc.hasFocus = () => true;
+        f.doc.elementFromPoint = () => null;
+        f.sample();
+        assert.deepEqual(f.reads, [], mode);
+        f.doc.elementFromPoint = () => f.model.presentation.messagesEl;
+        f.sample();
+        f.sample();
+        await settle();
+        assert.deepEqual(f.reads, [completed], mode);
+        assert.deepEqual(f.writes, [markRead], mode);
+        assert.equal(f.retained(), 0);
+        f.dispose();
+    }
+});
+
+test("restored success still needs the exact terminal run, native ID and visible final assistant", async () => {
+    for (const change of [
+        (f, active) => active.completion = null,
+        (f, active) => active.completion.status = "failed",
+        (f, active) => active.completion.status = "interrupted",
+        (f, active) => active.completion.nativeTurnId = otherId,
+        (f, active) => {
+            active.nativeTurnId = active.completion.nativeTurnId = otherId;
+            f.model.state.messages[0].assistantMessageId = otherId;
+        },
+        (f, active) => active.nativeThreadId = otherId,
+        (f, active) => active.run.sessionInstanceId = "side",
+        (f, active) => active.run.isCancellationRequested = true,
+        (f, active) => active.run.isTerminal = false,
+        f => f.model.state.messages[0].turnId = "requested:instance:different",
+        f => f.model.state.messages[0].turnId = "background:child:local",
+        f => f.model.state.messages[0].assistantMessageId = otherId,
+        f => f.model.state.messages[0].completedAt = null,
+        f => f.model.state.messages[0].isInterrupt = true,
+        f => f.model.state.messages.push({ role: "user" }),
+        f => f.pending.set("ask", { kind: "question" }),
+        f => f.rt.attention.attention = { kind: "review" },
+        f => f.metadata.providerState.threadId = otherId,
+        f => f.metadata.providerState.forkSource = {}
+    ]) {
+        const f = codexFixture();
+        f.doc.hasFocus = () => false;
+        const active = f.start();
+        f.sample();
+        f.finish();
+        f.rt.executionCoordinator.snapshot = null;
+        f.model.state.messages[0].turnId = "turn-271";
+        change(f, active);
+        f.sample();
+        f.doc.hasFocus = () => true;
+        f.sample();
+        await settle();
+        assert.deepEqual(f.reads, [], String(change));
+        assert.deepEqual(f.calls, [], String(change));
+        f.dispose();
+    }
+});
+
+test("restored history on plugin reload needs a new visit and still respects native read guards", async () => {
+    for (const mode of ["enabled", "disabled", "marked unread", "newer native result"]) {
+        const f = codexFixture(mode !== "disabled");
+        f.model.state.messages[0].turnId = "turn-271";
+        if (mode === "marked unread") f.meta.readState.firstUnread = { type: "threadStart" };
+        if (mode === "newer native result") f.turns.data.unshift(nativeTurn(otherId));
+        f.sample();
+        f.sample();
+        await settle();
+        assert.deepEqual(f.reads, [], mode);
+        assert.deepEqual(f.calls, [], mode);
+        f.visit();
+        f.sample();
+        await settle();
+        assert.deepEqual(f.reads, [completed], mode);
+        assert.deepEqual(f.writes, mode === "enabled" ? [markRead] : [], mode);
+        if (mode === "disabled") assert.deepEqual(f.calls, []);
+        assert.equal(f.retained(), 0);
+        f.dispose();
     }
 });
 

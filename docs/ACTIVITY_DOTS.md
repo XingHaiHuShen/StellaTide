@@ -13,7 +13,9 @@ state in memory, with minimal per-session delivery recovery files.
   Hover labels show the existing Codex title, originating client and observed state
   duration. The scrollable `+N` popup lists exactly the sessions without a visible dot.
   Session numbers remain stable while tracked and replace missing titles. Hover
-  queries use specific thread IDs. Titles stay in memory only while displayed.
+  queries use specific thread IDs. For Claudian chats, a connected StellaTide
+  Bridge prefers a matching open tab's custom label over the saved conversation
+  title. Renames appear on the next hover. Titles stay in memory only while displayed.
 - A purple dot means Codex requested approval. Only Codex handles the decision.
   Cyan indicates an unanswered question in Codex Desktop, the CLI or Claudian.
   An approval takes priority over questions on the same turn.

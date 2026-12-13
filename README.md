@@ -87,8 +87,11 @@ widget falls back to an available window when Codex does not return the selected
 ![Codex Usage Widget detailed preview](docs/images/detailed-widget.png)
 
 Token activity shows the last 28 calendar days. Each day uses the account total when
-available, with local Codex session counts filling missing days. Hover over a day to see
-its source. The summary metrics come from the account. Token counts are informational.
+available, with local Codex session counts filling missing days. StellaTide checks local
+counts every five seconds. It queries the account when the plugin starts, when the local
+date changes and on manual refresh, then closes that connection. If a request fails,
+the last successful account reading stays available. Hover over a day to see its source.
+The summary metrics come from the account. Token counts are informational.
 
 In compact mode and the detailed Overview, the weekly limit shows a signed margin such as `Margin +15%`.
 A positive margin means more quota remains than an even pace through the account's
@@ -134,8 +137,9 @@ Unknown origins display as Codex. Chat previews never supply a title.
 The optional [StellaTide Bridge](integrations/obsidian/README.md) for Obsidian reports
 questions and approvals in Claudian's Codex main chats. Settings show the installed
 Claudian version and connection status. Compatibility depends on the available
-interfaces. Viewing the matching
-reply in Claudian clears its StellaTide reminder. By default, the plugin also marks
+interfaces. Hovering over a dot or `+N` shows the current Claudian title for an
+exactly matched thread. Viewing the matching reply in Claudian clears its
+StellaTide reminder. By default, the plugin also marks
 verified replies read in local Codex. Disable **Sync Codex read status** under
 **Obsidian → Settings → StellaTide Bridge** for widget-only acknowledgements.
 
@@ -192,6 +196,10 @@ StellaTide stores the following files under `%LOCALAPPDATA%\StellaTide`.
 - `logs\stellatide-YYYYMMDD.log`: diagnostic logs retained for 14 days
 - `activity-state\<session-id>.json`: latest minimal lifecycle state for local delivery recovery
 - `activity-reminders.json` stores the last pending result per session until it clears.
+- `token-activity.cache` speeds up local Token Activity after restart. It stores up to
+  28 days of daily counts, file metadata and verification hashes. It contains no
+  paths, titles or message text. Disabling the plugin pauses reads and writes.
+  Delete this file while StellaTide is closed to rebuild the index on the next run.
 - The optional `bridge-v1` folder contains bounded local receipt digests and transient waits from Obsidian.
 
 The widget displays ChatGPT and Codex subscription limits. It does not display OpenAI API

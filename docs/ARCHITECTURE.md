@@ -34,7 +34,7 @@ and wires the following independent paths.
 | Data | Lifetime and consumers |
 | --- | --- |
 | Quota | `UsagePresenter` owns `UsageMonitor`, which schedules reads through `IUsageProvider`. `CodexUsageProvider` reads limits and listens for quota notifications. The presenter publishes a `UsageWidgetViewModel` to the shell and both quota plugins. The compact view, taskbar and tray keep updating even with all detail plugins off. |
-| Token Activity | Each run of `TokenActivityMonitor` owns an `IAccountTokenSource` and reads local counts through `LocalTokenUsageSource.ReadRecent`. `CodexAccountTokenSource` uses its own app-server session. The monitor combines 28 days of readings, preferring the account total for each date and using local data for missing dates. |
+| Token Activity | `TokenActivityMonitor` reads local counts through `LocalTokenUsageSource.ReadRecent` every five seconds. Startup, a change of local date or a manual refresh wakes the account worker. Each request creates and disposes its own `IAccountTokenSource` and app-server session. The monitor combines 28 days of readings, preferring the account total for each date and using local data for missing dates. |
 | Activity dots | `CodexActivityMonitor` combines signals from the current-user-only `StellaTide.Activity.v1` pipe with missed events from `LocalActivityRecovery`. The panel and taskbar consume the same session snapshot. `TaskbarActivityLayout` positions up to 25 dots and orders special states ahead of running sessions. |
 
 `CodexRateLimitResetConsumer` borrows the quota session for confirmed resets.
@@ -50,6 +50,18 @@ The quota and token readers each use a `CodexReadSession` to cancel and drain th
 requests before disposing their session. `CodexAppServerSession` manages connection
 initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
 requests with replies. Endpoint-specific parsers convert payloads into domain records.
+
+For an auto-detected npm installation, `CodexNpmLauncher` checks the Windows shim,
+JavaScript launcher and matching package layout before starting the bundled binary
+directly. A failed startup can retry through the original command before the first
+application request. Explicit CLI paths and interactive hook setup keep their normal launcher.
+
+`LocalTokenUsageCache` stores only complete local counts and validation metadata.
+The reader matches the current Codex home, time zone and 28-day window, then checks
+each log before reusing it. Growing logs use the Codex append-only convention and
+sample the indexed prefix. A mismatch triggers a rescan of that file. Cache failure
+leaves the in-memory reader operational. The hidden Token Activity view keeps the
+latest model and refreshes the chart when visible again.
 
 ## Built-in plugins
 
@@ -138,8 +150,11 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
   A matching `inProgress` or a fresh task event restores uncertain activity. A terminal
   outcome requires an exact turn ID and a positive completion timestamp. On hover,
   `CodexSessionMetadataReader` requests just the indicated thread IDs and extracts
-  existing titles and recognized client origins. The popup discards the response on
-  close and uses stable local session numbers when metadata is unavailable.
+  existing titles and recognized client origins. For confirmed Claudian threads,
+  `BridgeSessionMetadataReader` requests current titles over local Windows named
+  pipes using a fresh nonce and per-thread digests. A unique matching name takes
+  priority over the Codex name. The popup discards the response on close and uses
+  stable local session numbers when metadata is unavailable.
   Cancelling this optional request leaves other requests on the activity connection intact.
   The monitor saves pending outcomes through `IActivityReminderStore`. It checks their
   local read receipts in batches and discards late replies for replaced turns.
@@ -147,8 +162,9 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
   The optional `ActivityBridgeReader` reads bounded local snapshots from
   [StellaTide Bridge](../integrations/obsidian/README.md). The monitor overlays
   live interactions for an exact turn and matches outcome-specific read receipts
-  before displaying or restoring result reminders. It never sends data back to
-  the companion or changes the provider's read position.
+  before displaying or restoring result reminders. These snapshots flow only
+  from the companion to the widget and never include titles. The widget does
+  not change the provider's read position.
   The Obsidian companion separately supports native read sync, enabled by default.
   It binds a fresh visible visit to the current Claudian connection, checks the
   unread range and makes one revision-guarded update through the local app-server.

@@ -7,7 +7,7 @@ const src = path.join(__dirname, "stellatide-bridge");
 const out = path.resolve(__dirname, "../../artifacts/obsidian/stellatide-bridge");
 const read = name => fs.readFileSync(path.join(src, name), "utf8");
 let source = read("main.js");
-for (const name of ["claudian", "native-read", "transport"]) {
+for (const name of ["claudian", "native-read", "transport", "titles"]) {
     const moduleSource = read(name + ".js");
     const declaration = 'require("./' + name + '")';
     if (!source.includes(declaration)) throw new Error("Missing import " + name);

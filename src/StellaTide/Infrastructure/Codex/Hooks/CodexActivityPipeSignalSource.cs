@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.IO.Enumeration;
 using System.IO.Pipes;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -324,6 +325,23 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         }
     }
 
+    private FileSystemEnumerable<FileInfo> ChangedStateFiles(string directory, CancellationToken cancellationToken)
+    {
+        // This single directory is polled twice per second. Materialize only changed files.
+        var versions = _stateVersions.GetAlternateLookup<ReadOnlySpan<char>>();
+        return new(directory, static (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(),
+            new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint })
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return !entry.IsDirectory && entry.Length is > 0 and <= MaximumPayloadBytes &&
+                    entry.FileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                    (!versions.TryGetValue(entry.FileName, out var previous) || previous != entry.LastWriteTimeUtc.UtcDateTime);
+            }
+        };
+    }
+
     private async Task RecoverStateAsync(CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
@@ -336,16 +354,10 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                     if (Directory.Exists(_stateDirectory) &&
                         !File.GetAttributes(_stateDirectory).HasFlag(FileAttributes.ReparsePoint))
                     {
-                        foreach (var file in new DirectoryInfo(_stateDirectory).EnumerateFiles("*.json"))
+                        foreach (var file in ChangedStateFiles(_stateDirectory, cancellationToken))
                         {
-                            cancellationToken.ThrowIfCancellationRequested();
                             try
                             {
-                                if (!IsStateFile(file) ||
-                                    (_stateVersions.TryGetValue(file.FullName, out var previous) && previous == file.LastWriteTimeUtc))
-                                {
-                                    continue;
-                                }
                                 var json = await File.ReadAllTextAsync(file.FullName, cancellationToken).ConfigureAwait(false);
                                 var signal = JsonSerializer.Deserialize<CodexActivitySignal>(json, StateJson);
                                 if (IsValid(signal) && signal!.Kind != CodexActivitySignalKind.PermissionRequested &&
@@ -353,7 +365,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                                     string.Equals(file.Name, signal.SessionId + ".json", StringComparison.OrdinalIgnoreCase))
                                 {
                                     DispatchSignal(signal with { Recovered = true });
-                                    _stateVersions[file.FullName] = file.LastWriteTimeUtc;
+                                    _stateVersions[file.Name] = file.LastWriteTimeUtc;
                                 }
                             }
                             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

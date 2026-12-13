@@ -5,19 +5,18 @@ namespace StellaTide.Application;
 
 internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
 {
-    private static readonly TimeSpan LocalRefreshInterval = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan AccountRefreshInterval = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan AccountRetryInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AccountRequestTimeout = TimeSpan.FromSeconds(8);
 
-    private readonly IAccountTokenSource _accountSource;
+    private readonly Func<IAccountTokenSource> _createAccountSource;
     private readonly Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> _readLocal;
     private readonly TimeProvider _clock;
+    private readonly TimeSpan _localRefreshInterval;
     private readonly object _stateLock = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _localWake = new(0, 1);
     private readonly SemaphoreSlim _accountWake = new(0, 1);
     private Task? _runTask;
+    private DateOnly? _accountRequestedOn;
     private TokenActivitySummary? _account;
     private IReadOnlyList<DailyTokenUsage> _local = [];
     private TokenActivitySummary? _published;
@@ -25,13 +24,15 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     private Task? _shutdown;
 
     internal TokenActivityMonitor(
-        IAccountTokenSource accountSource,
+        Func<IAccountTokenSource> createAccountSource,
         Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> readLocal,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        TimeSpan? localRefreshInterval = null)
     {
-        _accountSource = accountSource;
+        _createAccountSource = createAccountSource;
         _readLocal = readLocal;
         _clock = clock ?? TimeProvider.System;
+        _localRefreshInterval = localRefreshInterval ?? TimeSpan.FromSeconds(5);
     }
 
     public event EventHandler<string>? DiagnosticMessage;
@@ -65,6 +66,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             }
 
             Wake(_localWake);
+            _accountRequestedOn = Today;
             Wake(_accountWake);
         }
     }
@@ -82,7 +84,18 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
         var localReadFailed = false;
         while (!stopping.IsCancellationRequested)
         {
-            var today = Today;
+            // Use the existing local tick for startup and calendar changes, including wake from sleep.
+            // Record the attempt even if the account is unavailable to avoid a retry loop.
+            DateOnly today;
+            lock (_stateLock)
+            {
+                today = Today;
+                if (_accountRequestedOn != today)
+                {
+                    _accountRequestedOn = today;
+                    Wake(_accountWake);
+                }
+            }
             IReadOnlyList<DailyTokenUsage> local;
             try
             {
@@ -100,7 +113,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 }
 
                 localReadFailed = true;
-                await _localWake.WaitAsync(LocalRefreshInterval, stopping).ConfigureAwait(false);
+                await _localWake.WaitAsync(_localRefreshInterval, stopping).ConfigureAwait(false);
                 continue;
             }
 
@@ -111,7 +124,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 Publish();
             }
 
-            await _localWake.WaitAsync(LocalRefreshInterval, stopping).ConfigureAwait(false);
+            await _localWake.WaitAsync(_localRefreshInterval, stopping).ConfigureAwait(false);
         }
     }
 
@@ -119,13 +132,17 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     {
         while (!stopping.IsCancellationRequested)
         {
-            var delay = AccountRetryInterval;
+            await _accountWake.WaitAsync(stopping).ConfigureAwait(false);
             TokenActivitySummary? account = null;
             try
             {
                 using var request = CancellationTokenSource.CreateLinkedTokenSource(stopping);
                 request.CancelAfter(AccountRequestTimeout);
-                account = await _accountSource.ReadAsync(request.Token).ConfigureAwait(false);
+                var source = _createAccountSource();
+                await using (source.ConfigureAwait(false))
+                {
+                    account = await source.ReadAsync(request.Token).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -138,15 +155,12 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
 
             if (account is not null)
             {
-                delay = AccountRefreshInterval;
                 lock (_stateLock)
                 {
                     _account = account;
                     Publish();
                 }
             }
-
-            await _accountWake.WaitAsync(delay, stopping).ConfigureAwait(false);
         }
     }
 
@@ -199,7 +213,6 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             _accountWake.Dispose();
             _localWake.Dispose();
             _lifetime.Dispose();
-            await _accountSource.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

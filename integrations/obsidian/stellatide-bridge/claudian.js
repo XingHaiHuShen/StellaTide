@@ -28,9 +28,8 @@ function supportsView(rt, model) {
         typeof model.conversationController?.hasPendingPersistence === "boolean";
 }
 
-function identify(plugin, rt) {
+function identify(plugin, rt, metadata = plugin.chatHost.getConversationMetadata(rt.conversationId)) {
     const conversationId = rt.conversationId;
-    const metadata = plugin.chatHost.getConversationMetadata(conversationId);
     const coordinator = rt.executionCoordinator;
     const snapshot = coordinator.snapshot;
     const threadId = metadata?.providerState?.threadId ?? metadata?.sessionId;
@@ -63,6 +62,113 @@ function identify(plugin, rt) {
         session = candidate;
     }
     if (session) return { threadId, session, bindingId };
+}
+
+function cleanTitle(raw) {
+    return typeof raw === "string" ? raw.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() : "";
+}
+
+// A custom tab label is separate from the saved conversation title. Collect
+// identities once per hover, and only read labels for a verified target runtime.
+function openTabs(host) {
+    const tabs = new Map();
+    try {
+        const views = host.getAllViews?.();
+        if (!Array.isArray(views)) return tabs;
+        for (const view of views.slice(0, 32)) {
+            const manager = view.getTabManager?.();
+            const identities = manager?.getTabIdentities?.();
+            if (!Array.isArray(identities)) continue;
+            for (const tab of identities.slice(0, 256)) {
+                if (tab?.providerId !== "codex" || tab.lifecycleState !== "open" ||
+                    !tab.conversationId || !tab.id || !manager.isTabLive?.(tab.id)) continue;
+                if (!tabs.has(tab.conversationId)) tabs.set(tab.conversationId, []);
+                tabs.get(tab.conversationId).push(tab);
+            }
+        }
+    } catch { tabs.clear(); }
+    return tabs;
+}
+
+function tabLabel(tabs, rt) {
+    let label;
+    try {
+        for (const tab of tabs.get(rt.conversationId) ?? []) {
+            if (tab.session?.runtime !== rt) continue;
+            const value = cleanTitle(tab.label);
+            if (!value) continue;
+            if (label && label !== value) return;
+            label = value;
+        }
+    } catch { return; }
+    return label;
+}
+
+// Hover lookups must not hydrate a model, visit a tab or update the read observers.
+// Claudian's synchronous metadata excludes messages. Only a requested, exact
+// native thread may supply a title, including after its tab has closed.
+function lookupTitles(plugin, pool, keyFor, wanted) {
+    const limit = 256;
+    const found = new Map();
+    const open = new Set();
+    let tabs;
+    function lookup(id, rt) {
+        if (typeof id !== "string" || !id) return;
+        const revision = rt?.identityRevision;
+        const coordinator = rt?.executionCoordinator;
+        if (rt && (rt.providerId !== "codex" || rt.isDisposed !== false ||
+            !Number.isSafeInteger(revision) || !coordinator || pool.get(id) !== rt)) return;
+        if (!rt && (open.has(id) || pool.get(id))) return;
+
+        const meta = plugin.chatHost.getConversationMetadata(id);
+        const state = meta?.providerState;
+        const threadId = state?.threadId;
+        if (!isId(threadId) || meta.providerId !== "codex" || meta.origin ||
+            (meta.id != null && meta.id !== id) || (meta.sessionId != null && meta.sessionId !== threadId) ||
+            state.forkSource || state.pendingForkTarget) return;
+        const key = keyFor(threadId);
+        if (!wanted.has(key)) return;
+        if (rt) {
+            const identity = identify(plugin, rt, meta);
+            if (identity?.threadId !== threadId) return;
+            const session = identity.session;
+            if (session) {
+                const active = session.activeRun;
+                if (session.connection.scope?.threads.get(threadId)?.parentId !== null ||
+                    (active && (active.run.sessionInstanceId !== session.sessionInstanceId ||
+                        (active.nativeThreadId && active.nativeThreadId !== threadId)))) return;
+            }
+        }
+        const label = rt && tabLabel(tabs ??= openTabs(plugin.chatHost), rt);
+        const title = label || cleanTitle(meta.title);
+        if (!title) return;
+        if (rt && (rt.isDisposed || rt.identityRevision !== revision || rt.conversationId !== id ||
+            rt.executionCoordinator !== coordinator)) return;
+        if (rt ? pool.get(id) !== rt : pool.get(id)) return;
+        found.set(key, found.has(key) && found.get(key) !== title ? null : title);
+    }
+    let count = 0;
+    for (const rt of pool.getAll()) {
+        if (++count > limit) break;
+        try {
+            const id = rt.conversationId;
+            open.add(id);
+            lookup(id, rt);
+        } catch { /* A single unavailable runtime must not affect the other titles. */ }
+    }
+    // Also check loaded summaries for conflicting aliases of the same native thread.
+    let list;
+    try { list = plugin.chatHost.getConversationList?.() ?? plugin.getConversationList?.(); }
+    catch { return found; }
+    if (Array.isArray(list)) {
+        for (let i = 0; i < Math.min(limit, list.length); i++) {
+            try {
+                const item = list[i];
+                if (item?.providerId === "codex" && !item.origin) lookup(item.id);
+            } catch { /* Skip unloaded or incompatible metadata. */ }
+        }
+    }
+    return found;
 }
 
 function isVisible(model) {
@@ -144,24 +250,28 @@ function sameView(rt, state, pool) {
 function trackRun(state, { threadId, session, bindingId }) {
     const active = session?.activeRun;
     if (active) {
-        const scope = "requested:" + session.sessionInstanceId + ":" + active.run.turnId;
-        state.live = { threadId, scope, bindingId, active };
+        const { sessionInstanceId } = session;
+        const scope = "requested:" + sessionInstanceId + ":" + active.run.turnId;
+        state.live = { threadId, scope, bindingId, sessionInstanceId, active };
     }
     const live = state.live;
     if (!live) return true;
-    if (!session || live.bindingId !== bindingId) return false;
+    if (session && (live.bindingId !== bindingId || live.sessionInstanceId !== session.sessionInstanceId)) return false;
+    // Claudian can release the execution snapshot before a background reply is viewed.
+    // Only a confirmed success can survive detachment. A failure still needs its live binding.
     const observed = live.active;
-    if (!observed) return !!live.outcome;
+    if (!observed) return live.outcome === "completed" || (!!session && live.outcome === "failed");
+    if (!session && !observed.run.isTerminal) return false;
     if (!active) live.active = undefined;
     const { nativeThreadId, nativeTurnId, run, completion } = observed;
     if (nativeThreadId !== threadId || !isId(nativeTurnId) || run.isCancellationRequested ||
-        run.sessionInstanceId !== session.sessionInstanceId) return false;
+        run.sessionInstanceId !== live.sessionInstanceId || (live.turnId && live.turnId !== nativeTurnId)) return false;
     live.turnId = nativeTurnId;
     if (active) return !run.isTerminal;
     if (!run.isTerminal || completion?.nativeTurnId !== nativeTurnId ||
         !["completed", "failed"].includes(completion.status)) return false;
     live.outcome = completion.status;
-    return true;
+    return !!session || live.outcome === "completed";
 }
 
 function observe(plugin, rt, state, onRead, syncEnabled, connected) {
@@ -198,7 +308,7 @@ function observe(plugin, rt, state, onRead, syncEnabled, connected) {
     if (!trackRun(state, identity)) return;
     const live = state.live;
     if (model.inlinePrompts.pending.size) {
-        if (live) return waiting(model, session, live, state.approvals);
+        if (live && session) return waiting(model, session, live, state.approvals);
         return;
     }
     if (!visible) return;
@@ -248,7 +358,10 @@ function visibleResult(rt, state, { threadId, session }) {
     let turnId = last.assistantMessageId;
     let outcome = "completed";
     if (live) {
-        if (last.turnId !== live.scope) return;
+        // History hydration renumbers local bubbles. The native assistant ID must
+        // still match the exact successful run, even if the local scope changed.
+        if (last.turnId !== live.scope &&
+            !(live.outcome === "completed" && /^turn-[1-9]\d*$/.test(last.turnId))) return;
         if (live.outcome === "failed") {
             if (turnId) return;
             turnId = live.turnId;
@@ -352,7 +465,16 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true, isCurrentP
         syncEnabled = enabled;
         if (!enabled) for (const state of watched.values()) state.pendingRead?.abort();
     }
-    return { sample, dispose, settledApproval, setSyncEnabled, get compatible() { return compatible; } };
+    function titles(keyFor, wanted) {
+        try {
+            if (wanted.size && connected()) {
+                const matches = lookupTitles(plugin, pool, keyFor, wanted);
+                if (connected()) return matches;
+            }
+        } catch { /* A failed optional lookup cannot disable activity or read sync. */ }
+        return new Map();
+    }
+    return { sample, dispose, settledApproval, setSyncEnabled, titles, get compatible() { return compatible; } };
 }
 
 module.exports = { createAdapter, supportsProvider };

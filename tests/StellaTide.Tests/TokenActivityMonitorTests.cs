@@ -39,13 +39,13 @@ public sealed class TokenActivityMonitorTests
     {
         var today = new DateOnly(2026, 12, 10);
         var yesterday = today.AddDays(-1);
-        var clock = new FixedClock(today);
+        var clock = new TestClock(today);
         DailyTokenUsage[] local = [new(today, 20), new(yesterday, 30)];
         var accountResponses = Channel.CreateUnbounded<Task<TokenActivitySummary?>>();
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var accountFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var monitor = new TokenActivityMonitor(
-            new AccountSource(async stopping => await (await accountResponses.Reader.ReadAsync(stopping)).WaitAsync(stopping)),
+            () => new AccountSource(async stopping => await (await accountResponses.Reader.ReadAsync(stopping)).WaitAsync(stopping)),
             (_, _, _) => Volatile.Read(ref local),
             clock);
         monitor.DiagnosticMessage += (_, _) => accountFailed.TrySetResult();
@@ -74,6 +74,61 @@ public sealed class TokenActivityMonitorTests
     }
 
     [Fact]
+    public async Task AccountReadsOnlyOnStartupNewLocalDayAndManualRefreshAndClosesAfterEachAttempt()
+    {
+        var today = new DateOnly(2026, 12, 10);
+        var clock = new TestClock(today);
+        var sources = Channel.CreateUnbounded<AccountSource>();
+        var localDays = Channel.CreateUnbounded<DateOnly>();
+        var attempts = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(
+            () =>
+            {
+                var attempt = Interlocked.Increment(ref attempts);
+                var source = new AccountSource(_ => attempt switch
+                {
+                    1 => Task.FromException<TokenActivitySummary?>(new IOException()),
+                    2 => Task.FromResult<TokenActivitySummary?>(null),
+                    _ => Task.FromResult<TokenActivitySummary?>(AccountSummary())
+                });
+                sources.Writer.TryWrite(source);
+                return source;
+            },
+            (_, day, _) =>
+            {
+                localDays.Writer.TryWrite(day);
+                return [];
+            },
+            clock, TimeSpan.FromMilliseconds(10));
+
+        async Task CheckAttemptAsync(int expected, DateOnly day)
+        {
+            var source = await sources.Reader.ReadAsync(timeout.Token);
+            await source.Closed.Task.WaitAsync(timeout.Token);
+            for (var seen = 0; seen < 3;)
+            {
+                if (await localDays.Reader.ReadAsync(timeout.Token) == day)
+                {
+                    seen++;
+                }
+            }
+            Assert.Equal(expected, Volatile.Read(ref attempts));
+        }
+
+        monitor.Start(_ => { });
+        await CheckAttemptAsync(1, today);
+        // The computer slept through two midnights. One fresh account snapshot covers both.
+        clock.SetDay(today.AddDays(2));
+        await CheckAttemptAsync(2, today.AddDays(2));
+        monitor.RequestRefresh();
+        await CheckAttemptAsync(3, today.AddDays(2));
+        await monitor.DisposeAsync();
+        monitor.RequestRefresh();
+        Assert.Equal(3, Volatile.Read(ref attempts));
+    }
+
+    [Fact]
     public async Task ShutdownCancelsBothWorkersAndDiscardsLateResultsBeforeClosingTheSession()
     {
         var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -89,7 +144,7 @@ public sealed class TokenActivityMonitorTests
             return AccountSummary();
         });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(source, (_, _, stopping) =>
+        await using var monitor = new TokenActivityMonitor(() => source, (_, _, stopping) =>
         {
             readStarted.TrySetResult();
             if (stopping.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
@@ -122,7 +177,8 @@ public sealed class TokenActivityMonitorTests
     private sealed class AccountSource(Func<CancellationToken, Task<TokenActivitySummary?>> read) : IAccountTokenSource
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool Disposed { get; private set; }
+        public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Disposed => Closed.Task.IsCompleted;
         public Task<TokenActivitySummary?> ReadAsync(CancellationToken cancellationToken = default)
         {
             Started.TrySetResult();
@@ -132,7 +188,7 @@ public sealed class TokenActivityMonitorTests
         public ValueTask DisposeAsync()
         {
             Assert.False(Disposed);
-            Disposed = true;
+            Closed.SetResult();
             return ValueTask.CompletedTask;
         }
     }
@@ -140,10 +196,14 @@ public sealed class TokenActivityMonitorTests
     private static TokenActivitySummary AccountSummary(params DailyTokenUsage[] daily) =>
         new(10_000, 700, null, null, null, daily);
 
-    private sealed class FixedClock(DateOnly today) : TimeProvider
+    private sealed class TestClock(DateOnly today) : TimeProvider
     {
+        private int _dayNumber = today.DayNumber;
         public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 
-        public override DateTimeOffset GetUtcNow() => new(today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
+        public void SetDay(DateOnly day) => Volatile.Write(ref _dayNumber, day.DayNumber);
+
+        public override DateTimeOffset GetUtcNow() =>
+            new(DateOnly.FromDayNumber(Volatile.Read(ref _dayNumber)).ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
     }
 }

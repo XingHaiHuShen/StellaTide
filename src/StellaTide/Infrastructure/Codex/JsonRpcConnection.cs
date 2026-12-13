@@ -25,7 +25,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
 
     public bool IsRunning => _process is { HasExited: false } && _readTask is { IsCompleted: false };
 
-    public void Start()
+    public void Start(ProcessStartInfo startInfo)
     {
         if (_process is not null)
         {
@@ -34,15 +34,23 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
 
         var process = new Process
         {
-            StartInfo = CodexProcessStartInfoFactory.Create(),
+            StartInfo = startInfo,
             EnableRaisingEvents = true
         };
         process.Exited += ProcessOnExited;
 
-        if (!process.Start())
+        try
         {
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Unable to start codex app-server.");
+            }
+        }
+        catch
+        {
+            process.Exited -= ProcessOnExited;
             process.Dispose();
-            throw new InvalidOperationException("Unable to start codex app-server.");
+            throw;
         }
 
         _process = process;

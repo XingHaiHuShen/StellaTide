@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
@@ -195,6 +196,7 @@ internal static class DetailedPluginChecks
             Assert.Equal(Visibility.Visible, chart.Visibility);
             quota.Publish(UsageWidgetViewModel.Error("offline"));
             Assert.Same(activity, chart.DataContext);
+            VerifyHiddenChart(host, chart, tokens, catalog, day);
 
             var limit = new UsageWindow("Weekly limit", 35, 10080, null);
             var general = new UsageLimitBucket("general", "General", true, [limit], null, null, null, null);
@@ -235,6 +237,71 @@ internal static class DetailedPluginChecks
         }
         Assert.Empty(panel.Children);
         Assert.Empty(errors);
+    }
+
+    private static void VerifyHiddenChart(DetailedUsageView host, DetailedTokenActivitySection chart,
+        DataFeed<TokenActivitySummary?> tokens, DetailedPluginCatalog catalog, DateOnly day)
+    {
+        var content = Assert.IsType<Border>(chart.Content);
+        Assert.Null(content.DataContext);
+        using var source = new HwndSource(new HwndSourceParameters("StellaTide chart test")
+        {
+            WindowStyle = 0, Width = 360, Height = 500
+        });
+        source.RootVisual = host;
+        Assert.True(chart.IsVisible);
+        var initial = Assert.IsType<TokenActivityViewModel>(content.DataContext);
+        Assert.Same(chart.DataContext, initial);
+        VerifyDailyToolTips(chart, initial);
+
+        var changes = 0;
+        content.DataContextChanged += (_, _) => changes++;
+        host.Visibility = Visibility.Collapsed;
+        tokens.Publish(new(456, null, null, null, null, [new(day, 456)]));
+        tokens.Publish(new(789, null, null, null, null, [new(day, 789)]));
+        catalog.Replay();
+        Assert.Same(initial, content.DataContext);
+        Assert.NotSame(initial, chart.DataContext);
+        Assert.Equal(0, changes);
+        host.Visibility = Visibility.Visible;
+        Assert.Same(chart.DataContext, content.DataContext);
+        Assert.Equal(1, changes);
+        VerifyDailyToolTips(chart, Assert.IsType<TokenActivityViewModel>(content.DataContext));
+        tokens.Publish(new(900, null, null, null, null, [new(day, 900)]));
+        Assert.Equal(2, changes);
+        host.Visibility = Visibility.Hidden;
+        tokens.Publish(null);
+        Assert.Null(content.DataContext);
+        Assert.Equal(Visibility.Collapsed, chart.Visibility);
+        tokens.Publish(new(123, null, null, null, null, [new(day, 123)]));
+        Assert.Null(content.DataContext);
+        host.Visibility = Visibility.Visible;
+        Assert.Same(chart.DataContext, content.DataContext);
+        source.RootVisual = null;
+    }
+
+    private static void VerifyDailyToolTips(DetailedTokenActivitySection chart, TokenActivityViewModel model)
+    {
+        var size = new Size(360, 500);
+        chart.Measure(size);
+        chart.Arrange(new Rect(size));
+        chart.UpdateLayout();
+        var panel = Assert.IsType<StackPanel>(Assert.IsType<Border>(chart.Content).Child);
+        var bars = panel.Children.OfType<ItemsControl>().First();
+        Assert.Equal(28, bars.Items.Count);
+        var template = Assert.IsType<DataTemplate>(chart.FindResource("DailyUsageTip"));
+        foreach (var index in new[] { 0, 27 })
+        {
+            var container = bars.ItemContainerGenerator.ContainerFromIndex(index);
+            var target = Assert.IsType<Grid>(VisualTreeHelper.GetChild(container, 0));
+            var tip = Assert.IsType<ToolTip>(target.ToolTip);
+            Assert.Same(template, tip.ContentTemplate);
+            Assert.Null(tip.Content);
+            tip.PlacementTarget = target;
+            Assert.Same(model.DailyBars[index], tip.Content);
+            tip.PlacementTarget = null;
+            Assert.Null(tip.Content);
+        }
     }
 
     private sealed record Temperature(int Celsius);

@@ -132,8 +132,11 @@ public partial class DetailedUsageView : System.Windows.Controls.UserControl
     public void ScrollToTop() => Dispatcher.BeginInvoke(
         () =>
         {
-            UpdateLayout();
-            DetailsScrollViewer.ScrollToHome();
+            if (IsVisible)
+            {
+                UpdateLayout();
+                DetailsScrollViewer.ScrollToHome();
+            }
         },
         System.Windows.Threading.DispatcherPriority.ContextIdle);
 

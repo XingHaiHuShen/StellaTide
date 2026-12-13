@@ -29,7 +29,8 @@ test("receipts survive restarts without conversation identifiers or content", t 
     const { create, read, directory } = setup(t);
     const transport = create();
     transport.publish([], now);
-    assert.deepEqual(fs.readdirSync(directory), []);
+    assert.deepEqual(fs.readdirSync(directory), [transport.vaultId + ".json"]);
+    assert.deepEqual(read(), { version: 1, updatedAt: now, receipts: [], waits: [] });
     for (let i = 0; i < 2; i++) {
         transport.acknowledge({ threadId, turnId, outcome: "completed", content: "excluded" });
     }

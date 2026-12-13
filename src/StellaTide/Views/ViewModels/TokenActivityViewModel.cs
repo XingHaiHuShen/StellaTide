@@ -4,17 +4,15 @@ using StellaTide.Localization;
 
 namespace StellaTide.Views.ViewModels;
 
-public sealed class TokenActivityViewModel
+public sealed class TokenActivityViewModel(TokenActivitySummary activity)
 {
-    public TokenActivityViewModel(TokenActivitySummary activity)
-    {
-        Metrics = BuildMetrics(activity);
-        DailyBars = BuildDailyBars(activity);
-    }
+    // The feed stays active when the chart is hidden. Format only readings the view displays.
+    private IReadOnlyList<DetailMetricViewModel>? _metrics;
+    private IReadOnlyList<DailyUsageBarViewModel>? _dailyBars;
 
-    public IReadOnlyList<DetailMetricViewModel> Metrics { get; }
+    public IReadOnlyList<DetailMetricViewModel> Metrics => _metrics ??= BuildMetrics(activity);
 
-    public IReadOnlyList<DailyUsageBarViewModel> DailyBars { get; }
+    public IReadOnlyList<DailyUsageBarViewModel> DailyBars => _dailyBars ??= BuildDailyBars(activity);
 
     public bool HasDailyUsage => DailyBars.Any(bar => bar.HasUsage);
 
@@ -26,7 +24,8 @@ public sealed class TokenActivityViewModel
         AddMetric(
             metrics,
             Strings.Get("Token_LongestTurn"),
-            activity.LongestRunningTurnSeconds is { } seconds
+            activity.LongestRunningTurnSeconds is { } seconds &&
+                seconds >= 0 && seconds <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond
                 ? FormatDuration(seconds)
                 : null);
         AddMetric(

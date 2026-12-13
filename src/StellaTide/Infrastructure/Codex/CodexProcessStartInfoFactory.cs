@@ -7,9 +7,27 @@ namespace StellaTide.Infrastructure.Codex;
 internal static class CodexProcessStartInfoFactory
 {
     private static readonly string[] ProxyVariables = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
-    public static ProcessStartInfo Create()
+
+    public static (ProcessStartInfo StartInfo, string? Fallback) Resolve()
     {
-        var executable = CodexExecutableLocator.Resolve();
+        var command = CodexExecutableLocator.Resolve(out var autoDetected);
+        return Resolve(command, autoDetected);
+    }
+
+    internal static (ProcessStartInfo StartInfo, string? Fallback) Resolve(string command, bool autoDetected)
+    {
+        if (autoDetected && CodexNpmLauncher.TryResolve(command) is { } native)
+        {
+            var info = Create(native.ExecutablePath);
+            native.ApplyEnvironment(info);
+            return (info, command);
+        }
+
+        return (Create(command), null);
+    }
+
+    internal static ProcessStartInfo Create(string executable)
+    {
         var isCommandScript = executable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
                               executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
 

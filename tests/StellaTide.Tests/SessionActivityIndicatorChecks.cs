@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using StellaTide.Application;
 using StellaTide.Localization;
@@ -14,6 +15,18 @@ internal static class SessionActivityIndicatorChecks
 {
     public static void Verify()
     {
+        foreach (var (phase, minimum) in new[] { (330, 0.46), (2450, 0.5) })
+        {
+            var wave = SessionActivityIndicator.CreateBreathingAnimation(phase, minimum);
+            Assert.Equal(24, Timeline.GetDesiredFrameRate(wave));
+            Assert.Equal(TimeSpan.FromMilliseconds(-phase), wave.BeginTime);
+            Assert.Equal(TimeSpan.FromMilliseconds(1050), wave.Duration.TimeSpan);
+            Assert.Equal(1d, wave.From);
+            Assert.Equal(minimum, wave.To);
+            Assert.True(wave.AutoReverse);
+            Assert.Equal(RepeatBehavior.Forever, wave.RepeatBehavior);
+        }
+
         var indicator = new SessionActivityIndicator();
         var dots = Assert.IsType<StackPanel>(indicator.FindName("Dots"));
         var overflow = Assert.IsType<TextBlock>(indicator.FindName("OverflowCount"));

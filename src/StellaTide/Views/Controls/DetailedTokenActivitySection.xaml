@@ -1,9 +1,29 @@
 <UserControl x:Class="StellaTide.Views.Controls.DetailedTokenActivitySection"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:StellaTide.Views.Controls"
              xmlns:localization="clr-namespace:StellaTide.Views.Localization">
-    <Border Style="{StaticResource SectionCard}">
+    <UserControl.Resources>
+        <DataTemplate x:Key="DailyUsageTip">
+            <StackPanel>
+                <TextBlock Text="{Binding DateText}"
+                           Foreground="{DynamicResource TextSecondary}" />
+                <TextBlock Margin="0,3,0,0"
+                           Text="{Binding TokensText}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource AccentDataBrush}" />
+                <StackPanel Visibility="{Binding HasUsage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock Margin="0,2,0,0"
+                               Text="{Binding SourceText}"
+                               Foreground="{DynamicResource TextSecondary}" />
+                    <TextBlock Margin="0,2,0,0"
+                               Text="{Binding PeakComparisonText}"
+                               Foreground="{DynamicResource TextTertiary}" />
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Border x:Name="ChartContent" DataContext="{x:Null}" Style="{StaticResource SectionCard}">
         <StackPanel>
             <Grid Margin="0,0,0,9">
                 <Grid.ColumnDefinitions>
@@ -39,26 +59,8 @@
                               ToolTipService.HorizontalOffset="10"
                               ToolTipService.VerticalOffset="10">
                             <Grid.ToolTip>
-                                <ToolTip DataContext="{Binding PlacementTarget.DataContext,
-                                                               RelativeSource={RelativeSource Self}}">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding DateText}"
-                                                   Foreground="{DynamicResource TextSecondary}" />
-                                        <TextBlock Margin="0,3,0,0"
-                                                   Text="{Binding TokensText}"
-                                                   FontSize="13"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource AccentDataBrush}" />
-                                        <StackPanel Visibility="{Binding HasUsage, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                            <TextBlock Margin="0,2,0,0"
-                                                       Text="{Binding SourceText}"
-                                                       Foreground="{DynamicResource TextSecondary}" />
-                                            <TextBlock Margin="0,2,0,0"
-                                                       Text="{Binding PeakComparisonText}"
-                                                       Foreground="{DynamicResource TextTertiary}" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </ToolTip>
+                                <ToolTip Content="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+                                         ContentTemplate="{StaticResource DailyUsageTip}" />
                             </Grid.ToolTip>
                             <Border Width="8"
                                     Height="{Binding Height}"

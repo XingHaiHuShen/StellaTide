@@ -28,10 +28,12 @@ function readReceipts(file) {
 function createTransport(directory, instance) {
     fs.mkdirSync(directory, { recursive: true });
     if (!fs.lstatSync(directory).isDirectory()) throw new Error("Invalid bridge directory");
-    const file = path.join(directory, hash(instance).slice(0, 16) + ".json");
+    const vaultId = hash(instance).slice(0, 16);
+    const file = path.join(directory, vaultId + ".json");
     const receipts = new Set(readReceipts(file));
     let previous = new Map();
-    let dirty = fs.existsSync(file);
+    // Register the vault on first publish so even its first running chat can be named.
+    let dirty = true;
     let lastWrite = 0;
 
     function acknowledge({ threadId, turnId, outcome }) {
@@ -84,7 +86,7 @@ function createTransport(directory, instance) {
         previous.clear();
         publish([]);
     }
-    return { acknowledge, publish, clear };
+    return { vaultId, acknowledge, publish, clear };
 }
 
 module.exports = { createTransport };
