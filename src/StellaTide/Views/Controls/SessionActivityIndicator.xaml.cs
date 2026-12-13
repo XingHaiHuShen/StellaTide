@@ -14,6 +14,7 @@ namespace StellaTide.Views.Controls;
 
 public partial class SessionActivityIndicator : System.Windows.Controls.UserControl
 {
+    internal const int BreathingPeriodMs = 2100;
     private const int MaximumDots = 6;
     private readonly Dictionary<string, ContentControl> _dots = new(StringComparer.Ordinal);
     private CodexSessionActivity[] _sessions = [];
@@ -23,6 +24,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     private FrameworkElement? _pendingTarget;
     private string[] _requested = [];
     private IReadOnlyDictionary<string, CodexSessionMetadata>? _metadata;
+    private CancellationTokenSource? _metadataRequest;
 
     internal ICodexSessionMetadataReader? MetadataReader { get; set; }
     internal bool HideScrollBars
@@ -191,14 +193,22 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     private void SetBreathing(ContentControl dot, int index)
     {
         dot.BeginAnimation(OpacityProperty, CanAnimate && dot.Content is CodexTurnStatus.Running
-            ? new DoubleAnimation(1, 0.46, TimeSpan.FromSeconds(1.05))
-            {
-                BeginTime = TimeSpan.FromMilliseconds(-330 * (index + 1)),
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            }
+            ? CreateBreathingAnimation(330 * (index + 1), 0.46)
             : null);
+    }
+
+    internal static DoubleAnimation CreateBreathingAnimation(long elapsedMs, double minimumOpacity)
+    {
+        var wave = new DoubleAnimation(1, minimumOpacity, TimeSpan.FromMilliseconds(BreathingPeriodMs / 2))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(-elapsedMs),
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        // Limit the continuous effect only. Transitions and status updates keep their own timing.
+        Timeline.SetDesiredFrameRate(wave, 24);
+        return wave;
     }
 
     private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
@@ -278,6 +288,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         }
         if (!_requested.SequenceEqual(ids))
         {
+            _metadataRequest?.Cancel();
             _requested = ids;
             _metadata = null;
             DetailScroll.ScrollToTop();
@@ -293,9 +304,9 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
 
     private async Task LoadMetadataAsync(ICodexSessionMetadataReader reader, string[] ids)
     {
-        // The activity connection is shared. A mouse leave invalidates the result
-        // locally, without cancelling other requests on that connection.
+        // Optional reads can be cancelled without closing the shared activity connection.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        _metadataRequest = timeout;
         try
         {
             var result = await reader.ReadAsync(ids, timeout.Token);
@@ -308,6 +319,13 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         catch (Exception)
         {
             // Optional metadata can be unavailable. Keep the stable local labels.
+        }
+        finally
+        {
+            if (ReferenceEquals(_metadataRequest, timeout))
+            {
+                _metadataRequest = null;
+            }
         }
     }
 
@@ -327,6 +345,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         _age.Stop();
         _pendingTarget = null;
         _requested = [];
+        _metadataRequest?.Cancel();
         _metadata = null;
         DetailPopup.IsOpen = false;
         DetailPopup.PlacementTarget = null;

@@ -74,6 +74,17 @@ public sealed class TokenActivityViewModelTests
     }
 
     [Fact]
+    public void DeferredFormattingIgnoresInvalidDurationsAndReusesTheVisibleData()
+    {
+        var activity = new TokenActivitySummary(100, null, long.MaxValue, null, null,
+            [new DailyTokenUsage(new DateOnly(2026, 12, 13), 100)]);
+        var model = new TokenActivityViewModel(activity);
+        Assert.Equal("100", Assert.Single(model.Metrics).Value);
+        Assert.Same(model.Metrics, model.Metrics);
+        Assert.Same(model.DailyBars, model.DailyBars);
+    }
+
+    [Fact]
     public void EmptySummaryWithoutCalendarAnchorHasNoBars()
     {
         var activity = new TokenActivitySummary(

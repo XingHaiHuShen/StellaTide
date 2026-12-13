@@ -90,6 +90,46 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
     }
 
     [Fact]
+    public void RechecksCompetingCopiesAndRemovesTheLastDeletedRolloutOnWarmScans()
+    {
+        var active = WriteRollout("sessions", "duplicate", Count("2026-12-08T18:00:00Z", 10, 10));
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        IReadOnlyList<DailyTokenUsage> Read() => source.ReadRecent(December9, December9, CancellationToken.None);
+        Assert.Equal(10, Assert.Single(Read()).Tokens);
+        Assert.Equal(10, Assert.Single(Read()).Tokens);
+
+        var archived = WriteRollout("archived_sessions", "duplicate",
+            Count("2026-12-08T18:00:00Z", 10, 10),
+            Count("2026-12-08T18:00:01Z", 15, 5));
+        Assert.Equal(15, Assert.Single(Read()).Tokens);
+        File.SetLastWriteTimeUtc(active, FixtureLastWrite.AddMinutes(1));
+        Assert.Equal(10, Assert.Single(Read()).Tokens);
+        File.Delete(active);
+        Assert.Equal(15, Assert.Single(Read()).Tokens);
+        File.Delete(archived);
+        Assert.Empty(Read());
+    }
+
+    [Fact]
+    public void ContinuesUnchangedFileBeyondScanBudgetIncludingSplitTokenEvent()
+    {
+        var path = WriteRollout("sessions", "large", Count("2026-12-08T18:00:00Z", 10, 10));
+        using (var stream = File.OpenWrite(path))
+        {
+            // Split the next event across the 16 MiB per-file read boundary.
+            stream.Position = 16 * 1024 * 1024 - 76;
+            stream.WriteByte((byte)'\n');
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(Count("2026-12-08T18:00:01Z", 17, 7) + "\n"));
+        }
+        File.SetLastWriteTimeUtc(path, FixtureLastWrite);
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        long Read() => Assert.Single(source.ReadRecent(December9, December9, CancellationToken.None)).Tokens;
+        Assert.Equal(10, Read());
+        Assert.Equal(17, Read());
+        Assert.Equal(17, Read());
+    }
+
+    [Fact]
     public void ReindexesAReplacedFileAndAnExpandedDateRange()
     {
         var path = WriteRollout("sessions", "rotated",

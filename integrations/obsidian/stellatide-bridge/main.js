@@ -4,6 +4,7 @@ const { Plugin, PluginSettingTab, Setting, Notice } = require("obsidian");
 const path = require("node:path");
 const { createAdapter, supportsProvider } = require("./claudian");
 const { createTransport } = require("./transport");
+const { listenForTitles } = require("./titles");
 
 const chinese = () => document.documentElement.lang.toLowerCase().startsWith("zh");
 const statuses = {
@@ -129,6 +130,8 @@ module.exports = class StellaTideBridge extends Plugin {
                     () => this.app.plugins.getPlugin("realclaudian") === plugin);
                 this.provider = plugin;
                 this.pool = plugin.sessionRuntimes;
+                this.stopTitles = listenForTitles(this.transport.vaultId,
+                    (keyFor, wanted) => this.adapter?.titles(keyFor, wanted));
             }
             const waits = this.adapter.sample();
             this.transport.publish(waits, Date.now(), this.settled);
@@ -145,6 +148,8 @@ module.exports = class StellaTideBridge extends Plugin {
     }
 
     detach() {
+        this.stopTitles?.();
+        this.stopTitles = null;
         if (!this.adapter) return;
         this.adapter.dispose();
         this.adapter = null;

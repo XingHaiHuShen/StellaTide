@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
 
 namespace StellaTide.Infrastructure.Codex;
@@ -69,22 +72,9 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
             }
 
             await DisposeConnectionAsync().ConfigureAwait(false);
-            var connection = CreateConnection();
-            try
-            {
-                connection.Start();
-                using var startupTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                startupTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-                await InitializeAsync(connection, startupTimeout.Token).ConfigureAwait(false);
-                _connection = connection;
-                return connection;
-            }
-            catch
-            {
-                Unsubscribe(connection);
-                await connection.DisposeAsync().ConfigureAwait(false);
-                throw;
-            }
+            var (startInfo, fallback) = CodexProcessStartInfoFactory.Resolve();
+            _connection = await StartConnectionAsync(startInfo, fallback, cancellationToken).ConfigureAwait(false);
+            return _connection;
         }
         finally
         {
@@ -92,12 +82,37 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
         }
     }
 
-    private JsonRpcConnection CreateConnection()
+    internal async Task<JsonRpcConnection> StartConnectionAsync(
+        ProcessStartInfo startInfo, string? fallback, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var connection = new JsonRpcConnection();
         connection.NotificationReceived += ConnectionOnNotificationReceived;
         connection.DiagnosticMessage += ConnectionOnDiagnosticMessage;
-        return connection;
+        try
+        {
+            connection.Start(startInfo);
+            using var startupTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            startupTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await InitializeAsync(connection, startupTimeout.Token).ConfigureAwait(false);
+            return connection;
+        }
+        catch (Exception ex)
+        {
+            Unsubscribe(connection);
+            await connection.DisposeAsync().ConfigureAwait(false);
+            // An npm update can replace the native binary between discovery and startup.
+            // Only retry the handshake, never a usage request or a reset operation.
+            if (fallback is null || cancellationToken.IsCancellationRequested ||
+                ex is not (Win32Exception or IOException or InvalidOperationException or OperationCanceledException))
+            {
+                throw;
+            }
+
+            DiagnosticMessage?.Invoke(this, "Native Codex startup failed. Retrying with the npm launcher.");
+            return await StartConnectionAsync(CodexProcessStartInfoFactory.Create(fallback), null, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     private static async Task InitializeAsync(

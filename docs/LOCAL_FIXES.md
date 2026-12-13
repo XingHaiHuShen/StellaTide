@@ -8,10 +8,11 @@ credentials, redeem credits automatically, or send lifecycle data to a remote se
 ## Usage refresh
 
 - Quota reads run independently of Token Activity. While enabled, Token Activity checks
-  local counts every five seconds and queries account statistics over a separate connection
-  with an eight-second timeout. It waits five minutes after a successful read or one minute
-  after an empty or failed read. Manual refresh wakes both workers. Turning the plugin off
-  stops both workers and closes the token connection.
+  local counts every five seconds. Account statistics refresh at plugin startup, when the
+  local date changes (including after sleep), and on manual refresh. Each request has an
+  eight-second timeout and closes its own connection. An empty or failed read keeps the
+  last successful account snapshot until the next trigger. Manual refresh wakes both
+  workers. Turning the plugin off stops both workers.
 - Quota refreshes retry transient transport failures once, with an extra retry for a
   failed rate-limit request caused by a connection error. Cancelled or unresponsive
   app-server connections are discarded, and closed output streams fail pending

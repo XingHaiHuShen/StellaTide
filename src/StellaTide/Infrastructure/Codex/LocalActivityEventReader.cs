@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.IO;
 using System.IO.Enumeration;
 using System.Text.Json;
@@ -13,6 +12,9 @@ internal sealed class LocalActivityEventReader(string codexHome)
     private static readonly TimeSpan RecoveryWindow = TimeSpan.FromMinutes(10);
     private readonly DirectoryInfo _sessions = new(Path.Combine(codexHome, "sessions"));
     private readonly Dictionary<string, Cursor> _cursors = new(StringComparer.OrdinalIgnoreCase);
+    // The recovery loop reads serially but can resume on a different worker each time.
+    // Keep a single window per reader instead of leaving a large pooled array on each worker.
+    private byte[]? _window;
     private readonly EnumerationOptions _options = new()
     {
         RecurseSubdirectories = true,
@@ -54,8 +56,8 @@ internal sealed class LocalActivityEventReader(string codexHome)
 
                 try
                 {
-                    buffer ??= ArrayPool<byte>.Shared.Rent(WindowBytes);
-                    cursor.Read(file, buffer.AsMemory(0, WindowBytes), ref budget, startedAtUtc, changes, cancellationToken);
+                    buffer = _window ??= new byte[WindowBytes];
+                    cursor.Read(file, buffer, ref budget, startedAtUtc, changes, cancellationToken);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -71,7 +73,7 @@ internal sealed class LocalActivityEventReader(string codexHome)
         {
             if (buffer is not null)
             {
-                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                Array.Clear(buffer);
             }
         }
 

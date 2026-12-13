@@ -13,7 +13,7 @@ namespace StellaTide.Views.Controls;
 
 public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
 {
-    private const int PeriodMs = 2100;
+    private const int PeriodMs = SessionActivityIndicator.BreathingPeriodMs;
     private static readonly Duration MoveDuration = new(TimeSpan.FromMilliseconds(260));
     private CodexSessionActivity[] _sessions = [];
     private CodexTurnStatus[] _states = [];
@@ -173,11 +173,5 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
     }
 
     private static DoubleAnimation Wave(long elapsedMs) =>
-        new(1, 0.5, TimeSpan.FromMilliseconds(PeriodMs / 2))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(-elapsedMs),
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-        };
+        SessionActivityIndicator.CreateBreathingAnimation(elapsedMs, 0.5);
 }

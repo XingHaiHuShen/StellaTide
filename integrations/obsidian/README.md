@@ -22,6 +22,14 @@ on each release. A version change alone does not disable the adapter.
   the matching green or red StellaTide reminder. A reply that finishes in view also
   counts. Installing the plugin with old history already on screen does not
   acknowledge that history. Reopen the specific conversation to review it.
+  If Claudian restores a background reply with a new local message number or
+  releases its execution session, the bridge still checks the native thread and
+  turn IDs against the confirmed success and the visible last reply.
+- Hover over a Claudian dot or `+N` in StellaTide to see the custom label of the
+  matching open tab. Renaming or resetting a tab takes effect on the next hover.
+  The saved conversation title is used if the label is missing or conflicting.
+  If the vault is closed or the thread cannot be matched, the widget keeps the
+  Codex name or its local session number. A lookup never opens a tab or marks it read.
 - A pending approval is purple. A question awaiting an answer is cyan. Purple takes
   precedence until the last approval settles. The cyan dot stays while any question
   for the turn remains open. A running turn then returns to its ordinary indicator.
@@ -90,6 +98,13 @@ directory twice a second and ignores waits after eight seconds without a refresh
 Closing the plugin clears waits. A crash can leave expired entries on disk until
 the next launch. Read digests survive a restart to handle early and offline
 delivery. They are capped by count and cannot clear a later turn.
+
+Title lookups use a separate local Windows named pipe per vault. On hover,
+StellaTide sends a fresh nonce and SHA-256 digests for the requested Claudian
+threads. The bridge checks open chats and loaded conversation metadata and
+returns only matching titles, up to 128 characters each. The popup drops these
+titles on close. Neither side saves the lookup or changes the conversation name.
+The read sync toggle controls only the native read update.
 
 The bridge does not store chat text, prompt options, commands, tool results or
 credentials. It has no network client. Obsidian stores only the sync preference

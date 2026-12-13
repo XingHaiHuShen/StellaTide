@@ -127,6 +127,21 @@ public sealed class CodexActivityRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task OversizedStateDoesNotMaskACorrectedFileWithTheSameWriteTime()
+    {
+        var previous = _start with { TurnId = "oversized" };
+        File.WriteAllText(StateFile, JsonSerializer.Serialize(previous) + new string(' ', 4096));
+        var written = File.GetLastWriteTimeUtc(StateFile);
+        await using var source = CreateSource();
+        var received = new TaskCompletionSource<CodexActivitySignal>(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.SignalReceived += signal => received.TrySetResult(signal);
+        await source.StartAsync();
+        Save(_start);
+        File.SetLastWriteTimeUtc(StateFile, written);
+        Assert.Equal(_start with { Recovered = true }, await received.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Fact]
     public async Task InFlightHookHasPriorityOverRecoveryWrite()
     {
         Save(_start);

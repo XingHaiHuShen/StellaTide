@@ -1,20 +1,29 @@
 using System.Buffers;
 using System.IO;
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text.Json;
 using StellaTide.Domain;
+using StellaTide.Infrastructure.Windows;
 
 namespace StellaTide.Infrastructure.Codex;
 
-internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? timeZone = null)
+internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? timeZone = null, string? cachePath = null)
 {
     private const int ReadBufferSize = 64 * 1024;
     private const int ScanByteLimit = 128 * 1024 * 1024;
     private const int RolloutByteLimit = 16 * 1024 * 1024;
     private const int MaximumEventBytes = 16 * 1024;
-    private const int FingerprintBytes = 32;
+    private const long SaveIntervalMs = 120_000;
     private readonly TimeZoneInfo? _timeZone = timeZone;
+    private readonly LocalTokenUsageCache? _cache = cachePath is null ? null : new(cachePath);
+    private string _cacheScope = string.Empty;
+    private long _nextSave;
+    private bool _cacheDirty;
+    private bool _scanning;
+    private byte[]? _readBuffer;
     private readonly Dictionary<string, Rollout> _rollouts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, RolloutFile> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly EnumerationOptions _fileOptions = new()
     {
         RecurseSubdirectories = true,
@@ -36,39 +45,48 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
         }
 
         var localZone = _timeZone ?? TimeZoneInfo.Local;
-        if (firstDay < _firstScannedDay || !Equals(_scannedTimeZone, localZone))
+        var reset = firstDay < _firstScannedDay || !Equals(_scannedTimeZone, localZone);
+        var prune = !reset && firstDay > _firstScannedDay;
+        FindRecentRollouts(firstDay, cancellationToken);
+        if (reset)
         {
             _rollouts.Clear();
+            if (_cache is not null)
+            {
+                _cacheScope = LocalTokenUsageCache.ScopeFor(codexHome, localZone);
+                Restore(firstDay, lastDay, cancellationToken);
+                _nextSave = 0;
+            }
         }
         _firstScannedDay = firstDay;
         _scannedTimeZone = localZone;
 
-        var files = FindRecentRollouts(firstDay, cancellationToken);
-        foreach (var missingName in _rollouts.Keys.Where(name => !files.ContainsKey(name)).ToArray())
+        foreach (var missingName in _rollouts.Keys.Where(name => !_files.ContainsKey(name)).ToArray())
         {
             _rollouts.Remove(missingName);
+            prune = true;
         }
 
-        var buffer = new byte[ReadBufferSize];
-        var remaining = ScanByteLimit;
-        foreach (var file in files.Values.OrderByDescending(file => file.LastWriteTimeUtc))
+        var scanning = ReadPending(firstDay, localZone, cancellationToken);
+        if (prune)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (remaining == 0)
+            foreach (var rollout in _rollouts.Values)
             {
-                break;
-            }
-            if (!_rollouts.TryGetValue(file.Name, out var rollout))
-            {
-                rollout = new Rollout();
-                _rollouts.Add(file.Name, rollout);
-            }
-            if (!rollout.IsUpToDate(file))
-            {
-                remaining -= ReadRollout(file, rollout, firstDay, localZone, buffer,
-                    Math.Min(remaining, RolloutByteLimit), cancellationToken);
+                foreach (var expired in rollout.DailyTokens.Keys.Where(d => d < firstDay).ToArray())
+                {
+                    rollout.DailyTokens.Remove(expired);
+                }
             }
         }
+
+        // Batch appends rather than rewriting the entire index on each five-second tick.
+        if (_cache is not null && lastDay.DayNumber - firstDay.DayNumber < TokenActivitySummary.HistoryDays &&
+            (prune || _cacheDirty && (Environment.TickCount64 >= _nextSave || _scanning && !scanning)))
+        {
+            _cacheDirty = !TrySave(firstDay, lastDay, cancellationToken);
+            _nextSave = Environment.TickCount64 + SaveIntervalMs;
+        }
+        _scanning = scanning;
 
         var totals = new SortedDictionary<DateOnly, long>();
         foreach (var rollout in _rollouts.Values)
@@ -84,13 +102,110 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
         return totals.Select(total => new DailyTokenUsage(total.Key, total.Value)).ToArray();
     }
 
-    private Dictionary<string, FileInfo> FindRecentRollouts(DateOnly firstDay, CancellationToken cancellationToken)
+    private bool ReadPending(DateOnly firstDay, TimeZoneInfo localZone, CancellationToken cancellationToken)
+    {
+        var scanning = false;
+        var remaining = ScanByteLimit;
+        var pending = _files.Values.Where(file =>
+            !_rollouts.TryGetValue(file.Name, out var indexed) || !indexed.IsUpToDate(file));
+        byte[]? buffer = null;
+        try
+        {
+            foreach (var file in pending.OrderByDescending(file => file.LastWriteTimeUtc))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (remaining == 0)
+                {
+                    return true;
+                }
+                if (!_rollouts.TryGetValue(file.Name, out var rollout))
+                {
+                    rollout = new Rollout();
+                    _rollouts.Add(file.Name, rollout);
+                }
+                buffer = _readBuffer ??= new byte[ReadBufferSize];
+                remaining -= ReadRollout(file, rollout, firstDay, localZone, buffer,
+                    Math.Min(remaining, RolloutByteLimit), cancellationToken);
+                scanning |= rollout.Position < file.Length;
+                _cacheDirty = true;
+            }
+            return scanning;
+        }
+        finally
+        {
+            if (buffer is not null)
+            {
+                Array.Clear(buffer);
+            }
+        }
+    }
+
+    private void Restore(DateOnly firstDay, DateOnly lastDay, CancellationToken cancellationToken)
+    {
+        var snapshot = _cache!.Load(_cacheScope, firstDay, lastDay);
+        if (snapshot is not null)
+        {
+            foreach (var file in _files.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (snapshot.Files.TryGetValue(LocalTokenUsageCache.KeyFor(file.Name), out var entry) &&
+                    Rollout.Restore(file, entry, firstDay, snapshot.LastDay) is { } rollout)
+                {
+                    _rollouts.Add(file.Name, rollout);
+                }
+            }
+        }
+        _cacheDirty = snapshot is null || snapshot.FirstDay != firstDay || snapshot.Files.Count != _rollouts.Count;
+    }
+
+    private bool TrySave(DateOnly firstDay, DateOnly lastDay, CancellationToken cancellationToken)
+    {
+        var entries = new Dictionary<string, LocalTokenUsageCache.Entry>(StringComparer.Ordinal);
+        foreach (var file in _files.Values.OrderByDescending(f => f.LastWriteTimeUtc))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_rollouts.TryGetValue(file.Name, out var rollout) && rollout.Checkpoint(file, lastDay) is { } entry)
+            {
+                entries.Add(LocalTokenUsageCache.KeyFor(file.Name), entry);
+                if (entries.Count == LocalTokenUsageCache.MaximumEntries)
+                {
+                    break;
+                }
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return _cache!.TrySave(_cacheScope, firstDay, lastDay, entries);
+    }
+
+    private readonly record struct RolloutFile(
+        string Directory, string Name, DateTime CreationTimeUtc, DateTime LastWriteTimeUtc, long Length)
+    {
+        public string FullName => Path.Combine(Directory, Name);
+    }
+
+    private void FindRecentRollouts(DateOnly firstDay, CancellationToken cancellationToken)
     {
         // A one-day margin covers the UTC offset without treating a rollout's file date as a usage date.
         var cutoff = firstDay == DateOnly.MinValue
             ? DateTime.MinValue
             : firstDay.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var files = new Dictionary<string, FileInfo>(StringComparer.OrdinalIgnoreCase);
+        _files.Clear();
+        // Reuse indexed names and one directory string per folder. Only files we open need a full path.
+        var names = _rollouts.GetAlternateLookup<ReadOnlySpan<char>>();
+        var parent = string.Empty;
+        RolloutFile Describe(ref FileSystemEntry entry)
+        {
+            if (!entry.Directory.SequenceEqual(parent))
+            {
+                parent = entry.Directory.ToString();
+            }
+            if (!names.TryGetValue(entry.FileName, out var name, out _) || !entry.FileName.SequenceEqual(name))
+            {
+                name = entry.FileName.ToString();
+            }
+            return new(parent, name, entry.CreationTimeUtc.UtcDateTime, entry.LastWriteTimeUtc.UtcDateTime, entry.Length);
+        }
+
         foreach (var folder in new[] { "sessions", "archived_sessions" })
         {
             var directory = new DirectoryInfo(Path.Combine(codexHome, folder));
@@ -101,15 +216,23 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
 
             try
             {
-                foreach (var file in directory.EnumerateFiles("rollout-*.jsonl", _fileOptions))
+                var recent = new FileSystemEnumerable<RolloutFile>(directory.FullName, Describe, _fileOptions)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (file.LastWriteTimeUtc >= cutoff &&
-                        (!files.TryGetValue(file.Name, out var existing) ||
-                         file.LastWriteTimeUtc > existing.LastWriteTimeUtc ||
-                         file.LastWriteTimeUtc == existing.LastWriteTimeUtc && file.Length > existing.Length))
+                    ShouldIncludePredicate = (ref FileSystemEntry entry) =>
                     {
-                        files[file.Name] = file;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return !entry.IsDirectory && entry.LastWriteTimeUtc.UtcDateTime >= cutoff &&
+                            entry.FileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) &&
+                            entry.FileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase);
+                    }
+                };
+                foreach (var file in recent)
+                {
+                    if (!_files.TryGetValue(file.Name, out var existing) ||
+                        file.LastWriteTimeUtc > existing.LastWriteTimeUtc ||
+                        file.LastWriteTimeUtc == existing.LastWriteTimeUtc && file.Length > existing.Length)
+                    {
+                        _files[file.Name] = file;
                     }
                 }
             }
@@ -121,11 +244,10 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
             {
             }
         }
-        return files;
     }
 
     private static int ReadRollout(
-        FileInfo file,
+        RolloutFile file,
         Rollout rollout,
         DateOnly firstDay,
         TimeZoneInfo localZone,
@@ -144,6 +266,7 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
             }
             rollout.LastWriteTimeUtc = file.LastWriteTimeUtc;
             rollout.CreationTimeUtc = file.CreationTimeUtc;
+            rollout.Directory = file.Directory;
             stream.Position = rollout.Position;
             while (consumed < budget)
             {
@@ -156,6 +279,7 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
                 rollout.IndexChunk(buffer.AsMemory(0, read), firstDay, localZone);
                 consumed += read;
             }
+            rollout.CaptureBoundary(stream);
         }
         catch (IOException)
         {
@@ -235,56 +359,144 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
 
     private sealed class Rollout
     {
-        private readonly ArrayBufferWriter<byte> _pending = new();
-        private readonly byte[] _fingerprint = new byte[FingerprintBytes];
-        private int _fingerprintLength;
+        private ArrayBufferWriter<byte>? _pending;
+        private byte[]? _fingerprint;
+        private long _changed;
         private bool _skipLine;
-        private long? _previousTotal;
+        private long _previousTotal;
+        private byte[]? _restoredBaseline;
 
         public Dictionary<DateOnly, long> DailyTokens { get; } = new();
         public long Position { get; private set; }
         public DateTime LastWriteTimeUtc { get; set; }
         public DateTime CreationTimeUtc { get; set; }
+        public string? Directory { get; set; }
 
-        public bool IsUpToDate(FileInfo file) =>
+        public bool IsUpToDate(RolloutFile file) =>
             Position == file.Length &&
             LastWriteTimeUtc == file.LastWriteTimeUtc &&
-            CreationTimeUtc == file.CreationTimeUtc;
+            CreationTimeUtc == file.CreationTimeUtc &&
+            Directory == file.Directory;
 
-        public bool CanResume(FileInfo file, Stream stream)
+        public static Rollout? Restore(RolloutFile file, LocalTokenUsageCache.Entry entry, DateOnly firstDay, DateOnly lastDay)
+        {
+            if (entry is not { Length: > 0, Sample.Length: SHA256.HashSizeInBytes,
+                    Baseline.Length: SHA256.HashSizeInBytes, Days.Count: <= TokenActivitySummary.HistoryDays } ||
+                entry.Length > file.Length || entry.Created != file.CreationTimeUtc.Ticks ||
+                entry.Written <= 0 || entry.Written > DateTime.MaxValue.Ticks ||
+                entry.Days.Any(day => day.Key > lastDay || day.Value < 0))
+            {
+                return null;
+            }
+
+            var restored = new Rollout
+            {
+                Position = entry.Length,
+                Directory = file.Directory,
+                CreationTimeUtc = file.CreationTimeUtc,
+                LastWriteTimeUtc = new DateTime(entry.Written, DateTimeKind.Utc),
+                _changed = entry.Changed,
+                _fingerprint = entry.Sample,
+                _restoredBaseline = entry.Baseline
+            };
+            try
+            {
+                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.RandomAccess);
+                if (!restored.CanResume(file, stream))
+                {
+                    return null;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+
+            foreach (var (day, tokens) in entry.Days)
+            {
+                if (day >= firstDay)
+                {
+                    restored.DailyTokens.Add(day, tokens);
+                }
+            }
+            return restored;
+        }
+
+        public LocalTokenUsageCache.Entry? Checkpoint(RolloutFile file, DateOnly lastDay)
+        {
+            if (_fingerprint is null || !IsUpToDate(file) || Position == 0 || _skipLine || _pending is { WrittenCount: > 0 } ||
+                DailyTokens.Keys.Any(day => day > lastDay))
+            {
+                return null;
+            }
+            return new(Position, CreationTimeUtc.Ticks, LastWriteTimeUtc.Ticks, _changed, _fingerprint,
+                _restoredBaseline ?? Baseline(_previousTotal), DailyTokens);
+        }
+
+        public bool CanResume(RolloutFile file, FileStream stream)
         {
             if (Position == 0)
             {
                 return true;
             }
-            if (stream.Length < Position || CreationTimeUtc != file.CreationTimeUtc ||
-                stream.Length == Position && LastWriteTimeUtc != file.LastWriteTimeUtc)
+            var length = stream.Length;
+            var changed = FileChangeStamp.Read(stream.SafeFileHandle);
+            if (_fingerprint is null || length < Position || CreationTimeUtc != file.CreationTimeUtc ||
+                file.LastWriteTimeUtc < LastWriteTimeUtc || changed < _changed ||
+                length == Position && (LastWriteTimeUtc != file.LastWriteTimeUtc || _changed != changed))
             {
                 return false;
             }
 
-            Span<byte> previous = stackalloc byte[FingerprintBytes];
-            stream.Position = Position - _fingerprintLength;
-            stream.ReadExactly(previous[.._fingerprintLength]);
-            Span<byte> hash = stackalloc byte[FingerprintBytes];
-            SHA256.HashData(previous[.._fingerprintLength], hash);
-            return hash.SequenceEqual(_fingerprint);
+            return Sample(stream).AsSpan().SequenceEqual(_fingerprint);
+        }
+
+        public void CaptureBoundary(FileStream stream)
+        {
+            // Keep a buffer across scans only when a record straddles the read boundary.
+            if (_pending is { WrittenCount: 0 })
+            {
+                _pending = null;
+            }
+            _fingerprint = Sample(stream);
+            _changed = FileChangeStamp.Read(stream.SafeFileHandle);
+        }
+
+        // Check the already indexed prefix, including the old EOF if the log has grown.
+        private byte[] Sample(Stream stream)
+        {
+            const int size = 256;
+            Span<byte> bytes = stackalloc byte[3 * size];
+            stream.Position = 0;
+            if (Position <= bytes.Length)
+            {
+                stream.ReadExactly(bytes[..(int)Position]);
+                return SHA256.HashData(bytes[..(int)Position]);
+            }
+            stream.ReadExactly(bytes[..size]);
+            stream.Position = (Position - size) / 2;
+            stream.ReadExactly(bytes[size..(2 * size)]);
+            stream.Position = Position - size;
+            stream.ReadExactly(bytes[(2 * size)..]);
+            return SHA256.HashData(bytes);
         }
 
         public void Reset()
         {
             Position = 0;
-            _pending.Clear();
+            _pending?.Clear();
             _skipLine = false;
-            _previousTotal = null;
+            _previousTotal = 0;
+            _restoredBaseline = null;
+            _fingerprint = null;
             DailyTokens.Clear();
         }
 
         public void IndexChunk(ReadOnlyMemory<byte> chunk, DateOnly firstDay, TimeZoneInfo localZone)
         {
             Position += chunk.Length;
-            _fingerprintLength = Math.Min(chunk.Length, FingerprintBytes);
-            SHA256.HashData(chunk.Span[^_fingerprintLength..], _fingerprint);
+            _fingerprint = null;
             while (!chunk.IsEmpty)
             {
                 var newline = chunk.Span.IndexOf((byte)'\n');
@@ -295,20 +507,20 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
                 }
 
                 var line = chunk[..newline];
-                if (!_skipLine && _pending.WrittenCount == 0)
+                if (!_skipLine && _pending is not { WrittenCount: > 0 })
                 {
                     IndexLine(line, firstDay, localZone);
                 }
                 else
                 {
                     SavePending(line.Span);
-                    if (!_skipLine)
+                    if (!_skipLine && _pending is not null)
                     {
                         IndexLine(_pending.WrittenMemory, firstDay, localZone);
                     }
                 }
 
-                _pending.Clear();
+                _pending?.Clear();
                 _skipLine = false;
                 chunk = chunk[(newline + 1)..];
             }
@@ -320,13 +532,13 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
             {
                 return;
             }
-            if (_pending.WrittenCount + fragment.Length > MaximumEventBytes)
+            if ((_pending?.WrittenCount ?? 0) + fragment.Length > MaximumEventBytes)
             {
-                _pending.Clear();
+                _pending?.Clear();
                 _skipLine = true;
                 return;
             }
-            _pending.Write(fragment);
+            (_pending ??= new ArrayBufferWriter<byte>()).Write(fragment);
         }
 
         private void IndexLine(ReadOnlyMemory<byte> line, DateOnly firstDay, TimeZoneInfo localZone)
@@ -338,9 +550,14 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
             }
 
             // Duplicate snapshots keep the same total. A first or reset snapshot can include inherited history.
-            var prior = _previousTotal.GetValueOrDefault();
+            // For the first event after restart, validate the delta without persisting a
+            // lifetime counter that may include inherited usage outside the 28-day window.
+            var isIncrement = _restoredBaseline is null
+                ? total - _previousTotal == last
+                : total >= last && Baseline(total - last).AsSpan().SequenceEqual(_restoredBaseline);
+            _restoredBaseline = null;
             _previousTotal = total;
-            if (isContextEstimate || last == 0 || total - prior != last)
+            if (isContextEstimate || last == 0 || !isIncrement)
             {
                 return;
             }
@@ -351,5 +568,7 @@ internal sealed class LocalTokenUsageSource(string codexHome, TimeZoneInfo? time
                 DailyTokens[day] = AddTokens(DailyTokens.GetValueOrDefault(day), last);
             }
         }
+
+        private static byte[] Baseline(long total) => SHA256.HashData(BitConverter.GetBytes(total));
     }
 }

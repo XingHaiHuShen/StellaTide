@@ -79,6 +79,8 @@
 ![Codex Usage Widget 详情模式预览](docs/images/detailed-widget.png)
 
 Token 活动按最近 28 个自然日展示。每天优先使用账号记录，账号缺失的日期以本机 Codex 会话记录补齐。
+星汐每 5 秒检查本机统计。仅在插件启动、本地日期变化和手动刷新时查询账号，查完即关闭连接。
+查询失败时保留上次成功的账号数据。
 悬停可以查看数据来源，汇总指标来自账号。Token 数量仅供参考。
 
 紧凑模式与详情模式的概览都会显示每周余量，例如“余量 +15%”。正数表示实际剩余
@@ -113,6 +115,8 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 
 可选的 [StellaTide Bridge](integrations/obsidian/README.md) 支持 Obsidian 中 Claudian 的 Codex 主会话。
 插件设置页显示当前 Claudian 版本和连接状态，兼容性根据实际可用的接口判断。
+悬停在圆点或 `+N` 上时，星汐优先显示已打开的 Claudian 标签页自定义名，改名后下次悬停生效。
+重置或关闭标签页后沿用会话标题。名称仅在内存中显示，匹配不上时沿用 Codex 标题或会话编号。
 查看对应回复后，星汐会撤下该轮提醒。插件默认将核对通过的对话同步标为本机 Codex 已读。
 在 **Obsidian → 设置 → StellaTide Bridge** 关闭「同步 Codex 已读状态」，即可只清除星汐提醒。
 手动标为未读的对话会保留。Codex 桌面端可能要在下次刷新后才更新角标。
@@ -165,6 +169,9 @@ Token 活动按最近 28 个自然日展示。每天优先使用账号记录，�
 - `pending-rate-limit-reset.json`：在 Codex 返回明确结果前保存未完成的重置尝试，
   防止重试时使用另一个重置
 - `logs\stellatide-YYYYMMDD.log`：诊断日志，保留 14 天
+- `token-activity.cache` 用于重启后恢复本机统计，仅保存近 28 天的逐日计数、文件元数据和校验摘要。
+  缓存不含路径、标题或对话正文。关闭「Token 活动」后暂停读写，重新启用时清理过期记录。
+  如需重建缓存，可退出星汐后删除这个文件。
 - `activity-state\<session-id>.json`：每个会话最近一次活动事件的恢复信息
 - `activity-reminders.json` 记录仍待查看的结果，每个会话仅保存一组 ID、状态与时间，提醒消失时同步清除。
 

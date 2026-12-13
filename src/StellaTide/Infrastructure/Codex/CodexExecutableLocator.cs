@@ -6,11 +6,14 @@ internal static class CodexExecutableLocator
 {
     private const string OverrideVariable = "STELLATIDE_CODEX_PATH";
 
-    public static string Resolve()
+    public static string Resolve() => Resolve(out _);
+
+    internal static string Resolve(out bool autoDetected)
     {
         var configuredPath = Environment.GetEnvironmentVariable(OverrideVariable);
         if (!string.IsNullOrWhiteSpace(configuredPath))
         {
+            autoDetected = false;
             var expandedPath = Environment.ExpandEnvironmentVariables(configuredPath.Trim().Trim('"'));
             var managedBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenAI", "Codex", "bin");
             if (Path.GetFullPath(expandedPath).StartsWith(managedBin + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -31,6 +34,7 @@ internal static class CodexExecutableLocator
             return Path.GetFullPath(expandedPath);
         }
 
+        autoDetected = true;
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var npmCodex = Path.Combine(appData, "npm", "codex.cmd");
         if (File.Exists(npmCodex))

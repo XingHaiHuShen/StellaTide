@@ -94,9 +94,10 @@ public partial class App : System.Windows.Application, IDisposable
 
             IDataSource<TokenActivitySummary?> CreateTokenSource()
             {
-                var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve());
+                var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve(),
+                    cachePath: System.IO.Path.Combine(AppPaths.LocalDataDirectory, "token-activity.cache"));
                 var monitor = new TokenActivityMonitor(
-                    new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent);
+                    static () => new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent);
                 monitor.DiagnosticMessage += (_, message) => _logger.Info(message);
                 return monitor;
             }
@@ -151,7 +152,8 @@ public partial class App : System.Windows.Application, IDisposable
                 _trayIcon,
                 _themeController,
                 _languageController,
-                usagePreviewEnabled ? null : new CodexSessionMetadataReader(activitySession));
+                usagePreviewEnabled ? null :
+                    new BridgeSessionMetadataReader(new CodexSessionMetadataReader(activitySession)));
             MainWindow = window;
             _activityMonitor.StartAsync().GetAwaiter().GetResult();
             window.Show();
