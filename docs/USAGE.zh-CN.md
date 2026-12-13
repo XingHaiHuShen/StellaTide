@@ -9,7 +9,7 @@
 星汐适用于 Windows 10 1809 及以上版本。它显示 Codex 订阅用量，不包含 OpenAI API 账单或 API Key 用量。
 
 1. 安装 [Codex CLI](https://developers.openai.com/codex/cli/)，在 PowerShell 中运行 `codex --version` 确认命令可用。首次使用请运行 `codex login`，登录要查看用量的账号。
-2. 按[快速开始](../README.zh-CN.md#快速开始)从源码运行。若已有自己[构建的便携版](#构建便携版)，将 ZIP 解压到固定目录，双击 `StellaTide.exe`。
+2. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 `StellaTide-win-x64.zip`，解压到固定目录，双击 `StellaTide.exe`。同页的 `.sha256` 文件可用于校验下载的 ZIP。Windows on Arm 用户可[自行构建便携版](#构建便携版)。
 3. 全新安装默认打开桌面紧凑面板。首次同步成功后，面板会显示 `Synced` 和剩余百分比。点击右上角的箭头切到详情，查看 **Token 活动**。
 4. 点击右上角的 **−** 将面板收进任务栏。若已在任务栏模式，单击通知区域旁的 **Codex** 标签即可展开面板。
 
@@ -198,7 +198,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=tr
 .\scripts\publish.ps1 -Runtime win-x64
 ```
 
-脚本运行主程序和相关组件的 .NET 测试，生成包含 .NET 运行时的 `artifacts/release/StellaTide-win-x64.zip`。Windows on Arm 可将参数改为 `win-arm64`。Obsidian 配套插件按 [Bridge 安装说明](../integrations/obsidian/README.zh-CN.md#安装与更新)单独构建。
+脚本运行主程序和相关组件的 .NET 测试，生成包含 .NET 运行时的 `artifacts/release/StellaTide-win-x64.zip`。Windows on Arm 可将参数改为 `win-arm64`。使用 Claudian 时，可从同一发布页下载独立的 [Bridge 插件包](../integrations/obsidian/README.zh-CN.md#安装与更新)。
 
 解压后从固定目录运行。当前程序未签名，Windows 可能提示发布者未知。如果直接从 ZIP 临时位置启动，星汐会将程序和许可证复制到 `%LOCALAPPDATA%\StellaTide\app\<version>` 后重新启动。菜单中的 **检查更新** 会打开 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases)。
 

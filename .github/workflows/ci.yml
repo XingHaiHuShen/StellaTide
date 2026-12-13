@@ -52,6 +52,64 @@ jobs:
             }
           }
 
+      - name: Check extracted and temporary ZIP startup on the clean Windows runner
+        shell: pwsh
+        run: |
+          $build = (Resolve-Path '.\artifacts\ci\win-x64').Path
+          $data = Join-Path $env:LOCALAPPDATA 'StellaTide'
+          if ((Test-Path "$data\app") -or (Get-Process -Name StellaTide -ErrorAction SilentlyContinue)) {
+            throw 'Startup checks require a clean runner.'
+          }
+          $version = (Get-Item "$build\StellaTide.exe").VersionInfo.ProductVersion
+          $installed = Join-Path $data "app\$version"
+          $temp = Join-Path ([IO.Path]::GetTempPath()) 'StellaTide.zip.tmp'
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          Copy-Item -LiteralPath "$build\StellaTide.exe" -Destination $temp
+          $expectedStarts = 0
+          foreach ($source in $build, $temp) {
+            $expectedStarts++
+            $running = $null
+            $expected = if ($source -eq $build) { $build } else { $installed }
+            $process = Start-Process -FilePath "$source\StellaTide.exe" -WorkingDirectory $source -WindowStyle Hidden -PassThru
+            if ($source -eq $temp -and (!$process.WaitForExit(30000) -or $process.ExitCode -ne 0)) {
+              throw 'Temporary ZIP launcher failed.'
+            }
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(30)
+              do {
+                $running = Get-Process -Name StellaTide -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Path -eq "$expected\StellaTide.exe" }
+                $starts = @(Get-ChildItem "$data\logs\stellatide-*.log" -ErrorAction SilentlyContinue |
+                  Select-String -SimpleMatch 'StellaTide started.')
+                $ready = $running -and $starts.Count -eq $expectedStarts
+                if ($ready) { break }
+                Start-Sleep -Milliseconds 300
+              } while ([DateTime]::UtcNow -lt $deadline)
+              if (!$ready) { throw "Startup failed from $source" }
+              if ($source -eq $build -and (Test-Path $installed)) { throw 'Unexpected relocation.' }
+              foreach ($name in 'StellaTide.exe', 'LICENSE') {
+                if ((Get-FileHash "$expected\$name").Hash -ne (Get-FileHash "$build\$name").Hash) {
+                  throw "Installed $name differs from the package."
+                }
+              }
+            }
+            finally {
+              if ($running -and !$running.HasExited) {
+                Stop-Process -InputObject $running
+                $running.WaitForExit()
+              }
+            }
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Test and package Obsidian Bridge
+        shell: pwsh
+        run: .\scripts\package-bridge.ps1
+
       - name: Upload portable build
         uses: actions/upload-artifact@v7
         with:
