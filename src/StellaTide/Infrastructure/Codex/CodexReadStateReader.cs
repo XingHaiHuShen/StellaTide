@@ -5,9 +5,6 @@ namespace StellaTide.Infrastructure.Codex;
 
 public sealed class CodexReadStateReader(ICodexAppServerSession session) : ICodexReadStateReader
 {
-    private const int MaximumThreadIds = 100;
-    private static readonly string[] SourceKinds = ["appServer", "vscode", "cli", "exec"];
-
     public async Task<IReadOnlyDictionary<string, CodexReadState>> ReadAsync(
         IReadOnlyCollection<string> sessionIds, CancellationToken cancellationToken)
     {
@@ -19,22 +16,18 @@ public sealed class CodexReadStateReader(ICodexAppServerSession session) : ICode
         {
             // A single malformed ID makes the server reject the whole filter.
             if (id is not null && states.TryAdd(id, CodexReadState.Unavailable) &&
-                id.Length == 36 && Guid.TryParseExact(id, "D", out _))
+                id.Length == 36 && Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty)
             {
                 validIds.Add(id);
             }
         }
 
-        foreach (var ids in validIds.Chunk(MaximumThreadIds))
+        using var lookup = new CodexThreadLookup(session, cancellationToken);
+        foreach (var ids in validIds.Chunk(CodexThreadLookup.MaximumThreadIds))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var response = await session.RequestAsync("thread/list", new
-            {
-                includedThreadIds = ids,
-                limit = ids.Length,
-                useStateDbOnly = true,
-                sourceKinds = SourceKinds
-            }, cancellationToken).ConfigureAwait(false);
+            var response = await session.RequestAsync("thread/list",
+                CodexThreadLookup.ListParameters(ids), cancellationToken).ConfigureAwait(false);
 
             // Only consult receipts for requested IDs. The sibling data array can contain previews.
             if (response.ValueKind != JsonValueKind.Object ||
@@ -48,10 +41,21 @@ public sealed class CodexReadStateReader(ICodexAppServerSession session) : ICode
                 {
                     states[id] = ReadReceipt(receipt);
                 }
+                else if (MissingFromList(response, id) &&
+                    await lookup.ReadAttachedAsync(id).ConfigureAwait(false) is { } attached)
+                {
+                    states[id] = ReadReceipt(attached.Receipt);
+                }
             }
         }
         return states;
     }
+
+    // Listed threads without a receipt are ineligible. Inspect only IDs, never names or previews.
+    private static bool MissingFromList(JsonElement response, string id) =>
+        response.TryGetProperty("data", out var items) && items.ValueKind == JsonValueKind.Array &&
+        !items.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.Object &&
+            item.TryGetProperty("id", out var key) && key.ValueKind == JsonValueKind.String && key.ValueEquals(id));
 
     private static CodexReadState ReadReceipt(JsonElement receipt)
     {
