@@ -41,7 +41,37 @@
         <StackPanel x:Name="Dots" Orientation="Horizontal" />
         <TextBlock x:Name="OverflowCount" VerticalAlignment="Center" Margin="3,0,0,0"
                    FontFamily="{StaticResource UiFont}" FontSize="12" FontWeight="Medium"
+                   Background="Transparent" MouseEnter="OnDetailEnter" MouseLeave="OnDetailLeave"
+                   PreviewMouseWheel="OnOverflowWheel"
                    Foreground="{DynamicResource TextSecondary}" Typography.NumeralAlignment="Tabular"
                    Visibility="Collapsed" />
+        <Popup x:Name="DetailPopup" Placement="Bottom" AllowsTransparency="True"
+               StaysOpen="True" Focusable="False">
+            <Grid Background="Transparent" MouseEnter="OnPopupEnter" MouseLeave="OnDetailLeave">
+                <Border Margin="6,3,6,7" CornerRadius="8" Padding="10,5"
+                        Background="{DynamicResource TooltipBackgroundBrush}"
+                        BorderBrush="{DynamicResource TooltipBorderBrush}" BorderThickness="1">
+                    <ScrollViewer x:Name="DetailScroll" MaxHeight="230" MaxWidth="448"
+                                  Style="{StaticResource SlimBidirectionalScrollViewer}"
+                                  Focusable="False" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="DetailRows" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock TextWrapping="Wrap" Padding="0,4" FontSize="12"
+                                               FontFamily="{StaticResource UiFont}"
+                                               Foreground="{DynamicResource TextPrimary}"><Run
+                                        Text="{Binding Title, Mode=OneWay}" FontWeight="Medium" /><Run
+                                        Text=" | " Foreground="{DynamicResource TextTertiary}" /><Run
+                                        Text="{Binding Source, Mode=OneWay}" Foreground="{DynamicResource TextSecondary}" /><Run
+                                        Text=" | " Foreground="{DynamicResource TextTertiary}" /><Run
+                                        Text="{Binding Status, Mode=OneWay}" /></TextBlock>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+        </Popup>
     </StackPanel>
 </UserControl>

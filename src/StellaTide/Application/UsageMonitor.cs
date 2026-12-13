@@ -8,6 +8,9 @@ public sealed class UsageMonitor : IAsyncDisposable
     private readonly IUsageProvider _provider;
     private readonly TimeSpan _refreshInterval;
     private readonly TimeSpan _requestTimeout;
+    private readonly TimeProvider _clock;
+    private readonly ITimer _resetTimer;
+    private readonly SortedSet<DateTimeOffset> _resetChecks = [];
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly Lock _lifetimeLock = new();
@@ -19,11 +22,16 @@ public sealed class UsageMonitor : IAsyncDisposable
     public UsageMonitor(
         IUsageProvider provider,
         TimeSpan? refreshInterval = null,
-        TimeSpan? requestTimeout = null)
+        TimeSpan? requestTimeout = null,
+        TimeProvider? clock = null)
     {
         _provider = provider;
         _refreshInterval = refreshInterval ?? TimeSpan.FromMinutes(2);
         _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(20);
+        _clock = clock ?? TimeProvider.System;
+        _resetTimer = _clock.CreateTimer(
+            state => _ = RefreshCoreAsync(false, CancellationToken.None, resetOnly: true),
+            null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     public event Action? RefreshStarted;
@@ -57,7 +65,7 @@ public sealed class UsageMonitor : IAsyncDisposable
     public Task RefreshAfterCurrentAsync(CancellationToken cancellationToken = default) =>
         RefreshCoreAsync(waitForCurrent: true, cancellationToken);
 
-    private async Task RefreshCoreAsync(bool waitForCurrent, CancellationToken cancellationToken)
+    private async Task RefreshCoreAsync(bool waitForCurrent, CancellationToken cancellationToken, bool resetOnly = false)
     {
         // Include queued post-redemption reads as well as the current gate owner.
         lock (_lifetimeLock)
@@ -78,6 +86,13 @@ public sealed class UsageMonitor : IAsyncDisposable
                 .ConfigureAwait(false);
             if (entered && !_lifetime.IsCancellationRequested)
             {
+                // A notification or manual refresh may already have handled this deadline.
+                var now = _clock.GetUtcNow();
+                if (resetOnly && (_resetChecks.Count == 0 || _resetChecks.Min > now))
+                {
+                    return;
+                }
+                _resetChecks.RemoveWhere(check => check <= now);
                 await RefreshWithGateHeldAsync(request.Token).ConfigureAwait(false);
             }
         }
@@ -87,16 +102,53 @@ public sealed class UsageMonitor : IAsyncDisposable
         }
         finally
         {
-            if (entered)
-            {
-                _refreshGate.Release();
-            }
-
             lock (_lifetimeLock)
             {
+                if (entered)
+                {
+                    if (_periodicRefreshTask is not null && !_lifetime.IsCancellationRequested)
+                    {
+                        ArmResetTimer();
+                    }
+                    _refreshGate.Release();
+                }
                 if (--_outstandingRefreshes == 0)
                 {
                     _drained?.TrySetResult();
+                }
+            }
+        }
+    }
+
+    private void ArmResetTimer()
+    {
+        var delay = Timeout.InfiniteTimeSpan;
+        if (_resetChecks.Count > 0)
+        {
+            var remaining = _resetChecks.Min - _clock.GetUtcNow();
+            delay = TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(remaining.TotalMilliseconds), 1, uint.MaxValue - 1d));
+        }
+        _resetTimer.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+
+    // A slow request started before a reset can still return the previous window.
+    // Anchor all checks to the server deadline, never to the most recent response.
+    private void PlanResetChecks(UsageSnapshot snapshot, DateTimeOffset requestedAt)
+    {
+        _resetChecks.Clear();
+        ReadOnlySpan<int> offsets = [0, 5, 20];
+        foreach (var window in snapshot.GeneralWindows)
+        {
+            if (window.ResetsAt is not { } reset)
+            {
+                continue;
+            }
+            foreach (var seconds in offsets)
+            {
+                var offset = TimeSpan.FromSeconds(seconds);
+                if (reset - requestedAt > -offset && DateTimeOffset.MaxValue - reset >= offset)
+                {
+                    _resetChecks.Add(reset + offset);
                 }
             }
         }
@@ -115,7 +167,9 @@ public sealed class UsageMonitor : IAsyncDisposable
                 timeout.CancelAfter(_requestTimeout);
                 try
                 {
+                    var requestedAt = _clock.GetUtcNow();
                     snapshot = await _provider.ReadUsageAsync(timeout.Token).ConfigureAwait(false);
+                    PlanResetChecks(snapshot, requestedAt);
                     if (attempt > 0 && !_lifetime.IsCancellationRequested)
                     {
                         DiagnosticMessage?.Invoke(this, $"Usage refresh recovered on attempt {attempt + 1}.");
@@ -214,6 +268,7 @@ public sealed class UsageMonitor : IAsyncDisposable
         try
         {
             await cancellation.ConfigureAwait(false);
+            await _resetTimer.DisposeAsync().ConfigureAwait(false);
             if (_periodicRefreshTask is not null)
             {
                 await _periodicRefreshTask.ConfigureAwait(false);

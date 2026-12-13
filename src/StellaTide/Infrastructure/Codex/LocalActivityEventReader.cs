@@ -91,8 +91,10 @@ internal sealed class LocalActivityEventReader(string codexHome)
 
     private sealed class Cursor
     {
+        private readonly Queue<string> _previousTurns = new();
         private string? _session;
         private CodexActivitySignal? _last;
+        private LocalQuestionState? _questions;
         private (string Turn, long Timestamp)? _batch;
         private long _position;
         private long _length;
@@ -113,6 +115,12 @@ internal sealed class LocalActivityEventReader(string codexHome)
             if (_created != file.CreationTimeUtc || length <= _length || _headerPending)
             {
                 _batch = null;
+                if (_created != file.CreationTimeUtc || length < _length)
+                {
+                    _previousTurns.Clear();
+                    _last = null;
+                    _questions = null;
+                }
                 var header = ReadHeader(stream, buffer, ref budget);
                 _headerPending = header.IsEmpty && length < buffer.Length;
                 _session = header.IsEmpty ? null : ReadSessionId(file.Name, header);
@@ -141,7 +149,8 @@ internal sealed class LocalActivityEventReader(string codexHome)
                         skipFragment = false;
                         continue;
                     }
-                    if (ReadEvent(line, _session, startedAtUtc, ref _batch, out var progress) is { } signal)
+                    if (ReadEvent(line, _session, startedAtUtc, _last, _questions, ref _batch,
+                            out var progress, out var markers) is { } signal)
                     {
                         if (signal.Kind == CodexActivitySignalKind.ToolBatchCompleted)
                         {
@@ -153,7 +162,7 @@ internal sealed class LocalActivityEventReader(string codexHome)
                         }
                         else
                         {
-                            Accept(signal, progress, changes, first);
+                            Accept(signal, progress, markers, changes, first);
                         }
                     }
                 }
@@ -174,11 +183,12 @@ internal sealed class LocalActivityEventReader(string codexHome)
             _length = caughtUp ? length : _position;
         }
 
-        private void Accept(CodexActivitySignal signal, bool progress, List<CodexActivitySignal> changes, int first)
+        private void Accept(CodexActivitySignal signal, bool progress, IReadOnlyList<LocalQuestionMarker> markers,
+            List<CodexActivitySignal> changes, int first)
         {
             if (_last is { } previous)
             {
-                if (signal.TimestampTicks < previous.TimestampTicks || signal == previous)
+                if (signal.TimestampTicks < previous.TimestampTicks || markers.Count == 0 && signal == previous)
                 {
                     return;
                 }
@@ -198,6 +208,37 @@ internal sealed class LocalActivityEventReader(string codexHome)
                     return;
                 }
             }
+            if (markers.Count > 0 && markers[0].Kind is LocalQuestionKind.AsyncAnswered or LocalQuestionKind.SyncAnswered
+                && (_last?.TurnId != signal.TurnId || _questions is null))
+            {
+                return;
+            }
+            if (_last?.TurnId is { } prior && prior != signal.TurnId)
+            {
+                // Like the monitor, remember recently superseded turns. Late
+                // progress must not discard the current turn's question IDs.
+                if (_previousTurns.Contains(signal.TurnId!))
+                {
+                    return;
+                }
+                _previousTurns.Enqueue(prior);
+                if (_previousTurns.Count > 8)
+                {
+                    _previousTurns.Dequeue();
+                }
+            }
+            if (_last?.TurnId != signal.TurnId || signal.Kind == CodexActivitySignalKind.TurnStopped)
+            {
+                _questions = null;
+            }
+            if (markers.Count > 0 && !(_questions ??= new()).Apply(markers))
+            {
+                return;
+            }
+            if (_questions is not null)
+            {
+                signal = signal with { QuestionsPending = _questions.Pending };
+            }
             if (_batch?.Turn != signal.TurnId || signal.Kind == CodexActivitySignalKind.TurnStopped)
             {
                 _batch = null;
@@ -205,7 +246,7 @@ internal sealed class LocalActivityEventReader(string codexHome)
             var toolCompleted = signal.Kind == CodexActivitySignalKind.ToolCompleted;
             _last = toolCompleted ? signal with { Kind = CodexActivitySignalKind.TurnStarted } : signal;
             var alreadyReported = progress && !toolCompleted && changes.Count > first &&
-                changes[^1].TurnId == signal.TurnId;
+                changes[^1].TurnId == signal.TurnId && changes[^1].QuestionsPending == signal.QuestionsPending;
             if (!signal.Recovered && !alreadyReported)
             {
                 changes.Add(signal);
@@ -263,11 +304,18 @@ internal sealed class LocalActivityEventReader(string codexHome)
     }
 
     private static CodexActivitySignal? ReadEvent(ReadOnlyMemory<byte> line, string session, DateTime startedAtUtc,
-        ref (string Turn, long Timestamp)? batch, out bool progress)
+        CodexActivitySignal? last, LocalQuestionState? questions, ref (string Turn, long Timestamp)? batch,
+        out bool progress, out IReadOnlyList<LocalQuestionMarker> markers)
     {
         progress = false;
-        if ((line.Span.IndexOf("\"event_msg\""u8) < 0 && line.Span.IndexOf("\"token_usage_record\""u8) < 0) ||
-            (line.Span.IndexOf("\"turn_id\""u8) < 0 && line.Span.IndexOf("\"token_count\""u8) < 0))
+        markers = [];
+        // Skip ordinary tool inputs, outputs and conversations without parsing their JSON.
+        var response = line.Span.IndexOf("\"response_item\""u8) >= 0 &&
+            (line.Span.IndexOf("\"request_user_input\""u8) >= 0 ||
+             questions?.HasSyncCall == true && line.Span.IndexOf("\"function_call_output\""u8) >= 0 ||
+             questions?.Pending == true && line.Span.IndexOf("send_user_message_question_reply"u8) >= 0);
+        if (!response && ((line.Span.IndexOf("\"event_msg\""u8) < 0 && line.Span.IndexOf("\"token_usage_record\""u8) < 0) ||
+            (line.Span.IndexOf("\"turn_id\""u8) < 0 && line.Span.IndexOf("\"token_count\""u8) < 0)))
         {
             return null;
         }
@@ -283,14 +331,24 @@ internal sealed class LocalActivityEventReader(string codexHome)
             }
 
             var usage = IsType(root, "token_usage_record");
-            if (!usage && !IsType(root, "event_msg"))
+            response = response && IsType(root, "response_item");
+            if (!usage && !response && !IsType(root, "event_msg"))
+            {
+                return null;
+            }
+            if (usage)
+            {
+                batch = null;
+            }
+            if (payload.TryGetProperty("thread_id", out var thread) &&
+                (thread.ValueKind != JsonValueKind.String || !thread.ValueEquals(session)))
             {
                 return null;
             }
             // Codex records a sampling's turn ID before draining its tools, then
             // emits token_count after they settle. Ignore unpaired quota updates.
             // Neither the token values nor the tool inputs are needed here.
-            if (!usage && IsType(payload, "token_count"))
+            if (!usage && !response && IsType(payload, "token_count"))
             {
                 var prior = batch;
                 batch = null;
@@ -301,11 +359,7 @@ internal sealed class LocalActivityEventReader(string codexHome)
                         timestamp.UtcTicks < startedAtUtc.Ticks)
                     : null;
             }
-            if (usage)
-            {
-                batch = null;
-            }
-            progress = IsType(payload, "item_completed");
+            progress = response || IsType(payload, "item_completed");
             var start = progress || IsType(payload, "task_started") || IsType(payload, "turn_started");
             if (!usage && !start && !IsType(payload, "task_complete") && !IsType(payload, "turn_complete") &&
                 !IsType(payload, "turn_aborted"))
@@ -313,20 +367,31 @@ internal sealed class LocalActivityEventReader(string codexHome)
                 return null;
             }
 
-            if (!payload.TryGetProperty("turn_id", out var id) || id.ValueKind != JsonValueKind.String ||
-                id.GetString() is not { Length: > 0 and <= 256 } turn ||
-                turn.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
+            var turn = ReadTurnId(payload, response, last);
+            if (turn is null)
             {
                 return null;
             }
             if (usage)
             {
-                if (payload.TryGetProperty("thread_id", out var thread) && thread.ValueKind == JsonValueKind.String &&
-                    thread.ValueEquals(session))
+                if (thread.ValueKind == JsonValueKind.String)
                 {
                     batch = (turn, timestamp.UtcTicks);
                 }
                 return null;
+            }
+            if (progress)
+            {
+                if (response && !(IsType(payload, "message") || IsType(payload, "function_call") ||
+                    IsType(payload, "function_call_output")))
+                {
+                    return null;
+                }
+                markers = LocalQuestionMarker.Parse(payload);
+                if (response && markers.Count == 0)
+                {
+                    return null;
+                }
             }
             var toolCompleted = progress && payload.TryGetProperty("item", out var item) &&
                 (IsType(item, "CommandExecution") || IsType(item, "FileChange") ||
@@ -340,6 +405,30 @@ internal sealed class LocalActivityEventReader(string codexHome)
         {
             return null;
         }
+    }
+
+    private static string? ReadTurnId(JsonElement payload, bool response, CodexActivitySignal? last)
+    {
+        var hasTurn = payload.TryGetProperty("turn_id", out var id);
+        if (response && payload.TryGetProperty("internal_chat_message_metadata_passthrough", out var meta) &&
+            meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("turn_id", out var owner))
+        {
+            if (hasTurn && (id.ValueKind != JsonValueKind.String || owner.ValueKind != JsonValueKind.String ||
+                            !owner.ValueEquals(id.GetString())))
+            {
+                return null;
+            }
+            id = owner;
+            hasTurn = true;
+        }
+        // Some CLI rollouts omit the response envelope's turn ID. Only the
+        // active turn in this very rollout can own such a call or its output.
+        if (!hasTurn)
+        {
+            return response && last?.Kind == CodexActivitySignalKind.TurnStarted ? last.TurnId : null;
+        }
+        return id.ValueKind == JsonValueKind.String && id.GetString() is { Length: > 0 and <= 256 } turn &&
+            turn.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') ? turn : null;
     }
 
     private static bool IsType(JsonElement element, string expected) =>

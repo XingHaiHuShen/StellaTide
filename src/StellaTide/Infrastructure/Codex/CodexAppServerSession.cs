@@ -12,6 +12,17 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
 
     public event EventHandler<string>? DiagnosticMessage;
 
+    public async Task<JsonElement> RequestOptionalAsync(
+        string method,
+        object? parameters,
+        CancellationToken cancellationToken)
+    {
+        var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // The transport removes only this request ID on cancellation. Leave recovery
+        // of a stalled connection to the regular activity and read-state checks.
+        return await connection.RequestAsync(method, parameters, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<JsonElement> RequestAsync(
         string method,
         object? parameters,

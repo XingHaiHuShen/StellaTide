@@ -31,25 +31,32 @@ function matchesView(turns, first, read, messages) {
 // Borrow only the provider's current local connection. Never start/resume a
 // thread, install an RPC listener, or use the widget's saved receipt hashes.
 async function syncNativeRead(rt, session, read, isCurrent, signal) {
-    const runtime = session?.runtime ?? rt.executionCoordinator.deps.resolveBackend("codex").resolveRuntime();
-    const connection = runtime.current;
-    if (connection?.launchSpec?.target?.method !== "native-windows") return;
+    const runtime = session ? session.runtime :
+        rt.executionCoordinator.deps?.resolveBackend?.("codex")?.resolveRuntime?.();
+    const connection = runtime?.current;
+    const transport = connection?.transport;
+    if (connection?.launchSpec?.target?.method !== "native-windows" ||
+        !Number.isSafeInteger(runtime.generation) || typeof connection.initialized?.then !== "function" ||
+        typeof connection.retain !== "function" || typeof transport?.request !== "function") return;
     const generation = runtime.generation;
     const { threadId } = read;
     function current() {
         if (signal.aborted || runtime.current !== connection || runtime.generation !== generation ||
-            runtime.gate.isUnavailable() || !connection.isAlive() || connection.isRetired() || !isCurrent()) return false;
+            connection.transport !== transport || connection.launchSpec?.target?.method !== "native-windows" ||
+            runtime.gate?.isUnavailable?.() !== false || connection.isAlive?.() !== true ||
+            connection.isRetired?.() !== false || !isCurrent()) return false;
         if (!session) return true;
         const thread = session.connection.scope?.threads.get(threadId);
-        return session.connection.isAttachedTo(connection) && thread?.parentId === null &&
+        return session.runtime === runtime && session.connection.isAttachedTo(connection) && thread?.parentId === null &&
             !thread.abandoned && thread.state === "idle" && !thread.starting && !thread.stopping && !thread.turnId;
     }
     if (!current()) return;
     await connection.initialized;
     if (!current()) return;
     const lease = connection.retain();
+    if (typeof lease?.release !== "function") return;
     try {
-        const request = (method, params) => connection.transport.request(method, params, 3000, signal);
+        const request = (method, params) => transport.request(method, params, 3000, signal);
         const { thread, readState } = await request("thread/read", { threadId, includeTurns: false });
         const first = readState?.firstUnread;
         if (!current() || thread?.id !== threadId || thread.ephemeral !== false ||

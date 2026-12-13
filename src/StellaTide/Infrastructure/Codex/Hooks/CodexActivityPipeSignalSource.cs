@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Text.Json;
 using System.Threading.Channels;
 using StellaTide.Application;
+using StellaTide.Infrastructure.Windows;
 
 namespace StellaTide.Infrastructure.Codex.Hooks;
 
@@ -151,7 +152,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                 var pipe = CreateServer();
                 try
                 {
-                    await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+                    await WaitForClientAsync(pipe, cancellationToken).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -172,6 +173,33 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         {
             _acceptedClients.Writer.TryComplete();
         }
+    }
+
+    internal static async Task WaitForClientAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex) when (ex.HResult == unchecked((int)0x800700E8))
+        {
+            // Windows ERROR_NO_DATA: a short-lived client already connected and
+            // closed between CreateNamedPipe and ConnectNamedPipe. Its buffered
+            // frame still belongs in the ordered queue, even with IsConnected false.
+        }
+    }
+
+    internal static async Task<CodexActivitySignal?> ReadClientAsync(
+        NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    {
+        if (pipe.IsConnected)
+        {
+            return await ReadSignalAsync(pipe, cancellationToken).ConfigureAwait(false);
+        }
+        // No more bytes can arrive. Inspect the one frame without rebinding the
+        // asynchronous handle or waiting for a client that already disconnected.
+        using var buffered = PipeBuffer.Snapshot(pipe.SafePipeHandle, sizeof(int) + MaximumPayloadBytes);
+        return await ReadSignalAsync(buffered, cancellationToken).ConfigureAwait(false);
     }
 
     private NamedPipeServerStream CreateServer() => new(
@@ -198,7 +226,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                     readTimeout.CancelAfter(_readTimeout);
                     try
                     {
-                        var signal = await ReadSignalAsync(pipe, readTimeout.Token)
+                        var signal = await ReadClientAsync(pipe, readTimeout.Token)
                             .ConfigureAwait(false);
                         if (signal is not null)
                         {

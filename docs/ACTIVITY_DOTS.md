@@ -10,9 +10,13 @@ state in memory, with minimal per-session delivery recovery files.
 
 - The compact and detailed panel headers show up to six dots and a count of additional sessions.
 - A session pulses blue on the panel while running. Solid amber means uncertain.
-  Hover labels use the session's position in the current list.
+  Hover labels show the existing Codex title, originating client and observed state
+  duration. The scrollable `+N` popup lists exactly the sessions without a visible dot.
+  Session numbers remain stable while tracked and replace missing titles. Hover
+  queries use specific thread IDs. Titles stay in memory only while displayed.
 - A purple dot means Codex requested approval. Only Codex handles the decision.
-  Cyan indicates an unanswered question reported by the optional Obsidian bridge.
+  Cyan indicates an unanswered question in Codex Desktop, the CLI or Claudian.
+  An approval takes priority over questions on the same turn.
 - Confirmed success appears in green and failure in red until the conversation is marked read.
   An interrupted turn disappears without either alert. A new turn replaces the previous result.
 - The taskbar shows a single gray dot when idle. Up to 25 sessions each get a dot
@@ -24,7 +28,8 @@ state in memory, with minimal per-session delivery recovery files.
 
 The monitor combines hook signals with local task events and queries the official local
 app-server with turn items omitted. It extracts session and turn IDs, event types and
-timestamps. It does not store or upload prompts, responses or model output.
+timestamps. Request IDs and question indices are matched in memory only. The widget
+does not store or upload prompts, responses or model output.
 
 ## Set up in the widget
 
@@ -95,6 +100,18 @@ The reader matches the file's session ID, skips subagent copies, and handles
 turn equivalents. It reads up to 1 MiB of events per file per pass within an 8 MiB
 total budget. Very large lines and sessions with no lifecycle evidence can be missed.
 Removing or disabling the hooks stops this extra log check.
+
+For Desktop and CLI sessions, the reader pairs an asynchronous `AgentMessage`
+with the system reply envelope in the same rollout and turn. The call ID and
+zero-based question index identify each reply. A legacy group receipt resolves
+its entire call. An `accepted` tool response only confirms delivery. Synchronous
+`request_user_input` calls resolve on their matching `function_call_output`.
+The widget tracks up to 32 questions per call and 128 calls per turn, keeping
+open calls ahead of settled IDs. The last matching reply clears the cyan dot.
+Regular tool progress leaves questions pending. A new turn, interruption or
+confirmed outcome supersedes the wait. Some clients omit question events or
+skip receipts, so a question can be missed or stay visible until the turn ends.
+Startup recovery is limited to the same recent log window as other activity.
 
 `PermissionRequest` adds a live signal to the same pipe. It returns no approval
 decision and stores no tool input. The four lifecycle hooks work while this fifth

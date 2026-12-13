@@ -42,7 +42,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         CodexActivitySignal Origin, long Order, CodexTurnStatus Status, bool Observed,
         bool FromHook, DateTimeOffset? Expires = null, bool Corroborated = false,
         int Misses = 0, DateTimeOffset? RetryAt = null, long ProgressTicks = 0, long? ApprovalTicks = null,
-        long BatchCompletedTicks = 0)
+        long BatchCompletedTicks = 0, bool QuestionsPending = false)
     {
         public bool Result => Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed;
         public bool Pending => Expires is not null;
@@ -128,6 +128,10 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
         var wait = _bridge.Interactions.FirstOrDefault(w =>
             w.SessionId == turn.Origin.SessionId && w.TurnId == turn.Origin.TurnId)?.Wait;
+        if (turn.QuestionsPending && wait is null)
+        {
+            wait = CodexTurnStatus.WaitingForAnswer;
+        }
         return wait is null || turn.Status == CodexTurnStatus.WaitingForApproval
             ? turn.Display : new(turn.Origin.SessionId, turn.Origin.TurnId!, wait.Value);
     }
@@ -382,7 +386,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                     var useHook = fromHook && signal.Kind == CodexActivitySignalKind.TurnStarted && (!current.FromHook ||
                         current.Origin.Kind != CodexActivitySignalKind.TurnStarted ||
                         signal.TimestampTicks > current.Origin.TimestampTicks);
-                    if (!current.Pending && !current.Result && (useHook || live))
+                    if (!current.Pending && !current.Result && (useHook || live || signal.QuestionsPending.HasValue))
                     {
                         // Permission hooks have no tool ID. A parallel tool's
                         // completion says nothing about a pending approval.
@@ -398,6 +402,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                             Status = approval is not null ? CodexTurnStatus.WaitingForApproval :
                                 live ? CodexTurnStatus.Running : current.Status,
                             ApprovalTicks = approval,
+                            QuestionsPending = signal.QuestionsPending ?? current.QuestionsPending,
                             Observed = current.Observed || live,
                             Corroborated = current.Corroborated || !fromHook,
                             ProgressTicks = Math.Max(signal.TimestampTicks, current.ProgressTicks),
@@ -420,7 +425,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                     requesting ? CodexTurnStatus.WaitingForApproval :
                         live ? CodexTurnStatus.Running : CodexTurnStatus.Unknown, live, fromHook,
                     Corroborated: !fromHook, ProgressTicks: signal.TimestampTicks,
-                    ApprovalTicks: requesting ? signal.TimestampTicks : null));
+                    ApprovalTicks: requesting ? signal.TimestampTicks : null,
+                    QuestionsPending: signal.QuestionsPending == true));
                 if (!live)
                 {
                     Wake();
@@ -441,6 +447,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                         Expires = _clock.GetUtcNow() + StopConfirmationWindow,
                         ProgressTicks = Math.Max(current.ProgressTicks, signal.TimestampTicks),
                         ApprovalTicks = null,
+                        QuestionsPending = false,
                         RetryAt = null
                     });
                     Wake();
@@ -770,6 +777,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 Status = status,
                 Expires = null,
                 ApprovalTicks = null,
+                QuestionsPending = false,
                 ProgressTicks = turn.ProgressTicks > 0 ? turn.ProgressTicks : _clock.GetUtcNow().UtcTicks
             } : null);
         }

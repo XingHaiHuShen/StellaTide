@@ -16,7 +16,7 @@ function assistant(id = turnId) {
         get content() { return forbidden(); }, get contentBlocks() { return forbidden(); } };
 }
 
-function fixture(conversationId = "internal", syncEnabled) {
+function fixture(conversationId = "internal", syncEnabled, isCurrentProvider) {
     const listeners = new Set();
     const subscribe = fn => {
         const listener = () => fn();
@@ -32,8 +32,8 @@ function fixture(conversationId = "internal", syncEnabled) {
     const pending = new Map();
     const model = {
         presentation: { isVisible: () => true, messagesEl: el },
-        hydrationState: "ready", inlinePrompts: { pending, listPending: forbidden },
-        state: { messages: [assistant()], response: { messageId: null } },
+        hydrationState: "ready", historyRefresh: null, inlinePrompts: { pending, listPending: forbidden },
+        state: { messages: [assistant()], response: { messageId: null }, queuedMessage: null, hasPendingConversationSave: false },
         conversationController: { hasPendingPersistence: false },
         acknowledgeReviewIfVisible: forbidden, hydrate: forbidden
     };
@@ -49,7 +49,8 @@ function fixture(conversationId = "internal", syncEnabled) {
     const lease = { owner: "chat", isCurrent: () => true, session };
     const leases = new Set([lease]);
     const rt = {
-        conversationId, providerId: "codex", identityRevision: 1,
+        conversationId, providerId: "codex", identityRevision: 1, isDisposed: false,
+        isMainWorking: false, isConversationBusy: false,
         turns: { subscribe, streamGeneration: 1, isActive: false },
         attention: { subscribe, attention: null, acknowledgeReview: forbidden },
         subscribeHydrated: subscribe,
@@ -72,7 +73,7 @@ function fixture(conversationId = "internal", syncEnabled) {
     };
     const reads = [];
     let changes = 0;
-    const adapter = createAdapter(plugin, event => reads.push(event), () => changes++, syncEnabled);
+    const adapter = createAdapter(plugin, event => reads.push(event), () => changes++, syncEnabled, isCurrentProvider);
     function start(id = turnId) {
         rt.turns.streamGeneration++;
         rt.turns.isActive = true;
@@ -98,7 +99,8 @@ function fixture(conversationId = "internal", syncEnabled) {
         native.set(thread + "\0" + id, { interaction: { interactionId: id } });
     }
     return { plugin, rt, lease, leases, model, binding, session, metadata, thread, pending, doc,
-        pool, reads, listeners, changes: () => changes, start, finish, prompt, ...adapter };
+        pool, reads, listeners, changes: () => changes, start, finish, prompt, ...adapter,
+        get compatible() { return adapter.compatible; } };
 }
 
 test("already open history is only acknowledged on a later visible visit, once", () => {
@@ -238,8 +240,8 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const nativeTurn = (id = turnId) => ({ id, status: "completed", itemsView: "notLoaded", completedAt: 42 });
 const markRead = { threadId, expectedRevision: "observed", operation: { type: "read" } };
 
-function codexFixture(enabled) {
-    const f = fixture("internal", enabled);
+function codexFixture(enabled, isCurrentProvider) {
+    const f = fixture("internal", enabled, isCurrentProvider);
     const calls = [];
     const writes = [];
     const meta = {
@@ -274,7 +276,7 @@ function codexFixture(enabled) {
         f.doc.hasFocus = () => true;
         f.sample();
     }
-    return { ...f, meta, turns, runtime, connection, calls, writes, visit, retained: () => retained };
+    return Object.assign(f, { meta, turns, runtime, connection, calls, writes, visit, retained: () => retained });
 }
 
 test("default native sync only acknowledges a new focused visit and sends the observed revision", async () => {
@@ -362,6 +364,11 @@ test("manual unread marks, missing state and newer results cannot be cleared", a
         f => f.turns.data[0].status = "failed",
         f => f.turns.data[0].status = "inProgress",
         f => f.connection.launchSpec.target.method = "wsl",
+        f => delete f.runtime.generation,
+        f => delete f.connection.initialized,
+        f => delete f.connection.retain,
+        f => delete f.connection.transport.request,
+        f => delete f.runtime.gate.isUnavailable,
         f => f.runtime.current = null,
         f => f.runtime.gate.isUnavailable = () => true
     ]) {
@@ -408,6 +415,16 @@ test("in-flight checks stop when the view, binding, connection or setting change
         f => f.rt.attention.attention = { kind: "review" },
         f => f.rt.isDisposed = true,
         f => f.plugin._loaded = false,
+        f => f.plugin.manifest.id = "other",
+        f => f.plugin.sessionRuntimes = { ...f.plugin.sessionRuntimes },
+        f => f.rt.executionCoordinator = { ...f.rt.executionCoordinator },
+        f => f.rt.turns = { ...f.rt.turns },
+        f => f.rt.attention = { ...f.rt.attention },
+        f => delete f.session.activeRun,
+        f => delete f.rt.executionCoordinator.snapshot,
+        f => delete f.rt.attention.attention,
+        f => delete f.model.state.hasPendingConversationSave,
+        f => delete f.model.conversationController.hasPendingPersistence,
         f => f.pending.set("q", { kind: "question" }),
         f => f.binding.closed = true,
         f => f.thread.state = "active",
@@ -416,6 +433,8 @@ test("in-flight checks stop when the view, binding, connection or setting change
         f => f.connection.isRetired = () => true,
         f => f.runtime.generation++,
         f => f.runtime.current = { ...f.connection },
+        f => f.connection.transport = { ...f.connection.transport },
+        f => f.session.runtime = { ...f.runtime },
         f => { f.setSyncEnabled(false); f.setSyncEnabled(true); },
         f => f.dispose()
     ]) {
@@ -581,7 +600,7 @@ test("same-thread side chat cannot replace the bound main lease", () => {
 
 test("disposal, runtime eviction and plugin replacement detach all observers", () => {
     for (const stop of [f => f.pool.clear(), f => f.plugin._loaded = false,
-        f => f.plugin.manifest.version = "2.4.0", f => f.dispose()]) {
+        f => delete f.plugin.sessionRuntimes.getAll, f => f.dispose()]) {
         const f = fixture();
         f.sample();
         f.sample();
@@ -594,4 +613,98 @@ test("disposal, runtime eviction and plugin replacement detach all observers", (
         assert.deepEqual(f.reads, []);
         f.dispose();
     }
+});
+
+test("a different release with the required capabilities keeps subscriptions and read sync", async () => {
+    const f = codexFixture();
+    f.plugin.manifest.version = "2.4.0";
+    f.sample();
+    f.plugin.manifest.version = "3.1.0";
+    f.visit();
+    await settle();
+    assert.equal(f.compatible, true);
+    assert.equal(f.listeners.size, 3);
+    assert.deepEqual(f.reads, [completed]);
+    assert.deepEqual(f.writes, [markRead]);
+    f.start(otherId);
+    f.prompt("a", "question");
+    assert.deepEqual(f.sample(), [{ threadId, turnId: otherId, approval: false, question: true }]);
+    f.dispose();
+});
+
+test("missing safety fields suspend the view and recovery does not acknowledge visible history", async () => {
+    const f = codexFixture();
+    f.sample();
+    f.doc.hasFocus = () => false;
+    f.sample();
+    f.doc.hasFocus = () => true;
+    delete f.rt.executionCoordinator.snapshot;
+    f.sample();
+    assert.equal(f.compatible, false);
+    assert.equal(f.listeners.size, 0);
+    f.rt.executionCoordinator.snapshot = null;
+    f.sample();
+    await settle();
+    assert.equal(f.compatible, true);
+    assert.equal(f.listeners.size, 3);
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.calls, []);
+    f.visit();
+    await settle();
+    assert.deepEqual(f.writes, [markRead]);
+    f.dispose();
+});
+
+test("partial subscription failure and throwing cleanup still release other observers", () => {
+    const f = fixture();
+    const subscribe = f.rt.turns.subscribe;
+    f.rt.turns.subscribe = fn => {
+        const stop = subscribe(fn);
+        return () => { stop(); throw Error("provider stopped"); };
+    };
+    f.rt.subscribeHydrated = () => { throw Error("provider changed"); };
+    f.sample();
+    assert.equal(f.compatible, false);
+    assert.equal(f.listeners.size, 0);
+    f.rt.subscribeHydrated = subscribe;
+    f.sample();
+    assert.equal(f.listeners.size, 3);
+    assert.deepEqual(f.reads, []);
+    f.dispose();
+    assert.equal(f.listeners.size, 0);
+});
+
+test("invalid session enumeration detaches, then rechecks existing history as a baseline", () => {
+    const f = fixture();
+    f.sample();
+    const pool = f.plugin.sessionRuntimes;
+    const getAll = pool.getAll;
+    pool.getAll = () => null;
+    f.sample();
+    assert.equal(f.compatible, false);
+    assert.equal(f.listeners.size, 0);
+    pool.getAll = getAll;
+    f.sample();
+    assert.equal(f.compatible, true);
+    assert.equal(f.listeners.size, 3);
+    assert.deepEqual(f.reads, []);
+    f.dispose();
+});
+
+test("replacing the provider between native requests blocks the final write", async () => {
+    let current = true;
+    const f = codexFixture(true, () => current);
+    const request = f.connection.transport.request;
+    f.connection.transport.request = async (...args) => {
+        const result = await request(...args);
+        if (args[0] === "thread/turns/list") current = false;
+        return result;
+    };
+    f.visit();
+    await settle();
+    assert.deepEqual(f.calls.map(c => c.method), ["thread/read", "thread/turns/list"]);
+    assert.deepEqual(f.writes, []);
+    assert.equal(f.retained(), 0);
+    f.sample();
+    assert.equal(f.listeners.size, 0);
 });

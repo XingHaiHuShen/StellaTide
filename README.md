@@ -61,7 +61,7 @@ install StellaTide's hooks and approve them in Codex even if you trusted the ear
 - Windows regional, 24-hour, and 12-hour time formats selected from Settings
 - A movable, always-on-top desktop widget and a compact label beside the notification area
 - Per-session activity dots with recovery for missed local Codex hooks
-- Automatic refresh every two minutes plus live rate-limit notifications
+- Automatic refresh every two minutes, on rate-limit notifications and at general quota resets
 - Fullscreen-aware taskbar behavior, per-monitor DPI support, and optional start with Windows
 - Local logs for diagnostics, with no telemetry or remote backend
 
@@ -120,12 +120,21 @@ Find **About** at the bottom of **Settings → Run**. **Check for updates** open
 
 The main panel shows one dot per local Codex session, up to six dots plus a `+N` count.
 Pulsing blue means running. A solid amber dot means the state is uncertain. Purple means
-Codex requested approval. Green (completed) and red (failed) stay until Codex marks
+Codex requested approval. Cyan means at least one question needs a reply. Approval
+takes priority. For recognizable Desktop and CLI events, the widget matches individual
+replies and keeps the dot cyan when an async tool only acknowledges delivery.
+Green (completed) and red (failed) stay until Codex marks
 the conversation read or a new turn starts in that session. Without a read receipt,
-the next turn clears the result. Interruptions disappear. Hover for details.
+the next turn clears the result. Interruptions disappear. Hover over a dot to see its
+title, originating client and time spent in the observed state. Hover over `+N` to
+scroll through the other sessions. The widget requests titles and origins locally
+on hover and discards them when the popup closes. Missing titles use stable numbers.
+Unknown origins display as Codex. Chat previews never supply a title.
 
-The optional [StellaTide Bridge](integrations/obsidian/README.md) for Obsidian adds
-cyan dots for questions in Claudian 2.3.57's Codex main chats. Viewing the matching
+The optional [StellaTide Bridge](integrations/obsidian/README.md) for Obsidian reports
+questions and approvals in Claudian's Codex main chats. Settings show the installed
+Claudian version and connection status. Compatibility depends on the available
+interfaces. Viewing the matching
 reply in Claudian clears its StellaTide reminder. By default, the plugin also marks
 verified replies read in local Codex. Disable **Sync Codex read status** under
 **Obsidian → Settings → StellaTide Bridge** for widget-only acknowledgements.
@@ -137,8 +146,10 @@ the indicator for counts by state.
 
 StellaTide uses official hooks over a current-user-only named pipe. With the four lifecycle hooks
 enabled and trusted, it also checks local Codex session logs for missed task events.
-This check runs independently of Token Activity. Only session and turn IDs, event types
-and timestamps are extracted. The local Codex app-server confirms outcomes and read
+This check runs independently of Token Activity. The reader uses session and turn IDs,
+event types and timestamps. It matches question IDs and reply status in memory only.
+Missing events can hide a question or leave a skipped question pending until the turn ends.
+The local Codex app-server confirms outcomes and read
 status. The widget ignores chat previews and never changes read status or grants approval.
 
 StellaTide uses `CODEX_HOME` for hook configuration and local session logs, defaulting

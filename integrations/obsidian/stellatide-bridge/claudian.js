@@ -2,8 +2,32 @@
 
 const { syncNativeRead, isId } = require("./native-read");
 
-// Private runtime fields verified against realclaudian 2.3.57. Observe only
-// already-loaded conversations without opening them or consuming their streams.
+// Check capabilities, never a release number. An empty pool is valid before
+// the first Codex chat opens. Never instantiate a model just to probe it.
+function supportsProvider(plugin) {
+    if (plugin?.manifest?.id !== "realclaudian" || plugin._loaded === false) return false;
+    const pool = plugin.sessionRuntimes;
+    return typeof pool?.getAll === "function" && typeof pool.get === "function" &&
+        typeof plugin.chatHost?.getConversationMetadata === "function";
+}
+
+function supportsView(rt, model) {
+    const state = model.state;
+    const pending = model.inlinePrompts?.pending;
+    return Number.isSafeInteger(rt.identityRevision) && Number.isSafeInteger(rt.turns?.streamGeneration) &&
+        typeof rt.turns.isActive === "boolean" && typeof rt.turns.subscribe === "function" &&
+        typeof rt.attention?.subscribe === "function" && rt.attention.attention !== undefined &&
+        typeof rt.subscribeHydrated === "function" && typeof rt.isDisposed === "boolean" &&
+        typeof rt.isMainWorking === "boolean" && typeof rt.isConversationBusy === "boolean" &&
+        rt.executionCoordinator && "snapshot" in rt.executionCoordinator &&
+        typeof model.hydrationState === "string" && model.historyRefresh !== undefined &&
+        "presentation" in model && (!model.presentation || typeof model.presentation.isVisible === "function") &&
+        typeof pending?.get === "function" && typeof pending[Symbol.iterator] === "function" &&
+        Number.isSafeInteger(pending.size) && state?.response?.messageId !== undefined &&
+        "messages" in state && "queuedMessage" in state && typeof state.hasPendingConversationSave === "boolean" &&
+        typeof model.conversationController?.hasPendingPersistence === "boolean";
+}
+
 function identify(plugin, rt) {
     const conversationId = rt.conversationId;
     const metadata = plugin.chatHost.getConversationMetadata(conversationId);
@@ -19,8 +43,8 @@ function identify(plugin, rt) {
     }
 
     // A restored tab can be fully hydrated without a live execution session.
-    if (!snapshot) return { threadId };
-    if (snapshot.providerId !== "codex" || snapshot.providerSessionId !== threadId ||
+    if (snapshot === null) return { threadId };
+    if (snapshot?.providerId !== "codex" || snapshot.providerSessionId !== threadId ||
         snapshot.status === "invalidated" || snapshot.status === "disposed") return;
 
     const binding = plugin.chatHost.executionPersistence.executionBindings.get(conversationId);
@@ -31,7 +55,7 @@ function identify(plugin, rt) {
     for (const lease of leases ?? []) {
         if (lease.owner !== "chat" || !lease.isCurrent()) continue;
         const candidate = lease.session;
-        if (candidate.providerId !== "codex" || candidate.disposed ||
+        if (candidate.providerId !== "codex" || candidate.disposed || candidate.activeRun === undefined ||
             candidate.config.lifecycle !== "persistent" || candidate.threadId !== threadId ||
             !coordinator.isEventContextCurrent({ conversationId, bindingId, providerGeneration, session: candidate })) continue;
         const thread = candidate.connection.scope?.threads.get(threadId);
@@ -85,21 +109,34 @@ function waiting(model, session, turn, approvals) {
 }
 
 function watch(rt, model, changed, first) {
-    const unsubscribe = [
-        rt.turns.subscribe(changed),
-        rt.attention.subscribe(changed),
-        rt.subscribeHydrated(changed)
-    ];
-    return {
+    const unsubscribe = [];
+    const state = {
         model, revision: rt.identityRevision, conversationId: rt.conversationId, approvals: new Set(),
-        generation: rt.turns.streamGeneration,
+        generation: rt.turns.streamGeneration, turns: rt.turns, attention: rt.attention,
+        coordinator: rt.executionCoordinator,
         // Never acknowledge already-visible history just because the bridge loaded.
         opened: !first,
         dispose() {
             this.pendingRead?.abort();
-            for (const stop of unsubscribe) stop();
+            for (const stop of unsubscribe.splice(0)) {
+                try { stop(); } catch { /* Continue releasing the other listeners. */ }
+            }
         }
     };
+    try {
+        unsubscribe.push(rt.turns.subscribe(changed));
+        unsubscribe.push(rt.attention.subscribe(changed));
+        unsubscribe.push(rt.subscribeHydrated(changed));
+        if (unsubscribe.every(stop => typeof stop === "function")) return state;
+    } catch { /* A partially installed observer must be unwound as well. */ }
+    state.dispose();
+}
+
+function sameView(rt, state, pool) {
+    return !rt.isDisposed && rt.providerId === "codex" && rt.identityRevision === state.revision &&
+        rt.conversationId === state.conversationId && pool.get(state.conversationId) === rt &&
+        rt.peekModel === state.model && rt.turns === state.turns && rt.attention === state.attention &&
+        rt.executionCoordinator === state.coordinator;
 }
 
 // The event queue has a single consumer. Observe the existing run across
@@ -127,7 +164,7 @@ function trackRun(state, { threadId, session, bindingId }) {
     return true;
 }
 
-function observe(plugin, rt, state, onRead, syncEnabled) {
+function observe(plugin, rt, state, onRead, syncEnabled, connected) {
     const { model } = state;
     state.approvals.clear();
     if (model.hydrationState !== "ready" || model.historyRefresh || rt.isConversationBusy) return;
@@ -183,10 +220,8 @@ function observe(plugin, rt, state, onRead, syncEnabled) {
     const controller = state.pendingRead = new AbortController();
     const generation = state.generation;
     function isCurrent() {
-        if (plugin._loaded === false || plugin.manifest?.version !== "2.3.57" ||
-            rt.isDisposed || rt.providerId !== "codex" || rt.identityRevision !== state.revision ||
-            rt.conversationId !== state.conversationId || plugin.sessionRuntimes?.get(state.conversationId) !== rt ||
-            rt.peekModel !== model || rt.turns.streamGeneration !== generation ||
+        if (!connected() || !sameView(rt, state, plugin.sessionRuntimes) || !supportsView(rt, model) ||
+            rt.turns.streamGeneration !== generation ||
             model.hydrationState !== "ready" || model.historyRefresh || rt.isConversationBusy ||
             model.inlinePrompts.pending.size || !isVisible(model)) return false;
         const now = identify(plugin, rt);
@@ -224,26 +259,32 @@ function visibleResult(rt, state, { threadId, session }) {
     return { threadId, turnId, outcome };
 }
 
-function createAdapter(plugin, onRead, onChanged, syncEnabled = true) {
+function createAdapter(plugin, onRead, onChanged, syncEnabled = true, isCurrentProvider = () => true) {
+    const pool = plugin.sessionRuntimes;
     const watched = new Map();
     const baselines = new Set();
     let first = true;
     let disposed = false;
+    let compatible = true;
+    const connected = () => !disposed && isCurrentProvider() && supportsProvider(plugin) &&
+        plugin.sessionRuntimes === pool;
     function sample() {
-        if (disposed) return [];
-        if (plugin.manifest?.id !== "realclaudian" || plugin.manifest.version !== "2.3.57" ||
-            plugin._loaded === false) {
+        if (!connected()) {
+            compatible = false;
             dispose();
             return [];
         }
-        const pool = plugin.sessionRuntimes;
-        if (!pool) return [];
-        const runtimes = new Set(pool.getAll());
+        compatible = true;
+        const all = pool.getAll();
+        if (typeof all?.[Symbol.iterator] !== "function") {
+            compatible = false;
+            reset();
+            return [];
+        }
+        const runtimes = new Set(all);
         const waits = new Map();
         for (const [rt, state] of watched) {
-            if (!runtimes.has(rt) || rt.isDisposed || rt.providerId !== "codex" ||
-                rt.identityRevision !== state.revision || rt.conversationId !== state.conversationId ||
-                rt.peekModel !== state.model || pool.get(state.conversationId) !== rt) {
+            if (!runtimes.has(rt) || !sameView(rt, state, pool)) {
                 baselines.add(state.conversationId);
                 state.dispose();
                 watched.delete(rt);
@@ -255,11 +296,26 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true) {
             if (rt.isDisposed || rt.providerId !== "codex" || !rt.conversationId ||
                 pool.get(rt.conversationId) !== rt) continue;
             if (first) baselines.add(rt.conversationId);
-            if (!rt.peekModel) continue;
-            if (!watched.has(rt)) {
-                watched.set(rt, watch(rt, rt.peekModel, onChanged, baselines.delete(rt.conversationId)));
+            const model = rt.peekModel;
+            if (!("peekModel" in rt) || (model && !supportsView(rt, model))) {
+                compatible = false;
+                baselines.add(rt.conversationId);
+                watched.get(rt)?.dispose();
+                watched.delete(rt);
+                continue;
             }
-            const item = observe(plugin, rt, watched.get(rt), onRead, syncEnabled);
+            if (!model) continue;
+            if (!watched.has(rt)) {
+                const state = watch(rt, model, onChanged, baselines.has(rt.conversationId));
+                if (!state) {
+                    compatible = false;
+                    baselines.add(rt.conversationId);
+                    continue;
+                }
+                watched.set(rt, state);
+                baselines.delete(rt.conversationId);
+            }
+            const item = observe(plugin, rt, watched.get(rt), onRead, syncEnabled, connected);
             if (!item) continue;
             const key = item.threadId + "/" + item.turnId;
             const existing = waits.get(key);
@@ -273,11 +329,15 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true) {
         if (runtimes.size) first = false;
         return [...waits.values()];
     }
-    function dispose() {
-        disposed = true;
+    function reset() {
         for (const state of watched.values()) state.dispose();
         watched.clear();
         baselines.clear();
+        first = true;
+    }
+    function dispose() {
+        disposed = true;
+        reset();
     }
     function settledApproval(event) {
         if (!event || disposed) return;
@@ -292,7 +352,7 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true) {
         syncEnabled = enabled;
         if (!enabled) for (const state of watched.values()) state.pendingRead?.abort();
     }
-    return { sample, dispose, settledApproval, setSyncEnabled };
+    return { sample, dispose, settledApproval, setSyncEnabled, get compatible() { return compatible; } };
 }
 
-module.exports = { createAdapter };
+module.exports = { createAdapter, supportsProvider };

@@ -2,8 +2,19 @@
 
 StellaTide Bridge is an optional Windows companion for Claudian's Codex main chats.
 StellaTide works on its own when Obsidian is absent, closed or disabled.
-The adapter currently targets **Claudian 2.3.57**. A different version suspends
-the adapter until its private runtime fields have been checked.
+Open **Obsidian → Settings → StellaTide Bridge** to see the installed Claudian
+version and live connection status. The bridge checks the available interfaces
+on each release. A version change alone does not disable the adapter.
+
+- **Connected** means the bridge can observe Claudian. No open Codex chat is required.
+  This status does not confirm that the Windows widget is running or that Codex
+  accepted a read update.
+- **Disconnected** means Claudian is missing or disabled.
+- **Incompatible interface** means an expected interface is missing. The bridge
+  suspends affected observations and cancels their pending read checks.
+- **Temporarily unavailable** indicates a runtime or storage error. The bridge
+  checks again automatically and treats existing visible history as a baseline
+  when reconnecting.
 
 ## What changes
 
