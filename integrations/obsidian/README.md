@@ -68,7 +68,7 @@ StellaTide clears the reminder for a single turn. **Codex marks the entire conve
 - Claudian's local Windows connection to Codex is active. The latest reply and read status stay the same throughout the check.
 - All unread turns are among the latest 100 and have loaded in order. Every unread turn before the latest one must have completed successfully.
 
-**If you manually mark a chat as unread, Bridge leaves that mark in place.** It tries to sync once per visit. Turning sync off stops new requests, though one already sent may finish. Turning it back on takes effect the next time you view the conversation.
+**If you manually mark a chat as unread, Bridge leaves that mark in place.** Keep the chat visible if a turn is still finishing, the connection is temporarily unavailable or a query times out. Bridge can recheck up to twice within eight seconds. It submits at most one read update per visit. Turning sync off cancels further checks, though a request already sent may finish. Turning it back on takes effect the next time you view the conversation.
 
 ## Troubleshooting
 
@@ -83,7 +83,9 @@ Start in **Obsidian → Settings → StellaTide Bridge**. Bridge checks the inte
 
 **The green or red dot is still there after I read the reply.** Bridge skips replies already on screen when it starts or reloads. Switch tabs and come back, then keep the chat visible while Claudian finishes loading and saving. If a task failed too quickly for Bridge to verify it, the red dot can stay until Codex marks the chat as read or you start a new turn in it.
 
-**The green dot is gone but Codex still shows an unread badge.** Check that sync is on and give the Codex sidebar time to refresh. StellaTide can clear its own reminder even when the read API is unavailable, history is incomplete or the conversation changes during the check. Revisit the chat to try again. If an earlier unread turn failed or was interrupted, open the conversation in Codex.
+**The green dot is gone but Codex still shows an unread badge.** Check that sync is on. Claudian and Codex Desktop usually run separate local servers. Even after the read position changes, the badge may stay until the desktop app refreshes its list. To review the result immediately, open that conversation in Codex.
+
+If the badge persists, switch to another Claudian tab and back. Keep the chat visible while the latest reply loads and saves. A new reply during the check, incomplete history or an earlier unread turn that failed or was interrupted can prevent the Codex update. StellaTide can still clear its reminder for the individual turn.
 
 **I still see the old title or a number.** Make sure the right vault is open. If two windows use different tab labels for the same chat, Bridge falls back to the saved Claudian title. If multiple vaults return conflicting titles, StellaTide uses the Codex title or session number.
 
@@ -99,7 +101,7 @@ Each vault keeps one file under `%LOCALAPPDATA%\StellaTide\bridge-v1` with up to
 <summary>Technical details for maintainers</summary>
 
 - **Read receipts.** Bridge matches the native thread ID, turn ID and outcome. For a confirmed success it can match the final visible reply even if Claudian has renumbered the messages or released the execution session. Failures require a verified live session. An interruption or an ambiguous match never clears a reminder.
-- **Codex read sync.** Bridge uses Claudian's existing Windows app-server connection. It gets the read revision with `thread/read` (without turns), verifies the unread range with `thread/turns/list` (without items), then supplies that revision to the experimental `thread/readState/update` endpoint. A revision conflict or timeout ends the attempt.
+- **Codex read sync.** Bridge uses Claudian's existing Windows app-server connection. It gets the read revision with `thread/read` (without turns), verifies the unread range with `thread/turns/list` (without items), then supplies that revision to the experimental `thread/readState/update` endpoint. A transient failure before submission allows rechecks after 300 ms and then 1,200 ms. Once Bridge observes an unread range, the first unread turn and revision must stay the same. A conflict or timeout on the update ends the attempt.
 - **Storage and timing.** Bridge atomically replaces a JSON file named after a hash of the vault ID. Each receipt is a SHA-256 digest of the thread ID, turn ID and outcome. Bridge listens for interaction events, checks for changes every 300 ms and refreshes active waits every two seconds. StellaTide checks the directory twice a second.
 - **Title lookups.** Each vault has its own pipe. StellaTide sends a fresh nonce and SHA-256 digests for the requested threads. Bridge checks open tabs and loaded conversation metadata and returns only matching titles, up to 128 characters each.
 

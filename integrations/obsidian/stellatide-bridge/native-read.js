@@ -30,49 +30,93 @@ function matchesView(turns, first, read, messages) {
 
 // Borrow only the provider's current local connection. Never start/resume a
 // thread, install an RPC listener, or use the widget's saved receipt hashes.
-async function syncNativeRead(rt, session, read, isCurrent, signal) {
-    const runtime = session ? session.runtime :
+async function syncNativeRead(rt, session, read, isCurrent, pending) {
+    const { signal } = pending.controller;
+    const resolveRuntime = () => session ? session.runtime :
         rt.executionCoordinator.deps?.resolveBackend?.("codex")?.resolveRuntime?.();
-    const connection = runtime?.current;
+    const runtime = resolveRuntime();
+    if (signal.aborted || !Number.isSafeInteger(runtime?.generation)) return;
+    // A connection may still be starting. Once observed, none of its identities
+    // may change during this visit, including between two preflight checks.
+    pending.runtime ??= runtime;
+    pending.generation ??= runtime.generation;
+    if (runtime !== pending.runtime || runtime.generation !== pending.generation) return;
+    const connection = runtime.current;
+    if (!connection && !pending.connection) return "retry";
+    pending.connection ??= connection;
     const transport = connection?.transport;
-    if (connection?.launchSpec?.target?.method !== "native-windows" ||
-        !Number.isSafeInteger(runtime.generation) || typeof connection.initialized?.then !== "function" ||
+    pending.transport ??= transport;
+    if (connection !== pending.connection || transport !== pending.transport ||
+        connection?.launchSpec?.target?.method !== "native-windows" || typeof connection.initialized?.then !== "function" ||
         typeof connection.retain !== "function" || typeof transport?.request !== "function") return;
-    const generation = runtime.generation;
     const { threadId } = read;
-    function current() {
-        if (signal.aborted || runtime.current !== connection || runtime.generation !== generation ||
+    function readiness() {
+        if (signal.aborted || !isCurrent() || resolveRuntime() !== runtime ||
+            runtime.current !== connection || runtime.generation !== pending.generation ||
             connection.transport !== transport || connection.launchSpec?.target?.method !== "native-windows" ||
-            runtime.gate?.isUnavailable?.() !== false || connection.isAlive?.() !== true ||
-            connection.isRetired?.() !== false || !isCurrent()) return false;
-        if (!session) return true;
+            connection.isRetired?.() !== false) return;
+        const unavailable = runtime.gate?.isUnavailable?.();
+        const alive = connection.isAlive?.();
+        if (unavailable === true || alive === false) return "retry";
+        if (unavailable !== false || alive !== true) return;
+        if (!session) return "ready";
         const thread = session.connection.scope?.threads.get(threadId);
-        return session.runtime === runtime && session.connection.isAttachedTo(connection) && thread?.parentId === null &&
-            !thread.abandoned && thread.state === "idle" && !thread.starting && !thread.stopping && !thread.turnId;
+        if (!session.connection.isAttachedTo(connection) || thread?.parentId !== null || thread.abandoned ||
+            (thread.turnId && thread.turnId !== read.turnId)) return;
+        return thread.state === "idle" && !thread.starting && !thread.stopping && !thread.turnId ? "ready" : "retry";
     }
-    if (!current()) return;
+    let status = readiness();
+    if (status !== "ready") return status;
     await connection.initialized;
-    if (!current()) return;
+    status = readiness();
+    if (status !== "ready") return status;
     const lease = connection.retain();
     if (typeof lease?.release !== "function") return;
+    let submitted = false;
     try {
         const request = (method, params) => transport.request(method, params, 3000, signal);
         const { thread, readState } = await request("thread/read", { threadId, includeTurns: false });
         const first = readState?.firstUnread;
-        if (!current() || thread?.id !== threadId || thread.ephemeral !== false ||
+        if (thread?.id !== threadId || thread.ephemeral !== false ||
             thread.parentThreadId != null || thread.attachedToThreadId != null ||
-            !["idle", "notLoaded", "systemError"].includes(thread.status?.type) ||
-            first?.type !== "turn" || !isId(first.turnId) || typeof readState.revision !== "string" ||
-            !readState.revision.trim()) return;
+            !["idle", "notLoaded", "systemError", "active"].includes(thread.status?.type) ||
+            typeof readState?.revision !== "string" || !readState.revision.trim()) return;
 
-        // Capture the revision BEFORE confirming what the user is still seeing.
-        // firstUnread alone can point to an older result after new replies arrive.
-        const expectedRevision = readState.revision;
+        // A just-finished live turn can precede its unread marker. Check once
+        // more for that exact turn only. Already-read history stays untouched.
+        if (first === null && pending.fresh && !pending.revision && !pending.awaitingMarker) {
+            pending.awaitingMarker = true;
+            return "retry";
+        }
+        if (first?.type !== "turn" || !isId(first.turnId) ||
+            (pending.awaitingMarker && first.turnId !== read.turnId)) return;
+
+        // A retry must never adopt a newer unread range or revision.
+        pending.revision ??= readState.revision;
+        pending.first ??= first.turnId;
+        if (pending.revision !== readState.revision || pending.first !== first.turnId) return;
+        status = readiness();
+        if (status !== "ready") return status;
+        if (thread.status.type === "active") return "retry";
         const { data } = await request("thread/turns/list", {
             threadId, sortDirection: "desc", limit: first.turnId === read.turnId ? 1 : 100, itemsView: "notLoaded"
         });
-        if (!current() || !matchesView(data, first.turnId, read, rt.peekModel.state.messages)) return;
-        await request("thread/readState/update", { threadId, expectedRevision, operation: { type: "read" } });
+        status = readiness();
+        if (status !== "ready") return status;
+        const latest = data?.[0];
+        if (latest?.id === read.turnId && (latest.status === "inProgress" ||
+            (latest.status === read.outcome && latest.completedAt == null))) return "retry";
+        if (!matchesView(data, pending.first, read, rt.peekModel.state.messages)) return;
+        submitted = true;
+        const result = await request("thread/readState/update", {
+            threadId, expectedRevision: pending.revision, operation: { type: "read" }
+        });
+        const updated = result?.readState;
+        if (updated?.firstUnread === null && typeof updated.revision === "string" &&
+            updated.revision.trim() && updated.revision !== pending.revision) return "confirmed";
+    } catch {
+        // A timed-out write may have committed. Never send it twice.
+        if (!submitted && !signal.aborted) return "retry";
     } finally {
         await lease.release();
     }
