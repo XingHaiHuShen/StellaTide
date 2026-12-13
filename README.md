@@ -24,9 +24,18 @@ The taskbar shows up to 25 dots, then switches to a count. The main panel shows 
 
 ## Quick start
 
-StellaTide is in development. There's no official release yet. To run it from source, use Windows 10 version 1809 or later, sign in to the [Codex CLI](https://developers.openai.com/codex/cli/) and install a [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) compatible with [global.json](global.json).
+1. On an x64 PC running Windows 10 version 1809 or later, install and sign in to the [Codex CLI](https://developers.openai.com/codex/cli/).
+2. Download **`StellaTide-win-x64.zip`** from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest). The portable build includes the .NET runtime.
+3. Extract the ZIP to a permanent folder and double-click `StellaTide.exe`.
 
-If you have Git, run these commands in PowerShell. You can also choose **Code → Download ZIP** on GitHub, extract the source and run just the last command from the repository root.
+A fresh installation opens the Compact panel on your desktop. Click **−** in the upper-right corner to move StellaTide to the taskbar. Click the **Codex** label to reopen the panel, then click the arrow in the upper-right corner to switch to Detailed.
+
+If you're reading this file in the portable build, see the [project page on GitHub](https://github.com/XingHaiHuShen/StellaTide#readme) for screenshots and guides.
+
+<details>
+<summary>Run from source</summary>
+
+Install a [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) compatible with [global.json](global.json). If you have Git, run these commands in PowerShell. You can also choose **Code → Download ZIP** on GitHub, extract the source and run just the last command from the repository root.
 
 ```powershell
 git clone https://github.com/XingHaiHuShen/StellaTide.git
@@ -34,9 +43,7 @@ Set-Location .\StellaTide
 dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 ```
 
-A fresh installation opens the Compact panel on your desktop. Click **−** in the upper-right corner to move StellaTide to the taskbar. Click the **Codex** label to reopen the panel, then click the arrow in the upper-right corner to switch to Detailed.
-
-If you're reading this file in a portable build, extract the ZIP and run `StellaTide.exe`. The [project page on GitHub](https://github.com/XingHaiHuShen/StellaTide#readme) has the screenshots and guides.
+</details>
 
 | To do this | Start here |
 | --- | --- |

@@ -9,7 +9,7 @@
 星汐适用于 Windows 10 1809 及以上版本。它显示 Codex 订阅用量，不包含 OpenAI API 账单或 API Key 用量。
 
 1. 安装 [Codex CLI](https://developers.openai.com/codex/cli/)，在 PowerShell 中运行 `codex --version` 确认命令可用。首次使用请运行 `codex login`，登录要查看用量的账号。
-2. 按[快速开始](../README.zh-CN.md#快速开始)从源码运行。若已有自己[构建的便携版](#构建便携版)，将 ZIP 解压到固定目录，双击 `StellaTide.exe`。
+2. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 `StellaTide-win-x64.zip`，解压到固定目录，双击 `StellaTide.exe`。同页的 `.sha256` 文件可用于校验下载的 ZIP。Windows on Arm 用户可[自行构建便携版](#构建便携版)。
 3. 全新安装默认打开桌面紧凑面板。首次同步成功后，面板会显示 `Synced` 和剩余百分比。点击右上角的箭头切到详情，查看 **Token 活动**。
 4. 点击右上角的 **−** 将面板收进任务栏。若已在任务栏模式，单击通知区域旁的 **Codex** 标签即可展开面板。
 

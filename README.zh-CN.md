@@ -24,9 +24,16 @@
 
 ## 快速开始
 
-星汐正在开发中，尚未正式发布。准备好 Windows 10 1809 或更高版本、已登录的 [Codex CLI](https://developers.openai.com/codex/cli/) 和符合 [global.json](global.json) 要求的 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)，即可从源码运行。
+1. 在 Windows 10 1809 或更高版本的 x64 电脑上，安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)。
+2. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-win-x64.zip`**。便携包已包含 .NET 运行时。
+3. 将 ZIP 解压到固定目录，双击 `StellaTide.exe`。
 
-如果已安装 Git，在 PowerShell 中执行以下命令。也可以从 GitHub 的 **Code → Download ZIP** 下载源码，解压后在仓库根目录执行最后一行。
+全新安装默认打开桌面紧凑面板。点击右上角的 **−** 收进任务栏，单击任务栏上的 **Codex** 标签即可展开。点击面板右上角的箭头切换到详情。
+
+<details>
+<summary>从源码运行</summary>
+
+安装符合 [global.json](global.json) 要求的 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。如果已安装 Git，在 PowerShell 中执行以下命令。也可以从 GitHub 的 **Code → Download ZIP** 下载源码，解压后在仓库根目录执行最后一行。
 
 ```powershell
 git clone https://github.com/XingHaiHuShen/StellaTide.git
@@ -34,7 +41,7 @@ Set-Location .\StellaTide
 dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 ```
 
-全新安装默认打开桌面紧凑面板。点击右上角的 **−** 收进任务栏，单击任务栏上的 **Codex** 标签即可展开。点击面板右上角的箭头切换到详情。
+</details>
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
