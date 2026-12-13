@@ -26,6 +26,7 @@ flowchart TB
     infra --- hooks["Codex hooks<br/>Pipe and state files"]
     infra --- disk["Local storage<br/>Logs and settings"]
     infra --- bridge["StellaTide Bridge<br/>Obsidian plugin"]
+    infra --- releases["GitHub Releases<br/>Version and Windows x64 package"]
 ```
 
 Bridge supplies three kinds of data to the widget. Waits and receipts arrive
@@ -37,13 +38,15 @@ update read status through Claudian's own connection to Codex.
 ```text
 src/StellaTide/
 ├── Application/             Refresh scheduling, activity state and use cases
-│   └── Plugins/             Typed sources, subscriptions and plugin selection
+│   ├── Plugins/             Typed sources, subscriptions and plugin selection
+│   └── Updates/             Release checks, download state and installer handoff
 ├── Domain/                  Rate-limit, credit, spend-control and activity models
 ├── Infrastructure/
 │   ├── Codex/               App-server integration plus lifecycle-hook parsing and local IPC
 │   ├── Logging/             Local file diagnostics
 │   ├── Settings/            Persistent preferences and pending reset attempts
-│   └── Windows/             Tray icon and taskbar Win32 integration
+│   ├── Updates/             GitHub release metadata and verified downloads
+│   └── Windows/             Tray, taskbar integration and portable app replacement
 └── Views/                   WPF shell, presentation models and controllers
     └── Controls/            Built-in plugin catalog, section views and settings
 tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tests
@@ -54,7 +57,7 @@ integrations/obsidian/
 
 ## Startup and data ownership
 
-`Program` handles activity-hook commands before WPF startup. A launch from a temporary
+`Program` handles activity hooks and the update helper before WPF startup. A launch from a temporary
 ZIP location copies the executable and embedded license to
 `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
 `LegacyPreferenceMigration` fills missing preferences from the eight supported settings
@@ -154,7 +157,43 @@ preserves unknown bits.
 
 `AppThemeController` applies the saved theme and accent palette. `AppLanguageController`
 updates localized bindings, and `TimeTextFormatter` formats user-visible times. The Run
-tab contains About, hook setup and StellaTide's Windows startup setting.
+tab contains About, hook setup, software updates and StellaTide's Windows startup setting.
+
+## Expiring resets
+
+[`AutoResetService`](../src/StellaTide/Application/AutoResetService.cs) listens to quota
+snapshots independently of which sections are visible. It defaults to off. The Codex
+adapter hashes the account identifier locally. Only accounts explicitly enabled in
+Settings are eligible. A one-shot timer targets the last minute of the earliest eligible
+card. A resume or clock change recalculates the deadline.
+
+Manual confirmation and automatic checks reserve the same `RateLimitResetUseCase`
+slot. An automatic attempt waits for a fresh quota read and checks the account,
+specific card ID, reset type, validity window and general quota usage. A retry
+keeps the original ID and idempotency key. Overlapping expiry windows are
+guarded against a second redemption. An unresolved automatic request records
+the account fingerprint and deadline alongside the pending key, so restarting
+the app cannot switch the retry to a neighboring card.
+
+## Software updates
+
+[`UpdateService`](../src/StellaTide/Application/Updates/UpdateService.cs) owns the state shared
+by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.
+The default startup check runs once. Download and restart each require a separate user action.
+The update path uses no Codex session or credentials.
+
+- `IUpdateSource` supplies the release descriptor and a disposable, verified ZIP.
+  `GitHubUpdateSource` selects the stable Windows x64 asset from the project's latest
+  public release. `UpdatePackageDownloader` restricts redirects and checks the size
+  and SHA-256 before making the file available. Another source can implement the same
+  contract and its own URL policy without changing the UI or installer.
+- `IUpdateInstaller` owns the platform-specific handoff. `WindowsUpdateInstaller`
+  checks the digest again, extracts only the three packaged files and verifies the
+  executable's architecture, product and version. The backup copy of the running
+  executable acts as the helper. Both ends check process identity over a same-user
+  pipe. The helper waits for normal exit, verifies the staged files, then replaces
+  the executable last and waits for the new app's startup signal. A failed launch
+  triggers a rollback attempt. Settings and Bridge remain outside the package.
 
 ## Dependency direction
 
@@ -264,6 +303,8 @@ timing, event names and limits.
 | Change | Where to test it |
 | --- | --- |
 | Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
+| Automatic resets | [Timer and consent](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [pending attempts](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
+| Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Worker scheduling](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
 | Windows activity and Bridge input | [Session transitions](../tests/StellaTide.Tests/CodexActivityMonitorTests.cs), [snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
 | Obsidian companion | [Node.js tests](../integrations/obsidian/tests) exercise the Claudian adapter, read sync, settings, title matching and transport with fixtures. |

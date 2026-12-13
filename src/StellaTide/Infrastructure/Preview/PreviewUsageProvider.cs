@@ -77,7 +77,7 @@ public sealed class PreviewUsageProvider : IUsageProvider, IRateLimitResetConsum
                         SpendControlReached: null)
                 ],
                 PlanType: "preview",
-                ResetCredits: resetCredits),
+                ResetCredits: resetCredits) { AccountKey = "preview" },
             FetchedAt: now);
 
         return Task.FromResult(snapshot);
@@ -119,7 +119,7 @@ public sealed class PreviewUsageProvider : IUsageProvider, IRateLimitResetConsum
             grantedAt,
             expiresAt,
             "Rate-limit reset",
-            "Reset an eligible Codex rate-limit window.");
+            "Reset an eligible Codex rate-limit window.") { IsCodexRateLimitReset = true };
 
     public ValueTask DisposeAsync()
     {

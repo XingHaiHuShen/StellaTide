@@ -305,6 +305,9 @@ public partial class TaskbarLabelWindow : Window
     private void CheckForUpdatesMenuItem_OnClick(object sender, RoutedEventArgs e) =>
         UpdateCheckRequested?.Invoke(this, EventArgs.Empty);
 
+    internal void SetUpdateMenuText(string text) =>
+        CheckUpdatesItem.SetCurrentValue(HeaderedItemsControl.HeaderProperty, text);
+
     private void ExitMenuItem_OnClick(object sender, RoutedEventArgs e) =>
         ExitRequested?.Invoke(this, EventArgs.Empty);
 }

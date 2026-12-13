@@ -46,14 +46,18 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 让任务栏优先显示每周额度 | [选择显示的额度](docs/USAGE.zh-CN.md#选择任务栏显示的额度) |
+| 自动使用即将到期的重置卡 | [临期自动重置](docs/USAGE.zh-CN.md#临期自动重置)（默认关闭） |
 | 只看额度，或查看每天用了多少 Token | [自定义面板](docs/USAGE.zh-CN.md#自定义面板) · [读懂 Token 活动](docs/USAGE.zh-CN.md#读懂-token-活动) |
 | 让任务栏显示会话状态点 | [安装并信任 Codex 钩子](docs/ACTIVITY_DOTS.zh-CN.md#首次启用) |
 | 在 Obsidian 里读完 Claudian 回复后清除提醒 | [安装可选的 StellaTide Bridge](integrations/obsidian/README.zh-CN.md) |
+| 检查并安装星汐新版 | [设置 → 运行 → 更新](docs/USAGE.zh-CN.md#软件更新) |
 | 从旧版迁移、构建便携版或排查用量问题 | [星汐使用指南](docs/USAGE.zh-CN.md) |
 
 ## 数据与隐私
 
-星汐在本机运行，由 Codex CLI 管理登录并联网查询账号用量。Token 统计按天优先采用账号记录，缺失的日期用本机记录补齐。星汐不收集遥测，也不上传对话内容、用量记录或诊断日志。[查看本机保存的数据](docs/USAGE.zh-CN.md#本地数据与隐私)
+星汐在本机运行，由 Codex CLI 管理登录、查询账号用量和提交重置请求。Token 统计按天优先采用账号记录，缺失的日期用本机记录补齐。
+
+星汐默认在启动时向 GitHub 查询一次最新正式版，可在 **设置 → 运行 → 更新** 中关闭。只有你选择下载时才会获取更新包。星汐不收集遥测，也不上传对话内容、用量记录或诊断日志。[查看本机保存的数据](docs/USAGE.zh-CN.md#本地数据与隐私)
 
 ## 项目与许可
 

@@ -117,7 +117,7 @@ public sealed class UsageResetRefreshTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class Clock : TimeProvider, ITimer
+    internal sealed class Clock : TimeProvider, ITimer
     {
         private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
         private TimerCallback? _callback;
@@ -138,13 +138,15 @@ public sealed class UsageResetRefreshTests
 
         public void Advance(int seconds)
         {
-            _now = _now.AddSeconds(seconds);
+            JumpWithoutFiring(seconds);
             if (Due <= _now)
             {
                 Due = null;
                 FireQueuedCallback();
             }
         }
+
+        public void JumpWithoutFiring(int seconds) => _now = _now.AddSeconds(seconds);
 
         public void FireQueuedCallback() => _callback!(null);
         public void Dispose() => Due = null;

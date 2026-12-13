@@ -22,7 +22,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{localization:Loc Usage_ResetConfirmTitle}"
+                <TextBlock x:Name="ConfirmationHeading" Text="{localization:Loc Usage_ResetConfirmTitle}"
                            Style="{StaticResource DialogTitle}" />
                 <Button Grid.Column="1"
                         ToolTip="{localization:Loc Common_Close}"
@@ -42,11 +42,11 @@
             <StackPanel Grid.Row="2"
                         Orientation="Horizontal"
                         HorizontalAlignment="Right">
-                <Button Content="{localization:Loc Common_Cancel}"
+                <Button x:Name="CancelButton" Content="{localization:Loc Common_Cancel}"
                         Margin="0,0,8,0"
                         IsCancel="True"
                         Style="{StaticResource DialogButton}" />
-                <controls:AccentButton Content="{localization:Loc Usage_UseReset}"
+                <controls:AccentButton x:Name="ConfirmButton" Content="{localization:Loc Usage_UseReset}"
                                        IsDefault="True"
                                        Style="{StaticResource PrimaryDialogButton}"
                                        Click="UseResetButton_OnClick" />

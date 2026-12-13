@@ -1,0 +1,50 @@
+using StellaTide.Infrastructure.Settings;
+
+namespace StellaTide.Tests;
+
+public sealed class AutoResetPreferenceStoreTests : IDisposable
+{
+    private static readonly string First = new('A', 64);
+    private static readonly string Second = new('B', 64);
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "StellaTide.Tests", Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void OnlyOptedInFingerprintsSurviveRestartAndMalformedContentIsIgnored()
+    {
+        var path = Path.Combine(_directory, "accounts.txt");
+        var store = new AutoResetPreferenceStore(path);
+        Assert.False(store.IsEnabled(First));
+        Assert.False(store.TrySetEnabled("raw-account-id", true));
+        Assert.False(File.Exists(path));
+
+        Assert.True(store.TrySetEnabled(First, true));
+        var reopened = new AutoResetPreferenceStore(path);
+        Assert.True(reopened.IsEnabled(First));
+        Assert.False(reopened.IsEnabled(Second));
+        Assert.True(reopened.TrySetEnabled(Second, true));
+        Assert.True(reopened.TrySetEnabled(First, false));
+        Assert.Equal(Second, Assert.Single(File.ReadAllLines(path)));
+
+        File.AppendAllText(path, "incomplete");
+        Assert.False(store.IsEnabled(Second));
+    }
+
+    [Fact]
+    public void FailedPersistenceIsReported()
+    {
+        Directory.CreateDirectory(_directory);
+        var blocked = Path.Combine(_directory, "blocked");
+        File.WriteAllText(blocked, "already a file");
+        var store = new AutoResetPreferenceStore(Path.Combine(blocked, "accounts.txt"));
+        Assert.False(store.TrySetEnabled(First, true));
+        Assert.False(store.IsEnabled(First));
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+    }
+}

@@ -7,6 +7,32 @@ namespace StellaTide.Tests;
 public sealed class PreviewUsageProviderTests
 {
     [Fact]
+    public async Task OptInOnlyRedeemsSyntheticCardsAndNeverContactsTheWrappedProvider()
+    {
+        var wrapped = new TrackingUsageProvider();
+        var clock = new UsageResetRefreshTests.Clock();
+        var preview = new PreviewUsageProvider(wrapped, clock);
+        await using var monitor = new UsageMonitor(preview);
+        var reset = new RateLimitResetUseCase(preview, monitor);
+        await using var service = new AutoResetService(monitor, reset, null, clock);
+        await monitor.RefreshAsync();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.Changed += state =>
+        {
+            if (state.LastResult == RateLimitResetUseStatus.Reset)
+            {
+                done.TrySetResult();
+            }
+        };
+        clock.Advance(7 * 86400 - 60);
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var remaining = (await preview.ReadUsageAsync()).RateLimits.ResetCredits;
+        Assert.Equal(2, remaining!.AvailableCount);
+        Assert.Equal(0, wrapped.ReadCount);
+    }
+
+    [Fact]
     public async Task ReadUsageReturnsFiveHourAndWeeklyWindowsWithoutReadingCodex()
     {
         var wrappedProvider = new TrackingUsageProvider();

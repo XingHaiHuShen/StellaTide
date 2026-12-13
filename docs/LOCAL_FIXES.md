@@ -11,7 +11,7 @@ Quota, token history and session activity can fail independently.
 | `Usage unavailable` | Run `codex --version` and confirm the CLI is signed in. Check `STELLATIDE_CODEX_PATH` if set. | [Test the local app-server](#read-only-diagnostics) with the same CLI. |
 | `Update failed · last reading` | Compare the last successful time with the latest log entry. | Check connectivity and the child process's proxy settings, then select **Refresh**. |
 | A reset time passed but the percentage did not change | Check whether Codex has returned a new reset deadline. | Allow the [deadline checks](#usage-refresh) to run. **Refresh** requests a reading without spending a reset. |
-| Today's bar is missing or looks low | Hover over the date to identify the source. Check **Settings → Plugins → Detail modules**. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
+| Today's bar is missing or looks low | Hover over the date to identify the source. Check **Settings → Plugins → Modules**. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
 | No running dot | Check hook status, trust and the Codex home used by each client. | Follow the [hook checks](ACTIVITY_DOTS.md#troubleshooting). A successful quota read says nothing about hook delivery. |
 | A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](../integrations/obsidian/README.md#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
 
@@ -61,11 +61,29 @@ snapshot replaces the schedule.
 - **Stale data.** After a failed refresh the last successful values and timestamp
   remain visible with a warning. Changing display preferences leaves the warning
   in place. A successful read restores eligible reset controls.
-- **Pending resets.** Spending a reset requires confirmation. StellaTide saves
+- **Expiring resets.** Manual use requires confirmation each time. Automatic use
+  requires opt-in per account. Check **Settings → Plugins → Usage** for the
+  scheduled check. The app must be running before the card expires. A count alone
+  cannot identify the card or its deadline. Test with simulated credits.
+- **Pending resets.** StellaTide saves
   the idempotency key in `pending-rate-limit-reset.json` before sending the
   request. Preserve that file across retries, restarts and upgrades if the outcome
   is unknown. Resolve any conflicting request in Codex Usage Widget there.
   A definitive outcome triggers a fresh quota read after any read in progress.
+
+## Software updates
+
+Check **Settings → Run → Updates**. A local build ahead of the public
+release stays on its current version. For a missing download, check the release tag,
+the exact `StellaTide-win-x64.zip` filename and its GitHub asset digest.
+If verification fails, check for updates again to fetch fresh metadata.
+
+In-place installation requires write access to the portable app directory and space
+for a backup and staged files. If the new app fails to start, the helper tries to
+restore the previous version. A locked document may leave its original copy in
+`backup\`. To restore manually, exit StellaTide and copy the previous executable
+and its accompanying files back to the original directory. Start that copy there
+so the Windows startup entry points to the right path.
 
 ## Token history and cache
 

@@ -7,6 +7,7 @@ public sealed class CodexUsageProvider : IUsageProvider
 {
     private readonly ICodexAppServerSession _session;
     private readonly CodexReadSession _reads;
+    private int _accountRevision;
 
     public CodexUsageProvider(ICodexAppServerSession session)
     {
@@ -21,16 +22,29 @@ public sealed class CodexUsageProvider : IUsageProvider
 
     public async Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
     {
-        var result = await _reads.ReadAsync("account/rateLimits/read", cancellationToken)
-            .ConfigureAwait(false);
-        var rateLimits = CodexRateLimitsParser.Parse(result);
-
-        return new UsageSnapshot(rateLimits, DateTimeOffset.Now);
+        // A concurrent account change can arrive while UsageMonitor's read gate
+        // is held. Discard that response before it can authorize a reset.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var revision = Volatile.Read(ref _accountRevision);
+            var result = await _reads.ReadAsync("account/rateLimits/read", cancellationToken)
+                .ConfigureAwait(false);
+            var rateLimits = CodexRateLimitsParser.Parse(result);
+            if (revision == Volatile.Read(ref _accountRevision))
+            {
+                return new UsageSnapshot(rateLimits, DateTimeOffset.Now);
+            }
+        }
+        throw new InvalidOperationException("The account changed during the quota read.");
     }
 
     private void SessionOnNotificationReceived(object? sender, string method)
     {
-        if (method == "account/rateLimits/updated")
+        if (method == "account/updated")
+        {
+            Interlocked.Increment(ref _accountRevision);
+        }
+        if (method is "account/rateLimits/updated" or "account/updated")
         {
             RateLimitsChanged?.Invoke(this, EventArgs.Empty);
         }

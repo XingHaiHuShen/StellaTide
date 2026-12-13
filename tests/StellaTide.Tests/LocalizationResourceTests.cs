@@ -13,15 +13,29 @@ public sealed partial class LocalizationResourceTests
         typeof(Strings).Assembly);
 
     [Theory]
-    [InlineData("en-US", "About")]
-    [InlineData("zh-CN", "关于")]
-    public void LocalizedIdentityMatchesTheExecutable(string language, string about)
+    [InlineData("en-US")]
+    [InlineData("zh-CN")]
+    public void LocalizedIdentityMatchesTheExecutable(string language)
     {
         var culture = CultureInfo.GetCultureInfo(language);
         Assert.Equal("StellaTide", typeof(Strings).Assembly.GetName().Name);
         Assert.Equal("StellaTide", Resources.GetString("App_MainTitle", culture));
-        Assert.Equal(about, Resources.GetString("Settings_GroupAbout", culture));
         Assert.Contains("StellaTide", Resources.GetString("Settings_AboutName", culture));
+    }
+
+    [Theory]
+    [InlineData("en-US", "STARTUP", "INTEGRATION", "UPDATES", "ABOUT", "MODULES", "USAGE")]
+    [InlineData("zh-CN", "启动", "集成", "更新", "关于", "模块", "用量")]
+    public void RunAndPluginsUseShortGroupHeadings(
+        string language, string startup, string integration, string updates, string about, string modules, string usage)
+    {
+        var culture = CultureInfo.GetCultureInfo(language);
+        Assert.Equal(startup, Resources.GetString("Settings_GroupStartup", culture));
+        Assert.Equal(integration, Resources.GetString("Settings_GroupCodex", culture));
+        Assert.Equal(updates, Resources.GetString("Settings_GroupSoftwareUpdate", culture));
+        Assert.Equal(about, Resources.GetString("Settings_GroupAbout", culture));
+        Assert.Equal(modules, Resources.GetString("Settings_GroupDetailedModules", culture));
+        Assert.Equal(usage, Resources.GetString("Settings_GroupUsageDisplay", culture));
     }
 
     [Fact]

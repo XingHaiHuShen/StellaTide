@@ -55,6 +55,63 @@ public sealed class PortableAppInstallerTests : IDisposable
     }
 
     [Fact]
+    public void ReopeningTheOriginalZipPreservesANewerInPlaceUpdateAndItsLicense()
+    {
+        const string originalVersion = "0.9.0";
+        var source = CreateExecutable(TemporaryRoot, [1, 2, 3]);
+        PortableAppInstaller.TryInstallFromTemporaryLocation(
+            source, TemporaryRoot, LocalDataRoot, originalVersion, out var originalPath);
+
+        var newerBuild = Path.Combine(AppContext.BaseDirectory, "StellaTide.exe");
+        File.Copy(newerBuild, originalPath, overwrite: true);
+        var license = Path.Combine(Path.GetDirectoryName(originalPath)!, "LICENSE");
+        File.WriteAllText(license, "updated license");
+
+        var installed = PortableAppInstaller.TryInstallFromTemporaryLocation(
+            source, TemporaryRoot, LocalDataRoot, originalVersion, out var installedPath);
+
+        Assert.True(installed);
+        Assert.Equal(originalPath, installedPath);
+        Assert.Equal(File.ReadAllBytes(newerBuild), File.ReadAllBytes(installedPath));
+        Assert.Equal("updated license", File.ReadAllText(license));
+    }
+
+    [Fact]
+    public void SameOrUnknownZipVersionStillRepairsTheInstallation()
+    {
+        var source = CreateExecutable(TemporaryRoot, [1, 2, 3]);
+        var current = typeof(PortableAppInstaller).Assembly.GetName().Version!.ToString(3);
+        foreach (var version in new[] { current, "unknown" })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(LocalDataRoot, "app", version));
+            File.Copy(
+                Path.Combine(AppContext.BaseDirectory, "StellaTide.exe"),
+                Path.Combine(folder.FullName, "StellaTide.exe"));
+            var installed = PortableAppInstaller.TryInstallFromTemporaryLocation(
+                source, TemporaryRoot, LocalDataRoot, version, out var installedPath);
+
+            Assert.True(installed);
+            Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(installedPath));
+            Assert.True(File.Exists(Path.Combine(folder.FullName, "LICENSE")));
+        }
+    }
+
+    [Fact]
+    public void UnrelatedProductVersionDoesNotSkipLicenseRepair()
+    {
+        const string originalVersion = "0.9.0";
+        var source = CreateExecutable(TemporaryRoot, File.ReadAllBytes(typeof(PortableAppInstallerTests).Assembly.Location));
+        var folder = Directory.CreateDirectory(Path.Combine(LocalDataRoot, "app", originalVersion));
+        File.Copy(source, Path.Combine(folder.FullName, "StellaTide.exe"));
+
+        var installed = PortableAppInstaller.TryInstallFromTemporaryLocation(
+            source, TemporaryRoot, LocalDataRoot, originalVersion, out _);
+
+        Assert.True(installed);
+        Assert.True(File.Exists(Path.Combine(folder.FullName, "LICENSE")));
+    }
+
+    [Fact]
     public void RepeatedLaunchRepairsTheLicenseAndReusesIdenticalInstalledExecutable()
     {
         var source = CreateExecutable(Path.Combine(TemporaryRoot, "archive.zip.tmp"), [4, 5, 6]);

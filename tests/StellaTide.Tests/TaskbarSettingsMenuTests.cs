@@ -7,11 +7,13 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
+using StellaTide.Application.Updates;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
 using StellaTide.Views;
 using StellaTide.Views.Controls;
+using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Tests;
 
@@ -147,6 +149,7 @@ public sealed class TaskbarSettingsMenuTests
 
                 Assert.Equal(ThemePreference.Light, changedPreference);
                 VerifyPanelScrollBars(liveSettings);
+                VerifyUpdateAndAutoReset(liveSettings);
 
                 var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
@@ -370,6 +373,66 @@ public sealed class TaskbarSettingsMenuTests
                 presenter.SetVerticalOffset(0);
             }
         }
+    }
+
+    private static void VerifyUpdateAndAutoReset(SettingsView view)
+    {
+        var actions = new List<UpdateAction>();
+        view.UpdateRequested += actions.Add;
+        view.ShowUpdatePage();
+        Assert.True(Assert.IsType<RadioButton>(view.FindName("RuntimeCategory")).IsChecked);
+        var startup = Assert.IsType<CheckBox>(view.FindName("UpdateOnStartupOption"));
+        var startupChanges = new List<bool>();
+        view.UpdateOnStartupChanged += startupChanges.Add;
+        view.SetUpdateOnStartup(true);
+        Assert.Empty(startupChanges);
+        startup.IsChecked = false;
+        Assert.False(Assert.Single(startupChanges));
+
+        var package = new UpdateRelease(new Version(1, 1, 1), "• Example", 100, new string('A', 64),
+            new Uri("https://example.invalid/release.zip"));
+        var button = Assert.IsType<AccentButton>(view.FindName("UpdateButton"));
+        var notes = Assert.IsType<TextBlock>(view.FindName("ReleaseNotes"));
+        var progress = Assert.IsType<ProgressBar>(view.FindName("UpdateProgress"));
+        void Show(UpdatePhase phase, bool portable = true) =>
+            view.ShowUpdate(UpdateCardViewModel.Create(new UpdateState(phase, package, 42), new Version(1, 1, 0),
+                "GitHub", portable));
+        Show(UpdatePhase.Available);
+        Assert.Equal("Download update", button.Content);
+        Assert.Equal(package.Notes, notes.Text);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Show(UpdatePhase.Downloading);
+        Assert.Equal(Visibility.Visible, progress.Visibility);
+        Assert.Equal(42, progress.Value);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Show(UpdatePhase.Ready);
+        Assert.Equal(Visibility.Collapsed, progress.Visibility);
+        Assert.Equal("Restart and update", button.Content);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Show(UpdatePhase.Installing);
+        Assert.Equal(Visibility.Collapsed, button.Visibility);
+        Show(UpdatePhase.Available, portable: false);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal([UpdateAction.Download, UpdateAction.Cancel, UpdateAction.Restart, UpdateAction.Manual], actions);
+
+        view.ShowPluginPage();
+        var autoReset = Assert.IsType<CheckBox>(view.FindName("AutoResetOption"));
+        Assert.False(autoReset.IsEnabled);
+        var changes = new List<(bool Enabled, AutoResetState Observed)>();
+        view.AutoResetChanged += (enabled, observed) => changes.Add((enabled, observed));
+        var state = new AutoResetState(true, false, null, false, null);
+        view.ShowAutoReset(state, TimeFormatPreference.Automatic);
+        Assert.True(autoReset.IsEnabled);
+        Assert.False(autoReset.IsChecked);
+        autoReset.IsChecked = true;
+        Assert.Same(state, Assert.Single(changes).Observed);
+        view.ShowAutoReset(state, TimeFormatPreference.Automatic);
+        Assert.False(autoReset.IsChecked);
+        Assert.Single(changes);
+        var confirmation = new RateLimitResetConfirmationWindow();
+        Assert.True(Assert.IsType<Button>(confirmation.FindName("CancelButton")).IsDefault);
+        Assert.False(Assert.IsType<AccentButton>(confirmation.FindName("ConfirmButton")).IsDefault);
+        confirmation.Close();
     }
 
     private static void VerifyDetailedModuleOptions(SettingsView settings)

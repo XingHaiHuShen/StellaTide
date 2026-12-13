@@ -6,4 +6,7 @@ public sealed record RateLimitResetCredit(
     DateTimeOffset GrantedAt,
     DateTimeOffset? ExpiresAt,
     string? Title,
-    string? Description);
+    string? Description)
+{
+    internal bool IsCodexRateLimitReset { get; init; }
+}

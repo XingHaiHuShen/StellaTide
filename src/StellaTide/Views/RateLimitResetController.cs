@@ -8,15 +8,24 @@ using Binding = System.Windows.Data.Binding;
 
 namespace StellaTide.Views;
 
-internal sealed class RateLimitResetController(
-    RateLimitResetUseCase resetUseCase,
-    Func<TimeFormatPreference> getTimeFormat) : INotifyPropertyChanged
+internal sealed class RateLimitResetController : INotifyPropertyChanged
 {
+    private readonly RateLimitResetUseCase _resetUseCase;
+    private readonly Func<TimeFormatPreference> _getTimeFormat;
+
+    public RateLimitResetController(RateLimitResetUseCase resetUseCase, Func<TimeFormatPreference> getTimeFormat)
+    {
+        _resetUseCase = resetUseCase;
+        _getTimeFormat = getTimeFormat;
+        _resetUseCase.AvailabilityChanged += () =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanUseReset)));
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public bool IsDialogOpen { get; private set; }
 
-    public bool CanUseReset { get; private set; } = true;
+    public bool CanUseReset => !_resetUseCase.IsBusy;
 
     public DetailedCreditsAndLimitsSection CreateView()
     {
@@ -30,12 +39,12 @@ internal sealed class RateLimitResetController(
     private void OnResetUseRequested(object? sender, RateLimitResetRequestedEventArgs e)
     {
         if (!CanUseReset || IsDialogOpen || sender is not DetailedCreditsAndLimitsSection section ||
-            Window.GetWindow(section) is not { } owner || !Confirm(owner, e.Credit))
+            Window.GetWindow(section) is not { } owner)
         {
             return;
         }
 
-        _ = UseResetAsync(owner, e.Credit.CreditId);
+        _ = UseResetAsync(owner, e.Credit);
     }
 
     private bool Confirm(Window owner, RateLimitResetCreditViewModel credit)
@@ -43,7 +52,7 @@ internal sealed class RateLimitResetController(
         IsDialogOpen = true;
         try
         {
-            var confirmation = new RateLimitResetConfirmationWindow(credit, getTimeFormat()) { Owner = owner };
+            var confirmation = new RateLimitResetConfirmationWindow(credit, _getTimeFormat()) { Owner = owner };
             return confirmation.ShowDialog() == true;
         }
         finally
@@ -52,12 +61,16 @@ internal sealed class RateLimitResetController(
         }
     }
 
-    private async Task UseResetAsync(Window owner, string? creditId)
+    private async Task UseResetAsync(Window owner, RateLimitResetCreditViewModel credit)
     {
-        SetAvailability(false);
         try
         {
-            var result = await resetUseCase.UseAsync(creditId);
+            var result = await _resetUseCase.TryUseAsync(
+                credit.CreditId, _ => Task.FromResult(Confirm(owner, credit)));
+            if (result is null)
+            {
+                return;
+            }
             var message = result.Status switch
             {
                 RateLimitResetUseStatus.NothingToReset => Strings.Get("Usage_ResetNothingToReset"),
@@ -82,13 +95,6 @@ internal sealed class RateLimitResetController(
         finally
         {
             IsDialogOpen = false;
-            SetAvailability(true);
         }
-    }
-
-    private void SetAvailability(bool enabled)
-    {
-        CanUseReset = enabled;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanUseReset)));
     }
 }

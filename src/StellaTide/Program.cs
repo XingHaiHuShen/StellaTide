@@ -15,6 +15,11 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == WindowsUpdateInstaller.HelperArgument)
+        {
+            return args.Length == 1 ? WindowsUpdateInstaller.RunHelper() : -1;
+        }
+
         if (CodexActivityCommandLine.IsCommandMode(args))
         {
             return CodexActivityCommandLine.RunAsync(args).GetAwaiter().GetResult();

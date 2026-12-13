@@ -18,6 +18,9 @@ public sealed class UsageMonitor : IAsyncDisposable
     private int _outstandingRefreshes;
     private TaskCompletionSource? _drained;
     private Task? _disposeTask;
+    private volatile string? _accountKey;
+
+    internal string? AccountKey => _accountKey;
 
     public UsageMonitor(
         IUsageProvider provider,
@@ -65,14 +68,19 @@ public sealed class UsageMonitor : IAsyncDisposable
     public Task RefreshAfterCurrentAsync(CancellationToken cancellationToken = default) =>
         RefreshCoreAsync(waitForCurrent: true, cancellationToken);
 
-    private async Task RefreshCoreAsync(bool waitForCurrent, CancellationToken cancellationToken, bool resetOnly = false)
+    // A reset must use the result of this specific read, never a cached snapshot on failure.
+    internal Task<UsageSnapshot?> ReadForResetAsync(CancellationToken cancellationToken) =>
+        RefreshCoreAsync(waitForCurrent: true, cancellationToken, preflight: true);
+
+    private async Task<UsageSnapshot?> RefreshCoreAsync(
+        bool waitForCurrent, CancellationToken cancellationToken, bool resetOnly = false, bool preflight = false)
     {
         // Include queued post-redemption reads as well as the current gate owner.
         lock (_lifetimeLock)
         {
             if (_lifetime.IsCancellationRequested)
             {
-                return;
+                return null;
             }
 
             _outstandingRefreshes++;
@@ -90,10 +98,10 @@ public sealed class UsageMonitor : IAsyncDisposable
                 var now = _clock.GetUtcNow();
                 if (resetOnly && (_resetChecks.Count == 0 || _resetChecks.Min > now))
                 {
-                    return;
+                    return null;
                 }
                 _resetChecks.RemoveWhere(check => check <= now);
-                await RefreshWithGateHeldAsync(request.Token).ConfigureAwait(false);
+                return await RefreshWithGateHeldAsync(preflight, request.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -118,6 +126,7 @@ public sealed class UsageMonitor : IAsyncDisposable
                 }
             }
         }
+        return null;
     }
 
     private void ArmResetTimer()
@@ -154,11 +163,14 @@ public sealed class UsageMonitor : IAsyncDisposable
         }
     }
 
-    private async Task RefreshWithGateHeldAsync(CancellationToken cancellationToken)
+    private async Task<UsageSnapshot?> RefreshWithGateHeldAsync(bool preflight, CancellationToken cancellationToken)
     {
         try
         {
-            NotifyIfRunning(() => RefreshStarted?.Invoke());
+            if (!preflight)
+            {
+                NotifyIfRunning(() => RefreshStarted?.Invoke());
+            }
             UsageSnapshot snapshot;
             for (var attempt = 0; ; attempt++)
             {
@@ -186,7 +198,16 @@ public sealed class UsageMonitor : IAsyncDisposable
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }
             }
-            NotifyIfRunning(() => SnapshotUpdated?.Invoke(snapshot));
+            NotifyIfRunning(() =>
+            {
+                _accountKey = snapshot.RateLimits.AccountKey;
+                SnapshotUpdated?.Invoke(snapshot);
+            });
+            return snapshot;
+        }
+        catch (OperationCanceledException) when (preflight && cancellationToken.IsCancellationRequested)
+        {
+            // A caller cancelling a pending reset is not a quota outage.
         }
         catch (Exception) when (_lifetime.IsCancellationRequested)
         {
@@ -203,6 +224,7 @@ public sealed class UsageMonitor : IAsyncDisposable
             DiagnosticMessage?.Invoke(this, $"Usage refresh failed ({error.ResourceKey}, {ex.GetType().Name}).");
             NotifyIfRunning(() => RefreshFailed?.Invoke(error));
         }
+        return null;
     }
 
     private void NotifyIfRunning(Action notify)

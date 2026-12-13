@@ -101,7 +101,26 @@ public sealed class CodexUsageProviderTests
     }
 
     [Fact]
-    public async Task ProviderForwardsRateLimitNotificationsOnly()
+    public async Task AReadStraddlingAnAccountChangeIsRepeatedOnceAndNeverReturnsAnAmbiguousAccount()
+    {
+        var session = new FakeCodexAppServerSession();
+        await using var provider = new CodexUsageProvider(session);
+        session.OnQuotaRead = () =>
+        {
+            session.OnQuotaRead = null;
+            session.RaiseNotification("account/updated");
+        };
+
+        await provider.ReadUsageAsync();
+        Assert.Equal(2, session.QuotaRequests);
+
+        session.OnQuotaRead = () => session.RaiseNotification("account/updated");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ReadUsageAsync());
+        Assert.Equal(4, session.QuotaRequests);
+    }
+
+    [Fact]
+    public async Task ProviderForwardsRateLimitAndAccountNotificationsOnly()
     {
         var session = new FakeCodexAppServerSession();
         await using var provider = new CodexUsageProvider(session);
@@ -109,8 +128,9 @@ public sealed class CodexUsageProviderTests
         provider.RateLimitsChanged += (_, _) => notifications++;
         session.RaiseNotification("thread/updated");
         session.RaiseNotification("account/rateLimits/updated");
+        session.RaiseNotification("account/updated");
 
-        Assert.Equal(1, notifications);
+        Assert.Equal(2, notifications);
     }
 
     private sealed class FakeCodexAppServerSession(bool slow = false, Exception? error = null)
@@ -120,6 +140,7 @@ public sealed class CodexUsageProviderTests
             """{ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 30 } } }""");
         private readonly JsonElement _tokenUsage = ParseAndClone("""{ "summary": { "lifetimeTokens": 100 } }""");
         private int _activeRequests;
+        public Action? OnQuotaRead { get; set; }
         public int QuotaRequests { get; private set; }
         public int TokenRequests { get; private set; }
         public bool Disposed { get; private set; }
@@ -144,6 +165,7 @@ public sealed class CodexUsageProviderTests
                 case "account/rateLimits/read":
                     QuotaRequests++;
                     response = _rateLimits;
+                    OnQuotaRead?.Invoke();
                     break;
                 case "account/usage/read":
                     TokenRequests++;
