@@ -57,10 +57,16 @@ Keep existing `data.json` settings when [updating Bridge](../integrations/obsidi
    ```
 
 The [release workflow](../.github/workflows/release.yml) validates the tag
-against the project version and runs both packaging scripts. It publishes the
-two ZIPs together, each with a matching `.zip.sha256` file. Download both ZIPs
-from the published release, compare their SHA-256 hashes against the checksum
-files and verify their contents.
+against the project version and runs both packaging scripts. After publication,
+verify the following on GitHub.
+
+1. **Assets** lists exactly two uploaded files, the Windows x64 ZIP and the
+   optional Bridge ZIP. GitHub adds the source code links automatically.
+2. Download both ZIPs using the direct links at the top of the release notes.
+   Check that each link points to the correct package for this release.
+3. Run `Get-FileHash -Algorithm SHA256 .\StellaTide-*.zip` in the download folder.
+   Compare each hash with the SHA-256 digest GitHub displays beside that ZIP
+   under **Assets**, then verify the contents of both archives as described above.
 
 Release tags identify immutable published versions and must not be moved or
 reused. If a release needs a correction, publish a new patch version instead.

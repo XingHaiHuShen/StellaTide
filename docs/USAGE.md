@@ -9,7 +9,7 @@
 StellaTide runs on Windows 10 version 1809 or later. It tracks your Codex subscription usage. It doesn't show OpenAI API billing or API key usage.
 
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex --version` in PowerShell to check that it works. If you haven't signed in yet, run `codex login` and choose the account you want to monitor.
-2. Download `StellaTide-win-x64.zip` from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest), extract it to a permanent folder and double-click `StellaTide.exe`. You can verify the ZIP with the `.sha256` file from the same release. On Windows on Arm, you can [build a portable ZIP](#build-a-portable-zip) for your device.
+2. At the top of the [GitHub release notes](https://github.com/XingHaiHuShen/StellaTide/releases/latest), use the **Windows x64** link to download `StellaTide-win-x64.zip`. Extract it to a permanent folder and double-click `StellaTide.exe`. On Windows on Arm, you can [build a portable ZIP](#build-a-portable-zip) for your device.
 3. A fresh installation opens the **Compact** panel on your desktop. After the first successful sync, you'll see `Synced` and the percentage remaining. Click the arrow in the upper-right corner to switch to **Detailed** and see **Token Activity**.
 4. Click **−** in the upper-right corner to move StellaTide to the taskbar. If it's already there, click the **Codex** label next to the notification area to open the panel.
 
