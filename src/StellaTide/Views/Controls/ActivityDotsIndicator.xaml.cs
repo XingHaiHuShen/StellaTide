@@ -86,6 +86,7 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
     {
         CodexTurnStatus.Running => "TaskbarTextPrimaryBrush",
         CodexTurnStatus.WaitingForApproval => "ActivityApprovalBrush",
+        CodexTurnStatus.WaitingForAnswer => "ActivityAnswerBrush",
         CodexTurnStatus.Completed => "ActivityCompletedBrush",
         CodexTurnStatus.Failed => "ActivityFailedBrush",
         _ => "ActivityUncertainBrush"

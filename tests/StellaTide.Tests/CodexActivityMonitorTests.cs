@@ -338,6 +338,233 @@ public sealed class CodexActivityMonitorTests
         Assert.Empty(shown);
     }
 
+    [Theory]
+    [InlineData(CodexTurnStatus.Completed, CodexTurnStatus.Failed)]
+    [InlineData(CodexTurnStatus.Failed, CodexTurnStatus.Completed)]
+    public async Task BridgeReceiptsClearOnlyTheExactResultOnce(CodexTurnStatus outcome, CodexTurnStatus other)
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        var store = new MemoryReminders();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(outcome));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            reminderStore: store, readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "another", "one", 20));
+        await monitor.ReconcileAsync();
+
+        var updates = 0;
+        monitor.SessionsChanged += _ => updates++;
+        bridge = BridgeReceipt("s", "other-turn", outcome);
+        monitor.RefreshBridge();
+        bridge = BridgeReceipt("s", "one", other);
+        monitor.RefreshBridge();
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Equal(2, monitor.Sessions.Count);
+        Assert.Equal(0, updates);
+
+        bridge = BridgeReceipt("s", "one", outcome);
+        monitor.RefreshBridge();
+        bridge = BridgeReceipt("s", "one", outcome);
+        monitor.RefreshBridge();
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        await monitor.ReconcileAsync();
+        Assert.Equal(1, updates);
+        Assert.Equal("another", Assert.Single(monitor.Sessions).SessionId);
+        Assert.Equal("another", Assert.Single(store.Load()).SessionId);
+    }
+
+    [Fact]
+    public async Task EarlyBridgeReceiptWaitsForConfirmationAndPreventsAResultFlash()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        var completion = new TaskCompletionSource<CodexTurnStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new FakeCompletionReader((_, _, _) => completion.Task);
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        var check = monitor.ReconcileAsync();
+        var shown = new List<CodexTurnStatus>();
+        monitor.SessionsChanged += sessions => shown.AddRange(sessions.Select(s => s.Status));
+        bridge = BridgeReceipt("s", "one", CodexTurnStatus.Completed);
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        completion.SetResult(CodexTurnStatus.Completed);
+        await check;
+        Assert.Empty(monitor.Sessions);
+        Assert.Empty(shown);
+        Assert.Single(source.Confirmed);
+    }
+
+    [Fact]
+    public async Task LateBridgeReceiptCannotClearANewerTurnOrItsResult()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "old", 10));
+        await monitor.ReconcileAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "new", 20));
+        bridge = BridgeReceipt("s", "old", CodexTurnStatus.Completed);
+        monitor.RefreshBridge();
+        Assert.Equal(new CodexSessionActivity("s", "new", CodexTurnStatus.Running), Assert.Single(monitor.Sessions));
+        await monitor.ReconcileAsync();
+        bridge = BridgeReceipt("s", "old", CodexTurnStatus.Completed);
+        monitor.RefreshBridge();
+        Assert.Equal(new CodexSessionActivity("s", "new", CodexTurnStatus.Completed), Assert.Single(monitor.Sessions));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestartChecksBridgeReceiptsBeforeShowingSavedResultsOrStaleWaits(bool hasStaleWait)
+    {
+        var store = new MemoryReminders();
+        store.Save([new("s", "one", CodexTurnStatus.Failed, 10), new("other", "two", CodexTurnStatus.Completed, 20)]);
+        var bridge = BridgeReceipt("s", "one", CodexTurnStatus.Failed) with
+        {
+            Interactions = hasStaleWait ? BridgeQuestion().Interactions : []
+        };
+        var receipts = new FakeReadStateReader((_, _) => Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(
+            new Dictionary<string, CodexReadState> { ["s"] = CodexReadState.Unread }));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Unknown));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readStateReader: receipts, reminderStore: store, readBridge: () => bridge);
+        var active = new List<bool>();
+        var displayed = new List<string>();
+        monitor.ActivityChanged += active.Add;
+        monitor.SessionsChanged += sessions => displayed.AddRange(sessions.Select(s => s.SessionId));
+        await monitor.StartAsync();
+        await monitor.ReconcileAsync();
+        Assert.Empty(active);
+        Assert.Equal(["other"], displayed);
+        Assert.Equal("other", Assert.Single(store.Load()).SessionId);
+    }
+
+    [Fact]
+    public async Task BridgeApprovalTakesPriorityThenRevealsTheQuestionAndRunningTurn()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        bridge = BridgeQuestion(approval: true);
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        bridge = BridgeQuestion();
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 20));
+        bridge = BridgeQuestion(settledAt: 19);
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        bridge = BridgeQuestion(settledAt: 21);
+        monitor.RefreshBridge();
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 20));
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Fact]
+    public async Task BridgeWaitCannotOverrideAStoppedTurnOrResurrectAClearedResult()
+    {
+        var bridge = BridgeQuestion();
+        var status = CodexTurnStatus.Unknown;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(status));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "one", 20));
+        bridge = BridgeQuestion(approval: true);
+        monitor.RefreshBridge();
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.False(monitor.IsActive);
+
+        status = CodexTurnStatus.Failed;
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Failed, Assert.Single(monitor.Sessions).Status);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.Failed, Assert.Single(monitor.Sessions).Status);
+        bridge = BridgeReceipt("s", "one", status) with { Interactions = BridgeQuestion().Interactions };
+        monitor.RefreshBridge();
+        Assert.Empty(monitor.Sessions);
+        Assert.False(monitor.IsActive);
+    }
+
+    [Theory]
+    [InlineData(CodexActivitySignalKind.TurnStopped)]
+    [InlineData(CodexActivitySignalKind.SessionEnded)]
+    public async Task BridgeOnlyWaitPublishesItsEndEvenWhenTheStartHookWasMissed(CodexActivitySignalKind end)
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, readBridge: () => bridge);
+        var active = new List<bool>();
+        var counts = new List<int>();
+        monitor.ActivityChanged += active.Add;
+        monitor.SessionsChanged += sessions => counts.Add(sessions.Count);
+        await monitor.StartAsync();
+        bridge = BridgeQuestion();
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        Assert.False(monitor.IsUncertain);
+        source.Publish(new(end, "s", end == CodexActivitySignalKind.SessionEnded ? null : "one", 20));
+        bridge = BridgeQuestion();
+        monitor.RefreshBridge();
+        Assert.Empty(monitor.Sessions);
+        Assert.Equal([true, false], active);
+        Assert.Equal([1, 0], counts);
+    }
+
+    [Fact]
+    public async Task BridgeQuestionKeepsABackedOffTurnActiveUntilDisconnect()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.NotLoaded));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        for (var i = 0; i < 3; i++)
+        {
+            await monitor.ReconcileAsync();
+        }
+        Assert.Empty(monitor.Sessions);
+        bridge = BridgeQuestion();
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        Assert.True(monitor.IsActive);
+        Assert.False(monitor.IsUncertain);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Empty(monitor.Sessions);
+        Assert.False(monitor.IsActive);
+    }
+
+    private static ActivityBridgeSnapshot BridgeQuestion(bool approval = false, long settledAt = 0) =>
+        new([new("s", "one", approval, Question: true, ApprovalSettledTicks: settledAt)], (_, _, _) => false);
+
+    private static ActivityBridgeSnapshot BridgeReceipt(string session, string turn, CodexTurnStatus outcome) =>
+        new([], (s, t, status) => s == session && t == turn && status == outcome);
+
     [Fact]
     public async Task AnUnrelatedToolCannotClearTheOnlyApproval()
     {

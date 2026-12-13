@@ -8,10 +8,22 @@ namespace StellaTide.Tests;
 public sealed class TaskbarActivityLayoutTests
 {
     [Fact]
+    public void IdleDotAndAllSessionPatternsShareTheSameCenter()
+    {
+        var idle = Assert.Single(TaskbarActivityLayout.Create(0));
+        Assert.Equal(new Point(8, 8), idle.Position);
+        for (var count = 1; count <= TaskbarActivityLayout.MaximumDots; count++)
+        {
+            var dots = TaskbarActivityLayout.Create(count);
+            Assert.Equal(idle.Position.X, dots.Average(dot => dot.Position.X), 6);
+            Assert.Equal(idle.Position.Y, dots.Average(dot => dot.Position.Y), 6);
+        }
+    }
+
+    [Fact]
     public void EveryPatternFitsTheSixteenDipSlotWithDistinctDots()
     {
         Assert.Equal(25, TaskbarActivityLayout.MaximumDots);
-        Assert.Equal(new Point(14, 8), Assert.Single(TaskbarActivityLayout.Create(0)).Position);
         Assert.Empty(TaskbarActivityLayout.Create(26));
         Assert.Empty(TaskbarActivityLayout.Create(100));
         for (var count = 1; count <= 25; count++)
@@ -109,5 +121,28 @@ public sealed class TaskbarActivityLayoutTests
             CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Failed, CodexTurnStatus.Completed,
             CodexTurnStatus.Unknown, CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Running
         ], states);
+    }
+
+    [Fact]
+    public void FirstQuestionFollowsTheFirstApprovalOrLeadsWhenNoApprovalIsPending()
+    {
+        CodexSessionActivity[] sessions = [
+            new("a", "1", CodexTurnStatus.Running),
+            new("b", "1", CodexTurnStatus.Completed),
+            new("c", "1", CodexTurnStatus.WaitingForAnswer),
+            new("d", "1", CodexTurnStatus.Failed),
+            new("e", "1", CodexTurnStatus.WaitingForAnswer),
+            new("f", "1", CodexTurnStatus.WaitingForApproval),
+            new("g", "1", CodexTurnStatus.WaitingForApproval)
+        ];
+        Assert.Equal([
+            CodexTurnStatus.WaitingForApproval, CodexTurnStatus.WaitingForAnswer,
+            CodexTurnStatus.Completed, CodexTurnStatus.Failed, CodexTurnStatus.WaitingForAnswer,
+            CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Running
+        ], TaskbarActivityLayout.Order(sessions));
+        Assert.Equal([
+            CodexTurnStatus.WaitingForAnswer, CodexTurnStatus.Completed, CodexTurnStatus.Failed,
+            CodexTurnStatus.WaitingForAnswer, CodexTurnStatus.Running
+        ], TaskbarActivityLayout.Order(sessions[..5]));
     }
 }

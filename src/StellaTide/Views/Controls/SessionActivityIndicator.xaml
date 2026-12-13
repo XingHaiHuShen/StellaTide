@@ -19,6 +19,10 @@
                     <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource ActivityApprovalBrush}" />
                     <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding}" Value="{x:Static app:CodexTurnStatus.WaitingForAnswer}">
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource ActivityAnswerBrush}" />
+                    <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding}" Value="{x:Static app:CodexTurnStatus.Unknown}">
                     <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource ActivityUncertainBrush}" />
                 </DataTrigger>

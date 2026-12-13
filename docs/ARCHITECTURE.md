@@ -133,6 +133,15 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
   The monitor saves pending outcomes through `IActivityReminderStore`. It checks their
   local read receipts in batches and discards late replies for replaced turns.
   `PermissionRequest` is an independent live signal. It never supplies a decision.
+  The optional `ActivityBridgeReader` reads bounded local snapshots from
+  [StellaTide Bridge](../integrations/obsidian/README.md). The monitor overlays
+  live interactions for an exact turn and matches outcome-specific read receipts
+  before displaying or restoring result reminders. It never sends data back to
+  the companion or changes the provider's read position.
+  The Obsidian companion separately supports native read sync, enabled by default.
+  It binds a fresh visible visit to the current Claudian connection, checks the
+  unread range and makes one revision-guarded update through the local app-server.
+  Persisted receipts never authorize a write.
   See [the reliability notes](LOCAL_FIXES.md) for delivery recovery and stale-data behavior.
 - Unhandled exceptions and CLI diagnostics are recorded locally for support.
 - Publish trimming is disabled because WPF is not a safe trimming boundary.

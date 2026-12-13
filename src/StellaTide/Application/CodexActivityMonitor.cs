@@ -12,6 +12,10 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     private readonly ICodexTurnCompletionReader? _completionReader;
     private readonly ICodexReadStateReader? _readStateReader;
     private readonly IActivityReminderStore? _reminderStore;
+    private readonly Func<ActivityBridgeSnapshot>? _readBridge;
+    private ActivityBridgeSnapshot _bridge = ActivityBridgeSnapshot.Empty;
+    private Task? _bridgeTask;
+    private IReadOnlyList<CodexSessionActivity> _published = [];
     private readonly Func<DateTime, CancellationToken, Task<IReadOnlyList<CodexActivitySignal>>>? _readLocalEvents;
     private readonly TimeSpan _reconciliationInterval;
     private readonly TimeSpan _requestTimeout;
@@ -58,12 +62,14 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         Func<DateTime, CancellationToken, Task<IReadOnlyList<CodexActivitySignal>>>? readLocalEvents = null,
         TimeProvider? clock = null,
         ICodexReadStateReader? readStateReader = null,
-        IActivityReminderStore? reminderStore = null)
+        IActivityReminderStore? reminderStore = null,
+        Func<ActivityBridgeSnapshot>? readBridge = null)
     {
         _source = source;
         _completionReader = completionReader;
         _readStateReader = readStateReader;
         _reminderStore = reminderStore;
+        _readBridge = readBridge;
         _readLocalEvents = readLocalEvents;
         _reconciliationInterval = reconciliationInterval ?? TimeSpan.FromSeconds(3);
         _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(5);
@@ -79,8 +85,11 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
     public bool IsActive
     {
-        get { lock (_transitionLock) { return _turns.Values.Any(t => t.Active); } }
+        get { lock (_transitionLock) { return HasActivity(Sessions); } }
     }
+
+    private static bool HasActivity(IReadOnlyList<CodexSessionActivity> sessions) =>
+        sessions.Any(t => t.Status is not (CodexTurnStatus.Completed or CodexTurnStatus.Failed));
 
     public bool IsUncertain
     {
@@ -88,8 +97,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         {
             lock (_transitionLock)
             {
-                return IsActive && !_turns.Values.Any(t => t.Status is
-                    CodexTurnStatus.Running or CodexTurnStatus.WaitingForApproval);
+                return IsActive && !Sessions.Any(t => t.Status is
+                    CodexTurnStatus.Running or CodexTurnStatus.WaitingForApproval or CodexTurnStatus.WaitingForAnswer);
             }
         }
     }
@@ -100,10 +109,27 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         {
             lock (_transitionLock)
             {
-                return _turns.Values.OrderBy(t => t.Order).Select(t => t.Display)
-                    .OfType<CodexSessionActivity>().ToArray();
+                return _turns.Values.OrderBy(t => t.Order).Select(DisplayWithBridge)
+                    .OfType<CodexSessionActivity>().Concat(AdditionalWaits()).ToArray();
             }
         }
+    }
+
+    private IEnumerable<CodexSessionActivity> AdditionalWaits() =>
+        _bridge.Interactions.Where(w => w.Wait.HasValue && !_turns.ContainsKey(w.SessionId) &&
+            !Ended(w.SessionId, w.TurnId)).DistinctBy(w => w.SessionId)
+            .Select(w => new CodexSessionActivity(w.SessionId, w.TurnId, w.Wait!.Value));
+
+    private CodexSessionActivity? DisplayWithBridge(TrackedTurn turn)
+    {
+        if (turn.Result || turn.Pending)
+        {
+            return turn.Display;
+        }
+        var wait = _bridge.Interactions.FirstOrDefault(w =>
+            w.SessionId == turn.Origin.SessionId && w.TurnId == turn.Origin.TurnId)?.Wait;
+        return wait is null || turn.Status == CodexTurnStatus.WaitingForApproval
+            ? turn.Display : new(turn.Origin.SessionId, turn.Origin.TurnId!, wait.Value);
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -115,6 +141,10 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
 
         _startedAt = _clock.GetUtcNow().UtcDateTime;
+        if (_readBridge is not null)
+        {
+            _bridge = await Task.Run(_readBridge, cancellationToken).ConfigureAwait(false);
+        }
         if (_reminderStore is not null && _readStateReader is not null)
         {
             // Recheck the saved results before exposing them. Codex can mark a
@@ -126,15 +156,21 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                     var origin = new CodexActivitySignal(CodexActivitySignalKind.TurnStopped,
                         reminder.SessionId, reminder.TurnId, reminder.TimestampTicks, Recovered: true);
                     RememberEnd(reminder.SessionId, reminder.TurnId);
+                    if (_bridge.WasRead(reminder.SessionId, reminder.TurnId, reminder.Status))
+                    {
+                        _remindersChanged = true;
+                        continue;
+                    }
                     _turns[reminder.SessionId] = new(origin, ++_nextOrder, reminder.Status,
                         Observed: false, FromHook: false, ProgressTicks: reminder.TimestampTicks);
                 }
-                if (_turns.Count > 0)
+                if (_turns.Count > 0 || _remindersChanged)
                 {
                     Wake();
                 }
             }
         }
+        lock (_transitionLock) { PublishChanges(); }
         _source.SignalReceived += SourceOnSignalReceived;
         await _source.StartAsync(cancellationToken).ConfigureAwait(false);
         if (_completionReader is not null)
@@ -144,6 +180,62 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         if (_readLocalEvents is not null)
         {
             _localTask = Task.Run(() => ReadLocalEventsAsync(_lifetime.Token), CancellationToken.None);
+        }
+        if (_readBridge is not null)
+        {
+            _bridgeTask = Task.Run(() => FollowBridgeAsync(_lifetime.Token), CancellationToken.None);
+        }
+    }
+
+    private async Task FollowBridgeAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                RefreshBridge();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    internal void RefreshBridge()
+    {
+        var snapshot = _readBridge!();
+        lock (_transitionLock)
+        {
+            if (_disposed != 0 || ReferenceEquals(_bridge, snapshot))
+            {
+                return;
+            }
+            _bridge = snapshot;
+            foreach (var (id, turn) in _turns.ToArray())
+            {
+                if (turn.Result && snapshot.WasRead(id, turn.Origin.TurnId!, turn.Status))
+                {
+                    _turns.Remove(id);
+                    _remindersChanged = true;
+                    Wake();
+                }
+                else if (turn.ApprovalTicks.HasValue)
+                {
+                    var interaction = snapshot.Interactions.FirstOrDefault(w =>
+                        w.SessionId == id && w.TurnId == turn.Origin.TurnId);
+                    if (interaction is { Approval: false } && interaction.ApprovalSettledTicks > turn.ApprovalTicks)
+                    {
+                        _turns[id] = turn with
+                        {
+                            Status = CodexTurnStatus.Running,
+                            ApprovalTicks = null,
+                            BatchCompletedTicks = Math.Max(turn.BatchCompletedTicks, interaction.ApprovalSettledTicks)
+                        };
+                    }
+                }
+            }
+            PublishChanges();
         }
     }
 
@@ -235,6 +327,16 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             {
                 _sessionEnds[id] = Math.Max(_sessionEnds.GetValueOrDefault(id), signal.TimestampTicks);
             }
+            if (signal.Kind == CodexActivitySignalKind.SessionEnded && current is null &&
+                (!signal.Recovered || signal.TimestampTicks >= _startedAt.Ticks))
+            {
+                foreach (var wait in _bridge.Interactions.Where(w => w.SessionId == id && w.Wait.HasValue))
+                {
+                    RememberEnd(id, wait.TurnId);
+                }
+                PublishChanges();
+                return;
+            }
             if (signal.Kind == CodexActivitySignalKind.TurnStopped && signal.TurnId is not null &&
                 (current is null || (current.Result || current.Pending) && signal.TimestampTicks > current.ProgressTicks))
             {
@@ -256,6 +358,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 if (_completionReader is null || signal.TimestampTicks < _startedAt.Ticks ||
                     signal.TimestampTicks <= _sessionEnds.GetValueOrDefault(id))
                 {
+                    PublishChanges();
                     return;
                 }
                 // A short turn may finish before the first log poll. Confirm this
@@ -366,7 +469,6 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             return;
         }
 
-        var wasActive = IsActive;
         if (turn is null)
         {
             _turns.Remove(id);
@@ -388,14 +490,26 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 Wake();
             }
         }
-        if (wasActive != IsActive)
+        PublishChanges();
+    }
+
+    // The visible list can change independently of _turns, including when a
+    // bridge-only wait ends. Compare with the snapshot actually sent to WPF.
+    private void PublishChanges()
+    {
+        var current = Sessions;
+        if (_published.SequenceEqual(current))
         {
-            ActivityChanged?.Invoke(IsActive);
+            return;
         }
-        if (previous?.Display != turn?.Display)
+        var wasActive = HasActivity(_published);
+        _published = current;
+        var active = HasActivity(current);
+        if (wasActive != active)
         {
-            SessionsChanged?.Invoke(Sessions);
+            ActivityChanged?.Invoke(active);
         }
+        SessionsChanged?.Invoke(current);
     }
 
     private void ScheduleExpiry()
@@ -542,8 +656,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 {
                     continue;
                 }
-                // Missing receipts and transport failures are inconclusive. Only
-                // Codex can acknowledge a result, including while the panel is hidden.
+                // Missing receipts and transport failures are inconclusive.
                 if (states?.GetValueOrDefault(id) == CodexReadState.Read)
                 {
                     SetTurn(id, null);
@@ -650,7 +763,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
             RememberEnd(start.SessionId, start.TurnId!);
             var show = turn.Observed && turn.RetryAt is null &&
-                status is CodexTurnStatus.Completed or CodexTurnStatus.Failed;
+                status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
+                !_bridge.WasRead(start.SessionId, start.TurnId!, status);
             SetTurn(start.SessionId, show ? turn with
             {
                 Status = status,
@@ -676,7 +790,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
         _source.SignalReceived -= SourceOnSignalReceived;
         await _lifetime.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(_reconciliationTask ?? Task.CompletedTask, _localTask ?? Task.CompletedTask)
+        await Task.WhenAll(_reconciliationTask ?? Task.CompletedTask, _localTask ?? Task.CompletedTask,
+                _bridgeTask ?? Task.CompletedTask)
             .ConfigureAwait(false);
         await _expiry.DisposeAsync().ConfigureAwait(false);
         await _reconciliationGate.WaitAsync().ConfigureAwait(false);
