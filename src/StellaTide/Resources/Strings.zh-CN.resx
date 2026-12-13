@@ -206,6 +206,7 @@
   <data name="Activity_Title" xml:space="preserve"><value>Codex 运行状态</value></data>
   <data name="Activity_Description" xml:space="preserve"><value>每个本机会话显示一个状态点</value></data>
   <data name="Activity_WaitingForApproval" xml:space="preserve"><value>等待授权</value></data>
+  <data name="Activity_WaitingForAnswer" xml:space="preserve"><value>等待回答</value></data>
   <data name="Activity_AddPermission" xml:space="preserve"><value>现有四项钩子运行正常。新增 PermissionRequest 后，紫点会提示你回到 Codex 处理授权。</value></data>
   <data name="Activity_TrustPermission" xml:space="preserve"><value>现有四项钩子运行正常。请在 Codex 的 /hooks 中检查并信任星汐的 PermissionRequest，启用紫色等待授权提示。</value></data>
   <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>会话监测已启用。暂时无法确认 PermissionRequest 的信任状态。</value></data>

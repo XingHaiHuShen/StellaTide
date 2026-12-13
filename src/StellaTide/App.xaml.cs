@@ -117,7 +117,8 @@ public partial class App : System.Windows.Application, IDisposable
                 new CodexTurnCompletionReader(activitySession),
                 readLocalEvents: usagePreviewEnabled ? null : recovery.ReadAsync,
                 readStateReader: usagePreviewEnabled ? null : new CodexReadStateReader(activitySession),
-                reminderStore: usagePreviewEnabled ? null : new ActivityReminderStore());
+                reminderStore: usagePreviewEnabled ? null : new ActivityReminderStore(),
+                readBridge: usagePreviewEnabled ? null : new ActivityBridgeReader().Read);
             _activityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
             var processPath = Environment.ProcessPath ??
                 throw new InvalidOperationException("Cannot determine the widget executable path.");

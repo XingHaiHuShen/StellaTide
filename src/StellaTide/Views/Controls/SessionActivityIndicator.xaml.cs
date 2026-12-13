@@ -208,6 +208,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     {
         CodexTurnStatus.Running => "Activity_Running",
         CodexTurnStatus.WaitingForApproval => "Activity_WaitingForApproval",
+        CodexTurnStatus.WaitingForAnswer => "Activity_WaitingForAnswer",
         CodexTurnStatus.Completed => "Activity_Completed",
         CodexTurnStatus.Failed => "Activity_Failed",
         _ => "Activity_Unconfirmed"

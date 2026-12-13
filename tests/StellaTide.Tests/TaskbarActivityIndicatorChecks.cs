@@ -42,6 +42,7 @@ internal static class TaskbarActivityIndicatorChecks
         sessions[1] = sessions[1] with { Status = CodexTurnStatus.Completed };
         sessions[2] = sessions[2] with { Status = CodexTurnStatus.Failed };
         sessions[3] = sessions[3] with { Status = CodexTurnStatus.Unknown };
+        sessions[7] = sessions[7] with { Status = CodexTurnStatus.WaitingForAnswer };
         sessions[8] = sessions[8] with { Status = CodexTurnStatus.WaitingForApproval };
         foreach (var n in new[] { 9, 20, 21, 22, 23, 24, 25, 26, 27, 100, 25, 9 })
         {
@@ -49,6 +50,7 @@ internal static class TaskbarActivityIndicatorChecks
             surface.Measure(size);
             surface.Arrange(new Rect(size));
             Assert.DoesNotContain("private", AutomationProperties.GetName(indicator), StringComparison.Ordinal);
+            Assert.Contains("Waiting for an answer × 1", Assert.IsType<string>(indicator.ToolTip), StringComparison.Ordinal);
             if (n > 25)
             {
                 Assert.Empty(dots.Children);
@@ -61,19 +63,35 @@ internal static class TaskbarActivityIndicatorChecks
             var first = Assert.IsType<DotPath>(dots.Children[0]);
             Assert.Equal(new Point(8, 8), Assert.IsType<EllipseGeometry>(first.Data).Center);
             Assert.Same(window.FindResource("ActivityApprovalBrush"), first.Fill);
-            Assert.Same(window.FindResource("ActivityCompletedBrush"), ((DotPath)dots.Children[1]).Fill);
-            Assert.Same(window.FindResource("ActivityFailedBrush"), ((DotPath)dots.Children[2]).Fill);
-            Assert.Same(window.FindResource("ActivityUncertainBrush"), ((DotPath)dots.Children[3]).Fill);
-            Assert.Same(window.FindResource("TaskbarTextPrimaryBrush"), ((DotPath)dots.Children[4]).Fill);
+            var question = Assert.IsType<DotPath>(dots.Children[1]);
+            Assert.Same(window.FindResource("ActivityAnswerBrush"), question.Fill);
+            Assert.Null(question.Stroke);
+            Assert.False(question.HasAnimatedProperties);
+            Assert.Same(window.FindResource("ActivityCompletedBrush"), ((DotPath)dots.Children[2]).Fill);
+            Assert.Same(window.FindResource("ActivityFailedBrush"), ((DotPath)dots.Children[3]).Fill);
+            Assert.Same(window.FindResource("ActivityUncertainBrush"), ((DotPath)dots.Children[4]).Fill);
+            Assert.Same(window.FindResource("TaskbarTextPrimaryBrush"), ((DotPath)dots.Children[5]).Fill);
         }
+        var lightAnswerColor = Assert.IsType<SolidColorBrush>(((DotPath)dots.Children[1]).Fill).Color;
         window.SetSystemTheme(EffectiveTheme.Dark);
+        Assert.Same(window.FindResource("ActivityAnswerBrush"), ((DotPath)dots.Children[1]).Fill);
+        Assert.NotEqual(lightAnswerColor, Assert.IsType<SolidColorBrush>(((DotPath)dots.Children[1]).Fill).Color);
         Assert.Equal(Color.FromRgb(242, 242, 242),
-            Assert.IsType<SolidColorBrush>(((DotPath)dots.Children[4]).Fill).Color);
+            Assert.IsType<SolidColorBrush>(((DotPath)dots.Children[5]).Fill).Color);
         var original = Strings.Current.Culture;
         try
         {
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
             Assert.Contains("等待授权 × 1", Assert.IsType<string>(indicator.ToolTip), StringComparison.Ordinal);
+            Assert.Contains("等待回答 × 1", AutomationProperties.GetName(indicator), StringComparison.Ordinal);
+            sessions[8] = sessions[8] with { Status = CodexTurnStatus.WaitingForAnswer };
+            window.SetActivityState(sessions[..26]);
+            Assert.Equal("26", number.Text);
+            Assert.Same(window.FindResource("ActivityAnswerBrush"), number.Foreground);
+            Assert.Contains("等待回答 × 2", Assert.IsType<string>(indicator.ToolTip), StringComparison.Ordinal);
+            window.SetActivityState([sessions[7] with { Status = CodexTurnStatus.Running }]);
+            Assert.Equal("运行中 × 1", indicator.ToolTip);
+            Assert.Same(window.FindResource("TaskbarTextPrimaryBrush"), Assert.Single(dots.Children.Cast<DotPath>()).Fill);
         }
         finally
         {

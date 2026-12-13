@@ -1,0 +1,84 @@
+using System.IO;
+using System.Text.Json;
+using StellaTide.Application;
+using StellaTide.Infrastructure.Settings;
+
+namespace StellaTide.Tests;
+
+public sealed class ActivityBridgeReaderTests : IDisposable
+{
+    private const string Session = "11111111-1111-4111-8111-111111111111";
+    private const string Turn = "22222222-2222-4222-8222-222222222222";
+    private const string Digest = "c329b1ed2b98e7eef1c169f1d6db83561610ff03be802fe56b032e22237b85d0";
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("StellaTide.Tests.Bridge.");
+    private readonly Clock _clock = new();
+    private readonly ActivityBridgeReader _reader;
+    private string SnapshotPath => Path.Combine(_directory.FullName, "0123456789abcdef.json");
+
+    public ActivityBridgeReaderTests() => _reader = new(_directory.FullName, _clock);
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    private sealed class Clock : TimeProvider
+    {
+        public long Now { get; set; } = 1800000000000;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.FromUnixTimeMilliseconds(Now);
+    }
+
+    private string Snapshot(bool approval = false, bool question = true, long ended = 0) =>
+        JsonSerializer.Serialize(new
+        {
+            version = 1, updatedAt = _clock.Now, receipts = new[] { Digest },
+            waits = new[] { new { threadId = Session, turnId = Turn, approval, question, approvalEndedAt = ended } }
+        });
+
+    [Fact]
+    public void ExactReceiptMatchesTheNodeWriterAndOutlivesTheHeartbeat()
+    {
+        File.WriteAllText(SnapshotPath, Snapshot(ended: _clock.Now - 100));
+        var first = _reader.Read();
+        Assert.Equal(Digest, ActivityBridgeReader.Key(Session, Turn, CodexTurnStatus.Completed));
+        Assert.True(first.WasRead(Session, Turn, CodexTurnStatus.Completed));
+        Assert.False(first.WasRead(Session, Turn, CodexTurnStatus.Failed));
+        Assert.False(first.WasRead(Session, Turn, CodexTurnStatus.Running));
+        Assert.False(first.WasRead(Turn, Session, CodexTurnStatus.Completed));
+        var wait = Assert.Single(first.Interactions);
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, wait.Wait);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(_clock.Now - 100).UtcTicks, wait.ApprovalSettledTicks);
+        _clock.Now += 8000;
+        var expired = _reader.Read();
+        Assert.Empty(expired.Interactions);
+        Assert.True(expired.WasRead(Session, Turn, CodexTurnStatus.Completed));
+    }
+
+    [Fact]
+    public void UnavailableOrCorruptCompanionsCannotAcknowledgeResults()
+    {
+        Assert.Same(ActivityBridgeSnapshot.Empty, _reader.Read());
+        var json = Snapshot();
+        File.WriteAllText(Path.Combine(_directory.FullName, "unrelated.json"), json);
+        foreach (var content in new[] { "{", new string(' ', 65536) + json,
+            json.Replace("\"version\":1", "\"version\":2", StringComparison.Ordinal),
+            json.Replace("\"waits\":[", "\"waits\":[false,", StringComparison.Ordinal),
+            json.Replace(Digest, "invalid", StringComparison.Ordinal).Replace(Turn, "../bad", StringComparison.Ordinal) })
+        {
+            File.WriteAllText(SnapshotPath, content);
+            var snapshot = _reader.Read();
+            Assert.Empty(snapshot.Interactions);
+            Assert.False(snapshot.WasRead(Session, Turn, CodexTurnStatus.Completed));
+        }
+        File.WriteAllText(SnapshotPath, json);
+        _clock.Now -= 30_000;
+        Assert.Same(ActivityBridgeSnapshot.Empty, _reader.Read());
+    }
+
+    [Fact]
+    public void DifferentVaultsCanReportTheSameTurnWithoutDuplicatingIt()
+    {
+        File.WriteAllText(SnapshotPath, Snapshot(approval: true, question: false));
+        File.WriteAllText(Path.Combine(_directory.FullName, "fedcba9876543210.json"), Snapshot());
+        var merged = Assert.Single(_reader.Read().Interactions);
+        Assert.True(merged.Approval);
+        Assert.True(merged.Question);
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, merged.Wait);
+    }
+}

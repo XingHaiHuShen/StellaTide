@@ -12,7 +12,7 @@ internal static class TaskbarActivityLayout
 
     internal readonly record struct Dot(Point Position, double Diameter, Ring Ring);
 
-    // Reserve the first position for one approval. Other non-running sessions
+    // Reserve the leading positions for one approval, then one question. Other non-running sessions
     // retain their order, then the running wave fills the rest of the pattern.
     internal static CodexTurnStatus[] Order(IReadOnlyList<CodexSessionActivity> sessions)
     {
@@ -26,13 +26,19 @@ internal static class TaskbarActivityLayout
             }
         }
         Array.Fill(statuses, CodexTurnStatus.Running, index, statuses.Length - index);
-        var approval = Array.IndexOf(statuses, CodexTurnStatus.WaitingForApproval);
-        if (approval > 0)
-        {
-            Array.Copy(statuses, 0, statuses, 1, approval);
-            statuses[0] = CodexTurnStatus.WaitingForApproval;
-        }
+        MoveFirstToFront(CodexTurnStatus.WaitingForAnswer);
+        MoveFirstToFront(CodexTurnStatus.WaitingForApproval);
         return statuses;
+
+        void MoveFirstToFront(CodexTurnStatus status)
+        {
+            var first = Array.IndexOf(statuses, status);
+            if (first > 0)
+            {
+                Array.Copy(statuses, 0, statuses, 1, first);
+                statuses[0] = status;
+            }
+        }
     }
 
     internal static Dot[] Create(int count)
@@ -42,13 +48,9 @@ internal static class TaskbarActivityLayout
         {
             return [];
         }
-        if (count == 0)
+        if (count <= 1)
         {
-            return [new(new(14, Center), 3.75, Ring.Center)];
-        }
-        if (count == 1)
-        {
-            return [new(new(Center, Center), 5.25, Ring.Center)];
+            return [new(new(Center, Center), count == 0 ? 3.75 : 5.25, Ring.Center)];
         }
 
         var points = new Dot[count];

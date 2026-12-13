@@ -124,6 +124,12 @@ Codex requested approval. Green (completed) and red (failed) stay until Codex ma
 the conversation read or a new turn starts in that session. Without a read receipt,
 the next turn clears the result. Interruptions disappear. Hover for details.
 
+The optional [StellaTide Bridge](integrations/obsidian/README.md) for Obsidian adds
+cyan dots for questions in Claudian 2.3.57's Codex main chats. Viewing the matching
+reply in Claudian clears its StellaTide reminder. By default, the plugin also marks
+verified replies read in local Codex. Disable **Sync Codex read status** under
+**Obsidian → Settings → StellaTide Bridge** for widget-only acknowledgements.
+
 The taskbar shows a gray dot when idle, one dot per session up to 25, and the
 exact number above 25. Running dots pulse in the taskbar text color. Approval
 gets the first position, at the center when the pattern has one. Hover over
@@ -151,7 +157,7 @@ and recovery behavior.
 
 ## Privacy and local data
 
-The widget talks only to the locally installed Codex CLI. Activity dots and Token Activity
+The widget uses the locally installed Codex CLI. Activity dots and Token Activity
 also read task events and token counts respectively from local session logs. It does not store
 or send transcript content. It does not scrape a browser,
 read authentication secrets, send telemetry, or use a remote backend. Codex remains the
@@ -175,6 +181,7 @@ StellaTide stores the following files under `%LOCALAPPDATA%\StellaTide`.
 - `logs\stellatide-YYYYMMDD.log`: diagnostic logs retained for 14 days
 - `activity-state\<session-id>.json`: latest minimal lifecycle state for local delivery recovery
 - `activity-reminders.json` stores the last pending result per session until it clears.
+- The optional `bridge-v1` folder contains bounded local receipt digests and transient waits from Obsidian.
 
 The widget displays ChatGPT and Codex subscription limits. It does not display OpenAI API
 billing or API-key usage.

@@ -1,0 +1,597 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createAdapter } = require("../stellatide-bridge/claudian");
+
+const threadId = "11111111-1111-4111-8111-111111111111";
+const turnId = "22222222-2222-4222-8222-222222222222";
+const otherId = "33333333-3333-4333-8333-333333333333";
+const completed = { threadId, turnId, outcome: "completed" };
+const scope = "requested:instance:local";
+const forbidden = () => assert.fail("Only metadata may be accessed");
+
+function assistant(id = turnId) {
+    return { role: "assistant", turnId: scope, assistantMessageId: id, completedAt: 123,
+        get content() { return forbidden(); }, get contentBlocks() { return forbidden(); } };
+}
+
+function fixture(conversationId = "internal", syncEnabled) {
+    const listeners = new Set();
+    const subscribe = fn => {
+        const listener = () => fn();
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+    };
+    const doc = { hasFocus: () => true, visibilityState: "visible", elementFromPoint: () => el };
+    const el = {
+        ownerDocument: doc, contains: hit => hit === el,
+        getBoundingClientRect: () => ({ width: 200, height: 160, left: 100, top: 50 }),
+        get textContent() { return forbidden(); }
+    };
+    const pending = new Map();
+    const model = {
+        presentation: { isVisible: () => true, messagesEl: el },
+        hydrationState: "ready", inlinePrompts: { pending, listPending: forbidden },
+        state: { messages: [assistant()], response: { messageId: null } },
+        conversationController: { hasPendingPersistence: false },
+        acknowledgeReviewIfVisible: forbidden, hydrate: forbidden
+    };
+    const binding = { providerId: "codex", bindingId: "binding", providerGeneration: 7, closed: false };
+    const metadata = { providerId: "codex", sessionId: threadId, providerState: { threadId } };
+    const native = new Map();
+    const thread = { parentId: null, abandoned: false };
+    const session = {
+        providerId: "codex", config: { lifecycle: "persistent" }, sessionInstanceId: "instance",
+        connection: { scope: { threads: new Map([[threadId, thread]]) } },
+        serverRequestRouter: { pendingByNativeKey: native }, threadId, activeRun: null
+    };
+    const lease = { owner: "chat", isCurrent: () => true, session };
+    const leases = new Set([lease]);
+    const rt = {
+        conversationId, providerId: "codex", identityRevision: 1,
+        turns: { subscribe, streamGeneration: 1, isActive: false },
+        attention: { subscribe, attention: null, acknowledgeReview: forbidden },
+        subscribeHydrated: subscribe,
+        peekModel: model, get model() { return forbidden(); },
+        executionCoordinator: {
+            snapshot: null,
+            isEventContextCurrent: ctx => ctx.session === session && ctx.conversationId === conversationId &&
+                ctx.bindingId === binding.bindingId && ctx.providerGeneration === binding.providerGeneration
+        }
+    };
+    const pool = new Map([[rt.conversationId, rt]]);
+    const plugin = {
+        manifest: { id: "realclaudian", version: "2.3.57" },
+        sessionRuntimes: { getAll: () => [...pool.values()], get: id => pool.get(id) },
+        chatHost: {
+            getConversationMetadata: id => id === conversationId ? metadata : undefined,
+            executionPersistence: { executionBindings: new Map([[rt.conversationId, binding]]) }
+        },
+        executionLifecycleRegistry: { states: new Map([["codex", { leases }]]) }
+    };
+    const reads = [];
+    let changes = 0;
+    const adapter = createAdapter(plugin, event => reads.push(event), () => changes++, syncEnabled);
+    function start(id = turnId) {
+        rt.turns.streamGeneration++;
+        rt.turns.isActive = true;
+        rt.executionCoordinator.snapshot = { providerId: "codex", providerSessionId: threadId };
+        model.state.messages = [{ role: "assistant", turnId: scope }];
+        session.activeRun = {
+            nativeThreadId: threadId, nativeTurnId: id, completion: null,
+            run: { sessionInstanceId: "instance", turnId: "local", isTerminal: false,
+                get events() { return forbidden(); } }
+        };
+        return session.activeRun;
+    }
+    function finish(status = "completed") {
+        const active = session.activeRun;
+        active.completion = { status, nativeTurnId: active.nativeTurnId, get errorMessage() { return forbidden(); } };
+        active.run.isTerminal = true;
+        if (status === "completed") model.state.messages = [assistant(active.nativeTurnId)];
+        session.activeRun = null;
+        rt.turns.isActive = false;
+    }
+    function prompt(id, kind, thread = threadId) {
+        pending.set(id, { kind, get input() { return forbidden(); }, get approval() { return forbidden(); } });
+        native.set(thread + "\0" + id, { interaction: { interactionId: id } });
+    }
+    return { plugin, rt, lease, leases, model, binding, session, metadata, thread, pending, doc,
+        pool, reads, listeners, changes: () => changes, start, finish, prompt, ...adapter };
+}
+
+test("already open history is only acknowledged on a later visible visit, once", () => {
+    const f = fixture();
+    f.model.state.messages[0].turnId = "turn-7"; // Restored local index is not the native ID.
+    f.sample();
+    f.sample();
+    assert.deepEqual(f.reads, []);
+    f.model.presentation.isVisible = () => false;
+    f.sample();
+    f.model.presentation.isVisible = () => true;
+    f.sample();
+    f.sample();
+    assert.deepEqual(f.reads, [completed]);
+});
+
+test("first hydration of a still-attaching tab is not a new visit", () => {
+    const f = fixture();
+    const view = f.model.presentation;
+    f.model.presentation = null;
+    f.model.hydrationState = "loading";
+    f.sample();
+    f.model.presentation = view;
+    f.model.hydrationState = "ready";
+    f.sample();
+    assert.deepEqual(f.reads, []);
+    f.start(otherId);
+    f.sample();
+    f.finish();
+    f.sample();
+    assert.deepEqual(f.reads, [{ threadId, turnId: otherId, outcome: "completed" }]);
+});
+
+test("a review may clear before hydration or while another window covers the chat", () => {
+    const f = fixture();
+    f.doc.hasFocus = () => false;
+    f.rt.attention.attention = { kind: "review" };
+    f.sample();
+    f.rt.attention.attention = null;
+    f.sample();
+    f.doc.hasFocus = () => true;
+    f.model.hydrationState = "failed";
+    f.sample();
+    f.model.hydrationState = "ready";
+    f.doc.elementFromPoint = () => ({});
+    f.sample();
+    f.doc.elementFromPoint = () => f.model.presentation.messagesEl;
+    f.rt.attention.attention = { kind: "action-required" };
+    f.sample();
+    assert.deepEqual(f.reads, []);
+    f.rt.attention.attention = null;
+    f.sample();
+    assert.deepEqual(f.reads, [completed]);
+});
+
+test("a short completed run between polls uses only the final native assistant ID", () => {
+    const f = fixture();
+    f.model.state.messages = [assistant(otherId)];
+    f.sample();
+    f.start();
+    f.finish();
+    f.model.state.response.messageId = "finishing";
+    f.sample();
+    f.model.state.response.messageId = null;
+    f.model.conversationController.hasPendingPersistence = true;
+    f.sample();
+    assert.deepEqual(f.reads, []);
+    f.model.conversationController.hasPendingPersistence = false;
+    f.sample();
+    assert.deepEqual(f.reads, [completed]);
+});
+
+test("a hidden native failure is acknowledged after opening its exact run", () => {
+    const f = fixture();
+    f.start();
+    f.sample();
+    f.model.presentation.isVisible = () => false;
+    f.finish("failed");
+    f.rt.attention.attention = { kind: "review", outcome: "error" };
+    f.sample();
+    assert.deepEqual(f.reads, []);
+    f.model.presentation.isVisible = () => true;
+    f.rt.attention.attention = null;
+    f.sample();
+    assert.deepEqual(f.reads, [{ threadId, turnId, outcome: "failed" }]);
+});
+
+test("a fast failure gets its native ID after the run was first observed", () => {
+    const f = fixture();
+    const active = f.start(null);
+    assert.deepEqual(f.sample(), []);
+    active.nativeTurnId = turnId;
+    f.finish("failed");
+    f.sample();
+    assert.deepEqual(f.reads, [{ threadId, turnId, outcome: "failed" }]);
+});
+
+test("replacing a visible model does not acknowledge its history during reload", () => {
+    const f = fixture();
+    f.sample();
+    f.rt.peekModel = { ...f.model };
+    f.sample();
+    f.rt.identityRevision++;
+    f.sample();
+    assert.equal(f.listeners.size, 3);
+    assert.deepEqual(f.reads, []);
+    f.doc.visibilityState = "hidden";
+    f.sample();
+    f.doc.visibilityState = "visible";
+    f.sample();
+    assert.deepEqual(f.reads, [completed]);
+});
+
+test("a cancellation, transport error, stale binding or another turn cannot certify failure", () => {
+    for (const change of [
+        (f, active) => active.completion = null,
+        (f, active) => active.completion.nativeTurnId = otherId,
+        (f, active) => active.completion.status = "interrupted",
+        (f, active) => active.run.isCancellationRequested = true,
+        f => f.binding.bindingId = "replaced",
+        f => f.model.state.messages[0].turnId = "requested:instance:different",
+        f => f.model.state.messages[0].isInterrupt = true,
+        f => f.model.state.messages[0] = assistant(otherId)
+    ]) {
+        const f = fixture();
+        const active = f.start();
+        f.sample();
+        f.finish("failed");
+        change(f, active);
+        f.sample();
+        assert.deepEqual(f.reads, []);
+        f.dispose();
+    }
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const nativeTurn = (id = turnId) => ({ id, status: "completed", itemsView: "notLoaded", completedAt: 42 });
+const markRead = { threadId, expectedRevision: "observed", operation: { type: "read" } };
+
+function codexFixture(enabled) {
+    const f = fixture("internal", enabled);
+    const calls = [];
+    const writes = [];
+    const meta = {
+        thread: { id: threadId, ephemeral: false, status: { type: "notLoaded" }, get preview() { return forbidden(); } },
+        readState: { firstUnread: { type: "turn", turnId }, revision: "observed" }
+    };
+    const turns = { data: [nativeTurn()] };
+    let retained = 0;
+    const connection = {
+        isAlive: () => true, isRetired: () => false, initialized: Promise.resolve(),
+        launchSpec: { target: { method: "native-windows" } },
+        retain() { retained++; return { release() { retained--; } }; },
+        transport: { async request(method, params, timeout, signal) {
+            calls.push({ method, params, timeout, signal });
+            if (method === "thread/read") return meta;
+            if (method === "thread/turns/list") return turns;
+            if (method === "thread/readState/update") {
+                writes.push(params);
+                return { readState: { firstUnread: null, revision: "next" } };
+            }
+            throw Error("unexpected request");
+        } }
+    };
+    const runtime = { current: connection, generation: 1, gate: { isUnavailable: () => false } };
+    f.rt.executionCoordinator.deps = { resolveBackend: () => ({ resolveRuntime: () => runtime }) };
+    f.session.runtime = runtime;
+    f.session.connection.isAttachedTo = value => value === connection;
+    f.thread.state = "idle";
+    function visit() {
+        f.doc.hasFocus = () => false;
+        f.sample();
+        f.doc.hasFocus = () => true;
+        f.sample();
+    }
+    return { ...f, meta, turns, runtime, connection, calls, writes, visit, retained: () => retained };
+}
+
+test("default native sync only acknowledges a new focused visit and sends the observed revision", async () => {
+    const f = codexFixture();
+    f.sample();
+    await settle();
+    assert.deepEqual(f.calls, []);
+    f.visit();
+    f.sample();
+    await settle();
+    assert.deepEqual(f.reads, [completed]);
+    assert.deepEqual(f.writes, [markRead]);
+    assert.deepEqual(f.calls.map(c => [c.method, c.params]), [
+        ["thread/read", { threadId, includeTurns: false }],
+        ["thread/turns/list", { threadId, sortDirection: "desc", limit: 1, itemsView: "notLoaded" }],
+        ["thread/readState/update", markRead]
+    ]);
+    assert.ok(f.calls.every(c => c.signal instanceof AbortSignal && c.timeout > 0 && c.timeout <= 5000));
+    assert.equal(f.retained(), 0);
+});
+
+test("disabled sync still emits local receipts and enabling waits for a fresh visit", async () => {
+    const f = codexFixture(false);
+    f.visit();
+    f.setSyncEnabled(true);
+    f.sample();
+    await settle();
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.reads, [completed]);
+    f.visit();
+    await settle();
+    assert.deepEqual(f.writes, [markRead]);
+    assert.deepEqual(f.reads, [completed]);
+});
+
+test("partially attached or reloaded models never acknowledge visible history", async () => {
+    for (const initial of [true, false]) {
+        const f = codexFixture();
+        if (!initial) f.sample();
+        f.rt.peekModel = null;
+        f.sample();
+        f.sample();
+        f.rt.peekModel = { ...f.model };
+        f.sample();
+        await settle();
+        assert.deepEqual(f.calls, []);
+        assert.deepEqual(f.reads, []);
+        f.visit();
+        await settle();
+        assert.deepEqual(f.writes, [markRead]);
+    }
+});
+
+test("an attached session can sync exact completed and failed outcomes", async () => {
+    for (const status of ["completed", "failed"]) {
+        const f = codexFixture();
+        f.start();
+        f.sample();
+        f.finish(status);
+        f.meta.thread.status.type = status === "failed" ? "systemError" : "idle";
+        f.turns.data[0].status = status;
+        f.sample();
+        await settle();
+        assert.deepEqual(f.reads, [{ threadId, turnId, outcome: status }]);
+        assert.deepEqual(f.writes, [markRead]);
+        assert.equal(f.retained(), 0);
+    }
+});
+
+test("manual unread marks, missing state and newer results cannot be cleared", async () => {
+    for (const change of [
+        f => f.meta.readState.firstUnread = { type: "threadStart" },
+        f => f.meta.readState.firstUnread = null,
+        f => f.meta.readState = null,
+        f => f.meta.readState.revision = " ",
+        f => f.meta.readState.firstUnread.turnId = "not-an-id",
+        f => f.meta.thread.id = otherId,
+        f => f.meta.thread.ephemeral = true,
+        f => f.meta.thread.status.type = "active",
+        f => f.meta.thread.parentThreadId = otherId,
+        f => f.meta.thread.attachedToThreadId = otherId,
+        f => f.turns.data = [],
+        f => f.turns.data[0].id = otherId,
+        f => f.turns.data[0].completedAt = null,
+        f => f.turns.data[0].status = "failed",
+        f => f.turns.data[0].status = "inProgress",
+        f => f.connection.launchSpec.target.method = "wsl",
+        f => f.runtime.current = null,
+        f => f.runtime.gate.isUnavailable = () => true
+    ]) {
+        const f = codexFixture();
+        change(f);
+        f.visit();
+        await settle();
+        assert.deepEqual(f.writes, []);
+        assert.deepEqual(f.reads, [completed]);
+        assert.equal(f.retained(), 0);
+    }
+});
+
+test("only a complete ordered unread range may clear multiple results", async () => {
+    const middle = "44444444-4444-4444-8444-444444444444";
+    for (const variant of ["all", "missing", "wrong order", "bad id", "unavailable", "interrupted", "duplicate"]) {
+        const f = codexFixture();
+        f.meta.readState.firstUnread.turnId = otherId;
+        f.turns.data.push(nativeTurn(middle), nativeTurn(otherId));
+        f.model.state.messages.unshift(assistant(otherId), assistant(middle));
+        if (variant === "missing") f.model.state.messages.splice(1, 1);
+        if (variant === "wrong order") f.model.state.messages.reverse();
+        if (variant === "unavailable") f.turns.data.pop();
+        if (variant === "interrupted") f.model.state.messages[1].isInterrupt = true;
+        if (variant === "duplicate") f.turns.data.splice(1, 0, nativeTurn(middle));
+        if (variant === "bad id") {
+            delete f.turns.data[1].id;
+            delete f.model.state.messages[1].assistantMessageId;
+        }
+        f.visit();
+        await settle();
+        assert.deepEqual(f.writes, variant === "all" ? [markRead] : [], variant);
+        assert.equal(f.retained(), 0);
+    }
+});
+
+test("in-flight checks stop when the view, binding, connection or setting changes", async () => {
+    for (const change of [
+        f => f.doc.hasFocus = () => false,
+        f => f.model.state.messages = [assistant(otherId)],
+        f => f.model.hydrationState = "loading",
+        f => f.rt.peekModel = { ...f.model },
+        f => f.rt.turns.streamGeneration++,
+        f => f.rt.attention.attention = { kind: "review" },
+        f => f.rt.isDisposed = true,
+        f => f.plugin._loaded = false,
+        f => f.pending.set("q", { kind: "question" }),
+        f => f.binding.closed = true,
+        f => f.thread.state = "active",
+        f => f.thread.stopping = true,
+        f => f.session.connection.isAttachedTo = () => false,
+        f => f.connection.isRetired = () => true,
+        f => f.runtime.generation++,
+        f => f.runtime.current = { ...f.connection },
+        f => { f.setSyncEnabled(false); f.setSyncEnabled(true); },
+        f => f.dispose()
+    ]) {
+        const f = codexFixture();
+        const gate = Promise.withResolvers();
+        const send = f.connection.transport.request;
+        f.connection.transport.request = async (...args) => {
+            if (args[0] === "thread/turns/list") await gate.promise;
+            return send(...args);
+        };
+        f.start();
+        f.sample();
+        f.finish();
+        f.sample();
+        await settle();
+        assert.equal(f.retained(), 1);
+        change(f);
+        gate.resolve();
+        await settle();
+        assert.deepEqual(f.writes, []);
+        assert.deepEqual(f.reads, [completed]);
+        assert.equal(f.retained(), 0);
+    }
+});
+
+test("a timed-out or conflicted write never retries while the view stays open", async () => {
+    const f = codexFixture();
+    const send = f.connection.transport.request;
+    f.connection.transport.request = async (...args) => {
+        const result = await send(...args);
+        if (args[0] === "thread/readState/update") throw Error("readStateConflict");
+        return result;
+    };
+    f.visit();
+    await settle();
+    f.meta.readState.revision = "newer";
+    f.sample();
+    f.sample();
+    await settle();
+    assert.deepEqual(f.writes, [markRead]);
+    assert.equal(f.retained(), 0);
+    f.visit();
+    await settle();
+    assert.deepEqual(f.writes, [markRead, { ...markRead, expectedRevision: "newer" }]);
+});
+
+test("history never falls back past a later user, interrupted or unconfirmed assistant bubble", () => {
+    for (const last of [
+        { role: "user", userMessageId: otherId },
+        { role: "assistant", isInterrupt: true, assistantMessageId: otherId },
+        { role: "assistant", turnId: otherId },
+        Object.assign(assistant(otherId), { turnId: "background:child:local" })
+    ]) {
+        const f = fixture();
+        f.model.state.messages.push(last);
+        f.model.presentation.isVisible = () => false;
+        f.sample();
+        f.model.presentation.isVisible = () => true;
+        f.sample();
+        assert.deepEqual(f.reads, []);
+    }
+});
+
+test("native requests are joined by ID, collapsed per turn and cleared independently", () => {
+    const f = fixture();
+    f.start();
+    f.prompt("a", "approval");
+    f.prompt("b", "question");
+    f.prompt("c", "question");
+    f.prompt("d", "approval", otherId);
+    f.pending.set("unrelated", { kind: "question" });
+    assert.deepEqual(f.sample(), [{ threadId, turnId, approval: true, question: true }]);
+    f.pending.delete("a");
+    f.pending.delete("b");
+    assert.deepEqual(f.sample(), [{ threadId, turnId, approval: false, question: true }]);
+    f.pending.delete("c");
+    assert.deepEqual(f.sample(), []);
+    assert.deepEqual(f.reads, []);
+});
+
+test("a settlement only releases the last approval of its own session and turn", () => {
+    const f = fixture();
+    f.start();
+    f.prompt("one", "approval");
+    f.prompt("two", "approval");
+    f.prompt("ask", "question");
+    f.sample();
+    const settle = (id, session = f.rt.conversationId) =>
+        f.settledApproval({ sessionId: session, interactionId: id });
+    assert.equal(settle("two", "other"), undefined);
+    assert.equal(settle("ask"), undefined);
+    assert.equal(settle("one"), undefined);
+    assert.equal(settle("two"), threadId + "/" + turnId);
+    assert.equal(settle("two"), undefined);
+});
+
+test("two valid bindings for a single native turn produce one combined waiting state", () => {
+    const f = fixture();
+    const g = fixture("also-bound");
+    const host = f.plugin.chatHost;
+    host.getConversationMetadata = id => id === f.rt.conversationId ? f.metadata : g.metadata;
+    host.executionPersistence.executionBindings.set(g.rt.conversationId, g.binding);
+    f.pool.set(g.rt.conversationId, g.rt);
+    f.leases.add(g.lease);
+    f.start();
+    g.start();
+    f.prompt("a", "approval");
+    g.prompt("b", "question");
+    assert.deepEqual(f.sample(), [{ threadId, turnId, approval: true, question: true }]);
+    g.pending.clear();
+    assert.deepEqual(f.sample(), [{ threadId, turnId, approval: true, question: false }]);
+    f.dispose();
+    assert.equal(g.listeners.size, 0);
+});
+
+test("asynchronous questions must belong to the same local turn and tool ID", () => {
+    const f = fixture();
+    f.start();
+    f.pending.set("async-question:tool", { kind: "async-question", get input() { return forbidden(); } });
+    const tool = { id: "tool", get input() { return forbidden(); } };
+    f.model.state.messages[0].toolCalls = [tool];
+    assert.deepEqual(f.sample(), [{ threadId, turnId, approval: false, question: true }]);
+    f.start(otherId);
+    f.model.state.messages.unshift({ role: "assistant", turnId: "requested:instance:earlier", toolCalls: [tool] });
+    assert.deepEqual(f.sample(), []);
+});
+
+test("reject unbound, forked, invalid and child sessions even with matching pending IDs", () => {
+    for (const change of [
+        f => f.metadata.providerState.forkSource = { sessionId: otherId },
+        f => f.metadata.providerState.pendingForkTarget = {},
+        f => f.metadata.sessionId = otherId,
+        f => f.rt.executionCoordinator.snapshot.providerSessionId = otherId,
+        f => f.thread.parentId = otherId,
+        f => f.thread.abandoned = true,
+        f => f.binding.closed = true,
+        f => f.lease.isCurrent = () => false,
+        f => f.rt.executionCoordinator.isEventContextCurrent = () => false,
+        f => f.session.config.lifecycle = "ephemeral",
+        f => f.session.activeRun.nativeTurnId = "local-id",
+        f => f.session.activeRun.nativeThreadId = otherId,
+        f => f.session.activeRun.run.sessionInstanceId = "side",
+        f => f.rt.providerId = "claude"
+    ]) {
+        const f = fixture();
+        f.start();
+        f.prompt("a", "approval");
+        change(f);
+        assert.deepEqual(f.sample(), []);
+        assert.deepEqual(f.reads, []);
+        f.dispose();
+    }
+});
+
+test("same-thread side chat cannot replace the bound main lease", () => {
+    const f = fixture();
+    f.start();
+    f.prompt("a", "approval");
+    const side = { ...f.session, activeRun: { ...f.session.activeRun, nativeTurnId: otherId } };
+    f.leases.add({ ...f.lease, session: side });
+    assert.deepEqual(f.sample(), [{ threadId, turnId, approval: true, question: false }]);
+});
+
+test("disposal, runtime eviction and plugin replacement detach all observers", () => {
+    for (const stop of [f => f.pool.clear(), f => f.plugin._loaded = false,
+        f => f.plugin.manifest.version = "2.4.0", f => f.dispose()]) {
+        const f = fixture();
+        f.sample();
+        f.sample();
+        assert.equal(f.listeners.size, 3);
+        for (const callback of f.listeners) callback();
+        assert.equal(f.changes(), 3);
+        stop(f);
+        assert.deepEqual(f.sample(), []);
+        assert.equal(f.listeners.size, 0);
+        assert.deepEqual(f.reads, []);
+        f.dispose();
+    }
+});

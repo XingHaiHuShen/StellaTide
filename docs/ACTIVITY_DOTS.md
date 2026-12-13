@@ -12,6 +12,7 @@ state in memory, with minimal per-session delivery recovery files.
 - A session pulses blue on the panel while running. Solid amber means uncertain.
   Hover labels use the session's position in the current list.
 - A purple dot means Codex requested approval. Only Codex handles the decision.
+  Cyan indicates an unanswered question reported by the optional Obsidian bridge.
 - Confirmed success appears in green and failure in red until the conversation is marked read.
   An interrupted turn disappears without either alert. A new turn replaces the previous result.
 - The taskbar shows a single gray dot when idle. Up to 25 sessions each get a dot
@@ -106,12 +107,17 @@ approval until the batch finishes, or until the turn ends if the marker is missi
 
 The widget checks pending results with the local experimental `thread/list`
 `readStates` map, filtering for the tracked session IDs only. It ignores the
-accompanying previews and never changes Codex read state. Only an explicit
-`firstUnread: null` on a valid receipt clears the result. Missing receipts and
+accompanying previews and never changes Codex read state. The Codex reader requires
+`firstUnread: null` on a valid receipt to clear a result. Missing receipts and
 unavailable servers keep the dot until a new turn or a confirmed read.
 Opening or hiding the widget does not acknowledge a conversation.
-Clients with their own read state can dismiss a local alert without updating
-Codex. In that case the widget still sees the Codex conversation as unread.
+The optional [StellaTide Bridge](../integrations/obsidian/README.md) supplies a
+second, local receipt source for Claudian. Its receipt must match the thread,
+turn and confirmed outcome. An approval takes priority over a pending question.
+By default the Obsidian plugin can also mark a verified visible reply read
+through Claudian's local Codex connection. Its **Sync Codex read status** toggle
+is independent of widget reminders. Stored snapshots never trigger native writes.
+Disconnecting the bridge leaves the underlying Codex signals in control.
 
 While a turn is tracked, StellaTide checks its status every three seconds with
 `thread/turns/list` and `itemsView: "notLoaded"`. Each request has a five-second timeout.

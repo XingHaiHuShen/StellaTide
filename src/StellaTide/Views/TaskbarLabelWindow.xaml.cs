@@ -143,6 +143,7 @@ public partial class TaskbarLabelWindow : Window
         // The taskbar always follows Windows, even with a different panel theme.
         Resources["TaskbarActivityIdleBrush"] = ActivityBrush(0x737C88, 0xA6ACB5);
         Resources["ActivityApprovalBrush"] = ActivityBrush(0x783FCA, 0xC7A2FF);
+        Resources["ActivityAnswerBrush"] = ActivityBrush(0x007387, 0x42E5ED);
         Resources["ActivityUncertainBrush"] = ActivityBrush(0xBF6500, 0xFFAD3B);
         Resources["ActivityCompletedBrush"] = ActivityBrush(0x168247, 0x59D98E);
         Resources["ActivityFailedBrush"] = ActivityBrush(0xD52E40, 0xFF737D);

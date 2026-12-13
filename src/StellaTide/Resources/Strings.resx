@@ -206,6 +206,7 @@
   <data name="Activity_Title" xml:space="preserve"><value>Codex activity</value></data>
   <data name="Activity_Description" xml:space="preserve"><value>Show one dot per local session</value></data>
   <data name="Activity_WaitingForApproval" xml:space="preserve"><value>Waiting for approval</value></data>
+  <data name="Activity_WaitingForAnswer" xml:space="preserve"><value>Waiting for an answer</value></data>
   <data name="Activity_AddPermission" xml:space="preserve"><value>Your four activity hooks are working. Add PermissionRequest for a purple dot when Codex requests approval.</value></data>
   <data name="Activity_TrustPermission" xml:space="preserve"><value>Your four activity hooks are working. Review and trust StellaTide’s PermissionRequest in /hooks to enable approval reminders.</value></data>
   <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>Activity monitoring is active. The trust status of PermissionRequest is unavailable.</value></data>

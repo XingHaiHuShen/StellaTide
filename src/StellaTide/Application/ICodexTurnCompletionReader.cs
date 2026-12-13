@@ -8,7 +8,8 @@ public enum CodexTurnStatus
     Interrupted,
     Failed,
     NotLoaded,
-    WaitingForApproval
+    WaitingForApproval,
+    WaitingForAnswer
 }
 
 public interface ICodexTurnCompletionReader
