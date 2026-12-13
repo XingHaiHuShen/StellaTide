@@ -5,9 +5,6 @@ namespace StellaTide.Infrastructure.Codex;
 
 public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) : ICodexSessionMetadataReader
 {
-    private const int MaximumThreadIds = 100;
-    private static readonly string[] SourceKinds = ["appServer", "vscode", "cli", "exec"];
-
     public async Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadAsync(
         IReadOnlyList<string> sessionIds, CancellationToken cancellationToken)
     {
@@ -16,16 +13,12 @@ public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) :
         var metadata = new Dictionary<string, CodexSessionMetadata>(StringComparer.Ordinal);
         var validIds = sessionIds.Where(id => id is { Length: 36 } &&
             Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty).Distinct(StringComparer.Ordinal);
-        foreach (var ids in validIds.Chunk(MaximumThreadIds))
+        using var lookup = new CodexThreadLookup(session, cancellationToken);
+        foreach (var ids in validIds.Chunk(CodexThreadLookup.MaximumThreadIds))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var response = await session.RequestOptionalAsync("thread/list", new
-            {
-                includedThreadIds = ids,
-                limit = ids.Length,
-                useStateDbOnly = true,
-                sourceKinds = SourceKinds
-            }, cancellationToken).ConfigureAwait(false);
+            var response = await session.RequestOptionalAsync("thread/list",
+                CodexThreadLookup.ListParameters(ids), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (response.ValueKind != JsonValueKind.Object ||
                 !response.TryGetProperty("data", out var threads) || threads.ValueKind != JsonValueKind.Array)
@@ -41,12 +34,25 @@ public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) :
                 {
                     continue;
                 }
-                // A preview may contain the first prompt. Never use it to fill a missing name.
-                var title = Text(thread, "name")?.Trim().ReplaceLineEndings(" ").Replace('\t', ' ');
-                metadata.TryAdd(id, new(string.IsNullOrWhiteSpace(title) ? null : title, Source(thread)));
+                metadata.TryAdd(id, ReadMetadata(thread));
+            }
+            foreach (var id in ids)
+            {
+                if (!metadata.ContainsKey(id) &&
+                    await lookup.ReadAttachedAsync(id).ConfigureAwait(false) is { } attached)
+                {
+                    metadata.Add(id, ReadMetadata(attached.Thread));
+                }
             }
         }
         return metadata;
+    }
+
+    private static CodexSessionMetadata ReadMetadata(JsonElement thread)
+    {
+        // A preview may contain the first prompt. Never use it to fill a missing name.
+        var title = Text(thread, "name")?.Trim().ReplaceLineEndings(" ").Replace('\t', ' ');
+        return new(string.IsNullOrWhiteSpace(title) ? null : title, Source(thread));
     }
 
     // The creator and the current client may differ. Several clients use the generic appServer source.

@@ -228,8 +228,12 @@ opening the panel and hovering over the dot all leave a pending reminder intact.
 
 `IActivityReminderStore` saves at most one pending outcome per session in
 `activity-reminders.json`. The monitor rechecks saved reminders at startup and
-checks tracked thread IDs in batches. A valid Codex `readStates` entry from
-`thread/list` with a revision and `firstUnread: null` clears the reminder.
+checks tracked thread IDs in batches. Codex hides attached side chats from
+ordinary `thread/list` results. For a missing ID, `CodexThreadLookup` requests
+`thread/read` with `includeTurns: false` and verifies the exact ID and attachment.
+It uses the side chat's own `readState` for reminders and its own name on hover.
+Both the listed and attached paths require a revision and `firstUnread: null`
+to clear a reminder through Codex.
 A matching Bridge receipt also clears it. If neither is available, a newer turn
 in the same session supersedes it. A delayed reply cannot dismiss a newer result.
 

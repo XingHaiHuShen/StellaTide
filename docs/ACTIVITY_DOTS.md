@@ -78,7 +78,9 @@ Hover over the dots or the number for a breakdown by state, including unread res
 
 Hover over the dot to check the title and source. Open the latest reply in the corresponding client. Opening the StellaTide panel or hovering over a dot leaves the conversation's read status unchanged.
 
-StellaTide clears the reminder when it receives a read receipt. Some temporary sessions have no receipts. In that case the next turn in the same session clears the reminder. If you read the reply in Claudian, check that [StellaTide Bridge](../integrations/obsidian/README.md) is connected and open the reply with Obsidian in the foreground.
+StellaTide clears the reminder when it receives a read receipt. Side chats in Codex Desktop have their own titles and read receipts. Open the side chat itself to review its reply. Reading the main chat alone leaves the side chat's reminder in place.
+
+Some temporary sessions have no receipts. In that case the next turn in the same session clears the reminder. If you read the reply in Claudian, check that [StellaTide Bridge](../integrations/obsidian/README.md) is connected and open the reply with Obsidian in the foreground.
 
 ### Why hasn't the color changed after I approved a request or answered a question?
 
@@ -160,6 +162,6 @@ On startup, the reader looks back ten minutes in recently updated logs. It verif
 
 If Codex reports an unloaded thread for a recovered start, or repeatedly for a live start with no other evidence, StellaTide hides the unresolved dot and checks again once a minute. Fresh events can restore the dot.
 
-**Read receipts.** StellaTide checks only tracked thread IDs in the experimental `readStates` map from `thread/list`. It ignores previews and requires a valid revision and a null `firstUnread` value to confirm a read. A Bridge receipt must match the thread, turn and confirmed outcome. Saved receipts never trigger a write to Codex.
+**Read receipts.** StellaTide checks tracked thread IDs in the experimental `readStates` map from `thread/list`. If a tracked thread is missing from the list, StellaTide checks its ID with `thread/read` without loading turns. For an attached side chat it uses that chat's own `readState`. It ignores previews and requires a valid revision and a null `firstUnread` value to confirm a read. A Bridge receipt must match the thread, turn and confirmed outcome. Saved receipts never trigger a write to Codex.
 
 </details>

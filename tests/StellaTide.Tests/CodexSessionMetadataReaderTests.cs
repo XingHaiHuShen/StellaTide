@@ -128,6 +128,11 @@ public sealed class CodexSessionMetadataReaderTests
 
         public Task<JsonElement> RequestOptionalAsync(string method, object? parameters, CancellationToken cancellationToken)
         {
+            if (method == "thread/read")
+            {
+                Assert.Equal(Session, JsonSerializer.SerializeToElement(parameters).GetProperty("threadId").GetString());
+                return Task.FromResult(default(JsonElement));
+            }
             Assert.Equal("thread/list", method);
             var request = JsonSerializer.SerializeToElement(parameters);
             Assert.True(request.GetProperty("useStateDbOnly").GetBoolean());
