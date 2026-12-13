@@ -35,10 +35,11 @@ and wires the following independent paths.
 | --- | --- |
 | Quota | `UsagePresenter` owns `UsageMonitor`, which schedules reads through `IUsageProvider`. `CodexUsageProvider` reads limits and listens for quota notifications. The presenter publishes a `UsageWidgetViewModel` to the shell and both quota plugins. The compact view, taskbar and tray keep updating even with all detail plugins off. |
 | Token Activity | Each run of `TokenActivityMonitor` owns an `IAccountTokenSource` and reads local counts through `LocalTokenUsageSource.ReadRecent`. `CodexAccountTokenSource` uses its own app-server session. The monitor combines 28 days of readings, preferring the account total for each date and using local data for missing dates. |
-| Activity dots | `CodexActivityMonitor` tracks one active turn per session. The PowerShell bridge delivers minimal signals to `CodexActivityPipeSignalSource` via the current-user-only `StellaTide.Activity.v1` pipe. `CodexTurnCompletionReader` uses a separate session for completion checks. |
+| Activity dots | `CodexActivityMonitor` combines signals from the current-user-only `StellaTide.Activity.v1` pipe with missed events from `LocalActivityRecovery`. The panel and taskbar consume the same session snapshot. `TaskbarActivityLayout` positions up to 25 dots and orders special states ahead of running sessions. |
 
-`CodexRateLimitResetConsumer` and `CodexActivityHookSetupService` borrow the quota
-session for confirmed resets and `hooks/list` respectively. `RateLimitResetController`
+`CodexRateLimitResetConsumer` borrows the quota session for confirmed resets.
+`CodexActivityHookSetupService` shares the activity session with `CodexTurnCompletionReader` and `CodexReadStateReader`
+to check hook trust without blocking quota reads. `RateLimitResetController`
 owns the confirmation UI and keeps duplicate actions disabled even if the section is
 recreated during a reset. `RateLimitResetUseCase` waits for a fresh quota read after
 each definitive outcome. `ActivityHookSetupControl` presents hook status and the exact
@@ -121,13 +122,17 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
 - UI hook setup reuses the same compare-before-write configuration plan as the CLI flow.
   Codex remains the owner of hook trust; the widget only reads trust state and opens the
   interactive CLI for the user's explicit `/hooks` approval.
-- Activity recovery uses only widget-owned minimal state files, never private transcripts or databases.
-  While active, the monitor checks tracked turns every three seconds through
-  `CodexTurnCompletionReader`, using official `thread/turns/list` metadata with items omitted.
-  Only an exact turn match with a terminal status and completion timestamp clears activity;
-  missing or unavailable evidence preserves it as unconfirmed rather than claiming activity.
-  Each check is bounded to five seconds. Completion, optional statistics and quota reads use
-  separate connections so one stalled endpoint does not block the others.
+- The pipe source recovers minimal state files and acknowledges an exact start under
+  the bridge mutex after confirmed completion. With trusted hooks, `LocalActivityEventReader`
+  also checks bounded tails of local session logs for missed lifecycle events. It retains
+  only read positions and task metadata in memory. This reader is independent of Token Activity.
+  The monitor checks tracked turns through `thread/turns/list` with items omitted.
+  A matching `inProgress` or a fresh task event restores uncertain activity. A terminal
+  outcome requires an exact turn ID and a positive completion timestamp. Hover labels use
+  session numbers and localized states, keeping IDs out of the interface.
+  The monitor saves pending outcomes through `IActivityReminderStore`. It checks their
+  local read receipts in batches and discards late replies for replaced turns.
+  `PermissionRequest` is an independent live signal. It never supplies a decision.
   See [the reliability notes](LOCAL_FIXES.md) for delivery recovery and stale-data behavior.
 - Unhandled exceptions and CLI diagnostics are recorded locally for support.
 - Publish trimming is disabled because WPF is not a safe trimming boundary.

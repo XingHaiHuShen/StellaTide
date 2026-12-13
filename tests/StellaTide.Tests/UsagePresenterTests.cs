@@ -75,11 +75,25 @@ public sealed class UsagePresenterTests : IDisposable
         try
         {
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
+            var loading = UsageWidgetViewModel.Loading();
+            Assert.Equal("Connecting…", loading.StatusText);
+            Assert.Equal("等待同步", loading.UpdatedText);
+            Assert.Equal("Syncing…", loading.Syncing().StatusText);
+            var unavailable = UsageWidgetViewModel.Error("unavailable");
+            Assert.Equal("Usage unavailable", unavailable.StatusText);
+            Assert.Equal("点击刷新重试", unavailable.UpdatedText);
             presenter.UpdateLanguage();
             AssertStale(presenter, 35);
+            Assert.Equal("更新失败 · 上次数据", presenter.TaskbarLabel);
             Assert.Equal(Strings.Format("Error_Unexpected", "unavailable"), presenter.Current.WarningText);
-            Assert.Contains("14:05:32", presenter.Current.UpdatedText, StringComparison.Ordinal);
+            Assert.Equal("更新于 14:05:32", presenter.Current.UpdatedText);
             Assert.Equal(2, provider.ReadCount);
+
+            provider.Fail = false;
+            await presenter.RefreshAsync();
+            Dispatch();
+            Assert.Equal("Pro · Synced", presenter.Current.StatusText);
+            Assert.Equal("更新于 14:05:32", presenter.Current.UpdatedText);
         }
         finally
         {
@@ -159,7 +173,7 @@ public sealed class UsagePresenterTests : IDisposable
     private static void AssertStale(UsagePresenter presenter, double remaining)
     {
         Assert.False(presenter.IsLive);
-        Assert.Equal(Strings.Get("Status_Stale"), presenter.Current.StatusText);
+        Assert.Equal("Update failed · last reading", presenter.Current.StatusText);
         Assert.Equal(Strings.Get("Status_Stale"), presenter.TaskbarLabel);
         Assert.Equal(remaining, presenter.Current.HeadlineRemainingPercent);
         Assert.True(presenter.Current.HasWarning);

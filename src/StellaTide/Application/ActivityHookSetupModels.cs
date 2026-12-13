@@ -21,7 +21,11 @@ public enum ActivityHookChangeKind
 public sealed record ActivityHookSetupStatus(
     ActivityHookSetupState State,
     string? Detail = null,
-    bool HasInstalledHandlers = false);
+    bool HasInstalledHandlers = false)
+{
+    // Existing activity recovery stays enabled while the permission hook is pending.
+    public bool LifecycleHooksActive { get; init; } = State == ActivityHookSetupState.Active;
+}
 
 public sealed record ActivityHookChangePreview(
     ActivityHookChangeKind Kind,

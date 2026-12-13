@@ -43,7 +43,7 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
                 hasInstalledHandlers);
         }
 
-        if (configurationPlan.HasChanges)
+        if (configurationPlan.HasChanges && !configurationPlan.PermissionOnlyUpdate)
         {
             return new ActivityHookSetupStatus(
                 configurationPlan.HasRecognizedHandlers
@@ -58,9 +58,22 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
                     new { cwds = new[] { _workingDirectory } },
                     cancellationToken)
                 .ConfigureAwait(false);
-            return FromTrustEvaluation(CodexHookTrustStatusParser.Parse(
-                result,
-                CodexActivityHookBridge.Command));
+            var lifecycle = CodexHookTrustStatusParser.ParseLifecycle(result);
+            if (configurationPlan.PermissionOnlyUpdate)
+            {
+                return new ActivityHookSetupStatus(ActivityHookSetupState.UpdateRequired)
+                {
+                    LifecycleHooksActive = lifecycle == CodexHookTrustEvaluation.Active
+                };
+            }
+
+            if (lifecycle != CodexHookTrustEvaluation.Active)
+            {
+                return FromTrustEvaluation(lifecycle);
+            }
+
+            return FromTrustEvaluation(CodexHookTrustStatusParser.ParsePermission(result))
+                with { LifecycleHooksActive = true };
         }
         catch (OperationCanceledException)
         {
@@ -68,6 +81,10 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
         }
         catch (Exception ex)
         {
+            if (configurationPlan.PermissionOnlyUpdate)
+            {
+                return new ActivityHookSetupStatus(ActivityHookSetupState.UpdateRequired);
+            }
             return new ActivityHookSetupStatus(
                 ActivityHookSetupState.InstalledStatusUnavailable,
                 ex.Message);

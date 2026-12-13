@@ -27,15 +27,19 @@
   <data name="Main_UpdateOpenError" xml:space="preserve"><value>Windows could not open the widget release page.</value></data>
   <data name="Status_Connecting" xml:space="preserve"><value>Connecting…</value></data>
   <data name="Status_WaitingForCodex" xml:space="preserve"><value>Waiting for Codex</value></data>
-  <data name="Status_LocalWaiting" xml:space="preserve"><value>Local only · waiting for sync</value></data>
+  <data name="Status_Waiting" xml:space="preserve"><value>Waiting for sync</value></data>
   <data name="Status_Offline" xml:space="preserve"><value>Usage unavailable</value></data>
   <data name="Status_Stale" xml:space="preserve"><value>Update failed · last reading</value></data>
-  <data name="Activity_Uncertain" xml:space="preserve"><value>Activity could not be confirmed</value></data>
-  <data name="Status_LocalRetry" xml:space="preserve"><value>Local only · select refresh to retry</value></data>
+  <data name="Activity_SessionStatus" xml:space="preserve"><value>Session {0} · {1}</value></data>
+  <data name="Activity_Running" xml:space="preserve"><value>Running</value></data>
+  <data name="Activity_Unconfirmed" xml:space="preserve"><value>Unconfirmed</value></data>
+  <data name="Activity_Failed" xml:space="preserve"><value>Failed</value></data>
+  <data name="Activity_Completed" xml:space="preserve"><value>Completed</value></data>
+  <data name="Status_Retry" xml:space="preserve"><value>Select refresh to retry</value></data>
   <data name="Status_Syncing" xml:space="preserve"><value>Syncing…</value></data>
-  <data name="Status_LivePlan" xml:space="preserve"><value>Live · {0}</value></data>
+  <data name="Status_SyncedPlan" xml:space="preserve"><value>{0} · Synced</value></data>
   <data name="Status_HeadlineRemaining" xml:space="preserve"><value>{0} remaining</value></data>
-  <data name="Status_LocalUpdated" xml:space="preserve"><value>Local only · updated {0}</value></data>
+  <data name="Status_Updated" xml:space="preserve"><value>Updated {0}</value></data>
   <data name="Status_NoLimits" xml:space="preserve"><value>No subscription limits returned. Run codex login first.</value></data>
   <data name="Error_CliNotFound" xml:space="preserve"><value>Codex CLI was not found on PATH.</value></data>
   <data name="Error_LoginRequired" xml:space="preserve"><value>Run codex login, then refresh.</value></data>
@@ -109,6 +113,7 @@
   <data name="Settings_AboutName" xml:space="preserve"><value>StellaTide</value></data>
   <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT License</value></data>
   <data name="Settings_AboutOrigin" xml:space="preserve"><value>Based on Codex Usage Widget by Ognjen Marinković</value></data>
+  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>StellaTide processes data locally and does not upload conversations, usage records, or diagnostic logs. The Codex CLI checks account usage online.</value></data>
   <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows could not open the GitHub page.</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>Choose how StellaTide looks and behaves.</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
@@ -162,6 +167,8 @@
   <data name="Settings_Layout_Detailed" xml:space="preserve"><value>Detailed</value></data>
   <data name="Settings_Layout_DetailedDescription" xml:space="preserve"><value>Full usage breakdown</value></data>
   <data name="Settings_Layout_DetailedAutomation" xml:space="preserve"><value>Use detailed widget layout</value></data>
+  <data name="Settings_HideScrollBars" xml:space="preserve"><value>Hide scroll bars</value></data>
+  <data name="Settings_HideScrollBarsDescription" xml:space="preserve"><value>Hide scroll bars in the main panel and Settings. You can still scroll with the mouse wheel or touchpad.</value></data>
   <data name="Settings_SectionUsage" xml:space="preserve"><value>USAGE</value></data>
   <data name="Settings_DisplayedLimit_Title" xml:space="preserve"><value>Displayed limit</value></data>
   <data name="Settings_DisplayedLimit_Description" xml:space="preserve"><value>Choose the limit shown in the widget, taskbar label, and tray icon.</value></data>
@@ -197,8 +204,12 @@
   <data name="Settings_TimeFormat_TwelveHourDescription" xml:space="preserve"><value>Show times such as 2:05 PM</value></data>
   <data name="Settings_TimeFormat_TwelveHourAutomation" xml:space="preserve"><value>Use 12-hour time format</value></data>
   <data name="Activity_Title" xml:space="preserve"><value>Codex activity</value></data>
-  <data name="Activity_Description" xml:space="preserve"><value>Show when a local Codex turn is running</value></data>
-  <data name="Activity_Privacy" xml:space="preserve"><value>Privacy: only activity type, session ID, and turn ID travel through a local user-only pipe. Prompts and responses never leave Codex.</value></data>
+  <data name="Activity_Description" xml:space="preserve"><value>Show one dot per local session</value></data>
+  <data name="Activity_WaitingForApproval" xml:space="preserve"><value>Waiting for approval</value></data>
+  <data name="Activity_AddPermission" xml:space="preserve"><value>Your four activity hooks are working. Add PermissionRequest for a purple dot when Codex requests approval.</value></data>
+  <data name="Activity_TrustPermission" xml:space="preserve"><value>Your four activity hooks are working. Review and trust StellaTide’s PermissionRequest in /hooks to enable approval reminders.</value></data>
+  <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>Activity monitoring is active. The trust status of PermissionRequest is unavailable.</value></data>
+  <data name="Activity_Privacy" xml:space="preserve"><value>StellaTide checks local hooks, task events and read status. It saves only session and turn IDs, states and times. It never saves or uploads conversations or makes approval decisions.</value></data>
   <data name="Activity_RemoveHooks" xml:space="preserve"><value>Remove hooks</value></data>
   <data name="Activity_CopyHooksTooltip" xml:space="preserve"><value>Copies /hooks and opens Codex</value></data>
   <data name="Activity_Checking" xml:space="preserve"><value>Checking Codex…</value></data>
@@ -206,7 +217,7 @@
   <data name="Activity_OpenInCodex" xml:space="preserve"><value>Open in Codex</value></data>
   <data name="Activity_ReviewHooks" xml:space="preserve"><value>Review hooks</value></data>
   <data name="Activity_SetupRequired" xml:space="preserve"><value>Setup required</value></data>
-  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>Install four local StellaTide hooks to show activity dots while Codex works. Review the changes to hooks.json before installing.</value></data>
+  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>Install five local StellaTide hooks to show activity and approval requests. Review the changes to hooks.json before installing.</value></data>
   <data name="Activity_UpdateAvailable" xml:space="preserve"><value>Update available</value></data>
   <data name="Activity_UpdateDescription" xml:space="preserve"><value>Activity handlers from an older widget version are installed. Update them to the faster, path-independent bridge after reviewing the exact change.</value></data>
   <data name="Activity_ReviewUpdate" xml:space="preserve"><value>Review update</value></data>
@@ -214,7 +225,7 @@
   <data name="Activity_ApprovalDescription" xml:space="preserve"><value>Hooks are installed. Approve their exact definitions once in Codex before they can run.</value></data>
   <data name="Activity_ApproveInCodex" xml:space="preserve"><value>Approve in Codex</value></data>
   <data name="Activity_Ready" xml:space="preserve"><value>Activity dots are ready</value></data>
-  <data name="Activity_ReadyDescription" xml:space="preserve"><value>All four StellaTide hooks are installed and trusted.</value></data>
+  <data name="Activity_ReadyDescription" xml:space="preserve"><value>All five hooks are trusted. Purple indicates a pending approval. Green and red clear when Codex marks the thread read.</value></data>
   <data name="Activity_ReviewRequired" xml:space="preserve"><value>Review required</value></data>
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex paused the changed definitions. Review them again before activity reporting resumes.</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>Review in Codex</value></data>
@@ -228,8 +239,8 @@
   <data name="Activity_SetupUnavailableDescription" xml:space="preserve"><value>The activity hook configuration could not be read.</value></data>
   <data name="Activity_SetupErrorDetail" xml:space="preserve"><value>The activity hook setup could not be completed. {0}</value></data>
   <data name="Activity_StatusTimeout" xml:space="preserve"><value>Codex did not report hook status in time. Check that the CLI is available, then try again.</value></data>
-  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Codex is open. Paste /hooks and approve the four StellaTide hooks. Status refreshes when you return here.</value></data>
-  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Codex is open. Type /hooks and approve the four StellaTide hooks. Status refreshes when you return here.</value></data>
+  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Paste /hooks in Codex and review any unapproved StellaTide hooks. Status refreshes when you return here.</value></data>
+  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Type /hooks in Codex and review any unapproved StellaTide hooks. Status refreshes when you return here.</value></data>
   <data name="Activity_ReviewTitle" xml:space="preserve"><value>Review Codex activity hooks</value></data>
   <data name="Activity_ReviewInstallHeading" xml:space="preserve"><value>Review activity hook installation</value></data>
   <data name="Activity_ReviewRemoveHeading" xml:space="preserve"><value>Review activity hook removal</value></data>
@@ -252,9 +263,7 @@
   <data name="Tray_CheckUpdates" xml:space="preserve"><value>Check for updates...</value></data>
   <data name="Tray_Unavailable" xml:space="preserve"><value>StellaTide · Codex · unavailable</value></data>
   <data name="Tray_Remaining" xml:space="preserve"><value>StellaTide · Codex · {0}% remaining</value></data>
-  <data name="Taskbar_OpenWidget" xml:space="preserve"><value>Open widget</value></data>
   <data name="Taskbar_PreviewActivity" xml:space="preserve"><value>Preview activity animation</value></data>
-  <data name="Taskbar_UseDesktopWidget" xml:space="preserve"><value>Use desktop widget</value></data>
   <data name="Taskbar_UsageUnavailable" xml:space="preserve"><value>Codex usage is currently unavailable.</value></data>
   <data name="Taskbar_Remaining" xml:space="preserve"><value>{0}: {1}% remaining</value></data>
   <data name="Taskbar_RemainingWithReset" xml:space="preserve"><value>{0}: {1}% remaining · resets {2}</value></data>

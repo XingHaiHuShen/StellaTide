@@ -4,14 +4,23 @@ namespace StellaTide.Infrastructure.Codex.Hooks;
 
 internal static class CodexActivityHookDefinition
 {
-    private static readonly JsonObject CurrentHandler = new()
+    public const string PermissionEvent = "PermissionRequest";
+    private static readonly JsonObject LifecycleHandler = Handler(CodexActivityHookBridge.Command);
+    private static readonly JsonObject PermissionHandler = Handler(CodexActivityHookBridge.PermissionCommand);
+
+    private static JsonObject Handler(string command) => new()
     {
         ["type"] = "command",
-        ["command"] = CodexActivityHookBridge.Command,
+        ["command"] = command,
         ["timeout"] = CodexActivityHookBridge.HookTimeoutSeconds
     };
 
-    public static JsonObject CreateCurrentHandler() => CurrentHandler.DeepClone().AsObject();
+    private static JsonObject ExpectedHandler(string eventName) =>
+        eventName == PermissionEvent ? PermissionHandler : LifecycleHandler;
 
-    public static bool IsRecognized(JsonNode? handler) => JsonNode.DeepEquals(handler, CurrentHandler);
+    public static JsonObject CreateCurrentHandler(string eventName) =>
+        ExpectedHandler(eventName).DeepClone().AsObject();
+
+    public static bool IsRecognized(string eventName, JsonNode? handler) =>
+        JsonNode.DeepEquals(handler, ExpectedHandler(eventName));
 }

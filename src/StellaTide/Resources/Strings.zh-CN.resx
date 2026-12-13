@@ -27,15 +27,19 @@
   <data name="Main_UpdateOpenError" xml:space="preserve"><value>Windows 无法打开小组件的发布页面。</value></data>
   <data name="Status_Connecting" xml:space="preserve"><value>正在连接…</value></data>
   <data name="Status_WaitingForCodex" xml:space="preserve"><value>正在等待 Codex</value></data>
-  <data name="Status_LocalWaiting" xml:space="preserve"><value>仅限本机 · 等待同步</value></data>
+  <data name="Status_Waiting" xml:space="preserve"><value>等待同步</value></data>
   <data name="Status_Offline" xml:space="preserve"><value>用量暂不可用</value></data>
   <data name="Status_Stale" xml:space="preserve"><value>更新失败 · 上次数据</value></data>
-  <data name="Activity_Uncertain" xml:space="preserve"><value>活动状态暂时无法确认</value></data>
-  <data name="Status_LocalRetry" xml:space="preserve"><value>仅限本机 · 请选择刷新后重试</value></data>
+  <data name="Activity_SessionStatus" xml:space="preserve"><value>会话 {0} · {1}</value></data>
+  <data name="Activity_Running" xml:space="preserve"><value>运行中</value></data>
+  <data name="Activity_Unconfirmed" xml:space="preserve"><value>状态待确认</value></data>
+  <data name="Activity_Failed" xml:space="preserve"><value>本轮报错</value></data>
+  <data name="Activity_Completed" xml:space="preserve"><value>正常完成</value></data>
+  <data name="Status_Retry" xml:space="preserve"><value>点击刷新重试</value></data>
   <data name="Status_Syncing" xml:space="preserve"><value>正在同步…</value></data>
-  <data name="Status_LivePlan" xml:space="preserve"><value>实时 · {0}</value></data>
+  <data name="Status_SyncedPlan" xml:space="preserve"><value>{0} · 已同步</value></data>
   <data name="Status_HeadlineRemaining" xml:space="preserve"><value>剩余 {0}</value></data>
-  <data name="Status_LocalUpdated" xml:space="preserve"><value>仅限本机 · 更新于 {0}</value></data>
+  <data name="Status_Updated" xml:space="preserve"><value>更新于 {0}</value></data>
   <data name="Status_NoLimits" xml:space="preserve"><value>未返回订阅用量限制。请先运行 codex login。</value></data>
   <data name="Error_CliNotFound" xml:space="preserve"><value>在 PATH 中找不到 Codex CLI。</value></data>
   <data name="Error_LoginRequired" xml:space="preserve"><value>请运行 codex login，然后刷新。</value></data>
@@ -109,6 +113,7 @@
   <data name="Settings_AboutName" xml:space="preserve"><value>星汐 StellaTide</value></data>
   <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT 许可证</value></data>
   <data name="Settings_AboutOrigin" xml:space="preserve"><value>基于 Ognjen Marinković 的 Codex Usage Widget</value></data>
+  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>星汐在本机运行，不上传对话内容、用量记录或诊断日志。&#10;账号用量由 Codex CLI 联网查询。</value></data>
   <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows 无法打开 GitHub 页面。</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>选择星汐的外观和行为。</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
@@ -162,6 +167,8 @@
   <data name="Settings_Layout_Detailed" xml:space="preserve"><value>详情</value></data>
   <data name="Settings_Layout_DetailedDescription" xml:space="preserve"><value>显示完整用量明细</value></data>
   <data name="Settings_Layout_DetailedAutomation" xml:space="preserve"><value>使用详情布局</value></data>
+  <data name="Settings_HideScrollBars" xml:space="preserve"><value>隐藏滚动条</value></data>
+  <data name="Settings_HideScrollBarsDescription" xml:space="preserve"><value>隐藏主面板和设置页的滚动条，仍可用滚轮或触控板滚动。</value></data>
   <data name="Settings_SectionUsage" xml:space="preserve"><value>用量</value></data>
   <data name="Settings_DisplayedLimit_Title" xml:space="preserve"><value>显示的限制</value></data>
   <data name="Settings_DisplayedLimit_Description" xml:space="preserve"><value>选择小组件、任务栏标签和托盘图标显示的限制。</value></data>
@@ -197,8 +204,12 @@
   <data name="Settings_TimeFormat_TwelveHourDescription" xml:space="preserve"><value>以 下午 2:05 等格式显示时间</value></data>
   <data name="Settings_TimeFormat_TwelveHourAutomation" xml:space="preserve"><value>使用 12 小时制</value></data>
   <data name="Activity_Title" xml:space="preserve"><value>Codex 运行状态</value></data>
-  <data name="Activity_Description" xml:space="preserve"><value>Codex 本地任务运行时显示状态点</value></data>
-  <data name="Activity_Privacy" xml:space="preserve"><value>隐私说明：只有活动类型、会话 ID 和任务 ID 会通过仅限当前用户的本地管道传输。提示词和回复始终留在 Codex 中。</value></data>
+  <data name="Activity_Description" xml:space="preserve"><value>每个本机会话显示一个状态点</value></data>
+  <data name="Activity_WaitingForApproval" xml:space="preserve"><value>等待授权</value></data>
+  <data name="Activity_AddPermission" xml:space="preserve"><value>现有四项钩子运行正常。新增 PermissionRequest 后，紫点会提示你回到 Codex 处理授权。</value></data>
+  <data name="Activity_TrustPermission" xml:space="preserve"><value>现有四项钩子运行正常。请在 Codex 的 /hooks 中检查并信任星汐的 PermissionRequest，启用紫色等待授权提示。</value></data>
+  <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>会话监测已启用。暂时无法确认 PermissionRequest 的信任状态。</value></data>
+  <data name="Activity_Privacy" xml:space="preserve"><value>星汐在本机接收钩子、补查任务事件并查询已读标记。仅保存会话和轮次 ID、状态及时间，不保存或上传对话正文，也不代你授权。</value></data>
   <data name="Activity_RemoveHooks" xml:space="preserve"><value>移除钩子</value></data>
   <data name="Activity_CopyHooksTooltip" xml:space="preserve"><value>复制 /hooks 并打开 Codex</value></data>
   <data name="Activity_Checking" xml:space="preserve"><value>正在检查 Codex…</value></data>
@@ -206,7 +217,7 @@
   <data name="Activity_OpenInCodex" xml:space="preserve"><value>在 Codex 中打开</value></data>
   <data name="Activity_ReviewHooks" xml:space="preserve"><value>检查钩子</value></data>
   <data name="Activity_SetupRequired" xml:space="preserve"><value>需要设置</value></data>
-  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>安装星汐的四项本地钩子，在 Codex 工作时显示任务栏状态点。安装前可查看 hooks.json 的改动。</value></data>
+  <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>安装星汐的五项本地钩子，显示会话状态和授权请求。安装前可检查 hooks.json 的改动。</value></data>
   <data name="Activity_UpdateAvailable" xml:space="preserve"><value>有可用更新</value></data>
   <data name="Activity_UpdateDescription" xml:space="preserve"><value>已安装旧版小组件的活动处理程序。检查确切改动后，可将其更新为更快且不依赖路径的桥接程序。</value></data>
   <data name="Activity_ReviewUpdate" xml:space="preserve"><value>检查更新</value></data>
@@ -214,7 +225,7 @@
   <data name="Activity_ApprovalDescription" xml:space="preserve"><value>钩子已安装。需要在 Codex 中批准一次确切定义，钩子才能运行。</value></data>
   <data name="Activity_ApproveInCodex" xml:space="preserve"><value>在 Codex 中批准</value></data>
   <data name="Activity_Ready" xml:space="preserve"><value>运行状态点已就绪</value></data>
-  <data name="Activity_ReadyDescription" xml:space="preserve"><value>星汐的四项钩子均已安装并受信任。</value></data>
+  <data name="Activity_ReadyDescription" xml:space="preserve"><value>五项钩子均已受信任。紫点表示等待授权，绿点和红点在对话标为已读后消失。</value></data>
   <data name="Activity_ReviewRequired" xml:space="preserve"><value>需要检查</value></data>
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex 已暂停改动过的定义。请重新检查，活动报告随后会恢复。</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>在 Codex 中检查</value></data>
@@ -228,8 +239,8 @@
   <data name="Activity_SetupUnavailableDescription" xml:space="preserve"><value>无法读取活动钩子配置。</value></data>
   <data name="Activity_SetupErrorDetail" xml:space="preserve"><value>无法完成活动钩子设置。{0}</value></data>
   <data name="Activity_StatusTimeout" xml:space="preserve"><value>Codex 未及时返回钩子状态。请检查 CLI 是否可用，然后重试。</value></data>
-  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>Codex 已打开。请粘贴 /hooks 并批准星汐的四项钩子。返回此处时会刷新状态。</value></data>
-  <data name="Activity_CodexOpenType" xml:space="preserve"><value>Codex 已打开。请输入 /hooks 并批准星汐的四项钩子。返回此处时会刷新状态。</value></data>
+  <data name="Activity_CodexOpenCopied" xml:space="preserve"><value>请在 Codex 中粘贴 /hooks，检查并信任星汐尚未获批的钩子。返回时会刷新状态。</value></data>
+  <data name="Activity_CodexOpenType" xml:space="preserve"><value>请在 Codex 中输入 /hooks，检查并信任星汐尚未获批的钩子。返回时会刷新状态。</value></data>
   <data name="Activity_ReviewTitle" xml:space="preserve"><value>检查 Codex 活动钩子</value></data>
   <data name="Activity_ReviewInstallHeading" xml:space="preserve"><value>检查活动钩子安装</value></data>
   <data name="Activity_ReviewRemoveHeading" xml:space="preserve"><value>检查活动钩子移除</value></data>
@@ -252,9 +263,7 @@
   <data name="Tray_CheckUpdates" xml:space="preserve"><value>检查更新...</value></data>
   <data name="Tray_Unavailable" xml:space="preserve"><value>星汐 · Codex · 暂不可用</value></data>
   <data name="Tray_Remaining" xml:space="preserve"><value>星汐 · Codex · 剩余 {0}%</value></data>
-  <data name="Taskbar_OpenWidget" xml:space="preserve"><value>打开小组件</value></data>
   <data name="Taskbar_PreviewActivity" xml:space="preserve"><value>预览活动动画</value></data>
-  <data name="Taskbar_UseDesktopWidget" xml:space="preserve"><value>使用桌面小组件</value></data>
   <data name="Taskbar_UsageUnavailable" xml:space="preserve"><value>Codex 用量当前不可用。</value></data>
   <data name="Taskbar_Remaining" xml:space="preserve"><value>{0}：剩余 {1}%</value></data>
   <data name="Taskbar_RemainingWithReset" xml:space="preserve"><value>{0}：剩余 {1}% · {2} 重置</value></data>

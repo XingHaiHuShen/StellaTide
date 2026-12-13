@@ -35,17 +35,20 @@ conversation history. The widget checks for changed state files every 500 ms,
 deduplicates live/recovered signals and can recover delivery after a brief outage
 or a widget restart. A late stop cannot overwrite the state of a newer turn.
 
-Completion checks use a separate app-server connection every three seconds.
-Failures log the actual reason. If all tracked activity is unconfirmed, the UI
-shows a dim idle dot with an uncertainty tooltip instead of an endless running
-animation. A confirmed running chat remains visible even if another chat's state
-is uncertain. Recovered starts from before the widget launched are unconfirmed
-until a new live event or explicit completion arrives; they are never assumed
-to be active solely because a file exists.
+The main panel and taskbar track each session independently. The panel shows up
+to six dots plus overflow and the taskbar switches to a count above 25 sessions.
+When hooks are enabled and trusted, StellaTide checks local session
+logs for missed task events, including progress on a turn that predates launch.
+The activity connection checks exact turn metadata every three seconds and
+immediately after a stop. A positive running result clears uncertainty.
+Verified terminal turns are acknowledged in the recovery file only if the
+session, turn and original timestamp still match. Historical results do not
+replay completion alerts. See [activity recovery](ACTIVITY_DOTS.md#runtime-behavior-and-recovery).
 
 [Hook setup](ACTIVITY_DOTS.md) uses `hooks.json` in `CODEX_HOME` (default `~/.codex`).
-Approve the four StellaTide definitions through `/hooks` even if you trusted Codex Usage
-Widget. Both apps can keep their own handlers. Only Codex manages trust.
+Approve StellaTide's five definitions through `/hooks` even if you trusted Codex Usage
+Widget. For an existing four-hook StellaTide setup, only the new `PermissionRequest`
+handler needs trust. Both apps can keep their own handlers. Only Codex manages trust.
 
 ## Validation and maintenance
 

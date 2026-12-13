@@ -65,7 +65,8 @@
                     <ColumnDefinition Width="{Binding GapWidth}" />
                     <ColumnDefinition Width="{Binding GapTrailing}" />
                 </Grid.ColumnDefinitions>
-                <Border Grid.Column="1" ClipToBounds="True" Opacity="0.58">
+                <Border x:Name="ReferenceStripes" Grid.Column="1"
+                        CornerRadius="{StaticResource UsageProgressRadius}" Opacity="0.58">
                     <Border.Background>
                         <DrawingBrush TileMode="Tile" Viewport="0,0,6,6"
                                       ViewportUnits="Absolute" Viewbox="0,0,6,6" ViewboxUnits="Absolute">

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
@@ -28,6 +27,7 @@ public partial class MainWindow : Window
     private readonly ICodexLauncher _codexLauncher;
     private readonly DisplayModeStore _displayModeStore;
     private readonly WidgetDensityStore _densityStore;
+    private readonly ScrollBarPreferenceStore _scrollBarStore;
     private readonly StartupRegistrationService _startupRegistration;
     private readonly TrayIconService _trayIcon;
     private readonly AppThemeController _themeController;
@@ -39,8 +39,7 @@ public partial class MainWindow : Window
     private double _overviewScrollOffset;
     private WidgetDisplayMode _displayMode;
     private WidgetDensity _density;
-    private bool _isRealActivityActive;
-    private bool _isActivityUncertain;
+    private IReadOnlyList<CodexSessionActivity> _sessions = [];
     private bool _isActivityPreviewEnabled;
     private bool _shutdownStarted;
 
@@ -52,6 +51,7 @@ public partial class MainWindow : Window
         ICodexLauncher codexLauncher,
         DisplayModeStore displayModeStore,
         WidgetDensityStore densityStore,
+        ScrollBarPreferenceStore scrollBarStore,
         StartupRegistrationService startupRegistration,
         TrayIconService trayIcon,
         AppThemeController themeController,
@@ -64,6 +64,7 @@ public partial class MainWindow : Window
         _codexLauncher = codexLauncher;
         _displayModeStore = displayModeStore;
         _densityStore = densityStore;
+        _scrollBarStore = scrollBarStore;
         _startupRegistration = startupRegistration;
         _trayIcon = trayIcon;
         _themeController = themeController;
@@ -73,6 +74,7 @@ public partial class MainWindow : Window
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
+        DetailedView.HideScrollBars = _scrollBarStore.LoadHidden();
         _taskbarLabel.SetTimeFormatPreference(_usage.TimeFormat);
         DataContext = _usage.Current;
         _quotaSubscription = _usage.Quota.Subscribe(ApplyUsage);
@@ -93,10 +95,7 @@ public partial class MainWindow : Window
             ShowSettings();
             _settingsView?.ShowPluginPage();
         };
-        _activityMonitor.ActivityChanged += ActivityMonitorOnActivityChanged;
-        _activityMonitor.ActivityUncertainChanged += ActivityMonitorOnUncertaintyChanged;
-        _taskbarLabel.OpenRequested += (_, _) =>
-            Dispatcher.BeginInvoke(_widgetVisibility.Show, DispatcherPriority.ApplicationIdle);
+        _activityMonitor.SessionsChanged += ActivityMonitorOnSessionsChanged;
         _taskbarLabel.ToggleRequested += (_, _) => _widgetVisibility.Toggle();
         _taskbarLabel.RefreshRequested += (_, _) =>
             Dispatcher.BeginInvoke(() => _ = RefreshAsync());
@@ -107,8 +106,6 @@ public partial class MainWindow : Window
                 _isActivityPreviewEnabled = _taskbarLabel.IsActivityPreviewEnabled;
                 ApplyActivityIndicatorState();
             });
-        _taskbarLabel.DesktopModeRequested += (_, _) =>
-            Dispatcher.BeginInvoke(() => SetDisplayMode(WidgetDisplayMode.DesktopWidget));
         _taskbarLabel.UpdateCheckRequested += (_, _) =>
             Dispatcher.BeginInvoke(CheckForUpdates);
         _taskbarLabel.ExitRequested += (_, _) => Dispatcher.BeginInvoke(ExitApplication);
@@ -151,29 +148,21 @@ public partial class MainWindow : Window
         await _usage.StartAsync();
     }
 
-    private void ActivityMonitorOnActivityChanged(bool isActive) =>
+    private void ActivityMonitorOnSessionsChanged(IReadOnlyList<CodexSessionActivity> sessions) =>
         Dispatcher.BeginInvoke(() =>
         {
-            _isRealActivityActive = isActive;
+            _sessions = sessions;
             ApplyActivityIndicatorState();
         });
 
     private void ApplyActivityIndicatorState()
     {
-        var uncertain = _isActivityUncertain && !_isActivityPreviewEnabled;
-        var isActive = (_isRealActivityActive && !uncertain) || _isActivityPreviewEnabled;
-        WidgetActivityDots.Opacity = uncertain ? 0.4 : 1;
-        WidgetActivityDots.ShowIdleDot = uncertain;
-        WidgetActivityDots.ToolTip = uncertain ? Strings.Get("Activity_Uncertain") : Strings.Get("Main_ActivityRunning");
-        WidgetActivityDots.IsActive = isActive;
-        _taskbarLabel.SetActivityState(isActive, uncertain);
+        IReadOnlyList<CodexSessionActivity> sessions = _isActivityPreviewEnabled
+            ? [new("preview", "preview", CodexTurnStatus.Running)]
+            : _sessions;
+        WidgetActivityDots.Update(sessions);
+        _taskbarLabel.SetActivityState(sessions);
     }
-
-    private void ActivityMonitorOnUncertaintyChanged(bool uncertain) => Dispatcher.BeginInvoke(() =>
-    {
-        _isActivityUncertain = uncertain;
-        ApplyActivityIndicatorState();
-    });
 
     private void ApplyUsage(UsageWidgetViewModel model)
     {
@@ -313,10 +302,16 @@ public partial class MainWindow : Window
             _themeController.AccentPalette,
             _languageController.Preference,
             _usage.TimeFormat,
-            _plugins.Selection);
+            _plugins.Selection,
+            DetailedView.HideScrollBars);
         view.ThemePreferenceChanged += _themeController.SetPreference;
         view.AccentPaletteChanged += _themeController.SetAccentPalette;
         view.WidgetDensityChanged += SetDensity;
+        view.HideScrollBarsChanged += hidden =>
+        {
+            DetailedView.HideScrollBars = hidden;
+            _scrollBarStore.SaveHidden(hidden);
+        };
         view.DisplayedLimitPreferenceChanged += _usage.SetDisplayedLimit;
         view.StartWithWindowsChanged += SetStartupRegistration;
         view.LanguagePreferenceChanged += SetLanguagePreference;
@@ -552,8 +547,7 @@ public partial class MainWindow : Window
         _taskbarLabel.CloseLabel();
         _quotaSubscription.Dispose();
         DetailedView.Detach();
-        _activityMonitor.ActivityChanged -= ActivityMonitorOnActivityChanged;
-        _activityMonitor.ActivityUncertainChanged -= ActivityMonitorOnUncertaintyChanged;
+        _activityMonitor.SessionsChanged -= ActivityMonitorOnSessionsChanged;
         if (closeAction == MainWindowCloseAction.CloseAndShutdownApplication)
         {
             System.Windows.Application.Current.Shutdown();

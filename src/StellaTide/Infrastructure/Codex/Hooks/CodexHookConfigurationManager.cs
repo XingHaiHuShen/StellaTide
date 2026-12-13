@@ -9,7 +9,8 @@ namespace StellaTide.Infrastructure.Codex.Hooks;
 
 public sealed partial class CodexHookConfigurationManager
 {
-    private static readonly string[] ActivityEvents = ["UserPromptSubmit", "Stop", "SessionEnd", "Interrupt"];
+    private static readonly string[] ActivityEvents =
+        ["UserPromptSubmit", "Stop", "SessionEnd", "Interrupt", CodexActivityHookDefinition.PermissionEvent];
     private static readonly JsonSerializerOptions IndentedJson = new()
     {
         WriteIndented = true,
@@ -131,6 +132,7 @@ public sealed partial class CodexHookConfigurationManager
 
         var changed = false;
         var hasRecognizedHandlers = false;
+        var lifecycleChanged = false;
         foreach (var eventName in ActivityEvents)
         {
             if (hooks[eventName] is not null && hooks[eventName] is not JsonArray)
@@ -143,7 +145,7 @@ public sealed partial class CodexHookConfigurationManager
             }
 
             var groups = hooks[eventName] as JsonArray;
-            var recognizedCount = groups is null ? 0 : CountRecognizedHandlers(groups);
+            var recognizedCount = groups is null ? 0 : CountRecognizedHandlers(eventName, groups);
             hasRecognizedHandlers |= recognizedCount > 0;
             if (install)
             {
@@ -151,18 +153,23 @@ public sealed partial class CodexHookConfigurationManager
                 hooks[eventName] = groups;
                 if (recognizedCount != 1)
                 {
-                    RemoveRecognizedHandlers(groups);
+                    RemoveRecognizedHandlers(eventName, groups);
                     groups.Add(new JsonObject
                     {
                         ["hooks"] = new JsonArray(
-                            CodexActivityHookDefinition.CreateCurrentHandler())
+                            CodexActivityHookDefinition.CreateCurrentHandler(eventName))
                     });
                     changed = true;
+                    lifecycleChanged |= eventName != CodexActivityHookDefinition.PermissionEvent;
                 }
             }
-            else if (groups is not null)
+            else if (groups is not null && RemoveRecognizedHandlers(eventName, groups))
             {
-                changed |= RemoveRecognizedHandlers(groups);
+                changed = true;
+                if (groups.Count == 0)
+                {
+                    hooks.Remove(eventName);
+                }
             }
         }
 
@@ -182,7 +189,10 @@ public sealed partial class CodexHookConfigurationManager
             originalExisted,
             originalContent,
             CodexHookConfigurationErrorKind.None,
-            hasRecognizedHandlers);
+            hasRecognizedHandlers)
+        {
+            PermissionOnlyUpdate = install && !lifecycleChanged
+        };
     }
 
     private string? GetDisabledFeatureError()
@@ -218,20 +228,26 @@ public sealed partial class CodexHookConfigurationManager
         }
     }
 
-    private static int CountRecognizedHandlers(JsonArray groups) =>
+    private static bool IsManagedGroup(string eventName, JsonObject group) =>
+        eventName != CodexActivityHookDefinition.PermissionEvent ||
+        group.Count == 1 && group.ContainsKey("hooks");
+
+    private static int CountRecognizedHandlers(string eventName, JsonArray groups) =>
         groups
             .OfType<JsonObject>()
+            .Where(group => IsManagedGroup(eventName, group))
             .Select(group => group["hooks"])
             .OfType<JsonArray>()
             .SelectMany(handlers => handlers)
-            .Count(CodexActivityHookDefinition.IsRecognized);
+            .Count(handler => CodexActivityHookDefinition.IsRecognized(eventName, handler));
 
-    private static bool RemoveRecognizedHandlers(JsonArray groups)
+    private static bool RemoveRecognizedHandlers(string eventName, JsonArray groups)
     {
         var changed = false;
         for (var groupIndex = groups.Count - 1; groupIndex >= 0; groupIndex--)
         {
             if (groups[groupIndex] is not JsonObject group ||
+                !IsManagedGroup(eventName, group) ||
                 group["hooks"] is not JsonArray handlers)
             {
                 continue;
@@ -240,7 +256,7 @@ public sealed partial class CodexHookConfigurationManager
             var removedFromGroup = false;
             for (var index = handlers.Count - 1; index >= 0; index--)
             {
-                if (CodexActivityHookDefinition.IsRecognized(handlers[index]))
+                if (CodexActivityHookDefinition.IsRecognized(eventName, handlers[index]))
                 {
                     handlers.RemoveAt(index);
                     changed = true;
@@ -330,6 +346,8 @@ public sealed class CodexHookConfigurationPlan
     public CodexHookConfigurationErrorKind ErrorKind { get; }
 
     public bool HasRecognizedHandlers { get; }
+
+    internal bool PermissionOnlyUpdate { get; init; }
 
     internal bool OriginalExisted { get; }
 
