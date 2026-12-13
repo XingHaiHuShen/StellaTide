@@ -1,6 +1,17 @@
 namespace StellaTide.Application;
 
+public enum CodexTurnStatus
+{
+    Unknown,
+    Running,
+    Completed,
+    Interrupted,
+    Failed,
+    NotLoaded,
+    WaitingForApproval
+}
+
 public interface ICodexTurnCompletionReader
 {
-    Task<bool> IsCompletedAsync(string sessionId, string turnId, CancellationToken cancellationToken);
+    Task<CodexTurnStatus> ReadStatusAsync(string sessionId, string turnId, CancellationToken cancellationToken);
 }

@@ -25,7 +25,6 @@ public partial class TaskbarLabelWindow : Window
     private DateTimeOffset? _resetsAt;
     private TimeFormatPreference _timeFormatPreference;
     private bool _labelRequested;
-    private bool _isTaskActive;
     private bool _isClosed;
     private bool _resetMenuPlacementOnClose;
     private int _visibilityUpdateQueued;
@@ -65,8 +64,6 @@ public partial class TaskbarLabelWindow : Window
         };
     }
 
-    public event EventHandler? OpenRequested;
-
     public event EventHandler? ToggleRequested;
 
     public event EventHandler? RefreshRequested;
@@ -74,8 +71,6 @@ public partial class TaskbarLabelWindow : Window
     public event EventHandler? SettingsRequested;
 
     public event EventHandler? ActivityPreviewChanged;
-
-    public event EventHandler? DesktopModeRequested;
 
     public event EventHandler? UpdateCheckRequested;
 
@@ -135,13 +130,7 @@ public partial class TaskbarLabelWindow : Window
         }
     }
 
-    public void SetActivityState(bool isActive, bool uncertain = false)
-    {
-        _isTaskActive = isActive;
-        ActivityDots.IsActive = isActive;
-        ActivityDots.Opacity = uncertain ? 0.4 : 1;
-        ActivityDots.ToolTip = uncertain ? Strings.Get("Activity_Uncertain") : null;
-    }
+    public void SetActivityState(IReadOnlyList<CodexSessionActivity> sessions) => ActivityDots.Update(sessions);
 
     public void SetSystemTheme(EffectiveTheme theme)
     {
@@ -151,7 +140,12 @@ public partial class TaskbarLabelWindow : Window
                 ? System.Windows.Media.Color.FromRgb(32, 33, 36)
                 : System.Windows.Media.Color.FromRgb(242, 242, 242));
         Resources["TaskbarTextPrimaryBrush"] = primaryBrush;
-        ActivityDots.DotBrush = primaryBrush;
+        // The taskbar always follows Windows, even with a different panel theme.
+        Resources["TaskbarActivityIdleBrush"] = ActivityBrush(0x737C88, 0xA6ACB5);
+        Resources["ActivityApprovalBrush"] = ActivityBrush(0x783FCA, 0xC7A2FF);
+        Resources["ActivityUncertainBrush"] = ActivityBrush(0xBF6500, 0xFFAD3B);
+        Resources["ActivityCompletedBrush"] = ActivityBrush(0x168247, 0x59D98E);
+        Resources["ActivityFailedBrush"] = ActivityBrush(0xD52E40, 0xFF737D);
         Resources["TaskbarTextSecondaryBrush"] = new System.Windows.Media.SolidColorBrush(
             light
                 ? System.Windows.Media.Color.FromRgb(72, 73, 78)
@@ -160,6 +154,12 @@ public partial class TaskbarLabelWindow : Window
             light
                 ? System.Windows.Media.Color.FromArgb(18, 0, 0, 0)
                 : System.Windows.Media.Color.FromArgb(24, 255, 255, 255));
+
+        System.Windows.Media.SolidColorBrush ActivityBrush(int onLight, int onDark)
+        {
+            var rgb = light ? onLight : onDark;
+            return new(System.Windows.Media.Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+        }
     }
 
     public void SetTimeFormatPreference(TimeFormatPreference preference)
@@ -204,6 +204,7 @@ public partial class TaskbarLabelWindow : Window
         if (e.PropertyName == "Item[]" && !_isClosed)
         {
             UpdateUsage(_limitLabel, _remainingPercent, _resetsAt);
+            ActivityDots.RefreshLabels();
         }
     }
 
@@ -261,9 +262,6 @@ public partial class TaskbarLabelWindow : Window
     private void LabelSurface_OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
         ToggleRequested?.Invoke(this, EventArgs.Empty);
 
-    private void OpenMenuItem_OnClick(object sender, RoutedEventArgs e) =>
-        OpenRequested?.Invoke(this, EventArgs.Empty);
-
     private void RefreshMenuItem_OnClick(object sender, RoutedEventArgs e) =>
         RefreshRequested?.Invoke(this, EventArgs.Empty);
 
@@ -302,9 +300,6 @@ public partial class TaskbarLabelWindow : Window
             TaskbarMenu.IsOpen = false;
         }
     }
-
-    private void DesktopModeMenuItem_OnClick(object sender, RoutedEventArgs e) =>
-        DesktopModeRequested?.Invoke(this, EventArgs.Empty);
 
     private void CheckForUpdatesMenuItem_OnClick(object sender, RoutedEventArgs e) =>
         UpdateCheckRequested?.Invoke(this, EventArgs.Empty);

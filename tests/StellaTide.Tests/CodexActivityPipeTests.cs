@@ -22,6 +22,71 @@ public sealed class CodexActivityPipeTests
     }
 
     [Fact]
+    public async Task PowerShellPermissionHookSendsOnlyIdsAndTimeAndNeverDecides()
+    {
+        var name = UniquePipeName();
+        await using var pipe = new NamedPipeServerStream(
+            name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var connection = pipe.WaitForConnectionAsync(timeout.Token);
+        var command = CodexActivityHookBridge.BuildPermissionCommand(name);
+        Assert.DoesNotContain("activity-state", command, StringComparison.Ordinal);
+        Assert.DoesNotContain("WriteAllText", command, StringComparison.Ordinal);
+        var run = RunPermissionHookAsync(command);
+        await connection;
+        var prefix = new byte[sizeof(int)];
+        await pipe.ReadExactlyAsync(prefix, timeout.Token);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+        Assert.InRange(length, 1, 4096);
+        var data = new byte[length];
+        await pipe.ReadExactlyAsync(data, timeout.Token);
+        var result = await run;
+        Assert.Equal(0, result.Exit);
+        Assert.Empty(result.Output);
+        Assert.Empty(result.Error);
+        using var payload = JsonDocument.Parse(data);
+        var root = payload.RootElement;
+        Assert.Equal(4, root.EnumerateObject().Count());
+        Assert.Equal((int)CodexActivitySignalKind.PermissionRequested, root.GetProperty("Kind").GetInt32());
+        Assert.Equal("session", root.GetProperty("SessionId").GetString());
+        Assert.Equal("turn", root.GetProperty("TurnId").GetString());
+        Assert.True(root.GetProperty("TimestampTicks").GetInt64() > 0);
+    }
+
+    [Fact]
+    public async Task UnreachableWidgetDoesNotChangePermissionPromptOrProduceErrors()
+    {
+        var command = CodexActivityHookBridge.BuildPermissionCommand(UniquePipeName());
+        var result = await RunPermissionHookAsync(command);
+        Assert.Equal(0, result.Exit);
+        Assert.Empty(result.Output);
+        Assert.Empty(result.Error);
+    }
+
+    private static async Task<(int Exit, string Output, string Error)> RunPermissionHookAsync(string command)
+    {
+        var startInfo = new ProcessStartInfo("powershell.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command }
+        };
+        using var process = Process.Start(startInfo)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.StandardInput.WriteAsync("""
+            {"hook_event_name":"PermissionRequest","session_id":"session","turn_id":"turn",
+             "tool_name":"Bash","tool_input":{"command":"private command","description":"private reason"}}
+            """);
+        process.StandardInput.Close();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        return (process.ExitCode, await stdout, await stderr);
+    }
+
+    [Fact]
     public async Task PowerShellBridgeDeliversLifecycleSignalWithoutWidgetExecutable()
     {
         var pipeName = UniquePipeName();

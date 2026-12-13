@@ -8,11 +8,14 @@ namespace StellaTide.Views.ViewModels;
 
 public sealed record UsageWidgetViewModel
 {
+    // The Codex header uses the English base resources. Other text follows the UI language.
+    private static readonly CultureInfo HeaderCulture = CultureInfo.InvariantCulture;
+
     private UsageWidgetViewModel()
     {
     }
 
-    public string StatusText { get; private init; } = Strings.Get("Status_Connecting");
+    public string StatusText { get; private init; } = Strings.GetForCulture("Status_Connecting", HeaderCulture);
 
     public System.Windows.Media.Brush StatusBrush { get; private init; } = BrushFromHex("#D6A15F");
 
@@ -20,7 +23,7 @@ public sealed record UsageWidgetViewModel
 
     public string HeadlineLabel { get; private init; } = Strings.Get("Status_WaitingForCodex");
 
-    public string UpdatedText { get; private init; } = Strings.Get("Status_LocalWaiting");
+    public string UpdatedText { get; private init; } = Strings.Get("Status_Waiting");
 
     public string? WarningText { get; private init; }
 
@@ -49,21 +52,21 @@ public sealed record UsageWidgetViewModel
 
     public static UsageWidgetViewModel Loading(string? updatedText = null) => new()
     {
-        UpdatedText = updatedText ?? Strings.Get("Status_LocalWaiting")
+        UpdatedText = updatedText ?? Strings.Get("Status_Waiting")
     };
 
     public static UsageWidgetViewModel Error(string message) => new()
     {
-        StatusText = Strings.Get("Status_Offline"),
+        StatusText = Strings.GetForCulture("Status_Offline", HeaderCulture),
         StatusBrush = BrushFromHex("#E16D76"),
         HeadlineLabel = string.Empty,
-        UpdatedText = Strings.Get("Status_LocalRetry"),
+        UpdatedText = Strings.Get("Status_Retry"),
         WarningText = message
     };
 
     public UsageWidgetViewModel Stale(string message) => this with
     {
-        StatusText = Strings.Get("Status_Stale"),
+        StatusText = Strings.GetForCulture("Status_Stale", HeaderCulture),
         StatusBrush = BrushFromHex("#D6A15F"),
         WarningText = message,
         ResetCredits = null
@@ -71,7 +74,7 @@ public sealed record UsageWidgetViewModel
 
     public UsageWidgetViewModel Syncing() => this with
     {
-        StatusText = Strings.Get("Status_Syncing"),
+        StatusText = Strings.GetForCulture("Status_Syncing", HeaderCulture),
         StatusBrush = BrushFromHex("#D6A15F")
     };
 
@@ -97,7 +100,7 @@ public sealed record UsageWidgetViewModel
 
         return new UsageWidgetViewModel
         {
-            StatusText = Strings.Format("Status_LivePlan", plan ?? "ChatGPT"),
+            StatusText = Strings.FormatForCulture(HeaderCulture, "Status_SyncedPlan", plan ?? "ChatGPT"),
             StatusBrush = BrushFromHex("#68B88A"),
             HeadlineRemainingText = $"{Math.Round(displayed.RemainingPercent):0}%",
             HeadlineLabel = Strings.Format(
@@ -106,7 +109,7 @@ public sealed record UsageWidgetViewModel
             HeadlineRemainingPercent = displayed.RemainingPercent,
             HeadlineResetsAt = displayed.ResetsAt,
             UpdatedText = Strings.Format(
-                "Status_LocalUpdated",
+                "Status_Updated",
                 TimeTextFormatter.FormatTimeWithSeconds(
                     snapshot.FetchedAt,
                     timeFormatPreference)),

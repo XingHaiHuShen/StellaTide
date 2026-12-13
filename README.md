@@ -46,7 +46,7 @@ On first launch, it imports up to eight display preferences from `%LOCALAPPDATA%
 filling only missing settings. The two apps then keep their preferences separately.
 
 Enable **Start with Windows** separately under **Settings → Run**. To use [activity dots](#activity-dots),
-install StellaTide's four hooks and approve them in Codex even if you trusted the earlier widget.
+install StellaTide's hooks and approve them in Codex even if you trusted the earlier widget.
 
 ## What it shows
 
@@ -60,7 +60,7 @@ install StellaTide's four hooks and approve them in Codex even if you trusted th
   Chinese overrides in Settings
 - Windows regional, 24-hour, and 12-hour time formats selected from Settings
 - A movable, always-on-top desktop widget and a compact label beside the notification area
-- Live task activity dots based on official local Codex lifecycle hooks
+- Per-session activity dots with recovery for missed local Codex hooks
 - Automatic refresh every two minutes plus live rate-limit notifications
 - Fullscreen-aware taskbar behavior, per-monitor DPI support, and optional start with Windows
 - Local logs for diagnostics, with no telemetry or remote backend
@@ -77,7 +77,7 @@ the remaining percentage. The dot turns amber at 25% remaining and red at 10%.
 Use **Settings → Plugins → Detail modules** to switch the three built-in plugins on or off.
 The compact view, taskbar and tray keep showing fresh quota readings when you disable
 Overview or Credits & Limits.
-Turning off Token Activity stops both account token requests and local session scans.
+Turning off Token Activity stops both account token requests and local token scans.
 Switching to Compact leaves enabled plugins running.
 
 Under **Usage display**, choose `5h limit`, `Weekly limit`, or `Most constrained`.
@@ -105,27 +105,44 @@ trying again in StellaTide.
 
 ![Codex Usage Widget taskbar label preview](docs/images/taskbar-label.png)
 
-Select the `−` button to move the widget to the taskbar. Right-click the taskbar label or
-tray icon to refresh, change the display mode, open Settings, check for updates, or exit.
+Select the `−` button to move the widget to the taskbar. Left-click the taskbar label
+to show or hide the panel. Right-click it to refresh, open Settings, check for updates,
+or exit. The tray icon menu also lets you change the display mode.
 The gear button opens Settings inside the widget. Language, time format,
 theme, accent color, widget layout, displayed limit, and Start with Windows changes apply as
 soon as they are selected.
+Under **Settings → Interface → Display**, **Hide scroll bars** hides the bars in
+both Details and Settings. The mouse wheel and touchpad still scroll the content.
 Find **About** at the bottom of **Settings → Run**. **Check for updates** opens
 [StellaTide releases](https://github.com/XingHaiHuShen/StellaTide/releases).
 
 ## Activity dots
 
-Activity dots show whether at least one local Codex turn is running. Updates come from the
-official Codex lifecycle hooks through a current-user-only named pipe. These signals
-exclude prompt text, responses, transcript paths, and model output.
+The main panel shows one dot per local Codex session, up to six dots plus a `+N` count.
+Pulsing blue means running. A solid amber dot means the state is uncertain. Purple means
+Codex requested approval. Green (completed) and red (failed) stay until Codex marks
+the conversation read or a new turn starts in that session. Without a read receipt,
+the next turn clears the result. Interruptions disappear. Hover for details.
+
+The taskbar shows a gray dot when idle, one dot per session up to 25, and the
+exact number above 25. Running dots pulse in the taskbar text color. Approval
+gets the first position, at the center when the pattern has one. Hover over
+the indicator for counts by state.
+
+StellaTide uses official hooks over a current-user-only named pipe. With the four lifecycle hooks
+enabled and trusted, it also checks local Codex session logs for missed task events.
+This check runs independently of Token Activity. Only session and turn IDs, event types
+and timestamps are extracted. The local Codex app-server confirms outcomes and read
+status. The widget ignores chat previews and never changes read status or grants approval.
 
 StellaTide uses `CODEX_HOME` for hook configuration and local session logs, defaulting
 to `~/.codex`. To enable activity dots, follow these steps.
 
 1. Open **Settings → Run → Codex integration** and find **Codex activity**.
 2. Select **Review hooks**, review the proposed `hooks.json` change, then select **Install hooks**.
-3. Select **Approve in Codex**, enter `/hooks`, and review the four StellaTide hooks
-   (`UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd`) before trusting them.
+3. Select **Approve in Codex**, enter `/hooks`, and review StellaTide's
+   `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` and `PermissionRequest` hooks.
+   If you already trusted the first four, only `PermissionRequest` needs approval.
 4. Return to the widget and select **Check again**.
 
 Installation is always explicit. The widget never installs hooks during normal startup.
@@ -134,8 +151,8 @@ and recovery behavior.
 
 ## Privacy and local data
 
-The widget talks only to the locally installed Codex CLI. For Token activity, it also
-reads timestamps and token-count events from local Codex session logs. It does not store
+The widget talks only to the locally installed Codex CLI. Activity dots and Token Activity
+also read task events and token counts respectively from local session logs. It does not store
 or send transcript content. It does not scrape a browser,
 read authentication secrets, send telemetry, or use a remote backend. Codex remains the
 owner of authentication.
@@ -146,6 +163,7 @@ StellaTide stores the following files under `%LOCALAPPDATA%\StellaTide`.
 - `.legacy-preferences-imported`: records completion of the one-time preference import
 - `display-mode.txt`: desktop or taskbar display preference
 - `widget-density.txt`: compact or detailed widget preference
+- `scroll-bars.txt` stores the shared scroll bar preference for Details and Settings.
 - `detail-modules.txt` records which built-in plugins you turned off. Existing selections carry over.
 - `displayed-limit.txt`: selected summary limit
 - `theme.txt`: system, light, or dark theme preference
@@ -156,6 +174,7 @@ StellaTide stores the following files under `%LOCALAPPDATA%\StellaTide`.
   definitive outcome, so a retry cannot consume another reset
 - `logs\stellatide-YYYYMMDD.log`: diagnostic logs retained for 14 days
 - `activity-state\<session-id>.json`: latest minimal lifecycle state for local delivery recovery
+- `activity-reminders.json` stores the last pending result per session until it clears.
 
 The widget displays ChatGPT and Codex subscription limits. It does not display OpenAI API
 billing or API-key usage.

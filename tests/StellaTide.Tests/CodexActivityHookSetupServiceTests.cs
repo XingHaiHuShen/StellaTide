@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Codex.Hooks;
@@ -60,7 +61,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
     {
         var manager = CreateManager();
         manager.Apply(manager.PlanInstall());
-        var configuration = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(HooksPath))!;
+        var configuration = JsonNode.Parse(File.ReadAllText(HooksPath))!;
         configuration["hooks"]!.AsObject().Remove("Interrupt");
         File.WriteAllText(HooksPath, configuration.ToJsonString());
         var session = new FakeAppServerSession();
@@ -72,6 +73,124 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         Assert.True(viewModel.CanInstall);
         Assert.True(viewModel.CanUninstall);
         Assert.Equal(0, session.RequestCount);
+    }
+
+    [Fact]
+    public async Task TrustedLifecycleHooksContinueToWorkUntilPermissionUpdateIsInstalled()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var configuration = JsonNode.Parse(File.ReadAllText(HooksPath))!;
+        configuration["hooks"]!.AsObject().Remove("PermissionRequest");
+        File.WriteAllText(HooksPath, configuration.ToJsonString());
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(
+                CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+                includePermission: false)
+        };
+
+        var status = await CreateService(session).GetStatusAsync();
+
+        Assert.Equal(ActivityHookSetupState.UpdateRequired, status.State);
+        Assert.True(status.LifecycleHooksActive);
+        Assert.True(ActivityHookSetupViewModel.FromStatus(status).CanInstall);
+        Assert.Equal(1, session.RequestCount);
+
+        session.Result = CreateHooksListResult(
+            CodexActivityHookBridge.Command, "trusted", "untrusted", "trusted",
+            includePermission: false);
+        Assert.False((await CreateService(session).GetStatusAsync()).LifecycleHooksActive);
+    }
+
+    [Theory]
+    [InlineData("trusted", true, null, ActivityHookSetupState.Active)]
+    [InlineData("managed", true, "*", ActivityHookSetupState.Active)]
+    [InlineData("untrusted", true, null, ActivityHookSetupState.ApprovalRequired)]
+    [InlineData("modified", true, null, ActivityHookSetupState.Modified)]
+    [InlineData("trusted", false, null, ActivityHookSetupState.InstalledStatusUnavailable)]
+    [InlineData("trusted", true, "Bash", ActivityHookSetupState.InstalledStatusUnavailable)]
+    [InlineData(null, true, null, ActivityHookSetupState.InstalledStatusUnavailable)]
+    public async Task PermissionTrustIsReportedIndependentlyOfLifecycleTrust(
+        string? permissionStatus, bool enabled, string? matcher, ActivityHookSetupState expected)
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(
+                CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+                includePermission: permissionStatus is not null,
+                permissionStatus: permissionStatus ?? "trusted",
+                permissionEnabled: enabled, permissionMatcher: matcher)
+        };
+
+        var status = await CreateService(session).GetStatusAsync();
+
+        Assert.Equal(expected, status.State);
+        Assert.True(status.LifecycleHooksActive);
+    }
+
+    [Fact]
+    public async Task ExistingThirdPartyAndCustomizedPermissionHooksCannotSupplyOrMaskTrust()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var session = new FakeAppServerSession();
+        var service = CreateService(session);
+        var original = CreateHooksListResult(
+            CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+            permissionStatus: "untrusted");
+        var result = JsonNode.Parse(original.GetRawText())!;
+        var hooks = result["data"]![0]!["hooks"]!.AsArray();
+        var permission = hooks[^1]!;
+        var thirdParty = permission.DeepClone();
+        thirdParty["command"] = "other-tool";
+        thirdParty["trustStatus"] = "trusted";
+        hooks.Insert(0, thirdParty);
+        var custom = permission.DeepClone();
+        custom["trustStatus"] = "trusted";
+        custom["timeoutSec"] = 25;
+        hooks.Insert(0, custom);
+        var specific = permission.DeepClone();
+        specific["matcher"] = "Bash";
+        specific["trustStatus"] = "trusted";
+        hooks.Insert(0, specific);
+
+        session.Result = ParseElement(result.ToJsonString());
+        var pending = await service.GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.ApprovalRequired, pending.State);
+        Assert.True(pending.LifecycleHooksActive);
+
+        hooks.RemoveAt(hooks.Count - 1);
+        session.Result = ParseElement(result.ToJsonString());
+        var unavailable = await service.GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.InstalledStatusUnavailable, unavailable.State);
+        Assert.True(unavailable.LifecycleHooksActive);
+
+        specific["trustStatus"] = "untrusted";
+        thirdParty["trustStatus"] = "untrusted";
+        custom["trustStatus"] = "untrusted";
+        permission["trustStatus"] = "trusted";
+        hooks.Add(permission);
+        session.Result = ParseElement(result.ToJsonString());
+        Assert.Equal(ActivityHookSetupState.Active, (await service.GetStatusAsync()).State);
+    }
+
+    [Fact]
+    public async Task LifecycleCommandInPermissionSlotCannotSatisfyPermissionTrust()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(
+                CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+                permissionCommand: CodexActivityHookBridge.Command)
+        };
+        var status = await CreateService(session).GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.InstalledStatusUnavailable, status.State);
+        Assert.True(status.LifecycleHooksActive);
     }
 
     [Fact]
@@ -134,6 +253,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         var status = await service.GetStatusAsync();
 
         Assert.Equal(expectedState, status.State);
+        Assert.Equal(expectedState == ActivityHookSetupState.Active, status.LifecycleHooksActive);
         Assert.Equal("hooks/list", session.LastMethod);
     }
 
@@ -305,9 +425,19 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         string warningsJson = "[]",
         string errorsJson = "[]",
         string interruptStatus = "trusted",
-        string? interruptCommand = null)
+        string? interruptCommand = null,
+        bool includePermission = true,
+        string permissionStatus = "trusted",
+        bool permissionEnabled = true,
+        string? permissionMatcher = null,
+        string? permissionCommand = null)
     {
         var serializedCommand = JsonSerializer.Serialize(command);
+        var permission = includePermission
+            ? "," + CreateHookJson("permissionRequest",
+                JsonSerializer.Serialize(permissionCommand ?? CodexActivityHookBridge.PermissionCommand),
+                permissionStatus, permissionEnabled, permissionMatcher)
+            : string.Empty;
         return ParseElement($$"""
             {
               "data": [{
@@ -319,6 +449,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
                   {{CreateHookJson("stop", serializedCommand, stopStatus, enabled, null)}},
                   {{CreateHookJson("interrupt", JsonSerializer.Serialize(interruptCommand ?? command), interruptStatus, enabled, null)}},
                   {{CreateHookJson("sessionEnd", serializedCommand, sessionStatus, enabled, sessionMatcher)}}
+                  {{permission}}
                 ]
               }]
             }

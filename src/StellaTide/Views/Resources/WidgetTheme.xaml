@@ -508,6 +508,7 @@
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
     </Style>
 
+    <CornerRadius x:Key="UsageProgressRadius">3</CornerRadius>
     <Style x:Key="UsageProgress" TargetType="ProgressBar">
         <Setter Property="Height" Value="6" />
         <Setter Property="Background" Value="{DynamicResource ProgressTrackBrush}" />
@@ -517,12 +518,12 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ProgressBar">
                     <Grid ClipToBounds="True">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="3" />
+                        <Border Background="{TemplateBinding Background}" CornerRadius="{StaticResource UsageProgressRadius}" />
                         <Border x:Name="PART_Track" Background="Transparent" />
                         <Border x:Name="PART_Indicator"
                                 HorizontalAlignment="Left"
                                 Background="{TemplateBinding Foreground}"
-                                CornerRadius="3" />
+                                CornerRadius="{StaticResource UsageProgressRadius}" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

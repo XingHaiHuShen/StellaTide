@@ -10,13 +10,20 @@ public sealed class UsageWidgetViewModelTests
     [InlineData("plus", "Plus")]
     [InlineData("pro", "Pro")]
     [InlineData("prolite", "Pro")]
-    public void LiveStatusKeepsTheSubscriptionPlan(string plan, string label)
+    public void SyncedStatusKeepsTheSubscriptionPlan(string plan, string label)
     {
         var weekly = new UsageWindow("Weekly limit", 45, 10_080, DateTimeOffset.Now.AddDays(3));
         var bucket = new UsageLimitBucket("codex", "Codex", true, [weekly], null, null, null, null);
         var snapshot = new UsageSnapshot(new UsageRateLimits([bucket], plan, null), DateTimeOffset.Now);
 
-        Assert.Equal($"Live · {label}", UsageWidgetViewModel.FromSnapshot(snapshot, weekly).StatusText);
+        Assert.Equal($"{label} · Synced", UsageWidgetViewModel.FromSnapshot(snapshot, weekly).StatusText);
+    }
+
+    [Fact]
+    public void FooterDescribesTheReadWhenNoUpdateTimeIsAvailable()
+    {
+        Assert.Equal("Waiting for sync", UsageWidgetViewModel.Loading().UpdatedText);
+        Assert.Equal("Select refresh to retry", UsageWidgetViewModel.Error("Unavailable").UpdatedText);
     }
 
     [Fact]
@@ -114,7 +121,7 @@ public sealed class UsageWidgetViewModelTests
 
         var viewModel = UsageWidgetViewModel.FromSnapshot(snapshot, window);
 
-        Assert.Equal("Live · Preview", viewModel.StatusText);
+        Assert.Equal("Preview · Synced", viewModel.StatusText);
     }
 
     [Fact]
@@ -145,7 +152,7 @@ public sealed class UsageWidgetViewModelTests
             window,
             TimeFormatPreference.TwelveHour);
 
-        Assert.Equal("Local only · updated 2:05:09 PM", viewModel.UpdatedText);
+        Assert.Equal("Updated 2:05:09 PM", viewModel.UpdatedText);
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = previousCulture; }
     }

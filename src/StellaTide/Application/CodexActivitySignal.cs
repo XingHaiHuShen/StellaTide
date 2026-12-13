@@ -4,7 +4,10 @@ public enum CodexActivitySignalKind
 {
     TurnStarted,
     TurnStopped,
-    SessionEnded
+    SessionEnded,
+    PermissionRequested,
+    ToolCompleted,
+    ToolBatchCompleted
 }
 
 public sealed record CodexActivitySignal(

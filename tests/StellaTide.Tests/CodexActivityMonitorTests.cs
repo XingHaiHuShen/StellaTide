@@ -5,10 +5,586 @@ namespace StellaTide.Tests;
 public sealed class CodexActivityMonitorTests
 {
     [Fact]
+    public async Task RecoveredAndTimedOutTurnsBecomeRunningOnExplicitEvidence()
+    {
+        await using var source = new FakeSignalSource();
+        var result = CodexTurnStatus.Unknown;
+        var fail = false;
+        var reader = new FakeCompletionReader((_, _, _) => fail
+            ? Task.FromException<CodexTurnStatus>(new TimeoutException())
+            : Task.FromResult(result));
+        await using var monitor = new CodexActivityMonitor(source, reader);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "session", "turn", 1, true));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Unknown, Assert.Single(monitor.Sessions).Status);
+        result = CodexTurnStatus.Running;
+        await monitor.ReconcileAsync();
+        Assert.False(monitor.IsUncertain);
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+
+        fail = true;
+        await monitor.ReconcileAsync();
+        Assert.True(monitor.IsUncertain);
+        fail = false;
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        result = CodexTurnStatus.Unknown;
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Theory]
+    [InlineData(CodexTurnStatus.Completed)]
+    [InlineData(CodexTurnStatus.Failed)]
+    [InlineData(CodexTurnStatus.Interrupted)]
+    public async Task RecoveryAcknowledgesOldTerminalTurnsWithoutReplayingAlerts(CodexTurnStatus result)
+    {
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(result));
+        await using var monitor = new CodexActivityMonitor(source, reader);
+        var shown = new List<CodexTurnStatus>();
+        monitor.SessionsChanged += sessions => shown.AddRange(sessions.Select(s => s.Status));
+        await monitor.StartAsync();
+        var start = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "s", "t", 42, true);
+        source.Publish(start);
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.All(shown, status => Assert.Equal(CodexTurnStatus.Unknown, status));
+        Assert.Equal(start, Assert.Single(source.Confirmed));
+    }
+
+    [Theory]
+    [InlineData(CodexTurnStatus.Completed)]
+    [InlineData(CodexTurnStatus.Failed)]
+    [InlineData(CodexTurnStatus.Interrupted)]
+    public async Task StopCanPrecedeRecordedResultAndDoesNotImplySuccess(CodexTurnStatus result)
+    {
+        await using var source = new FakeSignalSource();
+        var outcome = CodexTurnStatus.Unknown;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(outcome));
+        await using var monitor = new CodexActivityMonitor(source, reader);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "t"));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "t"));
+        Assert.False(monitor.IsActive);
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        outcome = CodexTurnStatus.Running;
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        outcome = result;
+        await monitor.ReconcileAsync();
+        Assert.False(monitor.IsActive);
+        if (result == CodexTurnStatus.Interrupted)
+        {
+            Assert.Empty(monitor.Sessions);
+        }
+        else
+        {
+            Assert.Equal(new CodexSessionActivity("s", "t", result), Assert.Single(monitor.Sessions));
+        }
+        Assert.Single(source.Confirmed);
+    }
+
+    [Fact]
+    public async Task FreshStopWithoutAStartCanShowAConfirmedResultWithoutEverReportingRunning()
+    {
+        var clock = new ManualClock();
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
+        await using var monitor = new CodexActivityMonitor(source, reader, clock: clock);
+        var active = new List<bool>();
+        monitor.ActivityChanged += active.Add;
+        await monitor.StartAsync();
+        var ticks = clock.GetUtcNow().UtcTicks;
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "short", ticks));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "short", ticks - 1));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Completed, Assert.Single(monitor.Sessions).Status);
+        Assert.Empty(active);
+        Assert.Empty(source.Confirmed);
+
+        clock.Advance(TimeSpan.FromSeconds(4));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "short", ticks + 1));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "other", "old", ticks - 1, true));
+        await monitor.ReconcileAsync();
+        Assert.Equal("short", Assert.Single(monitor.Sessions).TurnId);
+    }
+
+    [Fact]
+    public async Task ANewStopWithoutItsStartReplacesAnUnreadResultButLateOldStopsDoNot()
+    {
+        var clock = new ManualClock();
+        var ticks = clock.GetUtcNow().UtcTicks;
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, turn, _) => Task.FromResult(
+            turn == "old" ? CodexTurnStatus.Completed : CodexTurnStatus.Failed));
+        await using var monitor = new CodexActivityMonitor(source, reader, clock: clock);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "old", ticks));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Completed, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "new", ticks + 2));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Failed, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "old", ticks + 3));
+        await monitor.ReconcileAsync();
+        Assert.Equal("new", Assert.Single(monitor.Sessions).TurnId);
+    }
+
+    [Theory]
+    [InlineData(CodexTurnStatus.Unknown)]
+    [InlineData(CodexTurnStatus.Completed)]
+    public async Task DelayedStartOfNextTurnSurvivesLaterStopOfPreviousTurn(CodexTurnStatus previousStatus)
+    {
+        var clock = new ManualClock();
+        var ticks = clock.GetUtcNow().UtcTicks;
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, turn, _) => Task.FromResult(
+            turn == "previous" ? previousStatus : CodexTurnStatus.Running));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), clock: clock);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "previous", ticks));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "previous", ticks + 2));
+        await monitor.ReconcileAsync();
+
+        // The previous Stop arrived first, but only its own turn ended.
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "next", ticks + 1));
+        var next = new CodexSessionActivity("s", "next", CodexTurnStatus.Running);
+        Assert.Equal(next, Assert.Single(monitor.Sessions));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "previous", ticks));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "older", ticks - 1));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "previous", ticks + 3));
+        Assert.Equal(next, Assert.Single(monitor.Sessions));
+    }
+
+    [Fact]
+    public async Task StopTriggersImmediateResultLookupWithoutWaitingForPeriodicTick()
+    {
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1));
+        var notice = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.SessionsChanged += sessions =>
+        {
+            if (sessions.Any(t => t.Status == CodexTurnStatus.Completed))
+            {
+                notice.TrySetResult();
+            }
+        };
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "t"));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "t"));
+        await notice.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(monitor.IsActive);
+    }
+
+    [Fact]
+    public async Task ConcurrentSessionsKeepAlertsUntilTheirIndividualReceiptsSayRead()
+    {
+        var clock = new ManualClock();
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((id, _, _) => Task.FromResult(id switch
+        {
+            "a" => CodexTurnStatus.Completed,
+            "b" => CodexTurnStatus.Failed,
+            "c" => CodexTurnStatus.Interrupted,
+            _ => CodexTurnStatus.Running
+        }));
+        var states = new Dictionary<string, CodexReadState>
+        {
+            ["a"] = CodexReadState.Unread,
+            ["b"] = CodexReadState.Unavailable
+        };
+        var receipts = new FakeReadStateReader((ids, _) =>
+        {
+            Assert.DoesNotContain("c", ids);
+            Assert.DoesNotContain("d", ids);
+            return Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(states);
+        });
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), clock: clock,
+            readStateReader: receipts);
+        await monitor.StartAsync();
+        foreach (var id in new[] { "a", "b", "c", "d" })
+        {
+            source.Publish(new(CodexActivitySignalKind.TurnStarted, id, "turn"));
+        }
+        await monitor.ReconcileAsync();
+        Assert.Equal([CodexTurnStatus.Completed, CodexTurnStatus.Failed, CodexTurnStatus.Running],
+            monitor.Sessions.Select(t => t.Status));
+        clock.Advance(TimeSpan.FromMinutes(30));
+        await monitor.ReconcileAsync();
+        Assert.Equal(3, monitor.Sessions.Count);
+        states["a"] = CodexReadState.Read;
+        await monitor.ReconcileAsync();
+        Assert.Equal(["b", "d"], monitor.Sessions.Select(s => s.SessionId));
+        states["b"] = CodexReadState.Read;
+        await monitor.ReconcileAsync();
+        Assert.Equal("d", Assert.Single(monitor.Sessions).SessionId);
+        Assert.True(monitor.IsActive);
+    }
+
+    [Fact]
+    public async Task AFailedReadCheckOrMissingReceiptKeepsTheDotUntilTheNextTurn()
+    {
+        var clock = new ManualClock();
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Failed));
+        var calls = 0;
+        var receipts = new FakeReadStateReader((_, _) => ++calls == 1
+            ? throw new InvalidOperationException("sensitive")
+            : Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(new Dictionary<string, CodexReadState>()));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            clock: clock, readStateReader: receipts);
+        var logs = new List<string>();
+        monitor.DiagnosticMessage += (_, text) => logs.Add(text);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 1));
+        await monitor.ReconcileAsync();
+        await monitor.ReconcileAsync();
+        clock.Advance(TimeSpan.FromMinutes(10));
+        source.Publish(new(CodexActivitySignalKind.SessionEnded, "s", TimestampTicks: 3));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Failed, Assert.Single(monitor.Sessions).Status);
+        Assert.False(monitor.IsActive);
+        Assert.Equal(2, calls);
+        Assert.DoesNotContain(logs, text => text.Contains("sensitive", StringComparison.Ordinal));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "two", 4));
+        Assert.Equal(new CodexSessionActivity("s", "two", CodexTurnStatus.Running), Assert.Single(monitor.Sessions));
+    }
+
+    [Fact]
+    public async Task LateReceiptCannotClearANewerTurn()
+    {
+        await using var source = new FakeSignalSource();
+        var reply = new TaskCompletionSource<IReadOnlyDictionary<string, CodexReadState>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
+        var receipts = new FakeReadStateReader((_, _) => reply.Task);
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readStateReader: receipts);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 1));
+        await monitor.ReconcileAsync();
+        var check = monitor.ReconcileAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "two", 2));
+        reply.SetResult(new Dictionary<string, CodexReadState> { ["s"] = CodexReadState.Read });
+        await check;
+        Assert.Equal(new CodexSessionActivity("s", "two", CodexTurnStatus.Running), Assert.Single(monitor.Sessions));
+    }
+
+    [Fact]
+    public async Task RestartRechecksOnlyTrackedResultsBeforeShowingAnUnreadReminder()
+    {
+        var store = new MemoryReminders();
+        var reader = new FakeCompletionReader((id, _, _) =>
+            Task.FromResult(id == "s" ? CodexTurnStatus.Completed : CodexTurnStatus.Failed));
+        var states = new Dictionary<string, CodexReadState>();
+        var receipts = new FakeReadStateReader((_, _) =>
+            Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(states));
+        await using (var source = new FakeSignalSource())
+        await using (var first = new CodexActivityMonitor(source, reader, readStateReader: receipts, reminderStore: store))
+        {
+            await first.StartAsync();
+            source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+            source.Publish(new(CodexActivitySignalKind.TurnStarted, "t", "two", 20));
+            await first.ReconcileAsync();
+            Assert.Equal(2, store.Load().Count);
+        }
+        states["s"] = CodexReadState.Read;
+        states["t"] = CodexReadState.Unread;
+        await using var restartedSource = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(restartedSource, reader, readStateReader: receipts, reminderStore: store);
+        var displayed = new List<string>();
+        monitor.SessionsChanged += sessions => displayed.AddRange(sessions.Select(s => s.SessionId));
+        await monitor.StartAsync();
+        await monitor.ReconcileAsync();
+        Assert.Equal(["t"], displayed);
+        Assert.False(monitor.IsActive);
+        Assert.Equal("two", Assert.Single(store.Load()).TurnId);
+        states["t"] = CodexReadState.Read;
+        await monitor.ReconcileAsync();
+        Assert.Empty(store.Load());
+        Assert.Empty(monitor.Sessions);
+    }
+
+    [Fact]
+    public async Task NewerTurnStoppedWhileClosedClearsSavedReminderWithoutReplayingHistory()
+    {
+        var clock = new ManualClock();
+        var ticks = clock.GetUtcNow().UtcTicks;
+        var store = new MemoryReminders();
+        store.Save([new("s", "saved", CodexTurnStatus.Failed, ticks - 4)]);
+        var receipts = new FakeReadStateReader((_, _) => Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(
+            new Dictionary<string, CodexReadState> { ["s"] = CodexReadState.Unread }));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), clock: clock,
+            readStateReader: receipts, reminderStore: store);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "older", ticks - 5, Recovered: true));
+        await monitor.ReconcileAsync();
+        Assert.Equal("saved", Assert.Single(monitor.Sessions).TurnId);
+
+        var shown = new List<string>();
+        monitor.SessionsChanged += sessions => shown.AddRange(sessions.Select(s => s.TurnId));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "newer", ticks - 1, Recovered: true));
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.Empty(store.Load());
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "saved", ticks - 6, Recovered: true));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "newer", ticks - 2, Recovered: true));
+        await monitor.ReconcileAsync();
+        Assert.Empty(shown);
+    }
+
+    [Fact]
+    public async Task AnUnrelatedToolCannotClearTheOnlyApproval()
+    {
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "t", 10));
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "t", 20));
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "t", 21));
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Fact]
+    public async Task OnlyTheSameTurnsNewerBatchBoundaryClearsAllParallelApprovals()
+    {
+        await using var source = new FakeSignalSource();
+        var status = CodexTurnStatus.Running;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(status));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1));
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 20));
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 20));
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 15));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 22));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        Assert.True(monitor.IsActive);
+        Assert.False(monitor.IsUncertain);
+        status = CodexTurnStatus.NotLoaded;
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 25));
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 30));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        // Two completed tools can share the same millisecond in a rollout.
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 30));
+        source.Publish(new(CodexActivitySignalKind.ToolBatchCompleted, "s", "other", 32));
+        source.Publish(new(CodexActivitySignalKind.ToolBatchCompleted, "unrelated", "one", 33));
+        source.Publish(new(CodexActivitySignalKind.ToolBatchCompleted, "s", "one", 23));
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.ToolBatchCompleted, "s", "one", 31));
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 25));
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 35));
+        source.Publish(new(CodexActivitySignalKind.ToolBatchCompleted, "s", "one", 31));
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        status = CodexTurnStatus.Completed;
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Completed, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 40));
+        Assert.Equal(CodexTurnStatus.Completed, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Fact]
+    public async Task ApprovalCanRecoverAMissingStartAndInterruptClearsOnlyThatThread()
+    {
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "a", "one", 30));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "a", "one", 10));
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "b", "two", 20));
+        Assert.Equal([CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Running],
+            monitor.Sessions.Select(t => t.Status));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "a", "one", 40));
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "a", "one", 32));
+        Assert.Equal("b", Assert.Single(monitor.Sessions).SessionId);
+    }
+
+    [Fact]
+    public async Task AnOldAlertOrPendingCheckCannotRemoveANewerTurn()
+    {
+        var clock = new ManualClock();
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, turn, _) =>
+            Task.FromResult(turn == "old" ? CodexTurnStatus.Completed : CodexTurnStatus.Unknown));
+        await using var monitor = new CodexActivityMonitor(source, reader, clock: clock);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "old"));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Completed, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "new"));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "old"));
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal("new", Assert.Single(monitor.Sessions).TurnId);
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "new"));
+        await monitor.ReconcileAsync();
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Empty(monitor.Sessions);
+        Assert.Single(source.Confirmed);
+    }
+
+    [Fact]
+    public async Task UnloadedHookOnlyTurnBacksOffWithoutInventingAnOutcomeAndCanRecover()
+    {
+        var clock = new ManualClock();
+        await using var source = new FakeSignalSource();
+        var status = CodexTurnStatus.NotLoaded;
+        var calls = 0;
+        var reader = new FakeCompletionReader((_, _, _) => { calls++; return Task.FromResult(status); });
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), clock: clock);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "turn"));
+        await monitor.ReconcileAsync();
+        Assert.True(monitor.IsUncertain);
+        await monitor.ReconcileAsync();
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        await monitor.ReconcileAsync();
+        Assert.Equal(3, calls);
+        Assert.Empty(source.Confirmed);
+        status = CodexTurnStatus.Running;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Fact]
+    public async Task LocalProgressRepairsAMissingHookAndPreservesTheBridgesTimestamp()
+    {
+        await using var source = new FakeSignalSource();
+        var events = new TaskCompletionSource<IReadOnlyList<CodexActivitySignal>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var status = CodexTurnStatus.Unknown;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(status));
+        await using var monitor = new CodexActivityMonitor(source, reader,
+            readLocalEvents: (_, token) => events.Task.WaitAsync(token));
+        monitor.SessionsChanged += sessions =>
+        {
+            if (sessions.Count == 2 && sessions.All(t => t.Status == CodexTurnStatus.Running))
+            {
+                observed.TrySetResult();
+            }
+        };
+        await monitor.StartAsync();
+        var start = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "a", "1", 123, true);
+        source.Publish(start);
+        events.SetResult([new(CodexActivitySignalKind.TurnStarted, "a", "1", 456),
+            new(CodexActivitySignalKind.TurnStarted, "b", "2", 789)]);
+        await observed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        status = CodexTurnStatus.NotLoaded;
+        for (var i = 0; i < 4; i++)
+        {
+            await monitor.ReconcileAsync();
+        }
+        Assert.Equal(2, monitor.Sessions.Count);
+        status = CodexTurnStatus.Completed;
+        await monitor.ReconcileAsync();
+        Assert.Equal(start, Assert.Single(source.Confirmed));
+        Assert.All(monitor.Sessions, item => Assert.Equal(CodexTurnStatus.Completed, item.Status));
+    }
+
+    [Theory]
+    [InlineData(CodexActivitySignalKind.TurnStopped)]
+    [InlineData(CodexActivitySignalKind.SessionEnded)]
+    public async Task EarlierLogStartCannotReviveATurnAlreadyClosedByTheBridge(CodexActivitySignalKind end)
+    {
+        await using var source = new FakeSignalSource();
+        var events = new TaskCompletionSource<IReadOnlyList<CodexActivitySignal>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var monitor = new CodexActivityMonitor(source, readLocalEvents: (_, token) => events.Task.WaitAsync(token));
+        var shown = new List<string>();
+        monitor.SessionsChanged += sessions =>
+        {
+            shown.AddRange(sessions.Select(s => s.TurnId));
+            if (sessions.Any(s => s.TurnId == "next"))
+            {
+                observed.TrySetResult();
+            }
+        };
+        await monitor.StartAsync();
+        source.Publish(new(end, "a", end == CodexActivitySignalKind.SessionEnded ? null : "old", 200));
+        events.SetResult([new(CodexActivitySignalKind.TurnStarted, "a", "old", 100),
+            new(CodexActivitySignalKind.TurnStarted, "a", "next", 300)]);
+        await observed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(["next"], shown);
+    }
+
+    [Fact]
+    public async Task OlderTimeoutCannotOverrideNewProgressInTheSameTurn()
+    {
+        await using var source = new FakeSignalSource();
+        var events = new TaskCompletionSource<IReadOnlyList<CodexActivitySignal>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var query = new TaskCompletionSource<CodexTurnStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new FakeCompletionReader((_, _, _) => query.Task);
+        await using var monitor = new CodexActivityMonitor(source, reader,
+            readLocalEvents: (_, token) => events.Task.WaitAsync(token));
+        monitor.SessionsChanged += sessions =>
+        {
+            if (sessions.Count == 2)
+            {
+                observed.TrySetResult();
+            }
+        };
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "a", "turn", 10));
+        var check = monitor.ReconcileAsync();
+        events.SetResult([new(CodexActivitySignalKind.TurnStarted, "a", "turn", 20),
+            new(CodexActivitySignalKind.TurnStarted, "b", "other", 21)]);
+        await observed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        query.SetException(new TimeoutException());
+        await check;
+        Assert.All(monitor.Sessions, s => Assert.Equal(CodexTurnStatus.Running, s.Status));
+    }
+
+    private sealed class ManualClock : TimeProvider, ITimer
+    {
+        private DateTimeOffset _now = DateTimeOffset.UtcNow;
+        private DateTimeOffset? _next;
+        private TimerCallback? _callback;
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _callback = callback;
+            Change(dueTime, period);
+            return this;
+        }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            _next = dueTime == Timeout.InfiniteTimeSpan ? null : _now + dueTime;
+            return true;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            _now += delta;
+            if (_now >= _next)
+            {
+                _callback!(null);
+            }
+        }
+
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
     public async Task FailedCheckForOldTurnCannotMarkNewTurnUncertain()
     {
         await using var source = new FakeSignalSource();
-        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = new TaskCompletionSource<CodexTurnStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reader = new FakeCompletionReader((_, _, _) => result.Task);
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
@@ -25,7 +601,7 @@ public sealed class CodexActivityMonitorTests
     public async Task OneUncertainSessionDoesNotHideAnotherConfirmedRunningTurn()
     {
         await using var source = new FakeSignalSource();
-        var reader = new FakeCompletionReader((_, _, _) => Task.FromException<bool>(new InvalidOperationException("unavailable")));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromException<CodexTurnStatus>(new InvalidOperationException("unavailable")));
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
         source.Publish(new(CodexActivitySignalKind.TurnStarted, "old-session", "old"));
@@ -46,7 +622,7 @@ public sealed class CodexActivityMonitorTests
         var reader = new FakeCompletionReader((_, _, _) =>
         {
             checkedTurn.TrySetResult();
-            return Task.FromResult(false);
+            return Task.FromResult(CodexTurnStatus.Unknown);
         });
         var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromMilliseconds(1));
         await monitor.StartAsync();
@@ -64,7 +640,7 @@ public sealed class CodexActivityMonitorTests
     public async Task CompletionOfOneSessionDoesNotHideAnotherUnconfirmedSession()
     {
         await using var source = new FakeSignalSource();
-        var reader = new FakeCompletionReader((session, _, _) => Task.FromResult(session == "finished"));
+        var reader = new FakeCompletionReader((session, _, _) => Task.FromResult(session == "finished" ? CodexTurnStatus.Completed : CodexTurnStatus.Unknown));
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
         source.Publish(new(CodexActivitySignalKind.TurnStarted, "finished", "turn-a"));
@@ -81,14 +657,14 @@ public sealed class CodexActivityMonitorTests
     public async Task LateCompletionCheckCannotClearANewerTurn()
     {
         await using var source = new FakeSignalSource();
-        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = new TaskCompletionSource<CodexTurnStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reader = new FakeCompletionReader((_, _, _) => result.Task);
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
         source.Publish(new(CodexActivitySignalKind.TurnStarted, "session", "old"));
         var reconciliation = monitor.ReconcileAsync();
         source.Publish(new(CodexActivitySignalKind.TurnStarted, "session", "new"));
-        result.SetResult(true);
+        result.SetResult(CodexTurnStatus.Completed);
 
         await reconciliation;
         Assert.True(monitor.IsActive);
@@ -108,7 +684,7 @@ public sealed class CodexActivityMonitorTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
             }
 
-            return true;
+            return CodexTurnStatus.Completed;
         });
         await using var monitor = new CodexActivityMonitor(source, reader,
             requestTimeout: TimeSpan.FromMilliseconds(30));
@@ -128,7 +704,7 @@ public sealed class CodexActivityMonitorTests
         var reader = new FakeCompletionReader(async (_, _, token) =>
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return true;
+            return CodexTurnStatus.Completed;
         });
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
@@ -148,7 +724,7 @@ public sealed class CodexActivityMonitorTests
         var reader = new FakeCompletionReader((_, _, _) =>
         {
             reads++;
-            return Task.FromResult(false);
+            return Task.FromResult(CodexTurnStatus.Unknown);
         });
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
@@ -160,7 +736,7 @@ public sealed class CodexActivityMonitorTests
     public async Task PeriodicCheckRecoversMissingStopWithoutAnotherHook()
     {
         await using var source = new FakeSignalSource();
-        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(true));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
         await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromMilliseconds(20));
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         monitor.ActivityChanged += active =>
@@ -183,8 +759,8 @@ public sealed class CodexActivityMonitorTests
         await using var source = new FakeSignalSource();
         var attempts = 0;
         var reader = new FakeCompletionReader((_, _, _) => ++attempts == 1
-            ? Task.FromException<bool>(new InvalidOperationException("Unavailable"))
-            : Task.FromResult(true));
+            ? Task.FromException<CodexTurnStatus>(new InvalidOperationException("Unavailable"))
+            : Task.FromResult(CodexTurnStatus.Completed));
         await using var monitor = new CodexActivityMonitor(source, reader);
         await monitor.StartAsync();
         source.Publish(new(CodexActivitySignalKind.TurnStarted, "session", "turn"));
@@ -201,7 +777,7 @@ public sealed class CodexActivityMonitorTests
     public async Task ConfirmedCompletionRecoversMissingStopAfterAnotherSessionFinishes()
     {
         await using var source = new FakeSignalSource();
-        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(true));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
         await using var monitor = new CodexActivityMonitor(source, reader);
         var changes = new List<bool>();
         monitor.ActivityChanged += changes.Add;
@@ -430,17 +1006,34 @@ public sealed class CodexActivityMonitorTests
     }
 
     private sealed class FakeCompletionReader(
-        Func<string, string, CancellationToken, Task<bool>> read) : ICodexTurnCompletionReader
+        Func<string, string, CancellationToken, Task<CodexTurnStatus>> read) : ICodexTurnCompletionReader
     {
-        public Task<bool> IsCompletedAsync(
+        public Task<CodexTurnStatus> ReadStatusAsync(
             string sessionId, string turnId, CancellationToken cancellationToken) =>
             read(sessionId, turnId, cancellationToken);
+    }
+
+    private sealed class MemoryReminders : IActivityReminderStore
+    {
+        private IReadOnlyList<ActivityReminder> _items = [];
+        public IReadOnlyList<ActivityReminder> Load() => _items;
+        public void Save(IReadOnlyList<ActivityReminder> reminders) => _items = reminders;
+    }
+
+    private sealed class FakeReadStateReader(
+        Func<IReadOnlyCollection<string>, CancellationToken,
+            Task<IReadOnlyDictionary<string, CodexReadState>>> read) : ICodexReadStateReader
+    {
+        public Task<IReadOnlyDictionary<string, CodexReadState>> ReadAsync(
+            IReadOnlyCollection<string> sessionIds, CancellationToken cancellationToken) => read(sessionIds, cancellationToken);
     }
 
     private sealed class FakeSignalSource : ICodexActivitySignalSource
     {
         private Action<CodexActivitySignal>? _signalReceived;
         public Action? OnUnsubscribe { get; set; }
+        public List<CodexActivitySignal> Confirmed { get; } = [];
+        public void AcknowledgeCompletion(CodexActivitySignal start) => Confirmed.Add(start);
         public bool IsDisposed { get; private set; }
 
         public event Action<CodexActivitySignal>? SignalReceived

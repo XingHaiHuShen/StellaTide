@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 
 namespace StellaTide.Views.Controls;
 
@@ -10,6 +11,12 @@ public partial class DetailedUsageView : System.Windows.Controls.UserControl
     public DetailedUsageView() => InitializeComponent();
 
     public event EventHandler? PluginSettingsRequested;
+
+    internal bool HideScrollBars
+    {
+        get => DetailsScrollViewer.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden;
+        set => DetailsScrollViewer.VerticalScrollBarVisibility = value ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+    }
 
     internal void Attach(DetailedPluginCatalog catalog)
     {

@@ -12,12 +12,13 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
     private const int MaximumPayloadBytes = 4096;
     private const int MaximumIdentifierLength = 256;
     private const int DefaultReadTimeoutMilliseconds = 1000;
+    private static readonly JsonSerializerOptions StateJson = new() { RespectRequiredConstructorParameters = true };
 
     private readonly string _pipeName;
     private readonly TimeSpan _readTimeout;
     private readonly string? _stateDirectory;
     private readonly object _signalLock = new();
-    private readonly Dictionary<string, long> _lastTimestamps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SessionSignalOrder> _signalOrder = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> _stateVersions = new(StringComparer.Ordinal);
     private Task? _recoveryTask;
     private readonly CancellationTokenSource _lifetime = new();
@@ -58,6 +59,87 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
             _recoveryTask ??= RecoverStateAsync(_lifetime.Token);
         }
         return Task.CompletedTask;
+    }
+
+    public void AcknowledgeCompletion(CodexActivitySignal start)
+    {
+        // Use the bridge's filename rules and mutex to avoid overwriting a concurrent hook.
+        if (_stateDirectory is null || start.Kind != CodexActivitySignalKind.TurnStarted ||
+            !IsValid(start) || start.TimestampTicks <= 0 || start.SessionId.Length > 128 ||
+            start.SessionId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
+        {
+            return;
+        }
+
+        try
+        {
+            using var mutex = new Mutex(false, @"Local\StellaTide.ActivityState." + start.SessionId);
+            try
+            {
+                if (!mutex.WaitOne(200))
+                {
+                    return;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                // This thread now owns the mutex. Validate the file before replacing it.
+            }
+
+            try
+            {
+                var file = new FileInfo(Path.Combine(_stateDirectory, start.SessionId + ".json"));
+                if (File.GetAttributes(_stateDirectory).HasFlag(FileAttributes.ReparsePoint) || !IsStateFile(file))
+                {
+                    return;
+                }
+
+                var saved = JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(file.FullName), StateJson);
+                if (saved == start with { Recovered = false })
+                {
+                    WriteCompletedState(file.FullName, start);
+                }
+            }
+            finally
+            {
+                mutex.ReleaseMutex();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or ArgumentException or WaitHandleCannotBeOpenedException)
+        {
+            // Recovery is best effort. A later launch can recheck the original start.
+        }
+    }
+
+    private static bool IsStateFile(FileInfo file) =>
+        file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+        file.Length is > 0 and <= MaximumPayloadBytes;
+
+    private static void WriteCompletedState(string path, CodexActivitySignal start)
+    {
+        // Preserve the original timestamp so a new signal always wins, even if already in flight.
+        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        var stream = File.Open(temporaryPath, FileMode.CreateNew, FileAccess.Write);
+        try
+        {
+            using (stream)
+            {
+                JsonSerializer.Serialize(stream, new
+                {
+                    Kind = CodexActivitySignalKind.TurnStopped,
+                    start.SessionId,
+                    start.TurnId,
+                    start.TimestampTicks
+                });
+            }
+
+            File.Replace(temporaryPath, path, null);
+        }
+        finally
+        {
+            File.Delete(temporaryPath);
+        }
     }
 
     private async Task ListenAsync(CancellationToken cancellationToken)
@@ -151,13 +233,66 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         {
             if (signal.TimestampTicks > 0)
             {
-                if (_lastTimestamps.TryGetValue(signal.SessionId, out var previous) && previous >= signal.TimestampTicks)
+                if (!_signalOrder.TryGetValue(signal.SessionId, out var order))
+                {
+                    order = new SessionSignalOrder();
+                    _signalOrder.Add(signal.SessionId, order);
+                }
+
+                if (!order.Accept(signal))
                 {
                     return;
                 }
-                _lastTimestamps[signal.SessionId] = signal.TimestampTicks;
             }
             SignalReceived?.Invoke(signal);
+        }
+    }
+
+    private sealed class SessionSignalOrder
+    {
+        // A late Stop for A may arrive before the earlier Start or Stop for B. Only
+        // starts and session ends supersede all older events across the session.
+        private const int MaximumPendingStops = 8;
+        private readonly Dictionary<string, long> _stops = new(StringComparer.Ordinal);
+        private long _sessionTicks;
+
+        public bool Accept(CodexActivitySignal signal)
+        {
+            var ticks = signal.TimestampTicks;
+            if (ticks <= _sessionTicks ||
+                (signal.Kind != CodexActivitySignalKind.SessionEnded &&
+                 _stops.TryGetValue(signal.TurnId!, out var stoppedAt) && ticks <= stoppedAt))
+            {
+                return false;
+            }
+
+            // A permission prompt belongs to a turn, and must not suppress
+            // its original Start/Stop when two deliveries cross.
+            if (signal.Kind == CodexActivitySignalKind.PermissionRequested)
+            {
+                return true;
+            }
+            if (signal.Kind == CodexActivitySignalKind.TurnStopped)
+            {
+                _stops[signal.TurnId!] = ticks;
+                if (_stops.Count <= MaximumPendingStops)
+                {
+                    return true;
+                }
+
+                // Bound stop-only streams without letting an evicted turn restart.
+                ticks = _stops.Values.Min();
+            }
+
+            _sessionTicks = ticks;
+            foreach (var (turnId, timestamp) in _stops)
+            {
+                if (timestamp <= ticks)
+                {
+                    _stops.Remove(turnId);
+                }
+            }
+            return true;
         }
     }
 
@@ -170,24 +305,27 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
             {
                 try
                 {
-                    if (Directory.Exists(_stateDirectory))
+                    if (Directory.Exists(_stateDirectory) &&
+                        !File.GetAttributes(_stateDirectory).HasFlag(FileAttributes.ReparsePoint))
                     {
-                        foreach (var file in Directory.EnumerateFiles(_stateDirectory, "*.json"))
+                        foreach (var file in new DirectoryInfo(_stateDirectory).EnumerateFiles("*.json"))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             try
                             {
-                                var modified = File.GetLastWriteTimeUtc(file);
-                                if (_stateVersions.TryGetValue(file, out var previous) && previous == modified)
+                                if (!IsStateFile(file) ||
+                                    (_stateVersions.TryGetValue(file.FullName, out var previous) && previous == file.LastWriteTimeUtc))
                                 {
                                     continue;
                                 }
-                                var json = await File.ReadAllTextAsync(file, cancellationToken).ConfigureAwait(false);
-                                var signal = JsonSerializer.Deserialize<CodexActivitySignal>(json);
-                                if (IsValid(signal) && signal!.TimestampTicks > 0)
+                                var json = await File.ReadAllTextAsync(file.FullName, cancellationToken).ConfigureAwait(false);
+                                var signal = JsonSerializer.Deserialize<CodexActivitySignal>(json, StateJson);
+                                if (IsValid(signal) && signal!.Kind != CodexActivitySignalKind.PermissionRequested &&
+                                    signal.TimestampTicks > 0 &&
+                                    string.Equals(file.Name, signal.SessionId + ".json", StringComparison.OrdinalIgnoreCase))
                                 {
                                     DispatchSignal(signal with { Recovered = true });
-                                    _stateVersions[file] = modified;
+                                    _stateVersions[file.FullName] = file.LastWriteTimeUtc;
                                 }
                             }
                             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -242,6 +380,8 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
 
     private static bool IsValid(CodexActivitySignal? signal) =>
         signal is not null &&
+        signal.Kind is CodexActivitySignalKind.TurnStarted or CodexActivitySignalKind.TurnStopped
+            or CodexActivitySignalKind.SessionEnded or CodexActivitySignalKind.PermissionRequested &&
         !string.IsNullOrWhiteSpace(signal.SessionId) &&
         signal.SessionId.Length <= MaximumIdentifierLength &&
         (signal.Kind == CodexActivitySignalKind.SessionEnded ||

@@ -359,6 +359,15 @@
                                 <TextBlock Text="{localization:Loc Settings_Layout_Title}" Style="{StaticResource PreferenceLabel}" />
                             </DockPanel>
                             <Border Style="{StaticResource PreferenceDivider}" />
+                            <CheckBox x:Name="HideScrollBarsOption"
+                                      Content="{localization:Loc Settings_HideScrollBars}"
+                                      AutomationProperties.Name="{localization:Loc Settings_HideScrollBars}"
+                                      AutomationProperties.HelpText="{localization:Loc Settings_HideScrollBarsDescription}"
+                                      ToolTip="{localization:Loc Settings_HideScrollBarsDescription}"
+                                      Checked="HideScrollBarsOption_OnChanged"
+                                      Unchecked="HideScrollBarsOption_OnChanged"
+                                      Style="{StaticResource SettingsSwitch}" />
+                            <Border Style="{StaticResource PreferenceDivider}" />
                             <DockPanel Style="{StaticResource PreferenceRow}">
                                 <ComboBox x:Name="LanguagePicker" DockPanel.Dock="Right"
                                           AutomationProperties.Name="{localization:Loc Settings_Language_Title}"
@@ -489,6 +498,9 @@
                             </TextBlock>
                             <TextBlock Text="{localization:Loc Settings_AboutOrigin}" TextWrapping="Wrap"
                                        Margin="0,0,0,9" Style="{StaticResource SupportingText}" />
+                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <TextBlock x:Name="AboutPrivacy" Text="{localization:Loc Settings_AboutPrivacy}"
+                                       TextWrapping="Wrap" Margin="0,8,0,9" Style="{StaticResource SupportingText}" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

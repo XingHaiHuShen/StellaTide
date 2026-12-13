@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
 using StellaTide.Domain;
@@ -19,6 +20,33 @@ internal static class DetailedPluginChecks
         VerifyIndependentSource();
         VerifyFaultIsolation();
         VerifyBuiltIns(directory);
+        VerifyWeeklyMargin();
+    }
+
+    private static void VerifyWeeklyMargin()
+    {
+        var row = new UsageLimitRow { ShowWeeklyReference = true };
+        var gap = Assert.IsType<Grid>(row.FindName("ReferenceGap"));
+        var stripes = Assert.IsType<Border>(row.FindName("ReferenceStripes"));
+        var reset = DateTimeOffset.UtcNow.AddDays(7);
+        var cases = new[] { (0, 1, 300), (100, 99, 320), (25, 50, 240), (80, 30, 280), (50, 50, 260) };
+        foreach (var (used, reference, width) in cases)
+        {
+            row.DataContext = new UsageLimitViewModel("Weekly", new UsageWindow("Weekly", used, 10_080, reset),
+                includeWeeklyReference: true, now: reset.AddDays(-7d * (100 - reference) / 100));
+            var size = new Size(width, 64);
+            row.Measure(size);
+            row.Arrange(new Rect(size));
+            row.UpdateLayout();
+
+            Assert.Equal(Visibility.Visible, gap.Visibility);
+            Assert.Equal(width * Math.Abs(used - reference) / 100d, stripes.ActualWidth, 5);
+            Assert.Equal(new CornerRadius(3), stripes.CornerRadius);
+            var clip = Assert.IsType<RectangleGeometry>(gap.Clip);
+            Assert.Equal(new Rect(gap.RenderSize), clip.Rect);
+            Assert.Equal(stripes.CornerRadius.TopLeft, clip.RadiusX);
+            Assert.Equal(stripes.CornerRadius.TopLeft, clip.RadiusY);
+        }
     }
 
     private static void VerifyIndependentSource()

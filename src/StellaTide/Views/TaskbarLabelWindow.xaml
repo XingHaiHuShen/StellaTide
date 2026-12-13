@@ -56,12 +56,6 @@
                            TargetType="Separator"
                            BasedOn="{StaticResource TaskbarContextMenuSeparator}" />
                 </ContextMenu.Resources>
-                <MenuItem Header="{localization:Loc Taskbar_OpenWidget}" Click="OpenMenuItem_OnClick">
-                    <MenuItem.Icon>
-                        <Path Data="M 2.5,3.5 H 13.5 V 12.5 H 2.5 Z M 2.5,6 H 13.5"
-                              Style="{StaticResource TaskbarMenuIcon}" />
-                    </MenuItem.Icon>
-                </MenuItem>
                 <MenuItem Header="{localization:Loc Common_Refresh}" Click="RefreshMenuItem_OnClick">
                     <MenuItem.Icon>
                         <Path Data="M 13.5,5.5 V 2.5 M 13.5,2.5 H 10.5 M 13,7 A 5.5,5.5 0 1 0 13,10.5"
@@ -85,12 +79,6 @@
                     </MenuItem.Icon>
                 </MenuItem>
                 <Separator />
-                <MenuItem Header="{localization:Loc Taskbar_UseDesktopWidget}" Click="DesktopModeMenuItem_OnClick">
-                    <MenuItem.Icon>
-                        <Path Data="M 2,3.5 H 14 V 11 H 2 Z M 6,13.5 H 10 M 8,11 V 13.5"
-                              Style="{StaticResource TaskbarMenuIcon}" />
-                    </MenuItem.Icon>
-                </MenuItem>
                 <MenuItem Header="{localization:Loc Tray_CheckUpdates}" Click="CheckForUpdatesMenuItem_OnClick">
                     <MenuItem.Icon>
                         <Path Data="M 6,3 H 13 V 10 M 13,3 L 5,11 M 10,13 H 3 V 6"
@@ -112,10 +100,7 @@
                    FontSize="12"
                    TextOptions.TextFormattingMode="Ideal">
             <InlineUIContainer BaselineAlignment="Center">
-                <controls:ActivityDotsIndicator x:Name="ActivityDots"
-                                                Margin="0,0,6,0"
-                                                DotVerticalOffset="1.625"
-                                                ShowIdleDot="True" />
+                <controls:ActivityDotsIndicator x:Name="ActivityDots" Margin="0,0,6,0" />
             </InlineUIContainer><Run
                 Text="Codex"
                 FontWeight="Medium"

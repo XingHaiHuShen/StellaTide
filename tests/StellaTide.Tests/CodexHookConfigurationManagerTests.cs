@@ -75,6 +75,9 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         Assert.Single(hooks["Stop"]!.AsArray());
         Assert.Single(hooks["Interrupt"]!.AsArray());
         Assert.Single(hooks["SessionEnd"]!.AsArray());
+        var permission = Assert.Single(hooks["PermissionRequest"]!.AsArray());
+        var handler = Assert.Single(permission!["hooks"]!.AsArray());
+        Assert.Equal(CodexActivityHookBridge.PermissionCommand, handler!["command"]!.GetValue<string>());
         var content = File.ReadAllText(HooksPath);
         Assert.Contains("NamedPipeClientStream", content, StringComparison.Ordinal);
         Assert.DoesNotContain("CodexUsageWidget", content, StringComparison.OrdinalIgnoreCase);
@@ -102,6 +105,37 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         Assert.Equal("keep me", root["description"]!.GetValue<string>());
         Assert.Equal(42, root["unknown"]!["value"]!.GetValue<int>());
         Assert.Single(root["hooks"]!["PreToolUse"]!.AsArray());
+    }
+
+    [Fact]
+    public void PermissionUpgradeAppendsOneHandlerWithoutDisturbingExistingHooks()
+    {
+        WriteActivityHandlers((CodexActivityHookBridge.Command, CodexActivityHookBridge.HookTimeoutSeconds));
+        var original = JsonNode.Parse(File.ReadAllText(HooksPath))!;
+        var permission = CodexActivityHookDefinition.CreateCurrentHandler("PermissionRequest");
+        var custom = permission.DeepClone();
+        custom["timeout"] = 9;
+        original["hooks"]!["PermissionRequest"] = new JsonArray(
+            new JsonObject { ["matcher"] = "Bash", ["hooks"] = new JsonArray(permission) },
+            new JsonObject { ["hooks"] = new JsonArray(custom) },
+            new JsonObject { ["hooks"] = new JsonArray(CodexActivityHookDefinition.CreateCurrentHandler("Stop")) });
+        File.WriteAllText(HooksPath, original.ToJsonString());
+        var manager = CreateManager();
+        var plan = manager.PlanInstall();
+        Assert.True(plan.PermissionOnlyUpdate);
+        var proposed = JsonNode.Parse(plan.ProposedContent)!;
+        var permissions = proposed["hooks"]!["PermissionRequest"]!.AsArray();
+        Assert.Equal(4, permissions.Count);
+        var appended = Assert.Single(permissions[^1]!["hooks"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(permission, appended));
+        permissions.RemoveAt(3);
+        Assert.True(JsonNode.DeepEquals(original, proposed));
+
+        manager.Apply(plan);
+        Assert.False(manager.PlanInstall().HasChanges);
+        manager.Apply(manager.PlanUninstall());
+        var remaining = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!;
+        Assert.True(JsonNode.DeepEquals(original["hooks"]!["PermissionRequest"], remaining["PermissionRequest"]));
     }
 
     [Fact]

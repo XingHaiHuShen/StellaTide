@@ -8,6 +8,7 @@ public sealed class CodexActivityHookPayloadParserTests
     [Theory]
     [InlineData("UserPromptSubmit", CodexActivitySignalKind.TurnStarted)]
     [InlineData("Stop", CodexActivitySignalKind.TurnStopped)]
+    [InlineData("PermissionRequest", CodexActivitySignalKind.PermissionRequested)]
     public void ParsesTurnScopedEvents(string eventName, CodexActivitySignalKind expectedKind)
     {
         var json = $$"""
@@ -38,12 +39,31 @@ public sealed class CodexActivityHookPayloadParserTests
     [Theory]
     [InlineData("{\"hook_event_name\":\"Stop\",\"turn_id\":\"turn-1\"}")]
     [InlineData("{\"hook_event_name\":\"Stop\",\"session_id\":\"session-1\"}")]
+    [InlineData("{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"session-1\"}")]
+    [InlineData("{\"hook_event_name\":\"PermissionRequest\",\"turn_id\":\"turn-1\"}")]
     [InlineData("{\"hook_event_name\":\"Unknown\",\"session_id\":\"session-1\",\"turn_id\":\"turn-1\"}")]
     [InlineData("{not json")]
     public void RejectsInvalidOrUnsupportedPayload(string json)
     {
         Assert.False(CodexActivityHookPayloadParser.TryParse(json, out var signal));
         Assert.Null(signal);
+    }
+
+    [Fact]
+    public async Task PermissionCommandWithoutAListenerNeverDecidesOrRevealsToolInput()
+    {
+        const string Payload = """
+            {"hook_event_name":"PermissionRequest","session_id":"session","turn_id":"turn",
+             "tool_input":{"command":"private command","description":"private details"}}
+            """;
+        Assert.True(CodexActivityHookPayloadParser.TryParse(Payload, out var signal));
+        Assert.DoesNotContain("private", signal!.ToString(), StringComparison.Ordinal);
+
+        await using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Payload));
+        await using var output = new MemoryStream();
+        var exit = await CodexActivityHookCommand.RunAsync(input, output, "StellaTide.Tests." + Guid.NewGuid().ToString("N"));
+        Assert.Equal(0, exit);
+        Assert.Equal(0, output.Length);
     }
 
     [Fact]

@@ -1,0 +1,65 @@
+using System.IO;
+using StellaTide.Application;
+
+namespace StellaTide.Infrastructure.Codex;
+
+// Only supplement an enabled, trusted integration. Turning off the hooks also
+// stops local recovery, independently of the Token Activity plugin.
+internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetupService hooks)
+{
+    private readonly string _hooksPath = Path.Combine(codexHome, "hooks.json");
+    private readonly string _configPath = Path.Combine(codexHome, "config.toml");
+    private (DateTime Hooks, DateTime Config)? _version;
+    private DateTime _checkAfter;
+    private LocalActivityEventReader? _reader;
+    private DateTime _since;
+    private bool _wasDisabled;
+    private bool _trusted;
+
+    public async Task<IReadOnlyList<CodexActivitySignal>> ReadAsync(
+        DateTime startedAtUtc, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!File.Exists(_hooksPath))
+        {
+            Disable();
+            _version = null;
+            return [];
+        }
+
+        var version = (File.GetLastWriteTimeUtc(_hooksPath), File.GetLastWriteTimeUtc(_configPath));
+        if (_version != version || DateTime.UtcNow >= _checkAfter)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var status = await hooks.GetStatusAsync(timeout.Token).ConfigureAwait(false);
+            _version = version;
+            _trusted = status.LifecycleHooksActive;
+            if (!_trusted && status.State == ActivityHookSetupState.InstalledStatusUnavailable)
+            {
+                // Pause while trust cannot be verified, then catch up from the same cursor.
+                _checkAfter = DateTime.UtcNow.AddSeconds(15);
+                return [];
+            }
+            _checkAfter = DateTime.UtcNow.AddMinutes(1);
+            if (!_trusted)
+            {
+                Disable();
+                return [];
+            }
+            if (_reader is null)
+            {
+                _since = _wasDisabled ? DateTime.UtcNow : startedAtUtc;
+                _reader = new LocalActivityEventReader(codexHome);
+            }
+        }
+        return _trusted && _reader is not null ? _reader.ReadChanges(_since, cancellationToken) : [];
+    }
+
+    private void Disable()
+    {
+        _reader = null;
+        _trusted = false;
+        _wasDisabled = true;
+    }
+}

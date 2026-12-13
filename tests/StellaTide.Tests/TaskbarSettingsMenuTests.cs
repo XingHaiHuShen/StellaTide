@@ -62,10 +62,7 @@ public sealed class TaskbarSettingsMenuTests
                 var menu = Assert.IsType<ContextMenu>(window.FindName("TaskbarMenu"));
 
                 window.SetSystemTheme(EffectiveTheme.Light);
-                var activityDots = Assert.IsType<ActivityDotsIndicator>(
-                    window.FindName("ActivityDots"));
-                var activityDotBrush = Assert.IsType<SolidColorBrush>(activityDots.DotBrush);
-                Assert.Equal(Color.FromRgb(32, 33, 36), activityDotBrush.Color);
+                TaskbarActivityIndicatorChecks.Verify(window);
                 window.SetTimeFormatPreference(TimeFormatPreference.TwentyFourHour);
                 window.UpdateUsage(
                     "Weekly limit",
@@ -75,6 +72,9 @@ public sealed class TaskbarSettingsMenuTests
                     window.FindName("LabelSurface"));
                 Assert.Contains("Sat 14:05", Assert.IsType<string>(labelSurface.ToolTip));
 
+                Assert.DoesNotContain(
+                    menu.Items.OfType<MenuItem>(),
+                    item => item.Header is "Open widget" or "Use desktop widget");
                 Assert.Contains(
                     menu.Items.OfType<MenuItem>(),
                     item => string.Equals(
@@ -146,6 +146,7 @@ public sealed class TaskbarSettingsMenuTests
                 lightOption.IsChecked = true;
 
                 Assert.Equal(ThemePreference.Light, changedPreference);
+                VerifyPanelScrollBars(liveSettings);
 
                 var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
@@ -164,10 +165,19 @@ public sealed class TaskbarSettingsMenuTests
                     ],
                     accentPalette: AccentPalette.Violet,
                     timeFormatPreference: TimeFormatPreference.TwentyFourHour,
-                    selection: new PluginSelection(4 | 16));
+                    selection: new PluginSelection(4 | 16),
+                    hideScrollBars: true);
+                Assert.True(Assert.IsType<CheckBox>(usageSettings.FindName("HideScrollBarsOption")).IsChecked);
+                Assert.Equal(ScrollBarVisibility.Hidden,
+                    Assert.IsType<ScrollViewer>(usageSettings.FindName("SettingsScrollViewer")).VerticalScrollBarVisibility);
                 VerifyDetailedModuleOptions(usageSettings);
                 DetailedPluginChecks.Verify(themeTestDirectory);
+                SessionActivityIndicatorChecks.Verify();
                 Assert.NotNull(usageSettings.FindName("ActivityDotsSection"));
+                var privacy = Assert.IsType<TextBlock>(usageSettings.FindName("AboutPrivacy"));
+                Assert.Equal(TextWrapping.Wrap, privacy.TextWrapping);
+                Assert.Contains("does not upload", privacy.Text, StringComparison.Ordinal);
+                Assert.Contains("Codex CLI", privacy.Text, StringComparison.Ordinal);
                 var languagePicker = Assert.IsType<ComboBox>(
                     usageSettings.FindName("LanguagePicker"));
                 var popupItem = new ComboBoxItem { Style = languagePicker.ItemContainerStyle };
@@ -324,6 +334,41 @@ public sealed class TaskbarSettingsMenuTests
         finally
         {
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"));
+        }
+    }
+
+    private static void VerifyPanelScrollBars(SettingsView settings)
+    {
+        var option = Assert.IsType<CheckBox>(settings.FindName("HideScrollBarsOption"));
+        Assert.False(option.IsChecked);
+        Assert.Equal("Hide scroll bars", AutomationProperties.GetName(option));
+        var details = new DetailedUsageView();
+        var settingsScroll = Assert.IsType<ScrollViewer>(settings.FindName("SettingsScrollViewer"));
+        var detailsScroll = Assert.IsType<ScrollViewer>(details.FindName("DetailsScrollViewer"));
+        Assert.IsType<StackPanel>(detailsScroll.Content).MinHeight = 650;
+        settings.HideScrollBarsChanged += hidden => details.HideScrollBars = hidden;
+
+        foreach (var hidden in new[] { false, true, false })
+        {
+            option.IsChecked = hidden;
+            Assert.Equal(hidden, details.HideScrollBars);
+            var size = new Size(350, 180);
+            foreach (var (root, viewer) in new (UserControl, ScrollViewer)[] { (settings, settingsScroll), (details, detailsScroll) })
+            {
+                root.Measure(size);
+                root.Arrange(new Rect(size));
+                root.UpdateLayout();
+                Assert.True(viewer.ScrollableHeight > 0,
+                    $"{viewer.Name}: {viewer.ExtentHeight} in {viewer.ViewportHeight} ({viewer.VerticalScrollBarVisibility})");
+                Assert.Equal(hidden ? Visibility.Collapsed : Visibility.Visible, viewer.ComputedVerticalScrollBarVisibility);
+                var presenter = Assert.IsType<ScrollContentPresenter>(
+                    viewer.Template.FindName("PART_ScrollContentPresenter", viewer));
+                Assert.True(presenter.CanVerticallyScroll);
+                presenter.SetVerticalOffset(40);
+                viewer.UpdateLayout();
+                Assert.Equal(40, presenter.VerticalOffset);
+                presenter.SetVerticalOffset(0);
+            }
         }
     }
 

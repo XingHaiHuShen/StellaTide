@@ -53,6 +53,12 @@ public static class CodexActivityHookPayloadParser
                     CodexActivitySignalKind.TurnStarted,
                     payload.SessionId,
                     payload.TurnId),
+            CodexActivityHookDefinition.PermissionEvent when !string.IsNullOrWhiteSpace(payload.TurnId) =>
+                new CodexActivitySignal(
+                    CodexActivitySignalKind.PermissionRequested,
+                    payload.SessionId,
+                    payload.TurnId,
+                    DateTime.UtcNow.Ticks),
             "Stop" or "Interrupt" when !string.IsNullOrWhiteSpace(payload.TurnId) =>
                 new CodexActivitySignal(
                     CodexActivitySignalKind.TurnStopped,

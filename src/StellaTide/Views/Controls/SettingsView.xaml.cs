@@ -29,7 +29,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         AccentPalette accentPalette = AccentPalette.Blue,
         LanguagePreference languagePreference = LanguagePreference.System,
         TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
-        PluginSelection selection = default)
+        PluginSelection selection = default,
+        bool hideScrollBars = false)
     {
         _suppressChangeEvents = true;
         InitializeComponent();
@@ -46,6 +47,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetSelectedTheme(themePreference);
         SetSelectedAccentPalette(accentPalette);
         SetWidgetDensity(widgetDensity);
+        HideScrollBarsOption.IsChecked = hideScrollBars;
         SetDisplayedLimitPreference(displayedLimitPreference);
         SetFiveHourLimitAvailability(fiveHourLimitAvailable);
         SetStartWithWindowsEnabled(startWithWindowsEnabled);
@@ -60,6 +62,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     public event Action<AccentPalette>? AccentPaletteChanged;
 
     public event Action<WidgetDensity>? WidgetDensityChanged;
+
+    internal event Action<bool>? HideScrollBarsChanged;
 
     public event Action<DisplayedLimitPreference>? DisplayedLimitPreferenceChanged;
 
@@ -307,6 +311,16 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         if (!_suppressChangeEvents)
         {
             WidgetDensityChanged?.Invoke(SelectedWidgetDensity);
+        }
+    }
+
+    private void HideScrollBarsOption_OnChanged(object sender, RoutedEventArgs e)
+    {
+        var hidden = HideScrollBarsOption.IsChecked == true;
+        SettingsScrollViewer.VerticalScrollBarVisibility = hidden ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+        if (!_suppressChangeEvents)
+        {
+            HideScrollBarsChanged?.Invoke(hidden);
         }
     }
 

@@ -108,9 +108,16 @@ public partial class App : System.Windows.Application, IDisposable
                 new DetailedViewSectionsStore(), _usage.Quota, tokens,
                 new RateLimitResetController(resetUseCase, () => _usage.TimeFormat), ReportError);
 
+            var activitySession = new CodexAppServerSession();
+            var activityHookSetupService = new CodexActivityHookSetupService(
+                new CodexHookConfigurationManager(), activitySession);
+            var recovery = new LocalActivityRecovery(CodexHomeDirectory.Resolve(), activityHookSetupService);
             _activityMonitor = new CodexActivityMonitor(
                 new CodexActivityPipeSignalSource(),
-                new CodexTurnCompletionReader(new CodexAppServerSession()));
+                new CodexTurnCompletionReader(activitySession),
+                readLocalEvents: usagePreviewEnabled ? null : recovery.ReadAsync,
+                readStateReader: usagePreviewEnabled ? null : new CodexReadStateReader(activitySession),
+                reminderStore: usagePreviewEnabled ? null : new ActivityReminderStore());
             _activityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
             var processPath = Environment.ProcessPath ??
                 throw new InvalidOperationException("Cannot determine the widget executable path.");
@@ -122,9 +129,6 @@ public partial class App : System.Windows.Application, IDisposable
                 _logger.LogError("The Windows startup registration could not be refreshed.");
             }
 
-            var activityHookSetupService = new CodexActivityHookSetupService(
-                new CodexHookConfigurationManager(),
-                appServerSession);
             _themeController = new AppThemeController(
                 this,
                 new ThemePreferenceMonitor(
@@ -141,6 +145,7 @@ public partial class App : System.Windows.Application, IDisposable
                 new CodexCliLauncher(),
                 new DisplayModeStore(),
                 new WidgetDensityStore(),
+                new ScrollBarPreferenceStore(),
                 startupRegistrationService,
                 _trayIcon,
                 _themeController,

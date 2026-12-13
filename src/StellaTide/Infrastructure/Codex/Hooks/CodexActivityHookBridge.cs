@@ -6,6 +6,28 @@ public static class CodexActivityHookBridge
 
     public static string Command => BuildCommand(CodexActivityPipeClient.DefaultPipeName);
 
+    public static string PermissionCommand => BuildPermissionCommand(CodexActivityPipeClient.DefaultPipeName);
+
+    // The approval prompt waits for this hook. Send only live metadata, with no
+    // retries, state-file writes, stdout or decision, even if the widget is closed.
+    internal static string BuildPermissionCommand(string pipeName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
+        var escapedPipeName = pipeName.Replace("'", "''", StringComparison.Ordinal);
+        return "$ErrorActionPreference='Stop';try{" +
+               "$h=[Console]::In.ReadToEnd()|ConvertFrom-Json;" +
+               "$s=$h.session_id;$t=$h.turn_id;" +
+               "if($h.hook_event_name-ceq'PermissionRequest'-and$s-is[string]-and$t-is[string]-and" +
+               "$s-match'^[a-zA-Z0-9_-]{1,256}$'-and$t-match'^[a-zA-Z0-9_-]{1,256}$'){" +
+               "$m=[ordered]@{Kind=3;SessionId=$s;TurnId=$t;TimestampTicks=[DateTime]::UtcNow.Ticks}|ConvertTo-Json -Compress;" +
+               "$b=[Text.Encoding]::UTF8.GetBytes($m);" +
+               "$p=[IO.Pipes.NamedPipeClientStream]::new('.'," +
+               $"'{escapedPipeName}',[IO.Pipes.PipeDirection]::Out,[IO.Pipes.PipeOptions]::Asynchronous);" +
+               "try{$p.Connect(50);$f=[byte[]]([BitConverter]::GetBytes([int]$b.Length)+$b);" +
+               "[void]$p.WriteAsync($f,0,$f.Length).Wait(100)}finally{$p.Dispose()}" +
+               "}}catch{};exit 0";
+    }
+
     public static string BuildCommand(string pipeName, string? stateDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);

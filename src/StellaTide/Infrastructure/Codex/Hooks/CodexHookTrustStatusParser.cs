@@ -4,11 +4,19 @@ namespace StellaTide.Infrastructure.Codex.Hooks;
 
 internal static class CodexHookTrustStatusParser
 {
-    private static readonly string[] RequiredEvents = ["userPromptSubmit", "stop", "interrupt", "sessionEnd"];
+    private static readonly string[] LifecycleEvents = ["userPromptSubmit", "stop", "interrupt", "sessionEnd"];
+    private static readonly string[] PermissionEvents = ["permissionRequest"];
 
-    public static CodexHookTrustEvaluation Parse(JsonElement result, string expectedCommand)
+    public static CodexHookTrustEvaluation ParseLifecycle(JsonElement result) =>
+        Parse(result, CodexActivityHookBridge.Command, LifecycleEvents);
+
+    public static CodexHookTrustEvaluation ParsePermission(JsonElement result) =>
+        Parse(result, CodexActivityHookBridge.PermissionCommand, PermissionEvents);
+
+    private static CodexHookTrustEvaluation Parse(JsonElement result, string expectedCommand, string[] requiredEvents)
     {
-        if (!result.TryGetProperty("data", out var entries) ||
+        if (result.ValueKind != JsonValueKind.Object ||
+            !result.TryGetProperty("data", out var entries) ||
             entries.ValueKind != JsonValueKind.Array)
         {
             return CodexHookTrustEvaluation.Unavailable;
@@ -28,16 +36,12 @@ internal static class CodexHookTrustStatusParser
             .Where(hook => IsExpectedCommand(hook, expectedCommand))
             .ToArray();
 
-        var requiredHooks = RequiredEvents
+        var requiredHooks = requiredEvents
             .Select(eventName => matchingHooks.FirstOrDefault(hook =>
-                string.Equals(ReadString(hook, "eventName"), eventName, StringComparison.Ordinal)))
+                string.Equals(ReadString(hook, "eventName"), eventName, StringComparison.Ordinal) &&
+                HasMatchAllMatcher(hook)))
             .ToArray();
         if (requiredHooks.Any(hook => hook.ValueKind == JsonValueKind.Undefined))
-        {
-            return CodexHookTrustEvaluation.Unavailable;
-        }
-
-        if (requiredHooks.Any(hook => !HasMatchAllMatcher(hook)))
         {
             return CodexHookTrustEvaluation.Unavailable;
         }
@@ -69,18 +73,24 @@ internal static class CodexHookTrustStatusParser
 
     private static IEnumerable<JsonElement> ReadHooks(JsonElement entry)
     {
-        if (!entry.TryGetProperty("hooks", out var hooks) ||
+        if (entry.ValueKind != JsonValueKind.Object ||
+            !entry.TryGetProperty("hooks", out var hooks) ||
             hooks.ValueKind != JsonValueKind.Array)
         {
             return [];
         }
 
-        return hooks.EnumerateArray().Select(hook => hook.Clone());
+        return hooks.EnumerateArray().Where(hook => hook.ValueKind == JsonValueKind.Object);
     }
 
+    // A customized handler may contain the same script but have its own trust decision.
     private static bool IsExpectedCommand(JsonElement hook, string expectedCommand) =>
         ReadString(hook, "command") is { } command &&
-        string.Equals(command, expectedCommand, StringComparison.Ordinal);
+        string.Equals(command, expectedCommand, StringComparison.Ordinal) &&
+        ReadString(hook, "handlerType") is null or "command" &&
+        (!hook.TryGetProperty("timeoutSec", out var timeout) ||
+         timeout.ValueKind == JsonValueKind.Number && timeout.TryGetInt32(out var seconds) &&
+         seconds == CodexActivityHookBridge.HookTimeoutSeconds);
 
     private static bool HasConfigurationErrors(JsonElement entry) =>
         entry.TryGetProperty("errors", out var errors) &&

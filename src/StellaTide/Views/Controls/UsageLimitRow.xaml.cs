@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using StellaTide.Views.ViewModels;
 
@@ -34,6 +35,12 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
     public UsageLimitRow()
     {
         InitializeComponent();
+        // A gap narrower than the bar's height has smaller end caps. Clip those to the full track too.
+        ReferenceGap.SizeChanged += (_, e) =>
+        {
+            var radius = ReferenceStripes.CornerRadius.TopLeft;
+            ReferenceGap.Clip = new RectangleGeometry(new Rect(e.NewSize), radius, radius);
+        };
         Loaded += (_, _) => UpdateResetCountdown();
         IsVisibleChanged += (_, _) => UpdateResetCountdown();
         DataContextChanged += (_, _) => UpdateResetCountdown();

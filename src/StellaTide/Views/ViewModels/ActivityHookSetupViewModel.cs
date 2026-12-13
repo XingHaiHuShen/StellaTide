@@ -46,7 +46,8 @@ public sealed class ActivityHookSetupViewModel
             ActivityHookSetupState.UpdateRequired => new ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_UpdateAvailable"),
-                Description = Strings.Get("Activity_UpdateDescription"),
+                Description = Strings.Get(status.LifecycleHooksActive
+                    ? "Activity_AddPermission" : "Activity_UpdateDescription"),
                 StatusBrush = BrushFromHex("#D6A15F"),
                 InstallActionLabel = Strings.Get("Activity_ReviewUpdate"),
                 CanInstall = true,
@@ -56,7 +57,8 @@ public sealed class ActivityHookSetupViewModel
             ActivityHookSetupState.ApprovalRequired => new ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_OneStepLeft"),
-                Description = Strings.Get("Activity_ApprovalDescription"),
+                Description = Strings.Get(status.LifecycleHooksActive
+                    ? "Activity_TrustPermission" : "Activity_ApprovalDescription"),
                 StatusBrush = BrushFromHex("#D6A15F"),
                 CodexActionLabel = Strings.Get("Activity_ApproveInCodex"),
                 CanOpenCodex = true,
@@ -74,7 +76,8 @@ public sealed class ActivityHookSetupViewModel
             ActivityHookSetupState.Modified => new ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_ReviewRequired"),
-                Description = Strings.Get("Activity_ModifiedDescription"),
+                Description = Strings.Get(status.LifecycleHooksActive
+                    ? "Activity_TrustPermission" : "Activity_ModifiedDescription"),
                 StatusBrush = BrushFromHex("#D6A15F"),
                 CodexActionLabel = Strings.Get("Activity_ReviewInCodex"),
                 CanOpenCodex = true,
@@ -92,7 +95,9 @@ public sealed class ActivityHookSetupViewModel
             ActivityHookSetupState.InstalledStatusUnavailable => new ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_StatusUnavailable"),
-                Description = status.Detail is null
+                Description = status.LifecycleHooksActive
+                    ? Strings.Get("Activity_PermissionUnavailable")
+                    : status.Detail is null
                     ? Strings.Get("Activity_StatusUnavailableDescription")
                     : Strings.Format("Activity_StatusUnavailableWithDetail", status.Detail),
                 StatusBrush = BrushFromHex("#D6A15F"),

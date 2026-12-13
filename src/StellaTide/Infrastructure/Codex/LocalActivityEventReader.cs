@@ -1,0 +1,348 @@
+using System.Buffers;
+using System.IO;
+using System.IO.Enumeration;
+using System.Text.Json;
+using StellaTide.Application;
+
+namespace StellaTide.Infrastructure.Codex;
+
+internal sealed class LocalActivityEventReader(string codexHome)
+{
+    private const int WindowBytes = 1024 * 1024;
+    private const int ScanBytes = 8 * WindowBytes;
+    private static readonly TimeSpan RecoveryWindow = TimeSpan.FromMinutes(10);
+    private readonly DirectoryInfo _sessions = new(Path.Combine(codexHome, "sessions"));
+    private readonly Dictionary<string, Cursor> _cursors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly EnumerationOptions _options = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint
+    };
+
+    public IReadOnlyList<CodexActivitySignal> ReadChanges(DateTime startedAtUtc, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var changes = new List<CodexActivitySignal>();
+        byte[]? buffer = null;
+        try
+        {
+            _sessions.Refresh();
+            if (!_sessions.Exists || _sessions.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return changes;
+            }
+
+            var budget = ScanBytes;
+            foreach (var file in RecentFiles(startedAtUtc - RecoveryWindow).OrderByDescending(file => file.LastWriteTimeUtc))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (budget < 2 * WindowBytes)
+                {
+                    break;
+                }
+
+                if (!_cursors.TryGetValue(file.Name, out var cursor))
+                {
+                    cursor = new Cursor();
+                    _cursors.Add(file.Name, cursor);
+                }
+                if (cursor.CaughtUp(file))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    buffer ??= ArrayPool<byte>.Shared.Rent(WindowBytes);
+                    cursor.Read(file, buffer.AsMemory(0, WindowBytes), ref budget, startedAtUtc, changes, cancellationToken);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Skip a locked or moving file without delaying other sessions.
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Codex can move a rollout while we enumerate the active sessions.
+        }
+        finally
+        {
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+        }
+
+        return changes;
+    }
+
+    // Resumed chats can be anywhere in sessions. Filter out old entries before allocating
+    // a FileInfo and a path for each one on every poll.
+    private FileSystemEnumerable<FileInfo> RecentFiles(DateTime cutoff) =>
+        new(_sessions.FullName, static (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), _options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+                !entry.IsDirectory && entry.LastWriteTimeUtc.UtcDateTime >= cutoff &&
+                entry.FileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) &&
+                entry.FileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+        };
+
+    private sealed class Cursor
+    {
+        private string? _session;
+        private CodexActivitySignal? _last;
+        private (string Turn, long Timestamp)? _batch;
+        private long _position;
+        private long _length;
+        private DateTime _created;
+        private DateTime _modified;
+        private bool _headerPending = true;
+
+        public bool CaughtUp(FileInfo file) =>
+            _length == file.Length && _created == file.CreationTimeUtc && _modified == file.LastWriteTimeUtc;
+
+        public void Read(FileInfo file, Memory<byte> buffer, ref int budget, DateTime startedAtUtc,
+            List<CodexActivitySignal> changes, CancellationToken cancellationToken)
+        {
+            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan);
+            var length = stream.Length;
+            var caughtUp = true;
+            if (_created != file.CreationTimeUtc || length <= _length || _headerPending)
+            {
+                _batch = null;
+                var header = ReadHeader(stream, buffer, ref budget);
+                _headerPending = header.IsEmpty && length < buffer.Length;
+                _session = header.IsEmpty ? null : ReadSessionId(file.Name, header);
+                // On first contact inspect only the tail. Never parse a leading fragment as an event.
+                _position = Math.Max(0, length - buffer.Length);
+            }
+
+            if (_session is not null)
+            {
+                var count = (int)Math.Min(length - _position, buffer.Length);
+                caughtUp = count == length - _position;
+                stream.Position = Math.Max(0, _position - 1);
+                var skipFragment = _position > 0 && stream.ReadByte() != '\n';
+                budget -= count;
+                stream.ReadExactly(buffer.Span[..count]);
+                var data = buffer[..count];
+                var previous = _last;
+                var first = changes.Count;
+                while (data.Span.IndexOf((byte)'\n') is >= 0 and var newline)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var line = data[..newline];
+                    data = data[(newline + 1)..];
+                    if (skipFragment)
+                    {
+                        skipFragment = false;
+                        continue;
+                    }
+                    if (ReadEvent(line, _session, startedAtUtc, ref _batch, out var progress) is { } signal)
+                    {
+                        if (signal.Kind == CodexActivitySignalKind.ToolBatchCompleted)
+                        {
+                            if (!signal.Recovered && _last?.Kind != CodexActivitySignalKind.TurnStopped &&
+                                (_last is null || _last.TurnId == signal.TurnId))
+                            {
+                                changes.Add(signal);
+                            }
+                        }
+                        else
+                        {
+                            Accept(signal, progress, changes, first);
+                        }
+                    }
+                }
+
+                // Return only the tail state. A historical end can retire a
+                // superseded reminder, but is never a new completion alert.
+                if (_last != previous && _last is { Recovered: true } &&
+                    _last.TimestampTicks >= (startedAtUtc - RecoveryWindow).Ticks)
+                {
+                    changes.Add(_last);
+                }
+
+                // A partial final line is re-read after the next append. Keep no log bytes between reads.
+                _position += data.Length == buffer.Length ? count : count - data.Length;
+            }
+            _created = file.CreationTimeUtc;
+            _modified = file.LastWriteTimeUtc;
+            _length = caughtUp ? length : _position;
+        }
+
+        private void Accept(CodexActivitySignal signal, bool progress, List<CodexActivitySignal> changes, int first)
+        {
+            if (_last is { } previous)
+            {
+                if (signal.TimestampTicks < previous.TimestampTicks || signal == previous)
+                {
+                    return;
+                }
+                if (signal.TurnId == previous.TurnId)
+                {
+                    var duplicateStart = !progress && signal.Kind == CodexActivitySignalKind.TurnStarted &&
+                        previous.Recovered == signal.Recovered;
+                    if (duplicateStart || previous.Kind == CodexActivitySignalKind.TurnStopped)
+                    {
+                        return;
+                    }
+                }
+                else if (signal.Kind == CodexActivitySignalKind.TurnStopped &&
+                    previous.Kind == CodexActivitySignalKind.TurnStarted)
+                {
+                    // A delayed stop for the old turn must not hide the newest active one.
+                    return;
+                }
+            }
+            if (_batch?.Turn != signal.TurnId || signal.Kind == CodexActivitySignalKind.TurnStopped)
+            {
+                _batch = null;
+            }
+            var toolCompleted = signal.Kind == CodexActivitySignalKind.ToolCompleted;
+            _last = toolCompleted ? signal with { Kind = CodexActivitySignalKind.TurnStarted } : signal;
+            var alreadyReported = progress && !toolCompleted && changes.Count > first &&
+                changes[^1].TurnId == signal.TurnId;
+            if (!signal.Recovered && !alreadyReported)
+            {
+                changes.Add(signal);
+            }
+        }
+    }
+
+    private static ReadOnlyMemory<byte> ReadHeader(Stream stream, Memory<byte> buffer, ref int budget)
+    {
+        var count = 0;
+        while (count < buffer.Length)
+        {
+            var read = stream.Read(buffer.Span.Slice(count, Math.Min(4096, buffer.Length - count)));
+            if (read == 0)
+            {
+                break;
+            }
+            budget -= read;
+            var end = buffer.Span.Slice(count, read).IndexOf((byte)'\n');
+            if (end >= 0)
+            {
+                return buffer[..(count + end)];
+            }
+            count += read;
+        }
+        return default;
+    }
+
+    private static string? ReadSessionId(string name, ReadOnlyMemory<byte> header)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(header);
+            var root = document.RootElement;
+            if (!IsType(root, "session_meta") || !root.TryGetProperty("payload", out var meta) ||
+                meta.ValueKind != JsonValueKind.Object || !meta.TryGetProperty("id", out var id) ||
+                id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var session) ||
+                !name.EndsWith($"-{session:D}.jsonl", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            // Spawned agents can replay an entire parent turn in a new rollout.
+            if (meta.TryGetProperty("source", out var source) &&
+                (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("subagent", out _) ||
+                 source.ValueKind == JsonValueKind.String && source.ValueEquals("subagent")))
+            {
+                return null;
+            }
+            return id.GetString();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static CodexActivitySignal? ReadEvent(ReadOnlyMemory<byte> line, string session, DateTime startedAtUtc,
+        ref (string Turn, long Timestamp)? batch, out bool progress)
+    {
+        progress = false;
+        if ((line.Span.IndexOf("\"event_msg\""u8) < 0 && line.Span.IndexOf("\"token_usage_record\""u8) < 0) ||
+            (line.Span.IndexOf("\"turn_id\""u8) < 0 && line.Span.IndexOf("\"token_count\""u8) < 0))
+        {
+            return null;
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("timestamp", out var time) ||
+                time.ValueKind != JsonValueKind.String || !time.TryGetDateTimeOffset(out var timestamp) ||
+                !root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var usage = IsType(root, "token_usage_record");
+            if (!usage && !IsType(root, "event_msg"))
+            {
+                return null;
+            }
+            // Codex records a sampling's turn ID before draining its tools, then
+            // emits token_count after they settle. Ignore unpaired quota updates.
+            // Neither the token values nor the tool inputs are needed here.
+            if (!usage && IsType(payload, "token_count"))
+            {
+                var prior = batch;
+                batch = null;
+                return prior is { } marker && marker.Timestamp <= timestamp.UtcTicks &&
+                    (!payload.TryGetProperty("turn_id", out var owner) ||
+                        owner.ValueKind == JsonValueKind.String && owner.ValueEquals(marker.Turn))
+                    ? new(CodexActivitySignalKind.ToolBatchCompleted, session, marker.Turn, timestamp.UtcTicks,
+                        timestamp.UtcTicks < startedAtUtc.Ticks)
+                    : null;
+            }
+            if (usage)
+            {
+                batch = null;
+            }
+            progress = IsType(payload, "item_completed");
+            var start = progress || IsType(payload, "task_started") || IsType(payload, "turn_started");
+            if (!usage && !start && !IsType(payload, "task_complete") && !IsType(payload, "turn_complete") &&
+                !IsType(payload, "turn_aborted"))
+            {
+                return null;
+            }
+
+            if (!payload.TryGetProperty("turn_id", out var id) || id.ValueKind != JsonValueKind.String ||
+                id.GetString() is not { Length: > 0 and <= 256 } turn ||
+                turn.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
+            {
+                return null;
+            }
+            if (usage)
+            {
+                if (payload.TryGetProperty("thread_id", out var thread) && thread.ValueKind == JsonValueKind.String &&
+                    thread.ValueEquals(session))
+                {
+                    batch = (turn, timestamp.UtcTicks);
+                }
+                return null;
+            }
+            var toolCompleted = progress && payload.TryGetProperty("item", out var item) &&
+                (IsType(item, "CommandExecution") || IsType(item, "FileChange") ||
+                 IsType(item, "McpToolCall") || IsType(item, "DynamicToolCall") ||
+                 IsType(item, "FunctionCallOutput"));
+            return new(toolCompleted ? CodexActivitySignalKind.ToolCompleted :
+                    start ? CodexActivitySignalKind.TurnStarted : CodexActivitySignalKind.TurnStopped,
+                session, turn, timestamp.UtcTicks, timestamp.UtcTicks < startedAtUtc.Ticks);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsType(JsonElement element, string expected) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty("type", out var type) &&
+        type.ValueKind == JsonValueKind.String && type.ValueEquals(expected);
+}

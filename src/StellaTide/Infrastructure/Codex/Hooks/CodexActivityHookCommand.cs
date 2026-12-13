@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using StellaTide.Application;
 
 namespace StellaTide.Infrastructure.Codex.Hooks;
 
@@ -19,10 +20,17 @@ public static class CodexActivityHookCommand
                 .ConfigureAwait(false);
             if (signal is not null)
             {
+                var permission = signal.Kind == CodexActivitySignalKind.PermissionRequested;
                 await CodexActivityPipeClient.TrySendAsync(
                     signal,
                     pipeName,
+                    connectTimeoutMilliseconds: permission ? 50 : CodexActivityPipeClient.DefaultConnectTimeoutMilliseconds,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (permission)
+                {
+                    // Empty output leaves Codex's normal permission flow untouched.
+                    return 0;
+                }
             }
         }
         catch
