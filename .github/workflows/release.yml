@@ -46,46 +46,42 @@ jobs:
         shell: pwsh
         run: .\scripts\package-bridge.ps1
 
-      - name: Create SHA-256 checksums
-        shell: pwsh
-        run: |
-          $plugin = Get-Content -Raw .\integrations\obsidian\stellatide-bridge\manifest.json | ConvertFrom-Json
-          $bridge = "StellaTide-Bridge-$($plugin.version).zip"
-          foreach ($file in 'StellaTide-win-x64.zip', $bridge) {
-            $archive = Join-Path '.\artifacts\release' $file
-            $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$checksum  $file" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
-          }
-          "BRIDGE_ARCHIVE=$bridge" >> $env:GITHUB_ENV
-
       - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $docs = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME"
+          $plugin = Get-Content -Raw .\integrations\obsidian\stellatide-bridge\manifest.json | ConvertFrom-Json
+          $widget = 'StellaTide-win-x64.zip'
+          $bridge = "StellaTide-Bridge-$($plugin.version).zip"
+          $repo = "https://github.com/$env:GITHUB_REPOSITORY"
+          $downloads = "$repo/releases/download/$env:GITHUB_REF_NAME"
+          $docs = "$repo/blob/$env:GITHUB_REF_NAME"
           $notes = @"
-          ## 下载与安装 · Downloads
+          ## 下载 · Downloads
 
-          **StellaTide-win-x64.zip** · Windows x64
+          | 下载 ZIP · Download ZIP | 适用场景 · Who it's for |
+          | --- | --- |
+          | **[星汐主程序 · StellaTide $env:GITHUB_REF_NAME (Windows x64)]($downloads/$widget)** | 大多数用户只需下载此包。<br>Most users only need this ZIP. |
+          | **[Obsidian 插件 · StellaTide Bridge v$($plugin.version)]($downloads/$bridge)** | 可选，用于同步 Claudian 会话状态。<br>Optional for Claudian users in Obsidian. |
+
+          ## 安装 · Installation
+
+          **星汐主程序 · StellaTide**
 
           登录 Codex CLI，将压缩包解压到固定目录，运行 StellaTide.exe。已包含 .NET 运行时。[使用指南]($docs/docs/USAGE.zh-CN.md)
 
           Sign in to the Codex CLI, extract the ZIP to a permanent folder and run StellaTide.exe. The .NET runtime is included. [User guide]($docs/docs/USAGE.md)
 
-          **$env:BRIDGE_ARCHIVE** · Obsidian / Claudian
+          **Obsidian 插件 · StellaTide Bridge**
 
-          可选插件。将解压得到的 stellatide-bridge 文件夹复制到仓库的 .obsidian/plugins/ 下，在第三方插件中启用。[安装指南]($docs/integrations/obsidian/README.zh-CN.md)
+          将解压得到的 stellatide-bridge 文件夹复制到仓库的 .obsidian/plugins/ 下，在第三方插件中启用。[安装指南]($docs/integrations/obsidian/README.zh-CN.md)
 
-          Optional plugin. Copy the extracted stellatide-bridge folder into your vault's .obsidian/plugins/ directory and enable it in Community plugins. [Installation guide]($docs/integrations/obsidian/README.md)
-
-          每个 ZIP 均有对应的 SHA-256 校验文件。Each ZIP has a matching SHA-256 checksum.
+          Copy the extracted stellatide-bridge folder into your vault's .obsidian/plugins/ directory and enable it in Community plugins. [Installation guide]($docs/integrations/obsidian/README.md)
           "@
           gh release create $env:GITHUB_REF_NAME `
-            .\artifacts\release\StellaTide-win-x64.zip `
-            .\artifacts\release\StellaTide-win-x64.zip.sha256 `
-            ".\artifacts\release\$env:BRIDGE_ARCHIVE" `
-            ".\artifacts\release\$env:BRIDGE_ARCHIVE.sha256" `
+            ".\artifacts\release\$widget" `
+            ".\artifacts\release\$bridge" `
             --verify-tag `
             --notes $notes `
             --generate-notes `
