@@ -1,9 +1,36 @@
 # StellaTide architecture
 
-The solution uses explicit composition in `App.xaml.cs` and keeps framework,
-application, domain, and infrastructure responsibilities separate without a
-dependency-injection package. The solution, project paths and namespaces use
-`StellaTide`. The Windows executable is `StellaTide.exe`.
+[`App.xaml.cs`](../src/StellaTide/App.xaml.cs) connects the WPF shell to three
+independent monitors. The widget owns its display, preferences and recovery data.
+The local Codex CLI owns sign-in and account requests. The optional Obsidian
+companion runs in a separate process.
+
+## System overview
+
+The upper group shows the layers inside the widget. The bottom row shows
+which processes and files the Infrastructure layer connects to. Application
+defines the interfaces that Infrastructure implements.
+
+```mermaid
+flowchart TB
+    subgraph widget["StellaTide.exe"]
+        app["Application<br/>Monitors and feeds"]
+        views["Views<br/>Panel, taskbar and tray"]
+        infra["Infrastructure<br/>CLI, files and Windows"]
+        domain["Domain<br/>Models and rules"]
+        app <--> views
+        app <--> infra
+        app --> domain
+    end
+    infra --- cli["Codex app-server<br/>JSON-RPC"]
+    infra --- hooks["Codex hooks<br/>Pipe and state files"]
+    infra --- disk["Local storage<br/>Logs and settings"]
+    infra --- bridge["StellaTide Bridge<br/>Obsidian plugin"]
+```
+
+Bridge supplies three kinds of data to the widget. Waits and receipts arrive
+through local files. Title lookups use a separate pipe on hover. Bridge can also
+update read status through Claudian's own connection to Codex.
 
 ## Project layout
 
@@ -20,6 +47,9 @@ src/StellaTide/
 └── Views/                   WPF shell, presentation models and controllers
     └── Controls/            Built-in plugin catalog, section views and settings
 tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tests
+integrations/obsidian/
+├── stellatide-bridge/       Optional Obsidian plugin and Claudian adapter
+└── tests/                   Node.js tests for the companion
 ```
 
 ## Startup and data ownership
@@ -31,11 +61,31 @@ ZIP location copies the executable and embedded license to
 in `%LOCALAPPDATA%\CodexUsageWidget`. `App` acquires StellaTide's single-instance mutex
 and wires the following independent paths.
 
+## Data flow
+
+Each column follows one reading from its inputs to the UI. Only the middle
+column starts and stops with a detail plugin.
+
+```mermaid
+flowchart TB
+    quota["Rate limits and<br/>quota notifications"] --> usage["UsageMonitor"]
+    usage --> presenter["UsagePresenter<br/>Quota feed"]
+    presenter --> shell["Shell and both<br/>quota plugins"]
+
+    counts["Account history<br/>and local counts"] --> token["TokenActivityMonitor"]
+    token --> daily["28-day window<br/>Account first per date"]
+    daily --> chart["Token Activity chart"]
+
+    events["Hooks, logs, turn status<br/>and read receipts"] --> activity["CodexActivityMonitor"]
+    activity --> sessions["Session states<br/>and unread results"]
+    sessions --> dots["Panel and taskbar dots"]
+```
+
 | Data | Lifetime and consumers |
 | --- | --- |
-| Quota | `UsagePresenter` owns `UsageMonitor`, which schedules reads through `IUsageProvider`. `CodexUsageProvider` reads limits and listens for quota notifications. The presenter publishes a `UsageWidgetViewModel` to the shell and both quota plugins. The compact view, taskbar and tray keep updating even with all detail plugins off. |
-| Token Activity | `TokenActivityMonitor` reads local counts through `LocalTokenUsageSource.ReadRecent` every five seconds. Startup, a change of local date or a manual refresh wakes the account worker. Each request creates and disposes its own `IAccountTokenSource` and app-server session. The monitor combines 28 days of readings, preferring the account total for each date and using local data for missing dates. |
-| Activity dots | `CodexActivityMonitor` combines signals from the current-user-only `StellaTide.Activity.v1` pipe with missed events from `LocalActivityRecovery`. The panel and taskbar consume the same session snapshot. `TaskbarActivityLayout` positions up to 25 dots and orders special states ahead of running sessions. |
+| Quota | `CodexUsageProvider` implements `IUsageProvider` using `account/rateLimits/read` and quota notifications. `UsagePresenter` publishes a `UsageWidgetViewModel` even with all detail plugins off. |
+| Token Activity | `LocalTokenUsageSource.ReadRecent` checks local counts about every five seconds. Plugin startup, a local date change or manual refresh triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. An account entry, including zero, wins for its date. Only missing dates use local counts. |
+| Activity dots | `CodexActivityMonitor` reconciles hook events with local evidence and Codex metadata. The panel shows six sessions plus overflow. `TaskbarActivityLayout` positions up to 25 dots before switching to a count. Both include pending result reminders. |
 
 `CodexRateLimitResetConsumer` borrows the quota session for confirmed resets.
 `CodexActivityHookSetupService` shares the activity session with `CodexTurnCompletionReader` and `CodexReadStateReader`
@@ -77,7 +127,9 @@ and the model-specific limits shown at the end of the list.
 - **Share.** A feed initialized with a value, such as the quota feed, keeps its latest
   reading even with no subscribers. A feed created with a source factory, such as
   Token Activity, starts one `IDataSource<T>` when the first subscriber arrives.
-  Further subscribers share that run and receive its latest reading.
+  Further subscribers share that run and receive its latest reading. When the
+  selection changes, the view attaches new sections before detaching old ones.
+  This keeps a shared source running across the handoff.
 - **Refresh.** The shell requests a quota refresh and the catalog visits each distinct
   feed once. Only subscribed, factory-backed feeds request work. Workers post results
   to the WPF dispatcher. Language changes can replay the current readings locally.
@@ -87,7 +139,8 @@ and the model-specific limits shown at the end of the list.
   contexts and disposes controls implementing `IDisposable`. When the last subscriber
   leaves an optional feed, the feed clears its cached value and disposes the source.
   A quick re-enable waits for shutdown to finish. Queued results from the old run are
-  ignored. Switching layouts or hiding the panel keeps enabled plugins subscribed.
+  ignored. Disabling Token Activity stops both workers and retains its disk cache.
+  Switching layouts or hiding the panel keeps enabled plugins subscribed.
 - **Exit.** `MainWindow` detaches the detail view and its own quota subscription.
   `App` waits for the catalog's feeds, activity monitor and usage presenter to finish
   shutting down before releasing the single-instance lock.
@@ -112,8 +165,8 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
 
 ## Reliability decisions
 
-- All transport awaits use `ConfigureAwait(false)` so shutdown cannot deadlock the
-  WPF UI thread.
+- Transport and worker shutdown use `ConfigureAwait(false)` to avoid waiting
+  for the WPF dispatcher during cleanup.
 - Failed app-server startup is disposed before a later refresh reconnects.
 - Optional token-activity failures affect only that section. Quota monitoring continues.
 - `UsageMonitor` schedules a read at each general quota deadline. If the server still
@@ -128,50 +181,92 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
 - Post-redemption refresh waits behind an active usage read instead of discarding the request,
   so the view cannot offer a consumed credit again from a stale snapshot.
 - A semaphore prevents concurrent refreshes and a mutex prevents duplicate apps.
-- Activity hook IPC is bounded and local to the current Windows user. The hook path does not
-  depend on the release extraction directory and does not start WPF. Accepted clients are
-  consumed in order with a per-client read timeout. If a writer disconnects before
-  accept, the reader checks the buffered frame once. Separate pipe instances keep parallel
-  Codex sessions connectable. Duplicate events are idempotent, a new turn replaces an orphaned
-  turn in the same session, late completion for the replaced turn is ignored, and session end
-  removes only that session.
-- UI hook setup reuses the same compare-before-write configuration plan as the CLI flow.
-  Codex remains the owner of hook trust; the widget only reads trust state and opens the
-  interactive CLI for the user's explicit `/hooks` approval.
-- The pipe source recovers minimal state files and acknowledges an exact start under
-  the bridge mutex after confirmed completion. With trusted hooks, `LocalActivityEventReader`
-  also checks bounded tails of local session logs for missed lifecycle events.
-  `LocalQuestionMarker` reads the question and receipt envelopes. Each cursor's
-  `LocalQuestionState` holds bounded call IDs and pending bits for its turn in memory.
-  Only the presence of outstanding questions reaches the monitor. Approval takes
-  priority over questions from either the log or Bridge. This reader is independent
-  of Token Activity.
-  The monitor checks tracked turns through `thread/turns/list` with items omitted.
-  A matching `inProgress` or a fresh task event restores uncertain activity. A terminal
-  outcome requires an exact turn ID and a positive completion timestamp. On hover,
-  `CodexSessionMetadataReader` requests just the indicated thread IDs and extracts
-  existing titles and recognized client origins. For confirmed Claudian threads,
-  `BridgeSessionMetadataReader` requests current titles over local Windows named
-  pipes using a fresh nonce and per-thread digests. A unique matching name takes
-  priority over the Codex name. The popup discards the response on close and uses
-  stable local session numbers when metadata is unavailable.
-  Cancelling this optional request leaves other requests on the activity connection intact.
-  The monitor saves pending outcomes through `IActivityReminderStore`. It checks their
-  local read receipts in batches and discards late replies for replaced turns.
-  `PermissionRequest` is an independent live signal. It never supplies a decision.
-  The optional `ActivityBridgeReader` reads bounded local snapshots from
-  [StellaTide Bridge](../integrations/obsidian/README.md). The monitor overlays
-  live interactions for an exact turn and matches outcome-specific read receipts
-  before displaying or restoring result reminders. These snapshots flow only
-  from the companion to the widget and never include titles. The widget does
-  not change the provider's read position.
-  The Obsidian companion separately supports native read sync, enabled by default.
-  It binds a fresh visible visit to the current Claudian connection, checks the
-  unread range and makes one revision-guarded update through the local app-server.
-  Persisted receipts never authorize a write.
-  See [the reliability notes](LOCAL_FIXES.md) for delivery recovery and stale-data behavior.
+- Hook setup compares the reviewed configuration with the file on disk before writing.
+  Users grant trust through `/hooks` in Codex. The widget can read trust status and
+  open the interactive CLI.
+
 - Unhandled exceptions and CLI diagnostics are recorded locally for support.
 - Publish trimming is disabled because WPF is not a safe trimming boundary.
+
+## Session activity and unread results
+
+[`CodexActivityMonitor`](../src/StellaTide/Application/CodexActivityMonitor.cs)
+tracks one current turn per session. `IsActive` tells the shell whether work is
+still in progress. `Sessions` also includes confirmed results waiting for review.
+For example, a green dot can remain visible when `IsActive` is false.
+
+### From a hook to a result
+
+1. **Receive.** Codex invokes a small hook script without starting WPF. The
+   current-user pipe `StellaTide.Activity.v1` accepts parallel clients, bounds
+   each read and processes accepted events in order. The four lifecycle hooks
+   also keep the last event per session in `activity-state`. Duplicate events
+   are safe. A new turn replaces the previous one and late replies for the old
+   turn are ignored.
+2. **Recover.** With the lifecycle hooks trusted and enabled, `LocalActivityRecovery`
+   checks bounded tails of local session logs for missed starts, progress and
+   stops. A recovered start can appear as unconfirmed until fresh progress or
+   a matching `inProgress` result arrives. The monitor can retire an old reminder
+   on evidence of a newer turn without replaying historical notifications.
+3. **Show waits.** `PermissionRequest` is a live signal only. The hook never
+   approves a command. `LocalQuestionState` pairs question and reply markers
+   in memory. A pending approval takes priority over unanswered questions.
+   These checks run independently of the Token Activity plugin.
+4. **Verify the end.** A matching stop, interrupt or current session end hides
+   the running dot. The monitor checks `thread/turns/list` with items omitted,
+   requiring an exact turn ID, terminal status and positive completion timestamp.
+   It allows up to eight seconds for the stop to be confirmed. An interruption
+   or an inconclusive check produces no result reminder. On confirmation, the
+   pipe source acknowledges a saved start only if its original identity and
+   timestamp still match.
+
+### Clearing a reminder
+
+An observed completion or failure can leave a green or red dot. The eight-second
+confirmation window has no effect on the lifetime of that dot. `SessionEnd`,
+opening the panel and hovering over the dot all leave a pending reminder intact.
+
+`IActivityReminderStore` saves at most one pending outcome per session in
+`activity-reminders.json`. The monitor rechecks saved reminders at startup and
+checks tracked thread IDs in batches. A valid Codex `readStates` entry from
+`thread/list` with a revision and `firstUnread: null` clears the reminder.
+A matching Bridge receipt also clears it. If neither is available, a newer turn
+in the same session supersedes it. A delayed reply cannot dismiss a newer result.
+
+### Optional Claudian integration
+
+- **Waits and receipts.** `ActivityBridgeReader` reads bounded snapshots from
+  [StellaTide Bridge](../integrations/obsidian/README.md). A live wait can
+  supply a missing session or update the matching turn. A receipt matches the
+  thread, turn and outcome. The snapshots contain no conversation titles.
+- **Hover.** `CodexSessionMetadataReader` requests the indicated threads and
+  extracts existing names and recognized origins. For confirmed Claudian
+  threads, `BridgeSessionMetadataReader` sends a fresh nonce and thread digests
+  over local pipes. A unique custom tab label takes precedence over the saved
+  Claudian title, then the Codex name and finally a local session number. Closing
+  the popup releases the names. Cancelling the lookup leaves other activity
+  requests intact.
+- **Native read sync.** Only the companion can advance Codex's read position.
+  By default, a fresh visible visit in Claudian triggers a check of the unread
+  range and a revision-guarded update through Claudian's existing connection.
+  Stored receipts cannot authorize a write. Turning sync off still lets Bridge
+  clear the widget's own reminders.
+
+See [activity recovery](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) for
+timing, event names and limits.
+
+## Test boundaries
+
+| Change | Where to test it |
+| --- | --- |
+| Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
+| Token history and caching | [Worker scheduling](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
+| Windows activity and Bridge input | [Session transitions](../tests/StellaTide.Tests/CodexActivityMonitorTests.cs), [snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
+| Obsidian companion | [Node.js tests](../integrations/obsidian/tests) exercise the Claudian adapter, read sync, settings, title matching and transport with fixtures. |
+
+For a change to the shared file format or title protocol, run both suites.
+The [maintenance checklist](LOCAL_FIXES.md#validation-and-maintenance) covers
+the commands and checks that need a live Windows or Obsidian session.
 
 ## Extending the app
 

@@ -1,67 +1,22 @@
 # StellaTide Bridge
 
-StellaTide Bridge is an optional Windows companion for Claudian's Codex main chats.
-StellaTide works on its own when Obsidian is absent, closed or disabled.
-Open **Obsidian → Settings → StellaTide Bridge** to see the installed Claudian
-version and live connection status. The bridge checks the available interfaces
-on each release. A version change alone does not disable the adapter.
+[简体中文](README.zh-CN.md) · English | [Home](../../README.md) · [User guide](../../docs/USAGE.md)
 
-- **Connected** means the bridge can observe Claudian. No open Codex chat is required.
-  This status does not confirm that the Windows widget is running or that Codex
-  accepted a read update.
-- **Disconnected** means Claudian is missing or disabled.
-- **Incompatible interface** means an expected interface is missing. The bridge
-  suspends affected observations and cancels their pending read checks.
-- **Temporarily unavailable** indicates a runtime or storage error. The bridge
-  checks again automatically and treats existing visible history as a baseline
-  when reconnecting.
+View a Codex reply in Claudian and StellaTide clears its reminder. StellaTide also shows your custom tab names and flags conversations waiting for your approval or an answer.
 
-## What changes
+Bridge is an optional Obsidian plugin for **main Codex chats in Claudian on Windows**. It skips side chats, fork previews and temporary sessions. If you only use Codex Desktop or the CLI, StellaTide works on its own.
 
-- Viewing a fully loaded, visible conversation in a focused Obsidian window clears
-  the matching green or red StellaTide reminder. A reply that finishes in view also
-  counts. Installing the plugin with old history already on screen does not
-  acknowledge that history. Reopen the specific conversation to review it.
-  If Claudian restores a background reply with a new local message number or
-  releases its execution session, the bridge still checks the native thread and
-  turn IDs against the confirmed success and the visible last reply.
-- Hover over a Claudian dot or `+N` in StellaTide to see the custom label of the
-  matching open tab. Renaming or resetting a tab takes effect on the next hover.
-  The saved conversation title is used if the label is missing or conflicting.
-  If the vault is closed or the thread cannot be matched, the widget keeps the
-  Codex name or its local session number. A lookup never opens a tab or marks it read.
-- A pending approval is purple. A question awaiting an answer is cyan. Purple takes
-  precedence until the last approval settles. The cyan dot stays while any question
-  for the turn remains open. A running turn then returns to its ordinary indicator.
-- **Sync Codex read status** is on by default in **Obsidian → Settings → StellaTide Bridge**.
-  Opening the latest reply can also mark the local Codex conversation read. Switch
-  this off for StellaTide-only acknowledgements. The plugin never opens a
-  conversation, sends a message or grants approval.
-- An interrupted turn, an ambiguous identity, a different turn or a missing native
-  failure result cannot acknowledge a reminder. A very short failed turn missed
-  by the adapter can therefore leave a red dot. Side chats, fork previews and
-  ephemeral sessions are outside the adapter's scope.
+> **Sync Codex read status is on by default.** To keep unread badges in the Codex sidebar, turn this off in **Obsidian → Settings → StellaTide Bridge**. Viewing a reply in Claudian will still clear its StellaTide reminder.
 
-## Native read sync
+## Install and update
 
-The plugin borrows Claudian's existing Windows app-server connection. It requests
-the local read revision with `thread/read` (without turns), checks the latest
-result through `thread/turns/list` (without items), and submits that revision
-once to the experimental `thread/readState/update` endpoint. If several replies
-are unread, the loaded conversation must contain the complete range in order,
-within one page of up to 100 turns. Explicit manual unread marks are preserved.
+Run StellaTide and Obsidian 1.13.0 or later under the same Windows account. Enable Claudian in your vault, confirm you can use Codex there, then [set up StellaTide's activity hooks](../../docs/ACTIVITY_DOTS.md#first-time-setup).
 
-The view must stay visible, focused, fully loaded and bound to the same result.
-A changed revision, missing connection, incomplete history or unsupported API
-leaves the widget's local acknowledgement independent of native sync. There is no
-automatic retry or replay from saved digests. Revisit the conversation to check
-again. Other Codex processes can show a stale badge until their next refresh.
-Turning the option off stops new requests. An update already sent may finish.
+Bridge requires no extra hooks. You can keep Claudian's permission for other plugins to act on your behalf disabled. Bridge never sends messages or approves requests for you.
 
-## Install locally
+### Build the plugin
 
-Use Node.js 24 or later to run the tests and package the plugin. Obsidian supplies
-the runtime for the installed plugin. Run these commands at the repository root.
+Build Bridge separately from the Windows widget. With Node.js 24 or later installed, open PowerShell at the root of the StellaTide repository and run these commands.
 
 ```powershell
 node --test integrations/obsidian/tests/*.test.js
@@ -69,45 +24,82 @@ node integrations/obsidian/build.js
 node --check artifacts/obsidian/stellatide-bridge/main.js
 ```
 
-1. Install the StellaTide build that includes the bridge reader.
-2. Copy the generated `artifacts/obsidian/stellatide-bridge` folder to
-   `<vault>/.obsidian/plugins/` alongside the existing `realclaudian` folder.
-3. Refresh the community plugin list in Obsidian and enable **StellaTide Bridge**.
-   Keep Claudian's setting for other plugins to act on your behalf off unless
-   another integration needs it. The bridge needs no new Codex hook.
-4. For a manual check, let a Codex main chat finish in the background, then view
-   it in Claudian. Check the corresponding StellaTide reminder and the local
-   Codex badge after refresh. Repeat with sync off and a different reply. Only
-   the StellaTide reminder should clear. Check that other chats remain unread.
+These commands run the plugin tests, bundle the plugin and check the generated JavaScript for syntax errors. Obsidian runs the installed plugin.
 
-Disable **StellaTide Bridge** in Obsidian to disconnect. This leaves Claudian,
-the Codex hooks and the standalone widget available.
+### Add it to your vault
 
-## Local data and timing
+1. Copy the entire `artifacts/obsidian/stellatide-bridge` folder into your vault's `.obsidian/plugins/` directory, alongside `realclaudian`. If you use a custom configuration folder, substitute it for `.obsidian`.
+2. In **Obsidian → Settings → Community plugins**, refresh the list and enable **StellaTide Bridge**.
+3. Open **Settings → StellaTide Bridge**. Look for **Connected** next to the Claudian version and choose whether to sync read status.
 
-Each vault atomically replaces one bounded JSON file under
-`%LOCALAPPDATA%\StellaTide\bridge-v1`. The filename uses a hash of the vault
-identifier. The file contains a schema version, a timestamp, up to 256 recent
-SHA-256 digests of thread ID, turn ID and outcome, and at most 64 transient wait
-entries. Each wait carries only the native IDs, flags and an optional time when
-the last approval closed. Different vaults can report the same turn.
+**To update**, disable Bridge in Obsidian, replace only `main.js` and `manifest.json` with the newly built files, then enable Bridge again. Keep `data.json` to preserve your sync preference.
 
-The adapter observes local interaction events and samples changes every 300 ms.
-It refreshes active wait entries every two seconds. StellaTide polls the local
-directory twice a second and ignores waits after eight seconds without a refresh.
-Closing the plugin clears waits. A crash can leave expired entries on disk until
-the next launch. Read digests survive a restart to handle early and offline
-delivery. They are capped by count and cannot clear a later turn.
+## Try it out
 
-Title lookups use a separate local Windows named pipe per vault. On hover,
-StellaTide sends a fresh nonce and SHA-256 digests for the requested Claudian
-threads. The bridge checks open chats and loaded conversation metadata and
-returns only matching titles, up to 128 characters each. The popup drops these
-titles on close. Neither side saves the lookup or changes the conversation name.
-The read sync toggle controls only the native read update.
+Let a Codex task in Claudian finish in the background. On StellaTide's main panel, hover over the green dot or `+N` to find the conversation. Return to Obsidian, open that conversation and wait for the latest reply to load. Its reminder should disappear while the others stay in place.
 
-The bridge does not store chat text, prompt options, commands, tool results or
-credentials. It has no network client. Obsidian stores only the sync preference
-in the plugin's `data.json`. Activity snapshots stay outside the vault. To discard
-the local bridge data for all vaults, disable the plugin in each vault and remove
-only the `bridge-v1` folder. Removing snapshots does not undo Codex read updates.
+| What happens in Claudian | What you see in StellaTide |
+| --- | --- |
+| Codex asks for approval | A purple dot takes priority over unanswered questions. Review the request in Claudian. |
+| A question remains after all approvals are resolved | The dot stays cyan until you answer the last question. If the task is still running, the dot on the main panel pulses blue again. |
+| A turn finishes or fails | Green means completed and red means failed. A reply that finishes while you're looking at the chat counts as viewed. |
+| You rename a tab | Move the pointer away and hover again to see the new name. |
+
+### Which name appears?
+
+When Codex confirms that Claudian created the conversation, StellaTide asks Bridge for its name. It checks these names in order and displays the first one it finds.
+
+**Custom label on the open tab → Saved Claudian title → Codex title → Session number**
+
+For example, rename the **Organize notes** tab to **Weekly report**. The new label appears the next time you hover.
+
+<p align="center">
+  <img src="../../docs/images/stella-claudian-en.png" width="520" alt="Hovering over the green dot shows Weekly report | Claudian | Completed · 3m ago">
+</p>
+
+Reset the label or close the tab and StellaTide shows **Organize notes** again if Claudian still has that saved title. Hovering never opens a conversation, marks it as read or changes its title.
+
+### When does Codex mark a conversation as read?
+
+StellaTide clears the reminder for a single turn. **Codex marks the entire conversation as read**, so Bridge checks a few more things before syncing.
+
+- Obsidian has focus, the conversation is visible and fully loaded, and the last reply matches the latest result.
+- Claudian's local Windows connection to Codex is active. The latest reply and read status stay the same throughout the check.
+- All unread turns are among the latest 100 and have loaded in order. Every unread turn before the latest one must have completed successfully.
+
+**If you manually mark a chat as unread, Bridge leaves that mark in place.** It tries to sync once per visit. Turning sync off stops new requests, though one already sent may finish. Turning it back on takes effect the next time you view the conversation.
+
+## Troubleshooting
+
+Start in **Obsidian → Settings → StellaTide Bridge**. Bridge checks the interfaces Claudian provides, so a version change alone won't disable it.
+
+| Connection status | What to check |
+| --- | --- |
+| Connected | Bridge can observe Claudian even with no chats open. This status doesn't tell you whether StellaTide is running or Codex accepted a read update. |
+| Disconnected | Make sure Claudian is installed and enabled in this vault. |
+| Incompatible interface | A required interface is missing. Bridge pauses the affected features. Check for a compatible plugin update. |
+| Temporarily unavailable | Bridge encountered a runtime or storage error and will retry automatically. Revisit the conversation once it reconnects. |
+
+**The green or red dot is still there after I read the reply.** Bridge skips replies already on screen when it starts or reloads. Switch tabs and come back, then keep the chat visible while Claudian finishes loading and saving. If a task failed too quickly for Bridge to verify it, the red dot can stay until Codex marks the chat as read or you start a new turn in it.
+
+**The green dot is gone but Codex still shows an unread badge.** Check that sync is on and give the Codex sidebar time to refresh. StellaTide can clear its own reminder even when the read API is unavailable, history is incomplete or the conversation changes during the check. Revisit the chat to try again. If an earlier unread turn failed or was interrupted, open the conversation in Codex.
+
+**I still see the old title or a number.** Make sure the right vault is open. If two windows use different tab labels for the same chat, Bridge falls back to the saved Claudian title. If multiple vaults return conflicting titles, StellaTide uses the Codex title or session number.
+
+## Local data and removal
+
+Bridge supplies titles on demand through a local Windows named pipe. StellaTide discards them when the popup closes. Bridge has no network client and never stores chat text, prompt options, commands, tool results or credentials.
+
+Each vault keeps one file under `%LOCALAPPDATA%\StellaTide\bridge-v1` with up to 256 read receipt hashes and 64 temporary records for pending approvals and questions. The hashes let StellaTide check reminders after a restart. They can't trigger a Codex read update. Temporary records contain thread and turn IDs, status flags and timing information. They expire after eight seconds without a refresh.
+
+**Bridge can keep syncing read status after you quit StellaTide.** To disconnect it, disable or uninstall **StellaTide Bridge** in Obsidian's **Community plugins** settings. Once it's disabled in every vault, you can delete the `bridge-v1` folder to clear the local records for all vaults. StellaTide, Claudian, your Codex hooks and previous Codex read updates stay intact.
+
+<details>
+<summary>Technical details for maintainers</summary>
+
+- **Read receipts.** Bridge matches the native thread ID, turn ID and outcome. For a confirmed success it can match the final visible reply even if Claudian has renumbered the messages or released the execution session. Failures require a verified live session. An interruption or an ambiguous match never clears a reminder.
+- **Codex read sync.** Bridge uses Claudian's existing Windows app-server connection. It gets the read revision with `thread/read` (without turns), verifies the unread range with `thread/turns/list` (without items), then supplies that revision to the experimental `thread/readState/update` endpoint. A revision conflict or timeout ends the attempt.
+- **Storage and timing.** Bridge atomically replaces a JSON file named after a hash of the vault ID. Each receipt is a SHA-256 digest of the thread ID, turn ID and outcome. Bridge listens for interaction events, checks for changes every 300 ms and refreshes active waits every two seconds. StellaTide checks the directory twice a second.
+- **Title lookups.** Each vault has its own pipe. StellaTide sends a fresh nonce and SHA-256 digests for the requested threads. Bridge checks open tabs and loaded conversation metadata and returns only matching titles, up to 128 characters each.
+
+</details>

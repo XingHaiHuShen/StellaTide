@@ -1,0 +1,212 @@
+# StellaTide user guide
+
+[简体中文](USAGE.zh-CN.md) · English | [Home](../README.md) · [Session dots](ACTIVITY_DOTS.md) · [StellaTide Bridge](../integrations/obsidian/README.md)
+
+[First launch](#first-launch) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
+
+## First launch
+
+StellaTide runs on Windows 10 version 1809 or later. It tracks your Codex subscription usage. It doesn't show OpenAI API billing or API key usage.
+
+1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex --version` in PowerShell to check that it works. If you haven't signed in yet, run `codex login` and choose the account you want to monitor.
+2. Follow the [quick start](../README.md#quick-start) to run StellaTide from source. If you've already [built a portable ZIP](#build-a-portable-zip), extract it to a permanent folder and double-click `StellaTide.exe`.
+3. A fresh installation opens the **Compact** panel on your desktop. After the first successful sync, you'll see `Synced` and the percentage remaining. Click the arrow in the upper-right corner to switch to **Detailed** and see **Token Activity**.
+4. Click **−** in the upper-right corner to move StellaTide to the taskbar. If it's already there, click the **Codex** label next to the notification area to open the panel.
+
+You're ready to check your limits and token history. To see [session states](ACTIVITY_DOTS.md#session-states) for individual conversations, [set up the Codex hooks](ACTIVITY_DOTS.md#first-time-setup). If you use Claudian in Obsidian, you can also install [StellaTide Bridge](../integrations/obsidian/README.md).
+
+### Common actions
+
+| Action | Steps |
+| --- | --- |
+| Show or hide the panel | Left-click the **Codex** taskbar label. StellaTide keeps running when the panel is hidden. |
+| Keep the panel on your desktop | Right-click the **StellaTide tray icon** in the notification area and choose **Display mode → Desktop widget**. Drag an empty area at the top of the panel to move it. |
+| Switch between Compact and Detailed | Click the arrow in the upper-right corner of the main panel. |
+| Refresh usage | Click the refresh button in the upper-right corner of the main panel, or right-click the taskbar label and choose **Refresh**. |
+| Open or leave Settings | Click the gear in the lower-right corner. To go back, click the upper-left arrow or press `Esc`. If a menu is open, the first press closes it. |
+| Find the version and project details | Open **Settings → Run** and scroll to **About**. |
+| Exit StellaTide | Right-click the taskbar label or tray icon and choose **Exit**. |
+
+### Switching from Codex Usage Widget
+
+On the first normal launch, StellaTide imports up to eight display preferences from `%LOCALAPPDATA%\CodexUsageWidget`. It fills in only missing settings. The two apps then save preferences separately. StellaTide leaves the original files, startup entry and hooks in place.
+
+To switch to StellaTide, turn off **Start with Windows** in the old widget and exit it. Then turn on **Start with Windows** under **Settings → Run** in StellaTide. The labels can overlap if both apps use taskbar mode. To monitor sessions, trust StellaTide's hooks separately in Codex.
+
+## Limits and resets
+
+<p align="center">
+  <img src="images/stella-compact-demo-en.png" width="390" alt="Plus example with 72% of the 5-hour limit and 55% of the weekly limit remaining, and a weekly margin of +15%">
+</p>
+
+**The large percentage shows how much of the selected limit remains. The end of the colored bar shows how much you've used.** In this example, you've used 28% of the selected 5-hour limit, so the panel and taskbar both show 72%.
+
+### Choose a limit
+
+Go to **Settings → Plugins → Usage display → Displayed limit**. Your selection applies to the large number in Compact, the Overview percentage in Detailed, the taskbar label and the tray icon.
+
+| Option | What you see in the example |
+| --- | --- |
+| 5h limit | 72%. This is the default. |
+| Weekly limit | 55%. |
+| Most constrained | 55%. StellaTide picks the general limit with the lowest percentage remaining. If two limits tie, it picks the one that resets sooner. |
+
+**Codex reports your plan and available limits separately.** The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. **5-hour limit (unavailable)** appears grayed out in Settings. If your selected limit becomes unavailable, StellaTide switches to an available one and saves that choice.
+
+The dot on the tray icon shows how much of the selected limit remains. It's green above 25%, turns amber at 25% and turns red at 10%. The [dots beside the taskbar label](ACTIVITY_DOTS.md#taskbar) show session states.
+
+### Read the weekly margin
+
+StellaTide uses the next reset time to calculate how much of the seven-day cycle has passed. That percentage is the reference for an even pace. Hover over the weekly bar to see **Actual used** and **Reference used**.
+
+In the example, 60% of the cycle has passed. At an even pace, you'd have 40% left. You've used 45%, leaving 55%. The difference is **55% − 40% = +15%**, so the lower-right label reads `Margin +15%`. Diagonal stripes mark the gap.
+
+When you use less than the reference, the margin is positive and the stripes extend beyond the colored bar. When you use more, the margin is negative and the stripes cover the end of the bar. StellaTide hides the margin if the reset time is missing or the cycle has ended and a new reading is pending.
+
+### When limits refresh
+
+StellaTide checks your limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time.
+
+With less than a day to go, the Compact panel and the Overview section in Detailed show a countdown and the local reset time, such as `Resets in 47m · 19:18`. The countdown switches to `Resets in under 1m` for the last minute.
+
+If you see `Reset time reached · Awaiting update`, Codex hasn't returned the new cycle yet. StellaTide checks again about 5 and 20 seconds after the reset if needed, then uses the new cycle's reset time for future checks.
+
+### Use a rate-limit reset
+
+If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** under **Credits & Limits** to see when they expire. Click **Use reset** or **Use next reset**, review the dialog and confirm. Codex applies the reset to an eligible limit. **You can't undo a reset once you use it.**
+
+**Refresh** only checks usage. If the outcome of an earlier reset is still unknown, keep the pending record on your computer. If StellaTide flags a pending reset from Codex Usage Widget, check the outcome in that app first.
+
+## Token activity
+
+<p align="center">
+  <img src="images/stella-detail-demo-en.png" width="390" alt="Detailed layout in dark mode showing Overview, Credits and Limits, 28 days of token activity and account totals">
+</p>
+
+The chart covers the last 28 local calendar days, with today on the right. Hover over a bar to see the date, token count, source and percentage of the highest daily count in the chart. Use that percentage to compare days. For your remaining subscription limits, see **Overview**.
+
+| Tooltip | How StellaTide counts that day |
+| --- | --- |
+| Account statistics | Uses the daily total from Codex. An explicit zero appears as a short solid bar. |
+| Local statistics | If the account has no entry for the day, StellaTide uses counts from local and archived Codex sessions. |
+| No data | Neither source has a record for the day. The chart shows a short hollow bar. |
+
+For example, if account history ends yesterday, today's bar initially shows the local count. The next time Codex returns a total for today, it replaces the local count. **Each day uses a single source. StellaTide never adds the two totals together.**
+
+- **Account statistics** refresh when the plugin starts, when the local date changes and when you refresh manually. If a query fails, the plugin keeps its last successful reading from the current run.
+- **Local statistics** update about every five seconds as new records arrive. Once the account reports a total for today, new local counts leave that value unchanged. Choose **Refresh** to request a newer account total.
+- **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
+
+## Customize the panel
+
+Click the gear to open **Settings**. Changes take effect immediately.
+
+<p align="center">
+  <img src="images/stella-appearance-en.png" width="365" alt="Interface settings for theme, accent, layout, scroll bars, language and time format">
+  <img src="images/stella-plugins-en.png" width="365" alt="Plugins settings for the three detail modules and the displayed limit">
+</p>
+
+Under **Interface**, choose a light, dark or system theme and one of five accent colors. Language and time format can follow Windows independently. You can also choose English or Simplified Chinese and a 12-hour or 24-hour clock. With **Hide scroll bars** on, you can still scroll the main panel and Settings with the mouse wheel or touchpad.
+
+Under **Plugins → Detail modules**, you can switch each module on or off.
+
+| Module | What it shows | When turned off |
+| --- | --- | --- |
+| Overview | General limits, weekly margin and reset times | The overview disappears from Detailed. The Compact panel, taskbar and tray keep updating. |
+| Credits & Limits | ChatGPT credits, individual spend limit, resets and model-specific limits when Codex provides them | These details and the manual reset controls disappear. |
+| Token Activity | The last 28 days of token usage and the account summary | Account token queries and local token scans stop. The existing cache stays in place and session dots keep working. |
+
+Enabled modules keep running when you switch to Compact or hide the panel.
+
+Under **Run**, you can turn on **Start with Windows**, configure [Codex activity](ACTIVITY_DOTS.md) and view **About**. When **Start with Windows** is on, each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
+
+## Troubleshooting
+
+### Sync status
+
+The text beside **Codex** shows the sync status of your limits. The dots above it track individual sessions independently.
+
+| Status | Meaning |
+| --- | --- |
+| `Connecting…` | StellaTide is making its first connection. |
+| `Syncing…` | StellaTide is checking usage. |
+| `Synced` | The last check succeeded. The update time appears at the bottom of the panel. |
+| `Update failed · last reading` | The latest check failed. The panel still shows the last successful reading. |
+| `Usage unavailable` | There's no usable reading. Follow the instructions on the panel. |
+
+### Limits are missing or haven't changed
+
+1. Click **Refresh**. Check the sync status at the top of the panel and the update time at the bottom. If you see `Update failed · last reading`, check your network connection and refresh again when Codex is available.
+2. In PowerShell, run `codex --version`. If StellaTide can't find the CLI, set the user environment variable `STELLATIDE_CODEX_PATH` to the full path of `codex.cmd` or `codex.exe` and restart StellaTide. To check the custom path, open a new PowerShell window and run `& $env:STELLATIDE_CODEX_PATH --version`.
+3. If prompted to sign in, run `codex login` or, for a custom path, `& $env:STELLATIDE_CODEX_PATH login`. Return to the panel and refresh.
+
+### Token Activity is missing
+
+Switch to **Detailed** and check that **Token Activity** is on under **Settings → Plugins → Detail modules**. The module stays hidden while neither source has usable statistics. If the chart is visible but the numbers haven't changed, hover over today's bar to check the [source](#token-activity). If the session dots at the top of the panel are missing, [check the hooks](ACTIVITY_DOTS.md#troubleshooting).
+
+### The panel is missing or a second launch does nothing
+
+Only one instance of StellaTide runs at a time. Look for the StellaTide tray icon in the notification area, including the hidden icons. Right-click it and choose **Open**. To keep the panel on your desktop, choose **Display mode → Desktop widget** from the same menu.
+
+## Local data and privacy
+
+StellaTide checks usage through the locally installed Codex CLI. Codex handles sign-in and online account requests. StellaTide extracts token counts and task events from local session logs and requests conversation titles only on hover. It doesn't read sign-in credentials or upload conversations, usage records or diagnostic logs.
+
+[StellaTide Bridge](../integrations/obsidian/README.md) is an optional Obsidian plugin. By default, when Bridge verifies that you've viewed the latest reply in Claudian, it marks the conversation as read in Codex. To clear only StellaTide reminders, turn off **Sync Codex read status** in the plugin's Obsidian settings.
+
+<details>
+<summary>Files in %LOCALAPPDATA%\StellaTide</summary>
+
+| File or folder | Purpose |
+| --- | --- |
+| `display-mode.txt`, `widget-density.txt`, `scroll-bars.txt` | Display mode, layout and scroll bar preferences |
+| `detail-modules.txt`, `displayed-limit.txt` | Disabled detail modules and the selected limit |
+| `theme.txt`, `accent-palette.txt`, `language.txt`, `time-format.txt` | Theme, accent color, language and time format |
+| `.legacy-preferences-imported` | Marks the one-time import of legacy preferences as complete |
+| `token-activity.cache` | Local daily counts for up to 28 days, file metadata and validation hashes. The cache contains no paths, session titles or message text. |
+| `activity-state\`, `activity-reminders.json` | IDs, events or states and timestamps used to restore session activity and pending results |
+| `bridge-v1\` | Read receipt hashes and temporary wait states from Bridge |
+| `pending-rate-limit-reset.json` | Prevents duplicate use while a reset request has an unknown outcome |
+| `logs\stellatide-YYYYMMDD.log` | At startup, StellaTide checks for diagnostic logs older than 14 days and removes them when possible. |
+| `app\<version>\` | A copy of the executable and license created when Windows launches StellaTide from a temporary ZIP location |
+
+To rebuild local counts from existing logs, exit StellaTide and delete only `token-activity.cache`. The plugin rebuilds the cache the next time it starts. Local counts stay in the rolling 28-day cache even after account totals arrive. Disabling Token Activity pauses cache updates. When you turn it back on, the plugin removes expired entries.
+
+</details>
+
+## Build and test
+
+On Windows, install a .NET 10 SDK that meets the requirements in [global.json](../global.json). Open PowerShell at the repository root.
+
+```powershell
+dotnet restore .\StellaTide.slnx
+dotnet build .\StellaTide.slnx -c Release --no-restore
+dotnet test .\StellaTide.slnx -c Release --no-build
+```
+
+To preview sample limits, exit any running instance and run this command.
+
+```powershell
+dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=true -- --preview-usage
+```
+
+The built-in preview shows `Preview` with 80% of the 5-hour limit and 15% of the weekly limit remaining. It simulates resets and skips legacy preference imports and token statistics. The screenshots in this guide use separate Plus sample data to show the full interface. Standard Release builds ignore the preview flag.
+
+## Build a portable ZIP
+
+Run this command at the repository root.
+
+```powershell
+.\scripts\publish.ps1 -Runtime win-x64
+```
+
+The script runs the .NET tests for the app and its components, then creates `artifacts/release/StellaTide-win-x64.zip` with the .NET runtime included. For Windows on Arm, use `win-arm64`. Build the Obsidian companion separately using the [Bridge installation instructions](../integrations/obsidian/README.md#install-and-update).
+
+Extract the ZIP to a permanent folder and run StellaTide from there. The executable is unsigned, so Windows may show an unknown-publisher warning. If Windows launches the app from a temporary ZIP location, StellaTide copies the executable and license to `%LOCALAPPDATA%\StellaTide\app\<version>` and restarts there. **Check for updates** opens the [GitHub releases page](https://github.com/XingHaiHuShen/StellaTide/releases).
+
+## Uninstall
+
+1. If you use Bridge, [disable or uninstall the plugin](../integrations/obsidian/README.md#local-data-and-removal) in each Obsidian vault first.
+2. If you set up session monitoring, [remove StellaTide's hooks](ACTIVITY_DOTS.md#remove-the-hooks) under **Settings → Run → Codex integration**.
+3. Turn off **Start with Windows**, choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
+4. To clear all preferences, cached counts, logs and installed copies, make sure no reset requests are pending before deleting `%LOCALAPPDATA%\StellaTide`. Codex Usage Widget keeps its own files and settings.

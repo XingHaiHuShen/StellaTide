@@ -1,78 +1,190 @@
-# StellaTide reliability fixes
+# StellaTide reliability and maintenance
 
-StellaTide grew out of [a personal branch](https://github.com/XingHaiHuShen/codex-usage-widget/commit/26f54ffc0e79f21f2c6cbde7284e783059090cee)
-based on Codex Usage Widget 1.7.1, with selected changes from 1.8.0.
-The local Codex CLI handles authentication. The widget does not change account
-credentials, redeem credits automatically, or send lifecycle data to a remote service.
+Use the [user guide](USAGE.md#troubleshooting) for first checks and the
+[architecture diagrams](ARCHITECTURE.md#system-overview) to trace each path.
+Quota, token history and session activity can fail independently.
+
+## Troubleshooting
+
+| Symptom | Check first | Next step |
+| --- | --- | --- |
+| `Usage unavailable` | Run `codex --version` and confirm the CLI is signed in. Check `STELLATIDE_CODEX_PATH` if set. | [Test the local app-server](#read-only-diagnostics) with the same CLI. |
+| `Update failed · last reading` | Compare the last successful time with the latest log entry. | Check connectivity and the child process's proxy settings, then select **Refresh**. |
+| A reset time passed but the percentage did not change | Check whether Codex has returned a new reset deadline. | Allow the [deadline checks](#usage-refresh) to run. **Refresh** requests a reading without spending a reset. |
+| Today's bar is missing or looks low | Hover over the date to identify the source. Check **Settings → Plugins → Detail modules**. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
+| No running dot | Check hook status, trust and the Codex home used by each client. | Follow the [hook checks](ACTIVITY_DOTS.md#troubleshooting). A successful quota read says nothing about hook delivery. |
+| A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](../integrations/obsidian/README.md#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
+
+### Read-only diagnostics
+
+Use PowerShell 7 from the repository root. Replace the placeholder with the full
+path to the native `codex.exe`. The diagnostic launches that binary directly, so
+an npm `codex.cmd` shim will not work here.
+
+```powershell
+.\scripts\diagnose-local.ps1 -CodexPath "<path-to-codex.exe>"
+```
+
+The [script](../scripts/diagnose-local.ps1) checks initialization,
+`account/rateLimits/read`, hook configuration and recent thread and turn metadata.
+Use `-WorkingDirectory` to check hooks for a particular project. Inspect each
+stage separately. A successful quota request does not test `account/usage/read`,
+live hook delivery or the Obsidian connection. The script starts no model turn.
+If Windows has a simple `host:port` proxy enabled, the script sets both proxy
+variables for its child process even when the widget would keep an override.
+Check the environment if the two results disagree.
+
+In `%LOCALAPPDATA%\StellaTide\logs`, filenames use UTC dates and entries
+show local time with an offset. At startup, StellaTide tries to remove logs
+last modified more than 14 days ago.
+Match the timestamp and failing stage before sharing a short excerpt. Redact
+local paths, thread and turn IDs, initialization details and sensitive error text.
+Keep raw diagnostic output, configuration files and session logs private.
 
 ## Usage refresh
 
-- Quota reads run independently of Token Activity. While enabled, Token Activity checks
-  local counts every five seconds. Account statistics refresh at plugin startup, when the
-  local date changes (including after sleep), and on manual refresh. Each request has an
-  eight-second timeout and closes its own connection. An empty or failed read keeps the
-  last successful account snapshot until the next trigger. Manual refresh wakes both
-  workers. Turning the plugin off stops both workers.
-- Quota refreshes retry transient transport failures once, with an extra retry for a
-  failed rate-limit request caused by a connection error. Cancelled or unresponsive
-  app-server connections are discarded, and closed output streams fail pending
-  requests instead of leaving them waiting forever.
-- Windows system proxy settings are applied to child CLI processes when there is
-  no explicit proxy environment variable. System proxy configuration is unchanged.
-- `STELLATIDE_CODEX_PATH` overrides inside the managed Codex installation follow the newest
-  installed executable, so a desktop update does not leave the widget on an old CLI.
-- Failed refreshes retain the last successful percentages and timestamp with a
-  visible stale-data warning. Earned-reset controls are withheld until a successful
-  refresh. Changing display preferences does not turn stale readings into live data.
+[`UsageMonitor`](../src/StellaTide/Application/UsageMonitor.cs) requests limits at
+startup, about every two minutes, on quota notifications and on manual refresh.
+Each general window also schedules checks at its reset time and, if still needed,
+5 and 20 seconds later. Coincident deadlines share a request. A successful
+snapshot replaces the schedule.
+
+- **Transport.** Each read attempt has a 20-second timeout. A transient failure
+  gets one retry after one second. If that retry reports a rate-limit connection
+  error, a final attempt follows three seconds later. A closed output stream
+  fails pending requests. The next read can reconnect.
+- **CLI and proxy.** If neither `HTTPS_PROXY` nor `ALL_PROXY` is set, the widget
+  can supply a supported Windows proxy as both `HTTP_PROXY` and `HTTPS_PROXY`
+  for the child CLI. System settings stay intact. A `STELLATIDE_CODEX_PATH`
+  override inside a managed Codex installation follows the newest installed
+  executable after an update.
+- **Stale data.** After a failed refresh the last successful values and timestamp
+  remain visible with a warning. Changing display preferences leaves the warning
+  in place. A successful read restores eligible reset controls.
+- **Pending resets.** Spending a reset requires confirmation. StellaTide saves
+  the idempotency key in `pending-rate-limit-reset.json` before sending the
+  request. Preserve that file across retries, restarts and upgrades if the outcome
+  is unknown. Resolve any conflicting request in Codex Usage Widget there.
+  A definitive outcome triggers a fresh quota read after any read in progress.
+
+## Token history and cache
+
+[`TokenActivityMonitor`](../src/StellaTide/Application/TokenActivityMonitor.cs)
+runs two workers while **Token Activity** is enabled. Hiding the panel leaves
+them running. Disabling the plugin stops both and preserves the local index.
+
+| Source | When it runs | What survives a failed read |
+| --- | --- | --- |
+| Account | Plugin startup, a change of local date including after sleep, and manual refresh. Each request has an eight-second timeout and closes its own app-server session. | The last successful account snapshot in this run. The next trigger retries the request. |
+| Local | About every five seconds and on manual refresh. The reader scans `sessions` and `archived_sessions` under `CODEX_HOME` (default `%USERPROFILE%\.codex`). | The reader can continue in memory if the disk cache is unavailable. A large backlog can take several passes. |
+
+For each of the last 28 local calendar dates, an account entry wins even when it
+is zero. Only dates missing from the account use local counts. The two sources
+are never added for the same date. The account summary uses account data alone.
+Local counts are independent of the signed-in account.
+
+### Rebuilding local counts
+
+[`LocalTokenUsageSource`](../src/StellaTide/Infrastructure/Codex/LocalTokenUsageSource.cs)
+counts an increment when the change in cumulative tokens matches the last reported
+usage. It skips duplicates and context estimates. Each scan processes up to
+128 MiB of events, with a 16 MiB limit per file. Cache validation reads samples
+separately.
+The [cache](../src/StellaTide/Infrastructure/Codex/LocalTokenUsageCache.cs) stores
+daily counts for fully indexed files, file metadata and validation hashes. Its
+limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
+
+The reader checks the cache format, checksum, Codex home, time zone and date
+range. A changed file that fails validation is rescanned. For growing files the
+reader samples the indexed prefix under Codex's append-only convention. A rewrite
+outside those samples followed by an append may escape detection.
+
+If the original logs were edited or local counts still look wrong after the scan,
+exit StellaTide, remove only `%LOCALAPPDATA%\StellaTide\token-activity.cache`
+and restart with Token Activity enabled. Check the source on the affected date.
+A rebuild uses the logs still present on this machine. It cannot restore deleted
+logs, change account totals or clear session reminders.
 
 ## Lifecycle delivery
 
-StellaTide's bridge handles `UserPromptSubmit`, `Stop`, `Interrupt` and `SessionEnd`.
-It retries short local connections to `StellaTide.Activity.v1` and saves only the latest
-event kind, session id, turn id and timestamp per session under
-`%LOCALAPPDATA%\StellaTide\activity-state`. Prompts, answers and transcript
-contents are excluded. Files are overwritten with current state, not appended as
-conversation history. The widget checks for changed state files every 500 ms,
-deduplicates live/recovered signals and can recover delivery after a brief outage
-or a widget restart. A late stop cannot overwrite the state of a newer turn.
+The four lifecycle hooks (`UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd`)
+retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
+`PermissionRequest` only signals a live approval request. Review trusted
+commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
 
-The main panel and taskbar track each session independently. The panel shows up
-to six dots plus overflow and the taskbar switches to a count above 25 sessions.
-When hooks are enabled and trusted, StellaTide checks local session
-logs for missed task events, including progress on a turn that predates launch.
-The activity connection checks exact turn metadata every three seconds and
-immediately after a stop. A positive running result clears uncertainty.
-Verified terminal turns are acknowledged in the recovery file only if the
-session, turn and original timestamp still match. Historical results do not
-replay completion alerts. See [activity recovery](ACTIVITY_DOTS.md#runtime-behavior-and-recovery).
+| Recovery input | What it does |
+| --- | --- |
+| `activity-state\` | Keeps the latest event type, IDs and timestamp per session. The widget checks for changes every 500 ms and deduplicates pipe and file signals. |
+| Local session logs | With the four lifecycle hooks enabled and trusted, the activity reader checks for missed events about once a second, even with Token Activity off. Question and answer IDs are paired in memory. |
+| Codex turn status | The monitor normally checks tracked turns every three seconds. A stop hides the running dot immediately and starts a short confirmation window. Only a verified completion or failure can produce a result reminder. |
+| `activity-reminders.json` | Keeps at most one pending outcome per session across restarts. A matching read receipt or newer turn supersedes it. Ending a session alone leaves the reminder intact. |
+| `bridge-v1\` | Holds optional Bridge receipt hashes and temporary waits. Waits expire after eight seconds without an update. The widget requests titles separately on hover. |
 
-[Hook setup](ACTIVITY_DOTS.md) uses `hooks.json` in `CODEX_HOME` (default `~/.codex`).
-Approve StellaTide's five definitions through `/hooks` even if you trusted Codex Usage
-Widget. For an existing four-hook StellaTide setup, only the new `PermissionRequest`
-handler needs trust. Both apps can keep their own handlers. Only Codex manages trust.
+The relative file names above are under `%LOCALAPPDATA%\StellaTide`. The
+[recovery notes](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) describe
+event limits, missed starts and read-state checks. Clearing state files can
+discard evidence of a missed event. Check delivery and the relevant client first.
 
 ## Validation and maintenance
 
-Run the repository restore/build/test checks and `.\scripts\publish.ps1 -Runtime win-x64`
-to build `artifacts/release/StellaTide-win-x64.zip`.
-`scripts/diagnose-local.ps1 -CodexPath <path>` performs read-only
-checks of quotas, hook trust and recent turn metadata without starting a model
-turn or printing credentials or conversation text.
+### Windows application
 
-Choose an existing empty directory or a StellaTide installation separate from Codex
-Usage Widget. Replace `<install-folder>` with that directory.
+From the repository root, use the SDK specified by [global.json](../global.json).
+
+```powershell
+dotnet restore .\StellaTide.slnx
+dotnet build .\StellaTide.slnx -c Release --no-restore
+dotnet test .\StellaTide.slnx -c Release --no-build
+```
+
+[CI](../.github/workflows/ci.yml) also publishes a portable Windows x64 build
+as a workflow artifact and checks for the executable, license and README.
+For visual changes, run the app on Windows and check the affected layout, DPI,
+taskbar position and auto-hide behavior.
+
+### Obsidian companion
+
+The Windows workflow and `scripts/publish.ps1` cover the .NET application.
+Run the companion checks separately with Node.js 24 or later. Run both suites
+when changing the shared snapshot format or title protocol.
+
+```powershell
+node --test integrations/obsidian/tests/*.test.js
+node integrations/obsidian/build.js
+node --check artifacts/obsidian/stellatide-bridge/main.js
+```
+
+For changes to Claudian integration, use the [live check](../integrations/obsidian/README.md#try-it-out)
+in a test vault. Check that the matching reminder clears, an unrelated one stays
+and a renamed tab appears on the next hover. Test native read sync both on and off.
+
+### Local installation and rollback
+
+To test distribution, first [build the portable ZIP](USAGE.md#build-a-portable-zip).
+For the x64 build, choose an existing empty folder or a separate StellaTide
+installation. Replace the placeholder with that folder. Exit any instance
+running from another directory first so it releases the single-instance lock.
 
 ```powershell
 .\scripts\install-local.ps1 -PublishDirectory .\artifacts\release\win-x64 -InstallDirectory "<install-folder>"
 ```
 
-The script backs up existing package files, stops only `StellaTide.exe` running from
-that path, installs the new build and starts it. The optional `-UpdateHooks` switch
-backs up any existing `hooks.json` and confirms the hook installation automatically.
-Trust new definitions separately in Codex with `/hooks`.
+The [installer](../scripts/install-local.ps1) backs up existing package files
+under `backup\` in the target folder, stops only the executable running from
+that path, installs the new files and starts the app. The optional `-UpdateHooks`
+switch also backs up an existing `hooks.json` and confirms the hook installation.
+Review changed commands separately in Codex with `/hooks`.
+
+To roll back, exit StellaTide and restore the previous package files from the
+reported backup directory. Review any changes to `hooks.json` before restoring
+individual entries so other applications keep their hooks. Preferences, pending
+reset records and activity data live outside the package. For release work,
+follow the [release process](RELEASING.md).
 
 ## Reviewing upstream changes
 
+StellaTide grew out of [a personal branch](https://github.com/XingHaiHuShen/codex-usage-widget/commit/26f54ffc0e79f21f2c6cbde7284e783059090cee)
+based on Codex Usage Widget 1.7.1, with selected changes from 1.8.0.
 Keep `origin` pointed at `https://github.com/XingHaiHuShen/StellaTide.git`.
 For a fresh clone, add the original repository once with
 `git remote add --no-tags upstream https://github.com/ognjeeen/codex-usage-widget.git`.
@@ -88,12 +200,7 @@ git log --oneline main..upstream/master
 git diff --stat main...upstream/master
 ```
 
-Apply selected commits on a topic branch, then run the checks below.
-
-```powershell
-dotnet restore .\StellaTide.slnx
-dotnet build .\StellaTide.slnx -c Release --no-restore
-dotnet test .\StellaTide.slnx -c Release --no-build
-```
+Apply selected changes on a topic branch, then run the relevant
+[validation checks](#validation-and-maintenance).
 
 Keep upstream release tags out of StellaTide. Pushing a `v*` tag starts the release workflow.
