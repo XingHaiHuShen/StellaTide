@@ -9,6 +9,12 @@ using StellaTide.Infrastructure.Settings;
 
 namespace StellaTide.Tests;
 
+// The mock vaults share the test host's thread pool with the client. Keep other
+// test collections from starving their replies during the 500 ms hover deadline.
+[CollectionDefinition("Bridge titles", DisableParallelization = true)]
+public sealed class BridgeTitleCollectionDefinition;
+
+[Collection("Bridge titles")]
 public sealed class BridgeSessionMetadataReaderTests : IDisposable
 {
     private const string Claudian = "11111111-1111-4111-8111-111111111111";
