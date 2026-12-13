@@ -200,7 +200,7 @@ Run this command at the repository root.
 .\scripts\publish.ps1 -Runtime win-x64
 ```
 
-The script runs the .NET tests for the app and its components, then creates `artifacts/release/StellaTide-win-x64.zip` with the .NET runtime included. For Windows on Arm, use `win-arm64`. Build the Obsidian companion separately using the [Bridge installation instructions](../integrations/obsidian/README.md#install-and-update).
+The script runs the .NET tests for the app and its components, then creates `artifacts/release/StellaTide-win-x64.zip` with the .NET runtime included. For Windows on Arm, use `win-arm64`. If you use Claudian, the same release includes a separate [Bridge download](../integrations/obsidian/README.md#install-and-update).
 
 Extract the ZIP to a permanent folder and run StellaTide from there. The executable is unsigned, so Windows may show an unknown-publisher warning. If Windows launches the app from a temporary ZIP location, StellaTide copies the executable and license to `%LOCALAPPDATA%\StellaTide\app\<version>` and restarts there. **Check for updates** opens the [GitHub releases page](https://github.com/XingHaiHuShen/StellaTide/releases).
 

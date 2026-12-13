@@ -12,9 +12,18 @@ Bridge 是可选的 Obsidian 插件，支持 Windows 上 **Claudian 的 Codex �
 
 在同一个 Windows 用户账户下运行星汐和 Obsidian（1.13.0 或更高版本）。先在目标仓库中启用 Claudian，确认能使用 Codex，再按[会话状态点指南](../../docs/ACTIVITY_DOTS.zh-CN.md#首次启用)配置星汐的钩子。安装 Bridge 无需增加其他钩子，Claudian 中允许其他插件代你操作的选项可以保持关闭。
 
+### 放入 Obsidian 仓库
+
+1. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-Bridge-<version>.zip`**。Bridge 与星汐主程序分开打包，使用独立的版本号。
+2. 解压后会得到一个 `stellatide-bridge/` 文件夹，内含 `main.js`、`manifest.json` 和 `LICENSE`。将这个文件夹复制到目标仓库的 `.obsidian/plugins/` 下，与 `realclaudian` 文件夹并列。若自定义了 Obsidian 配置目录，请相应替换 `.obsidian`。
+3. 在 **Obsidian → 设置 → 第三方插件** 中刷新列表，启用 **StellaTide Bridge**。
+4. 打开 **设置 → StellaTide Bridge**，确认 Claudian 版本旁显示 **已连接**，并按需调整已读同步开关。
+
+**更新时**，先在 Obsidian 中停用 Bridge，用新版压缩包中的文件覆盖原有 `stellatide-bridge/` 目录中的同名文件，再启用 Bridge。保留原有的 `data.json`，即可保留同步设置。
+
 ### 生成插件
 
-Bridge 与星汐主程序分开打包。在星汐源码根目录打开 PowerShell，使用 Node.js 24 或更高版本依次运行以下命令。
+只有从源码构建 Bridge 时才需要 Node.js 24 或更高版本。在星汐源码根目录打开 PowerShell，依次运行以下命令。
 
 ```powershell
 node --test integrations/obsidian/tests/*.test.js
@@ -22,15 +31,7 @@ node integrations/obsidian/build.js
 node --check artifacts/obsidian/stellatide-bridge/main.js
 ```
 
-三步分别运行插件测试、生成插件和检查生成文件的语法。安装后由 Obsidian 运行插件。
-
-### 放入 Obsidian 仓库
-
-1. 将生成的 `artifacts/obsidian/stellatide-bridge` 整个文件夹复制到目标仓库的 `.obsidian/plugins/` 下，与 `realclaudian` 文件夹并列。若自定义了 Obsidian 配置目录，请相应替换 `.obsidian`。
-2. 在 **Obsidian → 设置 → 第三方插件** 中刷新列表，启用 **StellaTide Bridge**。
-3. 打开 **设置 → StellaTide Bridge**，确认 Claudian 版本旁显示 **已连接**，并按需调整已读同步开关。
-
-**更新时**，先在 Obsidian 中停用 Bridge，用新生成的 `main.js` 和 `manifest.json` 覆盖插件目录中的同名文件，再启用 Bridge。保留原有的 `data.json`，即可保留同步设置。
+这些命令会运行测试，并在 `artifacts/obsidian/stellatide-bridge/` 下生成本机安装所需的 `main.js` 和 `manifest.json`。如需生成含许可证的完整 ZIP，可改用 PowerShell 7 运行 `.\scripts\package-bridge.ps1`。
 
 ## 试一次联动
 

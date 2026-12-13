@@ -198,7 +198,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=tr
 .\scripts\publish.ps1 -Runtime win-x64
 ```
 
-脚本运行主程序和相关组件的 .NET 测试，生成包含 .NET 运行时的 `artifacts/release/StellaTide-win-x64.zip`。Windows on Arm 可将参数改为 `win-arm64`。Obsidian 配套插件按 [Bridge 安装说明](../integrations/obsidian/README.zh-CN.md#安装与更新)单独构建。
+脚本运行主程序和相关组件的 .NET 测试，生成包含 .NET 运行时的 `artifacts/release/StellaTide-win-x64.zip`。Windows on Arm 可将参数改为 `win-arm64`。使用 Claudian 时，可从同一发布页下载独立的 [Bridge 插件包](../integrations/obsidian/README.zh-CN.md#安装与更新)。
 
 解压后从固定目录运行。当前程序未签名，Windows 可能提示发布者未知。如果直接从 ZIP 临时位置启动，星汐会将程序和许可证复制到 `%LOCALAPPDATA%\StellaTide\app\<version>` 后重新启动。菜单中的 **检查更新** 会打开 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases)。
 

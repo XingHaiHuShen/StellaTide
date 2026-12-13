@@ -14,9 +14,18 @@ Run StellaTide and Obsidian 1.13.0 or later under the same Windows account. Enab
 
 Bridge requires no extra hooks. You can keep Claudian's permission for other plugins to act on your behalf disabled. Bridge never sends messages or approves requests for you.
 
+### Add it to your vault
+
+1. Download **`StellaTide-Bridge-<version>.zip`** from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest). Bridge has its own ZIP and version number, separate from the Windows widget.
+2. Extract the ZIP. It contains one folder, `stellatide-bridge/`, with `main.js`, `manifest.json` and `LICENSE`. Copy that folder into your vault's `.obsidian/plugins/` directory, alongside `realclaudian`. If you use a custom configuration folder, substitute it for `.obsidian`.
+3. In **Obsidian → Settings → Community plugins**, refresh the list and enable **StellaTide Bridge**.
+4. Open **Settings → StellaTide Bridge**. Look for **Connected** next to the Claudian version and choose whether to sync read status.
+
+**To update**, disable Bridge in Obsidian, copy the three files from the extracted folder into the existing `stellatide-bridge/` folder and enable Bridge again. Keep the existing `data.json` to preserve your sync preference.
+
 ### Build the plugin
 
-Build Bridge separately from the Windows widget. With Node.js 24 or later installed, open PowerShell at the root of the StellaTide repository and run these commands.
+You need Node.js 24 or later only if you build Bridge from source. Open PowerShell at the root of the StellaTide repository and run these commands.
 
 ```powershell
 node --test integrations/obsidian/tests/*.test.js
@@ -24,15 +33,7 @@ node integrations/obsidian/build.js
 node --check artifacts/obsidian/stellatide-bridge/main.js
 ```
 
-These commands run the plugin tests, bundle the plugin and check the generated JavaScript for syntax errors. Obsidian runs the installed plugin.
-
-### Add it to your vault
-
-1. Copy the entire `artifacts/obsidian/stellatide-bridge` folder into your vault's `.obsidian/plugins/` directory, alongside `realclaudian`. If you use a custom configuration folder, substitute it for `.obsidian`.
-2. In **Obsidian → Settings → Community plugins**, refresh the list and enable **StellaTide Bridge**.
-3. Open **Settings → StellaTide Bridge**. Look for **Connected** next to the Claudian version and choose whether to sync read status.
-
-**To update**, disable Bridge in Obsidian, replace only `main.js` and `manifest.json` with the newly built files, then enable Bridge again. Keep `data.json` to preserve your sync preference.
+These commands run the tests and generate `main.js` and `manifest.json` in `artifacts/obsidian/stellatide-bridge/` for local installation. To build a distributable ZIP with the license included, run `.\scripts\package-bridge.ps1` in PowerShell 7 instead.
 
 ## Try it out
 

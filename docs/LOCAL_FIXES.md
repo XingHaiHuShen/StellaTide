@@ -137,16 +137,17 @@ dotnet build .\StellaTide.slnx -c Release --no-restore
 dotnet test .\StellaTide.slnx -c Release --no-build
 ```
 
-[CI](../.github/workflows/ci.yml) also publishes a portable Windows x64 build
-as a workflow artifact and checks for the executable, license and README.
+[CI](../.github/workflows/ci.yml) also checks the Windows x64 package contents,
+launches the executable from a regular folder and a temporary ZIP location on
+a clean runner, and uploads the portable build as a workflow artifact.
 For visual changes, run the app on Windows and check the affected layout, DPI,
 taskbar position and auto-hide behavior.
 
 ### Obsidian companion
 
-The Windows workflow and `scripts/publish.ps1` cover the .NET application.
-Run the companion checks separately with Node.js 24 or later. Run both suites
-when changing the shared snapshot format or title protocol.
+CI and the release workflow both run [the Bridge packaging script](../scripts/package-bridge.ps1).
+For a local check without packaging, run the following commands with Node.js
+24 or later. Run both suites when changing the shared snapshot format or title protocol.
 
 ```powershell
 node --test integrations/obsidian/tests/*.test.js

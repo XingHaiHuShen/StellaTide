@@ -37,22 +37,56 @@ jobs:
         shell: pwsh
         run: .\scripts\publish.ps1 -Runtime win-x64
 
-      - name: Create SHA-256 checksum
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Test and package Obsidian Bridge
+        shell: pwsh
+        run: .\scripts\package-bridge.ps1
+
+      - name: Create SHA-256 checksums
         shell: pwsh
         run: |
-          $archive = '.\artifacts\release\StellaTide-win-x64.zip'
-          $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$checksum  $([IO.Path]::GetFileName($archive))" |
-            Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
+          $plugin = Get-Content -Raw .\integrations\obsidian\stellatide-bridge\manifest.json | ConvertFrom-Json
+          $bridge = "StellaTide-Bridge-$($plugin.version).zip"
+          foreach ($file in 'StellaTide-win-x64.zip', $bridge) {
+            $archive = Join-Path '.\artifacts\release' $file
+            $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$checksum  $file" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
+          }
+          "BRIDGE_ARCHIVE=$bridge" >> $env:GITHUB_ENV
 
       - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $docs = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME"
+          $notes = @"
+          ## 下载与安装 · Downloads
+
+          **StellaTide-win-x64.zip** · Windows x64
+
+          登录 Codex CLI，将压缩包解压到固定目录，运行 StellaTide.exe。已包含 .NET 运行时。[使用指南]($docs/docs/USAGE.zh-CN.md)
+
+          Sign in to the Codex CLI, extract the ZIP to a permanent folder and run StellaTide.exe. The .NET runtime is included. [User guide]($docs/docs/USAGE.md)
+
+          **$env:BRIDGE_ARCHIVE** · Obsidian / Claudian
+
+          可选插件。将解压得到的 stellatide-bridge 文件夹复制到仓库的 .obsidian/plugins/ 下，在第三方插件中启用。[安装指南]($docs/integrations/obsidian/README.zh-CN.md)
+
+          Optional plugin. Copy the extracted stellatide-bridge folder into your vault's .obsidian/plugins/ directory and enable it in Community plugins. [Installation guide]($docs/integrations/obsidian/README.md)
+
+          每个 ZIP 均有对应的 SHA-256 校验文件。Each ZIP has a matching SHA-256 checksum.
+          "@
           gh release create $env:GITHUB_REF_NAME `
             .\artifacts\release\StellaTide-win-x64.zip `
             .\artifacts\release\StellaTide-win-x64.zip.sha256 `
+            ".\artifacts\release\$env:BRIDGE_ARCHIVE" `
+            ".\artifacts\release\$env:BRIDGE_ARCHIVE.sha256" `
             --verify-tag `
+            --notes $notes `
             --generate-notes `
             --title "StellaTide $env:GITHUB_REF_NAME"
