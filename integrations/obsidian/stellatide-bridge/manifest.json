@@ -1,7 +1,7 @@
 {
   "id": "stellatide-bridge",
   "name": "StellaTide Bridge",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "minAppVersion": "1.13.0",
   "description": "Share Claudian activity with StellaTide on Windows and optionally mark viewed replies as read in local Codex.",
   "author": "XingHaiHuShen",

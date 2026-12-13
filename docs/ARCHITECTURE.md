@@ -292,8 +292,14 @@ in the same session supersedes it. A delayed reply cannot dismiss a newer result
 - **Native read sync.** Only the companion can advance Codex's read position.
   By default, a fresh visible visit in Claudian triggers a check of the unread
   range and a revision-guarded update through Claudian's existing connection.
-  Stored receipts cannot authorize a write. Turning sync off still lets Bridge
-  clear the widget's own reminders.
+  The existing sampling loop can repeat a transient preflight up to twice
+  within eight seconds. Each check verifies the same view and turn and keeps
+  the first observed unread range and revision. A submitted write is never
+  repeated during that visit. Stored receipts cannot authorize a write.
+  Turning sync off still lets Bridge clear the widget's own reminders.
+  Separate app-server processes can share a durable read position without
+  receiving each other's change notifications. The desktop sidebar can
+  therefore lag behind a successful update.
 
 See [activity recovery](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) for
 timing, event names and limits.

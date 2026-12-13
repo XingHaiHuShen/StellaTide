@@ -61,7 +61,7 @@ function identify(plugin, rt, metadata = plugin.chatHost.getConversationMetadata
         if (session || thread?.parentId != null || thread?.abandoned) return;
         session = candidate;
     }
-    if (session) return { threadId, session, bindingId };
+    if (session) return { threadId, session, bindingId, providerGeneration };
 }
 
 function cleanTitle(raw) {
@@ -171,15 +171,19 @@ function lookupTitles(plugin, pool, keyFor, wanted) {
     return found;
 }
 
-function isVisible(model) {
+// A temporary overlay isn't a departure. Distinguish it from an explicit
+// loss of focus or visibility so it cannot unlock another write.
+function viewVisibility(model) {
     const view = model.presentation;
-    if (!view?.messagesEl || !view.isVisible()) return false;
+    if (!view) return;
+    if (!view.isVisible()) return false;
     const el = view.messagesEl;
+    if (!el) return;
     const doc = el.ownerDocument;
     if (!doc.hasFocus() || doc.visibilityState !== "visible") return false;
     const rect = el.getBoundingClientRect();
     const hit = doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    return hit != null && el.contains(hit);
+    if (hit != null && el.contains(hit)) return true;
 }
 
 // Only inspect tool IDs on assistant bubbles belonging to this local run. An
@@ -223,7 +227,7 @@ function watch(rt, model, changed, first) {
         // Never acknowledge already-visible history just because the bridge loaded.
         opened: !first,
         dispose() {
-            this.pendingRead?.abort();
+            cancelRead(this);
             for (const stop of unsubscribe.splice(0)) {
                 try { stop(); } catch { /* Continue releasing the other listeners. */ }
             }
@@ -274,23 +278,39 @@ function trackRun(state, { threadId, session, bindingId }) {
     return !!session || live.outcome === "completed";
 }
 
+const retryDelays = [300, 1200];
+const checkWindowMs = 8000;
+
+function cancelRead(state) {
+    state.pendingRead?.controller.abort();
+    state.pendingRead = undefined;
+}
+
 function observe(plugin, rt, state, onRead, syncEnabled, connected) {
     const { model } = state;
     state.approvals.clear();
-    if (model.hydrationState !== "ready" || model.historyRefresh || rt.isConversationBusy) return;
-    const visible = isVisible(model);
+    if (state.pendingRead && Date.now() >= state.pendingRead.expires) cancelRead(state);
+    const ready = model.hydrationState === "ready" && !model.historyRefresh && !rt.isConversationBusy;
+    // Capture a departure even during a refresh, but don't count initial hydration as a visit.
+    if (!ready && !state.visit && !state.live?.freshUntil) return;
+    const visible = viewVisibility(model);
     if (!visible) {
-        state.opened = true;
-        state.visit = undefined;
-        state.pendingRead?.abort();
+        cancelRead(state);
+        if (state.live) state.live.freshUntil = undefined;
+        // Claudian also detaches the presentation when switching tabs.
+        if (visible === false || (ready && !model.presentation)) {
+            state.opened = true;
+            state.visit = undefined;
+        }
     }
+    if (!ready) return;
     if (!visible && !rt.turns.isActive && !state.live?.active && !model.inlinePrompts.pending.size) return;
 
     const identity = identify(plugin, rt);
     if (!identity) return;
     const { threadId, session } = identity;
     if (state.threadId && state.threadId !== threadId) {
-        state.pendingRead?.abort();
+        cancelRead(state);
         state.visit = undefined;
         state.opened = !visible;
         state.baseline = undefined;
@@ -300,13 +320,15 @@ function observe(plugin, rt, state, onRead, syncEnabled, connected) {
     }
     state.threadId = threadId;
     if (state.generation !== rt.turns.streamGeneration) {
-        state.pendingRead?.abort();
+        cancelRead(state);
         state.generation = rt.turns.streamGeneration;
         state.live = undefined;
         state.newTurn = true;
     }
+    const wasRunning = !!state.live?.active;
     if (!trackRun(state, identity)) return;
     const live = state.live;
+    if (visible && wasRunning && live?.outcome) live.freshUntil = Date.now() + checkWindowMs;
     if (model.inlinePrompts.pending.size) {
         if (live && session) return waiting(model, session, live, state.approvals);
         return;
@@ -321,29 +343,49 @@ function observe(plugin, rt, state, onRead, syncEnabled, connected) {
         onRead(read);
         state.sent = turnId;
     }
-    // One native attempt per visit. Switching the preference on never replays
-    // old reads. A conflict or timeout needs a new visit, not a polling retry.
-    if (state.visit === turnId) return;
+    // Reuse the existing sample loop. Only a preflight can schedule another
+    // check, never a write, a preference change or a saved receipt.
+    if (state.visit === turnId) {
+        const pending = state.pendingRead;
+        if (pending && Date.now() >= pending.retryAt) void pending.check();
+        return;
+    }
+    cancelRead(state);
     state.visit = turnId;
     if (!syncEnabled) return;
-    state.pendingRead?.abort();
-    const controller = state.pendingRead = new AbortController();
+    const presentation = model.presentation;
+    const messages = presentation.messagesEl;
+    const pending = state.pendingRead = {
+        controller: new AbortController(), expires: Date.now() + checkWindowMs,
+        fresh: live?.freshUntil > Date.now(), check
+    };
+    let retries = 0;
     const generation = state.generation;
     function isCurrent() {
-        if (!connected() || !sameView(rt, state, plugin.sessionRuntimes) || !supportsView(rt, model) ||
+        if (state.pendingRead !== pending || Date.now() >= pending.expires ||
+            !connected() || !sameView(rt, state, plugin.sessionRuntimes) || !supportsView(rt, model) ||
             rt.turns.streamGeneration !== generation ||
             model.hydrationState !== "ready" || model.historyRefresh || rt.isConversationBusy ||
-            model.inlinePrompts.pending.size || !isVisible(model)) return false;
+            model.presentation !== presentation || presentation.messagesEl !== messages ||
+            model.inlinePrompts.pending.size || !viewVisibility(model)) return false;
         const now = identify(plugin, rt);
-        if (!now || now.threadId !== threadId || now.session !== session || now.bindingId !== identity.bindingId) return false;
+        if (!now || now.threadId !== threadId || now.session !== session || now.bindingId !== identity.bindingId ||
+            now.providerGeneration !== identity.providerGeneration) return false;
         const result = visibleResult(rt, state, now);
         return result?.turnId === turnId && result.outcome === read.outcome;
     }
-    void syncNativeRead(rt, session, read, isCurrent, controller.signal)
-        .catch(() => { /* Local reminders are independent of optional native sync. */ })
-        .finally(() => {
-            if (state.pendingRead === controller) state.pendingRead = undefined;
-        });
+    async function check() {
+        pending.retryAt = Infinity;
+        try {
+            const result = await syncNativeRead(rt, session, read, isCurrent, pending);
+            if (result === "retry" && retries < retryDelays.length && isCurrent()) {
+                pending.retryAt = Date.now() + retryDelays[retries++];
+                return;
+            }
+        } catch { /* Local reminders are independent of optional native sync. */ }
+        if (state.pendingRead === pending) state.pendingRead = undefined;
+    }
+    void check();
 }
 
 function visibleResult(rt, state, { threadId, session }) {
@@ -463,7 +505,7 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true, isCurrentP
     }
     function setSyncEnabled(enabled) {
         syncEnabled = enabled;
-        if (!enabled) for (const state of watched.values()) state.pendingRead?.abort();
+        if (!enabled) for (const state of watched.values()) cancelRead(state);
     }
     function titles(keyFor, wanted) {
         try {

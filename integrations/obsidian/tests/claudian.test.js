@@ -475,6 +475,243 @@ function codexFixture(enabled, isCurrentProvider) {
     return Object.assign(f, { meta, turns, runtime, connection, calls, writes, visit, retained: () => retained });
 }
 
+function mockSamples(t) {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+    return async (f, milliseconds) => {
+        t.mock.timers.tick(milliseconds);
+        f.sample();
+        await settle();
+    };
+}
+
+// The fixture records dispatch before a slow or lost reply.
+function afterRequest(f, method, action) {
+    const send = f.connection.transport.request;
+    f.connection.transport.request = async (...args) => {
+        const response = await send(...args);
+        if (args[0] === method) await action();
+        return response;
+    };
+}
+
+for (const [name, delay] of [
+    ["the local thread is stopping", (f, late) => f.thread.stopping = late],
+    ["the connection is missing", (f, late) => f.runtime.current = late ? null : f.connection],
+    ["the runtime is temporarily unavailable", (f, late) => f.runtime.gate.isUnavailable = () => late],
+    ["Codex still reports active", (f, late) => f.meta.thread.status.type = late ? "active" : "idle"],
+    ["the latest turn is still finishing", (f, late) => f.turns.data[0].status = late ? "inProgress" : "completed"],
+    ["the unread marker is late", (f, late) => f.meta.readState.firstUnread = late ? null : { type: "turn", turnId }],
+    ["the final timestamp is late", (f, late) => f.turns.data[0].completedAt = late ? null : 42]
+]) {
+    test("a visible completion recovers when " + name, async t => {
+        const sample = mockSamples(t);
+        const f = codexFixture();
+        f.start();
+        f.sample();
+        f.finish();
+        delay(f, true);
+        await sample(f, 0);
+        assert.deepEqual(f.reads, [completed]);
+        assert.deepEqual(f.writes, []);
+        delay(f, false);
+        await sample(f, 299);
+        assert.deepEqual(f.writes, []);
+        await sample(f, 1);
+        assert.deepEqual(f.writes, [markRead]);
+        await sample(f, 1200);
+        assert.deepEqual(f.writes, [markRead]);
+        assert.deepEqual(f.reads, [completed]);
+        assert.equal(f.retained(), 0);
+    });
+}
+
+test("a restored chat retries failed native checks at most twice and releases each lease", async t => {
+    const sample = mockSamples(t);
+    for (const [method, failures] of [["thread/read", 3], ["thread/turns/list", 2]]) {
+        const f = codexFixture();
+        let attempts = 0;
+        afterRequest(f, method, () => {
+            if (++attempts <= failures) throw Error("request timed out");
+        });
+        f.visit();
+        await settle();
+        for (const [ms, expected] of [[299, 1], [1, 2], [1199, 2], [1, 3], [1200, 3], [60000, 3]]) {
+            await sample(f, ms);
+            assert.equal(attempts, expected, method);
+            assert.equal(f.retained(), 0);
+        }
+        if (failures === 3) {
+            assert.deepEqual(f.writes, []);
+            f.visit();
+            await settle();
+        }
+        assert.deepEqual(f.writes, [markRead]);
+        assert.deepEqual(f.reads, [completed]);
+        assert.equal(f.retained(), 0);
+    }
+});
+
+test("a clear read position gets one extra check only for a newly observed result", async t => {
+    const sample = mockSamples(t);
+    for (const mode of ["history", "marked unread", "still read", "different turn"]) {
+        const f = codexFixture();
+        f.meta.readState.firstUnread = mode === "marked unread" ? { type: "threadStart" } : null;
+        if (mode === "history") f.visit();
+        else {
+            f.start();
+            f.sample();
+            f.finish();
+            f.sample();
+        }
+        await settle();
+        if (mode === "different turn") {
+            // A valid older range still cannot expand the scope of this late confirmation.
+            f.meta.readState.firstUnread = { type: "turn", turnId: otherId };
+            f.turns.data.push(nativeTurn(otherId));
+            f.model.state.messages.unshift(assistant(otherId));
+        }
+        await sample(f, 300);
+        f.meta.readState.firstUnread = { type: "turn", turnId };
+        await sample(f, 1200);
+        const extra = mode === "still read" || mode === "different turn";
+        assert.equal(f.calls.filter(c => c.method === "thread/read").length, extra ? 2 : 1, mode);
+        assert.deepEqual(f.writes, [], mode);
+    }
+});
+
+test("a short save does not consume a fresh completion's marker check", async t => {
+    const sample = mockSamples(t);
+    for (const mode of ["brief save", "revisited", "long pause"]) {
+        const f = codexFixture();
+        f.start();
+        f.sample();
+        f.finish();
+        f.model.state.hasPendingConversationSave = true;
+        f.meta.readState.firstUnread = null;
+        await sample(f, 0);
+        if (mode === "revisited") f.visit();
+        f.model.state.hasPendingConversationSave = false;
+        await sample(f, mode === "long pause" ? 60000 : 10);
+        f.meta.readState.firstUnread = { type: "turn", turnId };
+        await sample(f, 300);
+        assert.deepEqual(f.writes, mode === "brief save" ? [markRead] : [], mode);
+    }
+});
+
+test("a delayed check cannot carry a visit across changes or replace its unread revision", async t => {
+    const sample = mockSamples(t);
+    for (const change of [
+        f => { f.setSyncEnabled(false); f.setSyncEnabled(true); },
+        f => f.rt.turns.streamGeneration++,
+        f => f.start(otherId),
+        f => f.runtime.generation++,
+        f => f.runtime.current = { ...f.connection },
+        f => f.connection.transport = { ...f.connection.transport },
+        f => f.rt.peekModel = { ...f.model },
+        f => f.model.presentation = { ...f.model.presentation },
+        f => f.model.presentation.messagesEl = Object.create(f.model.presentation.messagesEl),
+        f => f.rt.executionCoordinator.deps.resolveBackend = () => ({ resolveRuntime: () => ({ ...f.runtime }) }),
+        f => f.meta.readState.firstUnread = { type: "threadStart" },
+        f => {
+            f.meta.readState.firstUnread.turnId = otherId;
+            f.turns.data.push(nativeTurn(otherId));
+            f.model.state.messages.unshift(assistant(otherId));
+        },
+        f => f.meta.readState.revision = "changed",
+        f => f.dispose()
+    ]) {
+        const f = codexFixture();
+        f.turns.data[0].completedAt = null;
+        f.visit();
+        await settle();
+        assert.equal(f.calls.at(-1).method, "thread/turns/list");
+        f.turns.data[0].completedAt = 42;
+        change(f);
+        await sample(f, 300);
+        await sample(f, 1200);
+        assert.deepEqual(f.writes, [], String(change));
+        assert.deepEqual(f.reads, [completed]);
+        assert.equal(f.retained(), 0);
+    }
+});
+
+test("a covered or refreshing view cannot unlock a second write", async t => {
+    const sample = mockSamples(t);
+    for (const mode of ["detached", "covered", "overlay"]) {
+        const f = codexFixture();
+        afterRequest(f, "thread/readState/update", () => { throw Error("request timed out"); });
+        f.visit();
+        await settle();
+        const view = f.model.presentation;
+        f.model.historyRefresh = mode !== "overlay";
+        if (mode === "detached") f.model.presentation = null;
+        else f.doc.elementFromPoint = () => null;
+        await sample(f, 300);
+        f.model.historyRefresh = false;
+        f.model.presentation = view;
+        f.doc.elementFromPoint = () => view.messagesEl;
+        await sample(f, 1200);
+        assert.deepEqual(f.writes, [markRead], mode);
+    }
+});
+
+test("a suspended window cannot retry an old check after a long pause", async t => {
+    const sample = mockSamples(t);
+    const f = codexFixture();
+    f.meta.thread.status.type = "active";
+    f.visit();
+    await settle();
+    f.meta.thread.status.type = "idle";
+    await sample(f, 60000);
+    assert.deepEqual(f.writes, []);
+    f.visit();
+    await settle();
+    assert.deepEqual(f.writes, [markRead]);
+});
+
+test("an outstanding check cannot overlap a poll or write after the visit expires", async t => {
+    const sample = mockSamples(t);
+    const f = codexFixture();
+    const gate = Promise.withResolvers();
+    afterRequest(f, "thread/turns/list", () => gate.promise);
+    f.visit();
+    await settle();
+    await sample(f, 300);
+    await sample(f, 1200);
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.retained(), 1);
+    await sample(f, 6500);
+    assert.equal(f.calls.at(-1).signal.aborted, true);
+    gate.resolve();
+    await settle();
+    assert.equal(f.retained(), 0);
+    assert.deepEqual(f.writes, []);
+});
+
+test("blur during a refresh or busy conversation still ends the visit", async t => {
+    const sample = mockSamples(t);
+    for (const block of [(f, busy) => f.model.historyRefresh = busy, (f, busy) => f.rt.isConversationBusy = busy]) {
+        const f = codexFixture();
+        const gate = Promise.withResolvers();
+        afterRequest(f, "thread/turns/list", () => gate.promise);
+        f.visit();
+        await settle();
+        block(f, true);
+        f.doc.hasFocus = () => false;
+        f.sample();
+        gate.resolve();
+        await settle();
+        assert.ok(f.calls.at(-1).signal.aborted);
+        assert.deepEqual(f.writes, []);
+        block(f, false);
+        f.doc.hasFocus = () => true;
+        await sample(f, 1);
+        assert.deepEqual(f.writes, [markRead]);
+        assert.deepEqual(f.reads, [completed]);
+        assert.equal(f.retained(), 0);
+    }
+});
+
 test("default native sync only acknowledges a new focused visit and sends the observed revision", async () => {
     const f = codexFixture();
     f.sample();
@@ -748,25 +985,23 @@ test("in-flight checks stop when the view, binding, connection or setting change
     }
 });
 
-test("a timed-out or conflicted write never retries while the view stays open", async () => {
-    const f = codexFixture();
-    const send = f.connection.transport.request;
-    f.connection.transport.request = async (...args) => {
-        const result = await send(...args);
-        if (args[0] === "thread/readState/update") throw Error("readStateConflict");
-        return result;
-    };
-    f.visit();
-    await settle();
-    f.meta.readState.revision = "newer";
-    f.sample();
-    f.sample();
-    await settle();
-    assert.deepEqual(f.writes, [markRead]);
-    assert.equal(f.retained(), 0);
-    f.visit();
-    await settle();
-    assert.deepEqual(f.writes, [markRead, { ...markRead, expectedRevision: "newer" }]);
+test("a timed-out or conflicted write never retries while the view stays open", async t => {
+    const sample = mockSamples(t);
+    for (const error of ["readStateConflict", "request timed out"]) {
+        const f = codexFixture();
+        afterRequest(f, "thread/readState/update", () => { throw Error(error); });
+        f.visit();
+        await settle();
+        await sample(f, 300);
+        await sample(f, 1200);
+        assert.deepEqual(f.writes, [markRead]);
+        assert.equal(f.calls.length, 3);
+        assert.equal(f.retained(), 0);
+        f.meta.readState.revision = "newer";
+        f.visit();
+        await settle();
+        assert.deepEqual(f.writes, [markRead, { ...markRead, expectedRevision: "newer" }]);
+    }
 });
 
 test("history never falls back past a later user, interrupted or unconfirmed assistant bubble", () => {
