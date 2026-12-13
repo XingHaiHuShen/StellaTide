@@ -2,10 +2,13 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using StellaTide.Application;
 using StellaTide.Localization;
+using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Views.Controls;
 
@@ -14,10 +17,37 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     private const int MaximumDots = 6;
     private readonly Dictionary<string, ContentControl> _dots = new(StringComparer.Ordinal);
     private CodexSessionActivity[] _sessions = [];
+    private readonly SessionActivityDetails _details = new();
+    private readonly DispatcherTimer _hover = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private readonly DispatcherTimer _age = new() { Interval = TimeSpan.FromSeconds(1) };
+    private FrameworkElement? _pendingTarget;
+    private string[] _requested = [];
+    private IReadOnlyDictionary<string, CodexSessionMetadata>? _metadata;
+
+    internal ICodexSessionMetadataReader? MetadataReader { get; set; }
+    internal bool HideScrollBars
+    {
+        set => DetailScroll.VerticalScrollBarVisibility = value
+            ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+    }
 
     public SessionActivityIndicator()
     {
         InitializeComponent();
+        _hover.Tick += (_, _) =>
+        {
+            _hover.Stop();
+            if (_pendingTarget is { IsMouseOver: true } target && IsVisible)
+            {
+                DetailPopup.PlacementTarget = target;
+                RefreshDetails();
+            }
+            else if (!DetailPopup.Child.IsMouseOver)
+            {
+                CloseDetails();
+            }
+        };
+        _age.Tick += (_, _) => RefreshDetails();
         PropertyChangedEventManager.AddHandler(Strings.Current, OnLanguageChanged, "Item[]");
         IsVisibleChanged += (_, _) =>
         {
@@ -27,6 +57,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
             }
             else
             {
+                CloseDetails();
                 SystemParameters.StaticPropertyChanged -= OnAnimationPreferenceChanged;
             }
             RefreshAnimations();
@@ -43,6 +74,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     public void Update(IReadOnlyList<CodexSessionActivity> sessions)
     {
         _sessions = DisplaySessions(sessions);
+        _details.Update(_sessions, DateTimeOffset.UtcNow);
         // Keep each reported state represented, even if an error occurs beyond the first six.
         var visible = _sessions.DistinctBy(s => s.Status).Concat(_sessions)
             .Select(s => s.SessionId).Distinct(StringComparer.Ordinal)
@@ -72,6 +104,8 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
                     Focusable = false,
                     ContentTemplate = (DataTemplate)Resources["ActivityDot"]
                 };
+                dot.MouseEnter += OnDetailEnter;
+                dot.MouseLeave += OnDetailLeave;
                 Dots.Children.Insert(index, dot);
                 _dots.Add(session.SessionId, dot);
             }
@@ -185,32 +219,117 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
 
     private void RefreshLabels()
     {
-        for (var i = 0; i < _sessions.Length; i++)
+        foreach (var session in _sessions)
         {
-            var session = _sessions[i];
             if (_dots.TryGetValue(session.SessionId, out var dot))
             {
-                var label = Strings.Format("Activity_SessionStatus", i + 1, StateLabel(session.Status));
-                dot.ToolTip = label;
-                AutomationProperties.SetName(dot, label);
+                AutomationProperties.SetName(dot, _details.FallbackLabel(session.SessionId));
             }
         }
-        var overflow = Summary(_sessions.Where(s => !_dots.ContainsKey(s.SessionId)));
-        OverflowCount.ToolTip = overflow;
-        AutomationProperties.SetName(OverflowCount, overflow);
+        AutomationProperties.SetName(OverflowCount, string.Join(Environment.NewLine,
+            DetailIds(OverflowCount).Select(_details.FallbackLabel)));
         AutomationProperties.SetName(this, Summary(_sessions));
+        if (DetailPopup.IsOpen)
+        {
+            RefreshDetails();
+        }
     }
 
     internal static string Summary(IEnumerable<CodexSessionActivity> sessions) =>
-        string.Join(" · ", sessions.GroupBy(s => s.Status).Select(g => $"{StateLabel(g.Key)} × {g.Count()}"));
+        string.Join(" · ", sessions.GroupBy(s => s.Status).Select(g => $"{SessionActivityDetails.StateLabel(g.Key)} × {g.Count()}"));
 
-    private static string StateLabel(CodexTurnStatus status) => Strings.Get(status switch
+    private void OnDetailEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        CodexTurnStatus.Running => "Activity_Running",
-        CodexTurnStatus.WaitingForApproval => "Activity_WaitingForApproval",
-        CodexTurnStatus.WaitingForAnswer => "Activity_WaitingForAnswer",
-        CodexTurnStatus.Completed => "Activity_Completed",
-        CodexTurnStatus.Failed => "Activity_Failed",
-        _ => "Activity_Unconfirmed"
-    });
+        _pendingTarget = (FrameworkElement)sender;
+        _hover.Stop();
+        _hover.Start();
+    }
+
+    private void OnPopupEnter(object sender, System.Windows.Input.MouseEventArgs e) => _hover.Stop();
+
+    private void OnDetailLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _pendingTarget = null;
+        _hover.Stop();
+        _hover.Start();
+    }
+
+    private void OnOverflowWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (DetailPopup.IsOpen && DetailPopup.PlacementTarget == OverflowCount)
+        {
+            if (e.Delta > 0) DetailScroll.LineUp();
+            else DetailScroll.LineDown();
+            e.Handled = true;
+        }
+    }
+
+    internal string[] DetailIds(UIElement target) =>
+        _sessions.Where(s => _dots.TryGetValue(s.SessionId, out var dot)
+            ? target == dot : target == OverflowCount).Select(s => s.SessionId).ToArray();
+
+    private void RefreshDetails()
+    {
+        var ids = DetailIds(DetailPopup.PlacementTarget);
+        if (ids.Length == 0 || !IsVisible)
+        {
+            CloseDetails();
+            return;
+        }
+        if (!_requested.SequenceEqual(ids))
+        {
+            _requested = ids;
+            _metadata = null;
+            DetailScroll.ScrollToTop();
+            if (MetadataReader is { } reader)
+            {
+                _ = LoadMetadataAsync(reader, ids);
+            }
+        }
+        RenderRows();
+        DetailPopup.IsOpen = true;
+        _age.Start();
+    }
+
+    private async Task LoadMetadataAsync(ICodexSessionMetadataReader reader, string[] ids)
+    {
+        // The activity connection is shared. A mouse leave invalidates the result
+        // locally, without cancelling other requests on that connection.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            var result = await reader.ReadAsync(ids, timeout.Token);
+            if (ReferenceEquals(_requested, ids))
+            {
+                _metadata = result;
+                RenderRows();
+            }
+        }
+        catch (Exception)
+        {
+            // Optional metadata can be unavailable. Keep the stable local labels.
+        }
+    }
+
+    private void RenderRows()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var rows = _requested.Select(id => _details.Describe(id, _metadata?.GetValueOrDefault(id), now)).ToArray();
+        if (DetailRows.ItemsSource is not SessionDetailRow[] previous || !previous.SequenceEqual(rows))
+        {
+            DetailRows.ItemsSource = rows;
+        }
+    }
+
+    private void CloseDetails()
+    {
+        _hover.Stop();
+        _age.Stop();
+        _pendingTarget = null;
+        _requested = [];
+        _metadata = null;
+        DetailPopup.IsOpen = false;
+        DetailPopup.PlacementTarget = null;
+        DetailRows.ItemsSource = null;
+    }
 }

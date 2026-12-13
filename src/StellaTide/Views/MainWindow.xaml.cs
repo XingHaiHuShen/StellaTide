@@ -55,7 +55,8 @@ public partial class MainWindow : Window
         StartupRegistrationService startupRegistration,
         TrayIconService trayIcon,
         AppThemeController themeController,
-        AppLanguageController languageController)
+        AppLanguageController languageController,
+        ICodexSessionMetadataReader? sessionMetadata)
     {
         _usage = usage;
         _plugins = plugins;
@@ -74,7 +75,9 @@ public partial class MainWindow : Window
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
+        WidgetActivityDots.MetadataReader = sessionMetadata;
         DetailedView.HideScrollBars = _scrollBarStore.LoadHidden();
+        WidgetActivityDots.HideScrollBars = DetailedView.HideScrollBars;
         _taskbarLabel.SetTimeFormatPreference(_usage.TimeFormat);
         DataContext = _usage.Current;
         _quotaSubscription = _usage.Quota.Subscribe(ApplyUsage);
@@ -310,6 +313,7 @@ public partial class MainWindow : Window
         view.HideScrollBarsChanged += hidden =>
         {
             DetailedView.HideScrollBars = hidden;
+            WidgetActivityDots.HideScrollBars = hidden;
             _scrollBarStore.SaveHidden(hidden);
         };
         view.DisplayedLimitPreferenceChanged += _usage.SetDisplayedLimit;

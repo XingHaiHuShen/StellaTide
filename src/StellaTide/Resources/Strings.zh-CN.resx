@@ -30,7 +30,12 @@
   <data name="Status_Waiting" xml:space="preserve"><value>等待同步</value></data>
   <data name="Status_Offline" xml:space="preserve"><value>用量暂不可用</value></data>
   <data name="Status_Stale" xml:space="preserve"><value>更新失败 · 上次数据</value></data>
-  <data name="Activity_SessionStatus" xml:space="preserve"><value>会话 {0} · {1}</value></data>
+  <data name="Activity_SessionNumber" xml:space="preserve"><value>会话 {0:00}</value></data>
+  <data name="Activity_StateDuration" xml:space="preserve"><value>{0} {1}</value></data>
+  <data name="Activity_ResultAge" xml:space="preserve"><value>{0} · {1}前</value></data>
+  <data name="Activity_Seconds" xml:space="preserve"><value>{0} 秒</value></data>
+  <data name="Activity_Minutes" xml:space="preserve"><value>{0} 分钟</value></data>
+  <data name="Activity_HoursMinutes" xml:space="preserve"><value>{0} 小时 {1} 分钟</value></data>
   <data name="Activity_Running" xml:space="preserve"><value>运行中</value></data>
   <data name="Activity_Unconfirmed" xml:space="preserve"><value>状态待确认</value></data>
   <data name="Activity_Failed" xml:space="preserve"><value>本轮报错</value></data>
@@ -210,7 +215,7 @@
   <data name="Activity_AddPermission" xml:space="preserve"><value>现有四项钩子运行正常。新增 PermissionRequest 后，紫点会提示你回到 Codex 处理授权。</value></data>
   <data name="Activity_TrustPermission" xml:space="preserve"><value>现有四项钩子运行正常。请在 Codex 的 /hooks 中检查并信任星汐的 PermissionRequest，启用紫色等待授权提示。</value></data>
   <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>会话监测已启用。暂时无法确认 PermissionRequest 的信任状态。</value></data>
-  <data name="Activity_Privacy" xml:space="preserve"><value>星汐在本机接收钩子、补查任务事件并查询已读标记。仅保存会话和轮次 ID、状态及时间，不保存或上传对话正文，也不代你授权。</value></data>
+  <data name="Activity_Privacy" xml:space="preserve"><value>星汐在本机核对任务事件和已读标记，仅在内存中按编号匹配问答。只保存会话和轮次 ID、状态及时间，不保存或上传对话正文，也不代你授权。</value></data>
   <data name="Activity_RemoveHooks" xml:space="preserve"><value>移除钩子</value></data>
   <data name="Activity_CopyHooksTooltip" xml:space="preserve"><value>复制 /hooks 并打开 Codex</value></data>
   <data name="Activity_Checking" xml:space="preserve"><value>正在检查 Codex…</value></data>

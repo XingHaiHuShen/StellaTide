@@ -104,6 +104,9 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
   WPF UI thread.
 - Failed app-server startup is disposed before a later refresh reconnects.
 - Optional token-activity failures affect only that section. Quota monitoring continues.
+- `UsageMonitor` schedules a read at each general quota deadline. If the server still
+  returns the same deadline, two more checks are possible at +5 and +20 seconds.
+  Overlapping deadlines share a request. A new snapshot replaces the schedule.
 - Usage preview mode supplies synthetic quota and reset credits, simulates redemption
   and leaves the token feed empty. It never starts the account or local token workers.
 - Redemption writes its idempotency key before contacting Codex, preserves it across app
@@ -115,7 +118,8 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
 - A semaphore prevents concurrent refreshes and a mutex prevents duplicate apps.
 - Activity hook IPC is bounded and local to the current Windows user. The hook path does not
   depend on the release extraction directory and does not start WPF. Accepted clients are
-  consumed in order with a per-client read timeout, while separate pipe instances keep parallel
+  consumed in order with a per-client read timeout. If a writer disconnects before
+  accept, the reader checks the buffered frame once. Separate pipe instances keep parallel
   Codex sessions connectable. Duplicate events are idempotent, a new turn replaces an orphaned
   turn in the same session, late completion for the replaced turn is ignored, and session end
   removes only that session.
@@ -124,12 +128,19 @@ tab contains About, hook setup and StellaTide's Windows startup setting.
   interactive CLI for the user's explicit `/hooks` approval.
 - The pipe source recovers minimal state files and acknowledges an exact start under
   the bridge mutex after confirmed completion. With trusted hooks, `LocalActivityEventReader`
-  also checks bounded tails of local session logs for missed lifecycle events. It retains
-  only read positions and task metadata in memory. This reader is independent of Token Activity.
+  also checks bounded tails of local session logs for missed lifecycle events.
+  `LocalQuestionMarker` reads the question and receipt envelopes. Each cursor's
+  `LocalQuestionState` holds bounded call IDs and pending bits for its turn in memory.
+  Only the presence of outstanding questions reaches the monitor. Approval takes
+  priority over questions from either the log or Bridge. This reader is independent
+  of Token Activity.
   The monitor checks tracked turns through `thread/turns/list` with items omitted.
   A matching `inProgress` or a fresh task event restores uncertain activity. A terminal
-  outcome requires an exact turn ID and a positive completion timestamp. Hover labels use
-  session numbers and localized states, keeping IDs out of the interface.
+  outcome requires an exact turn ID and a positive completion timestamp. On hover,
+  `CodexSessionMetadataReader` requests just the indicated thread IDs and extracts
+  existing titles and recognized client origins. The popup discards the response on
+  close and uses stable local session numbers when metadata is unavailable.
+  Cancelling this optional request leaves other requests on the activity connection intact.
   The monitor saves pending outcomes through `IActivityReminderStore`. It checks their
   local read receipts in batches and discards late replies for replaced turns.
   `PermissionRequest` is an independent live signal. It never supplies a decision.

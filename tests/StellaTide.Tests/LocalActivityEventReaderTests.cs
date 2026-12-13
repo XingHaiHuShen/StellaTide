@@ -15,6 +15,138 @@ public sealed class LocalActivityEventReaderTests : IDisposable
     public LocalActivityEventReaderTests() => _reader = new(_home.FullName);
 
     [Fact]
+    public void AcceptedAsyncDeliveryAndParallelToolProgressAreNotUserAnswers()
+    {
+        var file = Create(_session);
+        Append(file, Event("task_started", "turn", 1), Ask("first", 2, 2),
+            Output("first", 3), Event("item_completed", "turn", 4));
+        Assert.Equal([null, true], Read().Select(signal => signal.QuestionsPending));
+        Append(file, Ask("second", 1, 5), Reply("first", 1, 6), Reply("second", 0, 7));
+        Assert.True(Assert.Single(Read()).QuestionsPending);
+        Append(file, Reply("first", 1, 8), Reply("first", 2, 9), Reply("foreign", 0, 10),
+            Reply("first", 0, 11, "other"), Ask("second", 1, 12));
+        Assert.Empty(Read());
+        Append(file, Reply("first", 0, 13, response: true), Reply("first", 0, 14));
+        var done = Assert.Single(Read());
+        Assert.Equal(Signal("turn", 13) with { QuestionsPending = false }, done);
+        Assert.DoesNotContain("QuestionsPending", JsonSerializer.Serialize(done), StringComparison.Ordinal);
+        Assert.Null(JsonSerializer.Deserialize<CodexActivitySignal>(
+            """{"Kind":0,"SessionId":"s","TurnId":"t","QuestionsPending":true}""")!.QuestionsPending);
+    }
+
+    [Fact]
+    public void SyncCallsMatchOnlyTheirOwnOutputAndCoexistWithPendingAsyncQuestions()
+    {
+        var file = Create(_session);
+        Append(file, Event("task_started", "turn", 1), SyncAsk("sync", 2), Ask("async", 1, 3),
+            Output("async", 4), Output("foreign", 5), Output("sync", 6, "other"));
+        Assert.Equal([null, true], Read().Select(signal => signal.QuestionsPending));
+        Append(file, Reply("async", 0, 7));
+        Assert.True(Assert.Single(Read()).QuestionsPending);
+        Append(file, Output("sync", 8), Output("sync", 9));
+        Assert.False(Assert.Single(Read()).QuestionsPending);
+    }
+
+    [Fact]
+    public void SyncCallRequiresAnActiveTurnOrProtocolOwner()
+    {
+        var file = Create(_session);
+        Append(file, SyncAsk("missing", 1), Output("missing", 2));
+        Assert.Empty(Read());
+        Append(file, SyncAsk("in_progress", 3, "turn"), Output("in_progress", 4));
+        Assert.Equal([true, false], Read().Select(signal => signal.QuestionsPending));
+        Append(file, Event("turn_aborted", "turn", 5), SyncAsk("late", 6), Ask("late", 1, 7));
+        Assert.Equal(Signal("turn", 5, stopped: true), Assert.Single(Read()));
+    }
+
+    [Fact]
+    public void OnlyTheCurrentTurnInThisSessionCanRestoreOrResolveQuestions()
+    {
+        var file = Create(_session);
+        Append(file, Ask("past", 1, -9), Event("turn_complete", "turn", -8),
+            Ask("open", 1, -6, "next"), Event("item_completed", "next", -1));
+        Assert.Equal(Signal("next", -1) with { QuestionsPending = true }, Assert.Single(Read()));
+        Append(file, Reply("open", 0, 1), Ask("foreign", 1, 2, "next", Guid.NewGuid().ToString()),
+            Reply("past", 0, 3, "next"));
+        Assert.Empty(Read());
+        Append(file, Event("task_started", "new", 4), Reply("open", 0, 5, "next"));
+        Assert.Equal(Signal("new", 4), Assert.Single(Read()));
+        Append(file, Ask("new_question", 1, 6, "new"), Event("turn_aborted", "new", 7));
+        Assert.Equal([true, null], Read().Select(signal => signal.QuestionsPending));
+        Assert.Equal(Signal("new", 7, stopped: true) with { Recovered = true },
+            Assert.Single(new LocalActivityEventReader(_home.FullName).ReadChanges(_started.AddSeconds(8), default)));
+    }
+
+    [Fact]
+    public void LateProgressFromAPreviousTurnCannotDiscardAPendingQuestion()
+    {
+        var file = Create(_session);
+        Append(file, Event("task_started", "a", 1), Event("task_complete", "a", 2),
+            Event("task_started", "b", 3), Event("task_started", "turn", 4), Ask("q", 1, 5));
+        Assert.True(Read()[^1].QuestionsPending);
+        Append(file, Event("item_completed", "a", 6), Event("item_completed", "b", 7), Reply("q", 0, 8));
+        Assert.Equal(Signal("turn", 8) with { QuestionsPending = false }, Assert.Single(Read()));
+        Append(file, Event("item_completed", "new", 9));
+        Assert.Equal(Signal("new", 9), Assert.Single(Read()));
+    }
+
+    [Fact]
+    public void AQuestionSurvivesAFragmentedReceiptAndOversizedUnrelatedOutput()
+    {
+        var file = Create(_session);
+        Append(file, Ask("call", 1, 1));
+        Assert.True(Assert.Single(Read()).QuestionsPending);
+        var receipt = Reply("call", 0, 2);
+        File.AppendAllText(file, new string('x', 1_100_000) + "\n" + receipt[..^2]);
+        Assert.Empty(Read());
+        Assert.Empty(Read());
+        File.AppendAllText(file, receipt[^2..] + "\n");
+        Assert.False(Assert.Single(Read()).QuestionsPending);
+    }
+
+    private string Rollout(object payload, int seconds, string type = "event_msg") =>
+        JsonSerializer.Serialize(new { timestamp = _started.AddSeconds(seconds), type, payload });
+
+    private string Ask(string call, int count, int seconds, string turn = "turn", string? thread = null) =>
+        Rollout(new
+        {
+            type = "item_completed", turn_id = turn, thread_id = thread ?? _session,
+            item = new { type = "AgentMessage", id = call, delivery = "async", questions = Enumerable.Repeat(new { }, count) }
+        }, seconds);
+
+    private string SyncAsk(string call, int seconds, string? owner = null) =>
+        Rollout(new
+        {
+            type = "function_call", name = "request_user_input", call_id = call,
+            internal_chat_message_metadata_passthrough = owner is null ? null : new { turn_id = owner }
+        }, seconds, "response_item");
+
+    private string Output(string call, int seconds, string? owner = null) =>
+        Rollout(new
+        {
+            type = "function_call_output", call_id = call, output = """{"accepted":true}""",
+            internal_chat_message_metadata_passthrough = owner is null ? null : new { turn_id = owner }
+        }, seconds, "response_item");
+
+    private string Reply(string call, int index, int seconds, string turn = "turn", bool response = false)
+    {
+        var questionItemId = JsonSerializer.Serialize(new object[] { "request_user_input_async", call, index });
+        var body = JsonSerializer.Serialize(new[] { new { questionItemId, question = "?", answer = "..." } });
+        var text = $"<send_user_message_question_reply>\n{body}\n</send_user_message_question_reply>";
+        return response
+            ? Rollout(new
+            {
+                type = "message", role = "user", content = new[] { new { type = "input_text", text } },
+                internal_chat_message_metadata_passthrough = new { turn_id = turn }
+            }, seconds, "response_item")
+            : Rollout(new
+            {
+                type = "item_completed", turn_id = turn, thread_id = _session,
+                item = new { type = "UserMessage", content = new[] { new { type = "text", text } } }
+            }, seconds);
+    }
+
+    [Fact]
     public async Task RecoveryOnlyReadsWhenTrustedAndCatchesUpAfterATemporaryOutage()
     {
         var hooks = new FakeSetup();

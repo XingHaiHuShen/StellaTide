@@ -30,7 +30,12 @@
   <data name="Status_Waiting" xml:space="preserve"><value>Waiting for sync</value></data>
   <data name="Status_Offline" xml:space="preserve"><value>Usage unavailable</value></data>
   <data name="Status_Stale" xml:space="preserve"><value>Update failed · last reading</value></data>
-  <data name="Activity_SessionStatus" xml:space="preserve"><value>Session {0} · {1}</value></data>
+  <data name="Activity_SessionNumber" xml:space="preserve"><value>Session {0:00}</value></data>
+  <data name="Activity_StateDuration" xml:space="preserve"><value>{0} for {1}</value></data>
+  <data name="Activity_ResultAge" xml:space="preserve"><value>{0} · {1} ago</value></data>
+  <data name="Activity_Seconds" xml:space="preserve"><value>{0}s</value></data>
+  <data name="Activity_Minutes" xml:space="preserve"><value>{0}m</value></data>
+  <data name="Activity_HoursMinutes" xml:space="preserve"><value>{0}h {1}m</value></data>
   <data name="Activity_Running" xml:space="preserve"><value>Running</value></data>
   <data name="Activity_Unconfirmed" xml:space="preserve"><value>Unconfirmed</value></data>
   <data name="Activity_Failed" xml:space="preserve"><value>Failed</value></data>
@@ -210,7 +215,7 @@
   <data name="Activity_AddPermission" xml:space="preserve"><value>Your four activity hooks are working. Add PermissionRequest for a purple dot when Codex requests approval.</value></data>
   <data name="Activity_TrustPermission" xml:space="preserve"><value>Your four activity hooks are working. Review and trust StellaTide’s PermissionRequest in /hooks to enable approval reminders.</value></data>
   <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>Activity monitoring is active. The trust status of PermissionRequest is unavailable.</value></data>
-  <data name="Activity_Privacy" xml:space="preserve"><value>StellaTide checks local hooks, task events and read status. It saves only session and turn IDs, states and times. It never saves or uploads conversations or makes approval decisions.</value></data>
+  <data name="Activity_Privacy" xml:space="preserve"><value>StellaTide checks task events and read status locally and matches question IDs in memory. It saves only session and turn IDs, states and times. It never saves or uploads conversations or makes approval decisions.</value></data>
   <data name="Activity_RemoveHooks" xml:space="preserve"><value>Remove hooks</value></data>
   <data name="Activity_CopyHooksTooltip" xml:space="preserve"><value>Copies /hooks and opens Codex</value></data>
   <data name="Activity_Checking" xml:space="preserve"><value>Checking Codex…</value></data>

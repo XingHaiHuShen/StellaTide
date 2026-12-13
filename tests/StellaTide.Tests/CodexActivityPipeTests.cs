@@ -223,6 +223,45 @@ public sealed class CodexActivityPipeTests
         Assert.Equal(expected, await received.Task.WaitAsync(TimeSpan.FromSeconds(2)));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ClientClosingBeforeAcceptPreservesOnlyACompleteFrame(int parts)
+    {
+        var name = UniquePipeName();
+        var signal = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "short", "turn");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using (var server = OpenServer())
+        {
+            using (var early = CreateClient(name))
+            {
+                await early.ConnectAsync(timeout.Token);
+                if (parts == 2)
+                {
+                    await WriteSignalAsync(early, signal).WaitAsync(timeout.Token);
+                }
+                else if (parts == 1)
+                {
+                    await early.WriteAsync(BitConverter.GetBytes(64), timeout.Token);
+                }
+            }
+            await CodexActivityPipeSignalSource.WaitForClientAsync(server, timeout.Token);
+            Assert.Equal(parts == 2 ? signal : null,
+                await CodexActivityPipeSignalSource.ReadClientAsync(server, timeout.Token));
+        }
+
+        using var next = OpenServer();
+        var accepted = CodexActivityPipeSignalSource.WaitForClientAsync(next, timeout.Token);
+        using var client = CreateClient(name);
+        await client.ConnectAsync(timeout.Token);
+        await accepted;
+        Assert.True(next.IsConnected);
+
+        NamedPipeServerStream OpenServer() => new(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 4096);
+    }
+
     [Fact]
     public async Task CancellationStopsListenLoop()
     {

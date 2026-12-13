@@ -449,6 +449,70 @@ public sealed class CodexActivityMonitorTests
     }
 
     [Fact]
+    public async Task LocalQuestionsSurviveToolProgressAndChecksWhileApprovalTakesPriority()
+    {
+        var status = CodexTurnStatus.Running;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(status));
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readBridge: () => bridge);
+        await monitor.StartAsync();
+        CodexTurnStatus Visible() => Assert.Single(monitor.Sessions).Status;
+        var question = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "s", "one", 10)
+            { QuestionsPending = true };
+        source.Publish(question);
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Visible());
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 11));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Visible());
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 12));
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Visible());
+        source.Publish(new(CodexActivitySignalKind.ToolBatchCompleted, "s", "one", 13));
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Visible());
+        bridge = BridgeQuestion(approval: true);
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Visible());
+        source.Publish(question with { TimestampTicks = 14, QuestionsPending = false });
+        bridge = BridgeQuestion();
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Visible());
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.Running, Visible());
+        source.Publish(question with { TimestampTicks = 15 });
+        status = CodexTurnStatus.Completed;
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Completed, Visible());
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "two", 16));
+        source.Publish(question with { TimestampTicks = 17 });
+        Assert.Equal(CodexTurnStatus.Running, Visible());
+    }
+
+    [Fact]
+    public async Task RestoredQuestionMergesWithHookStartAndStopsOnInterrupt()
+    {
+        var events = new TaskCompletionSource<IReadOnlyList<CodexActivitySignal>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, readLocalEvents: (_, token) => events.Task.WaitAsync(token));
+        monitor.SessionsChanged += sessions =>
+        {
+            if (sessions.SingleOrDefault()?.Status == CodexTurnStatus.WaitingForAnswer)
+            {
+                observed.TrySetResult();
+            }
+        };
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10, true));
+        events.SetResult([new(CodexActivitySignalKind.TurnStarted, "s", "one", 20, true) { QuestionsPending = true }]);
+        await observed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(monitor.IsUncertain);
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "one", 30));
+        Assert.Empty(monitor.Sessions);
+    }
+
+    [Fact]
     public async Task BridgeApprovalTakesPriorityThenRevealsTheQuestionAndRunningTurn()
     {
         var bridge = ActivityBridgeSnapshot.Empty;

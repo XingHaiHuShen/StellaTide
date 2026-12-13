@@ -12,4 +12,10 @@ public interface ICodexAppServerSession : IAsyncDisposable
         string method,
         object? parameters,
         CancellationToken cancellationToken);
+
+    // An optional read timing out should not invalidate other in-flight requests.
+    Task<JsonElement> RequestOptionalAsync(
+        string method,
+        object? parameters,
+        CancellationToken cancellationToken) => RequestAsync(method, parameters, cancellationToken);
 }

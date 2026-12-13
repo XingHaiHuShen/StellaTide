@@ -150,7 +150,8 @@ public partial class App : System.Windows.Application, IDisposable
                 startupRegistrationService,
                 _trayIcon,
                 _themeController,
-                _languageController);
+                _languageController,
+                usagePreviewEnabled ? null : new CodexSessionMetadataReader(activitySession));
             MainWindow = window;
             _activityMonitor.StartAsync().GetAwaiter().GetResult();
             window.Show();
