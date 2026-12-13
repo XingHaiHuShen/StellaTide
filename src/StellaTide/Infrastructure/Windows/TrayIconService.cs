@@ -99,6 +99,8 @@ public sealed class TrayIconService : IDisposable
 
     public event EventHandler? ExitRequested;
 
+    internal void SetUpdateMenuText(string text) => _updateItem.Text = text;
+
     public void SetDisplayMode(WidgetDisplayMode mode)
     {
         _desktopWidgetModeItem.Checked = mode == WidgetDisplayMode.DesktopWidget;

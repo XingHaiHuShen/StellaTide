@@ -1,6 +1,8 @@
 using System.IO;
 using System.Security;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using StellaTide.Application;
 using StellaTide.Localization;
 
 namespace StellaTide.Infrastructure.Settings;
@@ -10,6 +12,7 @@ public sealed class RateLimitResetAttemptStore
     private readonly object _sync = new();
     private readonly string _path;
     private readonly string? _legacyPath;
+    private readonly TimeProvider _clock;
     private List<PersistedRateLimitResetAttempt>? _attempts;
 
     public RateLimitResetAttemptStore(string? path = null)
@@ -17,19 +20,33 @@ public sealed class RateLimitResetAttemptStore
     {
     }
 
-    internal RateLimitResetAttemptStore(string path, string? legacyPath)
+    internal RateLimitResetAttemptStore(string path, string? legacyPath, TimeProvider? clock = null)
     {
         _path = Path.GetFullPath(path);
         _legacyPath = legacyPath is null ? null : Path.GetFullPath(legacyPath);
+        _clock = clock ?? TimeProvider.System;
     }
 
-    public string GetOrCreate(string? creditId)
+    public string GetOrCreate(string? creditId) => GetOrCreate(creditId, default);
+
+    internal string GetOrCreate(string? creditId, ResetContext context)
     {
         lock (_sync)
         {
             var attempts = GetAttempts();
+            var now = _clock.GetUtcNow();
+            if (context.AutomaticExpiry is { } deadline &&
+                (string.IsNullOrWhiteSpace(creditId) || !IsFingerprint(context.AccountKey) ||
+                 deadline <= now || deadline - now > TimeSpan.FromMinutes(1)))
+            {
+                throw new InvalidOperationException(Strings.Get("Usage_ResetNoCredit"));
+            }
             var existing = attempts.FirstOrDefault(attempt =>
                 string.Equals(attempt.CreditId, creditId, StringComparison.Ordinal));
+            if (attempts.Exists(attempt => Conflicts(attempt, creditId, context, now)))
+            {
+                throw new InvalidOperationException(Strings.Get("Error_ResetPending"));
+            }
             if (existing is not null)
             {
                 return existing.IdempotencyKey;
@@ -38,12 +55,37 @@ public sealed class RateLimitResetAttemptStore
             CheckLegacyAttempt(creditId);
             var created = new PersistedRateLimitResetAttempt(
                 creditId,
-                Guid.NewGuid().ToString());
+                Guid.NewGuid().ToString(),
+                context.AutomaticExpiry.HasValue ? context.AccountKey : null,
+                context.AutomaticExpiry);
             var updated = attempts.Append(created).ToList();
             Save(updated);
             _attempts = updated;
             return created.IdempotencyKey;
         }
+    }
+
+    private static bool IsFingerprint(string? key) => key is { Length: 64 } && key.All(char.IsAsciiHexDigitUpper);
+
+    private static bool Conflicts(PersistedRateLimitResetAttempt pending, string? creditId,
+        ResetContext context, DateTimeOffset now)
+    {
+        if (pending.AutomaticExpiry is not { } expiry)
+        {
+            // Keep the original manual retry behavior. An uncertain, unnumbered
+            // request could have consumed any card, so never follow it automatically.
+            return context.AutomaticExpiry.HasValue && pending.CreditId is null;
+        }
+        if (pending.AccountKey != context.AccountKey && context.AccountKey is not null)
+        {
+            return pending.CreditId == creditId;
+        }
+        if (creditId is null)
+        {
+            return expiry > now;
+        }
+        return context.AutomaticExpiry is { } next &&
+            (creditId == pending.CreditId ? next != expiry : (next - expiry).Duration() < TimeSpan.FromMinutes(1));
     }
 
     public void Complete(string? creditId)
@@ -102,7 +144,9 @@ public sealed class RateLimitResetAttemptStore
             if (attempts.Any(attempt =>
                     attempt is null ||
                     (attempt.CreditId is not null && string.IsNullOrWhiteSpace(attempt.CreditId)) ||
-                    string.IsNullOrWhiteSpace(attempt.IdempotencyKey)) ||
+                    string.IsNullOrWhiteSpace(attempt.IdempotencyKey) ||
+                    (attempt.AutomaticExpiry is not null &&
+                        (attempt.CreditId is null || !IsFingerprint(attempt.AccountKey)))) ||
                 attempts.GroupBy(attempt => attempt.CreditId, StringComparer.Ordinal)
                     .Any(group => group.Count() > 1))
             {
@@ -170,5 +214,7 @@ public sealed class RateLimitResetAttemptStore
 
     private sealed record PersistedRateLimitResetAttempt(
         string? CreditId,
-        string IdempotencyKey);
+        string IdempotencyKey,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccountKey = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? AutomaticExpiry = null);
 }

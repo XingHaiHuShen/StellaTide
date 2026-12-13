@@ -79,7 +79,8 @@
                     </MenuItem.Icon>
                 </MenuItem>
                 <Separator />
-                <MenuItem Header="{localization:Loc Tray_CheckUpdates}" Click="CheckForUpdatesMenuItem_OnClick">
+                <MenuItem x:Name="CheckUpdatesItem" Header="{localization:Loc Tray_CheckUpdates}"
+                          Click="CheckForUpdatesMenuItem_OnClick">
                     <MenuItem.Icon>
                         <Path Data="M 6,3 H 13 V 10 M 13,3 L 5,11 M 10,13 H 3 V 6"
                               Style="{StaticResource TaskbarMenuIcon}" />

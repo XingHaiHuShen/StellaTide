@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using StellaTide.Domain;
 
@@ -27,13 +29,19 @@ public static class CodexRateLimitsParser
             limits.Add(ParseBucket(legacyBucket, "codex", ref planType));
         }
 
+        var accountId = ReadString(result, "accountId");
         return new UsageRateLimits(
             limits
                 .OrderByDescending(limit => limit.IsGeneral)
                 .ThenBy(limit => limit.Label, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
             planType,
-            ParseResetCredits(result));
+            ParseResetCredits(result))
+        {
+            AccountKey = string.IsNullOrWhiteSpace(accountId)
+                ? null
+                : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("StellaTide.AutoReset:" + accountId)))
+        };
     }
 
     private static UsageLimitBucket ParseBucket(
@@ -70,7 +78,8 @@ public static class CodexRateLimitsParser
         if (!bucket.TryGetProperty(windowKey, out var window) ||
             window.ValueKind != JsonValueKind.Object ||
             !window.TryGetProperty("usedPercent", out var usedElement) ||
-            !usedElement.TryGetDouble(out var used))
+            usedElement.ValueKind != JsonValueKind.Number ||
+            !usedElement.TryGetDouble(out var used) || !double.IsFinite(used))
         {
             return;
         }
@@ -134,7 +143,8 @@ public static class CodexRateLimitsParser
 
     private static RateLimitResetCredit? ParseResetCredit(JsonElement credit)
     {
-        if (ReadString(credit, "id") is not { } id ||
+        if (credit.ValueKind != JsonValueKind.Object ||
+            ReadString(credit, "id") is not { } id || string.IsNullOrWhiteSpace(id) ||
             ReadString(credit, "status") is not { } status ||
             ReadUnixTime(credit, "grantedAt") is not { } grantedAt)
         {
@@ -147,7 +157,10 @@ public static class CodexRateLimitsParser
             grantedAt,
             ReadUnixTime(credit, "expiresAt"),
             ReadString(credit, "title"),
-            ReadString(credit, "description"));
+            ReadString(credit, "description"))
+        {
+            IsCodexRateLimitReset = ReadString(credit, "resetType") == "codexRateLimits"
+        };
     }
 
     private static string BuildBucketLabel(string limitId, string? limitName)
@@ -189,7 +202,8 @@ public static class CodexRateLimitsParser
     }
 
     private static long? ReadInt64(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out var property) && property.TryGetInt64(out var value)
+        element.TryGetProperty(propertyName, out var property) &&
+        property.ValueKind == JsonValueKind.Number && property.TryGetInt64(out var value)
             ? value
             : null;
 

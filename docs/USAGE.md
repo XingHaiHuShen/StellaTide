@@ -2,7 +2,7 @@
 
 [简体中文](USAGE.zh-CN.md) · English | [Home](../README.md) · [Session dots](ACTIVITY_DOTS.md) · [StellaTide Bridge](../integrations/obsidian/README.md)
 
-[First launch](#first-launch) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
+[First launch](#first-launch) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Software update](#software-update) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
 
 ## First launch
 
@@ -24,14 +24,14 @@ You're ready to check your limits and token history. To see [session states](ACT
 | Switch between Compact and Detailed | Click the arrow in the upper-right corner of the main panel. |
 | Refresh usage | Click the refresh button in the upper-right corner of the main panel, or right-click the taskbar label and choose **Refresh**. |
 | Open or leave Settings | Click the gear in the lower-right corner. To go back, click the upper-left arrow or press `Esc`. If a menu is open, the first press closes it. |
-| Find the version and project details | Open **Settings → Run** and scroll to **About**. |
+| Find the version and project details | Open **Settings → Run → About**. |
 | Exit StellaTide | Right-click the taskbar label or tray icon and choose **Exit**. |
 
 ### Switching from Codex Usage Widget
 
 On the first normal launch, StellaTide imports up to eight display preferences from `%LOCALAPPDATA%\CodexUsageWidget`. It fills in only missing settings. The two apps then save preferences separately. StellaTide leaves the original files, startup entry and hooks in place.
 
-To switch to StellaTide, turn off **Start with Windows** in the old widget and exit it. Then turn on **Start with Windows** under **Settings → Run** in StellaTide. The labels can overlap if both apps use taskbar mode. To monitor sessions, trust StellaTide's hooks separately in Codex.
+To switch to StellaTide, turn off **Start with Windows** in the old widget and exit it. In StellaTide, open **Settings → Run → Startup** and turn on **Start with Windows**. The labels can overlap if both apps use taskbar mode. To monitor sessions, trust StellaTide's hooks separately in Codex.
 
 ## Limits and resets
 
@@ -43,7 +43,7 @@ To switch to StellaTide, turn off **Start with Windows** in the old widget and e
 
 ### Choose a limit
 
-Go to **Settings → Plugins → Usage display → Displayed limit**. Your selection applies to the large number in Compact, the Overview percentage in Detailed, the taskbar label and the tray icon.
+Go to **Settings → Plugins → Usage → Displayed limit**. Your selection applies to the large number in Compact, the Overview percentage in Detailed, the taskbar label and the tray icon.
 
 | Option | What you see in the example |
 | --- | --- |
@@ -77,6 +77,14 @@ If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** 
 
 **Refresh** only checks usage. If the outcome of an earlier reset is still unknown, keep the pending record on your computer. If StellaTide flags a pending reset from Codex Usage Widget, check the outcome in that app first.
 
+### Auto-use expiring resets
+
+**Settings → Plugins → Usage → Auto-use expiring resets** is off by default. Confirm once when you turn it on for the current account. StellaTide then uses eligible reset credits automatically. **You can't undo a reset.** StellaTide saves this preference locally for each account using its fingerprint.
+
+In the last 60 seconds before a credit expires, StellaTide checks your limits again. It asks Codex to use that specific credit only if the account still matches, the credit is valid and at least one general limit shows usage above zero. When these windows overlap, StellaTide prioritizes the earliest expiry. After a timeout it retries only the original credit.
+
+If Codex provides only a count, or StellaTide can't verify the account, credit ID or expiration time, [use a reset manually](#use-a-rate-limit-reset). StellaTide skips credits that expire while your computer is asleep or the app is closed.
+
 ## Token activity
 
 <p align="center">
@@ -103,12 +111,12 @@ Click the gear to open **Settings**. Changes take effect immediately.
 
 <p align="center">
   <img src="images/stella-appearance-en.png" width="365" alt="Interface settings for theme, accent, layout, scroll bars, language and time format">
-  <img src="images/stella-plugins-en.png" width="365" alt="Plugins settings for the three detail modules and the displayed limit">
+  <img src="images/stella-plugins-en.png" width="365" alt="Plugin settings for the three modules and the displayed limit">
 </p>
 
 Under **Interface**, choose a light, dark or system theme and one of five accent colors. Language and time format can follow Windows independently. You can also choose English or Simplified Chinese and a 12-hour or 24-hour clock. With **Hide scroll bars** on, you can still scroll the main panel and Settings with the mouse wheel or touchpad.
 
-Under **Plugins → Detail modules**, you can switch each module on or off.
+Under **Plugins → Modules**, you can switch each module on or off.
 
 | Module | What it shows | When turned off |
 | --- | --- | --- |
@@ -118,7 +126,23 @@ Under **Plugins → Detail modules**, you can switch each module on or off.
 
 Enabled modules keep running when you switch to Compact or hide the panel.
 
-Under **Run**, you can turn on **Start with Windows**, configure [Codex activity](ACTIVITY_DOTS.md) and view **About**. When **Start with Windows** is on, each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
+The **Run** tab has four sections. **Startup** controls whether StellaTide starts with Windows. **Integration** lets you configure [Codex activity](ACTIVITY_DOTS.md). **Updates** lets you [check for new versions](#software-update). **About** shows the installed version and project details.
+
+When **Start with Windows** is on, each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
+
+## Software update
+
+**Upgrading from v1.0.0?** Exit StellaTide, extract the new `StellaTide-win-x64.zip` into the original folder, replace the old files and launch `StellaTide.exe` again. Starting with v1.1.0, you can update from within the app.
+
+Open **Settings → Run → Updates**, or right-click the taskbar label or tray icon and choose **Check for updates**. When an update is available or ready to install, this menu item shows its version and status.
+
+**Check for updates at startup** is on by default. StellaTide checks GitHub once in the background at each launch for the latest stable release. You can turn it off and still check manually.
+
+1. If a new version is available, click **Download update**. You can cancel the download.
+2. StellaTide checks the package size and SHA-256 digest against GitHub's release details. Once verification succeeds, click **Restart and update** to install.
+3. StellaTide saves the previous version in the `backup` folder inside the app directory, then installs and launches the new version in place. If the new version fails to start, StellaTide tries to restore the previous version.
+
+Only the single-file Windows x64 portable build on a local drive supports in-place updates. If you run from source, visit [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest) to check for new versions. StellaTide Bridge requires a [separate manual update](../integrations/obsidian/README.md#install-and-update).
 
 ## Troubleshooting
 
@@ -142,7 +166,7 @@ The text beside **Codex** shows the sync status of your limits. The dots above i
 
 ### Token Activity is missing
 
-Switch to **Detailed** and check that **Token Activity** is on under **Settings → Plugins → Detail modules**. The module stays hidden while neither source has usable statistics. If the chart is visible but the numbers haven't changed, hover over today's bar to check the [source](#token-activity). If the session dots at the top of the panel are missing, [check the hooks](ACTIVITY_DOTS.md#troubleshooting).
+Switch to **Detailed** and check that **Token Activity** is on under **Settings → Plugins → Modules**. The module stays hidden while neither source has usable statistics. If the chart is visible but the numbers haven't changed, hover over today's bar to check the [source](#token-activity). If the session dots at the top of the panel are missing, [check the hooks](ACTIVITY_DOTS.md#troubleshooting).
 
 ### The panel is missing or a second launch does nothing
 
@@ -150,7 +174,9 @@ Only one instance of StellaTide runs at a time. Look for the StellaTide tray ico
 
 ## Local data and privacy
 
-StellaTide checks usage through the locally installed Codex CLI. Codex handles sign-in and online account requests. StellaTide extracts token counts and task events from local session logs and requests conversation titles only on hover. It doesn't read sign-in credentials or upload conversations, usage records or diagnostic logs.
+StellaTide checks usage and submits reset requests through the locally installed Codex CLI. Codex handles sign-in and online account requests. StellaTide extracts token counts and task events from local session logs and requests conversation titles only on hover. It doesn't read sign-in credentials or upload conversations, usage records or diagnostic logs.
+
+When [checking for updates](#software-update), StellaTide requests public release details from GitHub. It fetches the package only after you click **Download update**. These requests exclude your Codex account fingerprint and session data.
 
 [StellaTide Bridge](../integrations/obsidian/README.md) is an optional Obsidian plugin. By default, when Bridge verifies that you've viewed the latest reply in Claudian, it marks the conversation as read in Codex. To clear only StellaTide reminders, turn off **Sync Codex read status** in the plugin's Obsidian settings.
 
@@ -166,7 +192,9 @@ StellaTide checks usage through the locally installed Codex CLI. Codex handles s
 | `token-activity.cache` | Local daily counts for up to 28 days, file metadata and validation hashes. The cache contains no paths, session titles or message text. |
 | `activity-state\`, `activity-reminders.json` | IDs, events or states and timestamps used to restore session activity and pending results |
 | `bridge-v1\` | Read receipt hashes and temporary wait states from Bridge |
-| `pending-rate-limit-reset.json` | Prevents duplicate use while a reset request has an unknown outcome |
+| `update-check.txt` | Whether to check for updates at startup |
+| `auto-reset-accounts.txt` | Fingerprints of accounts with automatic use of expiring resets enabled |
+| `pending-rate-limit-reset.json` | Stores the request key and credit ID for pending resets. Automatic requests also include the account fingerprint and expiry to prevent duplicate use after a restart. |
 | `logs\stellatide-YYYYMMDD.log` | At startup, StellaTide checks for diagnostic logs older than 14 days and removes them when possible. |
 | `app\<version>\` | A copy of the executable and license created when Windows launches StellaTide from a temporary ZIP location |
 
@@ -202,11 +230,11 @@ Run this command at the repository root.
 
 The script runs the .NET tests for the app and its components, then creates `artifacts/release/StellaTide-win-x64.zip` with the .NET runtime included. For Windows on Arm, use `win-arm64`. If you use Claudian, the same release includes a separate [Bridge download](../integrations/obsidian/README.md#install-and-update).
 
-Extract the ZIP to a permanent folder and run StellaTide from there. The executable is unsigned, so Windows may show an unknown-publisher warning. If Windows launches the app from a temporary ZIP location, StellaTide copies the executable and license to `%LOCALAPPDATA%\StellaTide\app\<version>` and restarts there. **Check for updates** opens the [GitHub releases page](https://github.com/XingHaiHuShen/StellaTide/releases).
+Extract the ZIP to a permanent folder and run StellaTide from there. The executable is unsigned, so Windows may show an unknown-publisher warning. If Windows launches the app from a temporary ZIP location, StellaTide copies the executable and license to `%LOCALAPPDATA%\StellaTide\app\<version>` and restarts there.
 
 ## Uninstall
 
 1. If you use Bridge, [disable or uninstall the plugin](../integrations/obsidian/README.md#local-data-and-removal) in each Obsidian vault first.
-2. If you set up session monitoring, [remove StellaTide's hooks](ACTIVITY_DOTS.md#remove-the-hooks) under **Settings → Run → Codex integration**.
-3. Turn off **Start with Windows**, choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
+2. If you set up session monitoring, [remove StellaTide's hooks](ACTIVITY_DOTS.md#remove-the-hooks) under **Settings → Run → Integration**.
+3. Under **Settings → Run → Startup**, turn off **Start with Windows**. Choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
 4. To clear all preferences, cached counts, logs and installed copies, make sure no reset requests are pending before deleting `%LOCALAPPDATA%\StellaTide`. Codex Usage Widget keeps its own files and settings.

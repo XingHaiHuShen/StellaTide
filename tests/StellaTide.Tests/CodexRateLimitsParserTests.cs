@@ -6,6 +6,46 @@ namespace StellaTide.Tests;
 public sealed class CodexRateLimitsParserTests
 {
     [Fact]
+    public void UsesOnlyTheRootAccountFingerprintAndExplicitCreditType()
+    {
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "accountId": "example-account",
+              "rateLimits": { "primary": { "usedPercent": 15, "resetsAt": null } },
+              "rateLimitResetCredits": {
+                "availableCount": 5,
+                "credits": [
+                  { "id": "typed", "status": "available", "grantedAt": 10, "expiresAt": 90, "resetType": "codexRateLimits" },
+                  { "id": "unknown", "status": "available", "grantedAt": 10, "expiresAt": 90, "resetType": "unknown" },
+                  { "id": "missing", "status": "available", "grantedAt": 10, "expiresAt": null },
+                  { "id": " ", "status": "available", "grantedAt": 10, "expiresAt": 90 },
+                  null
+                ]
+              }
+            }
+            """);
+
+        var result = CodexRateLimitsParser.Parse(document.RootElement);
+
+        Assert.Matches("^[0-9A-F]{64}$", result.AccountKey);
+        Assert.Equal(result.AccountKey, CodexRateLimitsParser.Parse(document.RootElement).AccountKey);
+        Assert.NotEqual(result.AccountKey,
+            CodexRateLimitsParser.Parse(JsonSerializer.SerializeToElement(new { accountId = "other" })).AccountKey);
+        Assert.Null(CodexRateLimitsParser.Parse(
+            JsonSerializer.SerializeToElement(new { rateLimits = new { accountId = "nested" } })).AccountKey);
+        Assert.Null(CodexRateLimitsParser.Parse(JsonSerializer.SerializeToElement(new { accountId = "  " })).AccountKey);
+        Assert.Collection(result.ResetCredits!.Credits!,
+            typed => Assert.True(typed.IsCodexRateLimitReset),
+            unknown => Assert.False(unknown.IsCodexRateLimitReset),
+            missing =>
+            {
+                Assert.False(missing.IsCodexRateLimitReset);
+                Assert.Null(missing.ExpiresAt);
+            });
+    }
+
+    [Fact]
     public void ParseSeparatesGeneralAndModelSpecificLimits()
     {
         using var document = JsonDocument.Parse(

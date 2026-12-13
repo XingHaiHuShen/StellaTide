@@ -49,7 +49,7 @@ public sealed class RateLimitResetViewModelTests : IDisposable
                     ])),
             FetchedAt: new DateTimeOffset(2030, 8, 31, 9, 0, 0, TimeSpan.Zero));
 
-        var viewModel = UsageWidgetViewModel.FromSnapshot(snapshot, window);
+        var viewModel = UsageWidgetViewModel.FromSnapshot(snapshot, window, TimeFormatPreference.TwelveHour);
 
         var resets = Assert.IsType<RateLimitResetSummaryViewModel>(viewModel.ResetCredits);
         Assert.Equal("3 available", resets.AvailableText);

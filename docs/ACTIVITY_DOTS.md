@@ -9,7 +9,7 @@ You can skip hook setup if you only want to see quota and token usage. Already s
 ## First-time setup
 
 1. Click the gear on the main panel, or right-click the taskbar label and select **Settings**.
-2. Go to **Run → Codex integration**. Under **Codex activity**, expand **View hook configuration**.
+2. Go to **Run → Integration**. Under **Codex activity**, expand **View hook configuration**.
 3. Select **Review hooks**, check the proposed changes to `hooks.json`, then select **Install hooks**.
 4. Select **Approve in Codex**. In the Codex CLI window that opens, paste or type `/hooks`. Compare the commands with the preview and trust only the matching StellaTide entries.
 5. Return to StellaTide and look for **Activity dots are ready**. If the status hasn't refreshed, select **Check again**.
@@ -94,7 +94,7 @@ StellaTide recovered a start event and is checking the turn with Codex. A new pr
 
 ### Why didn't a dot appear when I sent a message?
 
-Open **Settings → Run → Codex integration → View hook configuration** and check the status.
+Open **Settings → Run → Integration → View hook configuration** and check the status.
 
 | Status | What to do |
 | --- | --- |
@@ -109,7 +109,7 @@ The default directory is `%USERPROFILE%\.codex`. If you set `CODEX_HOME`, Stella
 
 ## Remove the hooks
 
-Open **Settings → Run → Codex integration → View hook configuration**. Select **Remove hooks**, check the proposed changes, then select **Remove hooks** again to confirm. StellaTide removes only exact matches for its own definitions and leaves other applications' hooks in place. You can disable the optional Bridge plugin separately in Obsidian.
+Open **Settings → Run → Integration → View hook configuration**. Select **Remove hooks**, check the proposed changes, then select **Remove hooks** again to confirm. StellaTide removes only exact matches for its own definitions and leaves other applications' hooks in place. You can disable the optional Bridge plugin separately in Obsidian.
 
 <details>
 <summary>Install or remove hooks in PowerShell</summary>

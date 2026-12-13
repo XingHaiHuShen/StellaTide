@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using StellaTide.Application;
+using StellaTide.Application.Updates;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
@@ -32,6 +33,11 @@ public partial class MainWindow : Window
     private readonly TrayIconService _trayIcon;
     private readonly AppThemeController _themeController;
     private readonly AppLanguageController _languageController;
+    private readonly AutoResetService _autoReset;
+    private readonly UpdateService _updates;
+    private readonly UpdatePreferenceStore? _updatePreferences;
+    private bool _checkOnStartup;
+    private string? _updateMenuText;
     private readonly TaskbarLabelWindow _taskbarLabel = new();
     private readonly WidgetVisibilityController _widgetVisibility;
     private readonly MainWindowCloseState _closeState = new();
@@ -56,6 +62,9 @@ public partial class MainWindow : Window
         TrayIconService trayIcon,
         AppThemeController themeController,
         AppLanguageController languageController,
+        AutoResetService autoReset,
+        UpdateService updates,
+        UpdatePreferenceStore? updatePreferences,
         ICodexSessionMetadataReader? sessionMetadata)
     {
         _usage = usage;
@@ -70,6 +79,10 @@ public partial class MainWindow : Window
         _trayIcon = trayIcon;
         _themeController = themeController;
         _languageController = languageController;
+        _autoReset = autoReset;
+        _updates = updates;
+        _updatePreferences = updatePreferences;
+        _checkOnStartup = updatePreferences?.CheckOnStartup() == true;
         _displayMode = displayModeStore.Load();
         _density = densityStore.Load();
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
@@ -99,6 +112,8 @@ public partial class MainWindow : Window
             _settingsView?.ShowPluginPage();
         };
         _activityMonitor.SessionsChanged += ActivityMonitorOnSessionsChanged;
+        _autoReset.Changed += AutoResetOnChanged;
+        _updates.Changed += UpdatesOnChanged;
         _taskbarLabel.ToggleRequested += (_, _) => _widgetVisibility.Toggle();
         _taskbarLabel.RefreshRequested += (_, _) =>
             Dispatcher.BeginInvoke(() => _ = RefreshAsync());
@@ -148,6 +163,10 @@ public partial class MainWindow : Window
         }
 
         DetailedView.Attach(_plugins);
+        if (_checkOnStartup)
+        {
+            _ = _updates.CheckAsync();
+        }
         await _usage.StartAsync();
     }
 
@@ -321,9 +340,14 @@ public partial class MainWindow : Window
         view.LanguagePreferenceChanged += SetLanguagePreference;
         view.TimeFormatPreferenceChanged += SetTimeFormatPreference;
         view.SelectionChanged += _plugins.Select;
+        view.AutoResetChanged += SetAutoReset;
+        view.UpdateOnStartupChanged += SetUpdateOnStartup;
+        view.UpdateRequested += HandleUpdateAction;
+        view.SetUpdateOnStartup(_checkOnStartup);
 
         _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
         _settingsView = view;
+        RefreshAutomationSettings();
         OverviewHeader.Visibility = Visibility.Collapsed;
         OverviewFooter.Visibility = Visibility.Collapsed;
         CompactView.Visibility = Visibility.Collapsed;
@@ -439,18 +463,110 @@ public partial class MainWindow : Window
         _settingsView?.SetStartWithWindowsEnabled(enabled);
     }
 
-    private static void CheckForUpdates()
+    private void RefreshAutomationSettings()
     {
-        if (GitHubReleaseLauncher.TryOpenReleases())
+        _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat);
+        ShowUpdateState();
+    }
+
+    private void AutoResetOnChanged(AutoResetState _) =>
+        Dispatcher.BeginInvoke(() => _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat));
+
+    private void SetAutoReset(bool enabled, AutoResetState observed)
+    {
+        if (enabled)
+        {
+            var confirmation = new RateLimitResetConfirmationWindow { Owner = this };
+            if (confirmation.ShowDialog() != true)
+            {
+                _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat);
+                return;
+            }
+        }
+        if (!_autoReset.TrySetEnabled(enabled, observed))
+        {
+            System.Windows.MessageBox.Show(this, Strings.Get("AutoReset_SaveFailed"), Strings.Get("AutoReset_Title"),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat);
+    }
+
+    private void SetUpdateOnStartup(bool enabled)
+    {
+        if (_updatePreferences?.TrySave(enabled) == false)
+        {
+            _settingsView?.SetUpdateOnStartup(_checkOnStartup);
+            System.Windows.MessageBox.Show(this, Strings.Get("Update_SaveFailed"), Strings.Get("Update_Title"),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        _checkOnStartup = enabled;
+    }
+
+    private void CheckForUpdates()
+    {
+        ShowSettings();
+        _settingsView?.ShowUpdatePage();
+        if (_updates.Current.Phase != UpdatePhase.Available)
+        {
+            _ = _updates.CheckAsync();
+        }
+    }
+
+    private void UpdatesOnChanged() => Dispatcher.BeginInvoke(ShowUpdateState);
+
+    private void ShowUpdateState()
+    {
+        if (_shutdownStarted)
         {
             return;
         }
+        var state = _updates.Current;
+        if (state.Phase == UpdatePhase.Restarting)
+        {
+            ExitApplication();
+            return;
+        }
+        var menuText = state.Phase switch
+        {
+            UpdatePhase.Available => Strings.Format("Update_Available", state.Release!.Version),
+            UpdatePhase.Ready => Strings.Format("Update_Ready", state.Release!.Version),
+            _ => Strings.Get("Tray_CheckUpdates")
+        };
+        if (_updateMenuText != menuText)
+        {
+            _updateMenuText = menuText;
+            _taskbarLabel.SetUpdateMenuText(menuText);
+            _trayIcon.SetUpdateMenuText(menuText);
+        }
+        _settingsView?.ShowUpdate(UpdateCardViewModel.Create(state, _updates.InstalledVersion,
+            _updates.SourceName, _updates.CanInstall));
+    }
 
-        System.Windows.MessageBox.Show(
-            Strings.Get("Main_UpdateOpenError"),
-            Strings.Get("App_Name"),
-            MessageBoxButton.OK,
-            MessageBoxImage.Warning);
+    private void HandleUpdateAction(UpdateAction action)
+    {
+        switch (action)
+        {
+            case UpdateAction.Check:
+                _ = _updates.CheckAsync();
+                break;
+            case UpdateAction.Download:
+                _ = _updates.DownloadAsync();
+                break;
+            case UpdateAction.Cancel:
+                _updates.Cancel();
+                break;
+            case UpdateAction.Restart:
+                _ = _updates.InstallAsync();
+                break;
+            case UpdateAction.Manual:
+                if (!GitHubReleaseLauncher.TryOpenReleases())
+                {
+                    System.Windows.MessageBox.Show(this, Strings.Get("Main_UpdateOpenError"), Strings.Get("App_Name"),
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                break;
+        }
     }
 
     private void SetLanguagePreference(LanguagePreference preference)
@@ -459,12 +575,14 @@ public partial class MainWindow : Window
         ApplyDensity(repositionBottomEdge: false);
         _usage.UpdateLanguage();
         _plugins.Replay();
+        RefreshAutomationSettings();
     }
 
     private void SetTimeFormatPreference(TimeFormatPreference preference)
     {
         _taskbarLabel.SetTimeFormatPreference(preference);
         _usage.SetTimeFormat(preference);
+        _settingsView?.ShowAutoReset(_autoReset.Current, preference);
     }
 
     private void Widget_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -552,6 +670,8 @@ public partial class MainWindow : Window
         _quotaSubscription.Dispose();
         DetailedView.Detach();
         _activityMonitor.SessionsChanged -= ActivityMonitorOnSessionsChanged;
+        _autoReset.Changed -= AutoResetOnChanged;
+        _updates.Changed -= UpdatesOnChanged;
         if (closeAction == MainWindowCloseAction.CloseAndShutdownApplication)
         {
             System.Windows.Application.Current.Shutdown();

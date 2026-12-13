@@ -48,14 +48,18 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | To do this | Start here |
 | --- | --- |
 | Show the weekly limit on the taskbar | [Choose a limit](docs/USAGE.md#choose-a-limit) |
+| Use a reset before it expires | [Auto-use expiring resets](docs/USAGE.md#auto-use-expiring-resets) (off by default) |
 | Show only quota or review daily token counts | [Customize the panel](docs/USAGE.md#customize-the-panel) · [Token Activity](docs/USAGE.md#token-activity) |
 | Track sessions on the taskbar | [Install and trust the Codex hooks](docs/ACTIVITY_DOTS.md#first-time-setup) |
 | Clear reminders when you read Claudian replies in Obsidian | [Install the optional StellaTide Bridge](integrations/obsidian/README.md) |
+| Check for and install a new version | [Settings → Run → Updates](docs/USAGE.md#software-update) |
 | Migrate from Codex Usage Widget, build a portable ZIP or troubleshoot missing usage | [User guide](docs/USAGE.md) |
 
 ## Data and privacy
 
-StellaTide runs locally. The Codex CLI manages sign-in and contacts the service for account usage. Each day in the token chart uses the account total when available and local counts when the account has no entry. StellaTide collects no telemetry and doesn't upload conversations, usage records or diagnostic logs. [See what stays on your computer](docs/USAGE.md#local-data-and-privacy).
+StellaTide runs locally. The Codex CLI handles sign-in, usage queries and reset requests. Each day in the token chart uses the account total when available and local counts when the account has no entry.
+
+By default, StellaTide checks GitHub once at startup for the latest stable release. You can turn this off under **Settings → Run → Updates**. Downloads start only when you choose to update. StellaTide collects no telemetry and doesn't upload conversations, usage records or diagnostic logs. [See what stays on your computer](docs/USAGE.md#local-data-and-privacy).
 
 ## Project and license
 

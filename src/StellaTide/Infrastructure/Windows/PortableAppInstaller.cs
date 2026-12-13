@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 
@@ -53,6 +54,14 @@ public static class PortableAppInstaller
             "app",
             version);
         var targetPath = Path.Combine(installDirectory, ExecutableName);
+        // In-place updates keep the original folder so existing shortcuts still work.
+        // Reopening that ZIP must preserve the newer application and its license.
+        if (HasNewerInstallation(targetPath, version))
+        {
+            installedExecutablePath = targetPath;
+            return true;
+        }
+
         Directory.CreateDirectory(installDirectory);
         // Windows may extract only the executable when launched directly from a ZIP.
         using var license = typeof(PortableAppInstaller).Assembly.GetManifestResourceStream("StellaTide.LICENSE")
@@ -63,6 +72,19 @@ public static class PortableAppInstaller
 
         installedExecutablePath = targetPath;
         return true;
+    }
+
+    private static bool HasNewerInstallation(string path, string version)
+    {
+        if (!Version.TryParse(version, out var source) || source.Build < 0 ||
+            !File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+        {
+            return false;
+        }
+
+        var installed = FileVersionInfo.GetVersionInfo(path);
+        return installed.ProductName == "StellaTide" &&
+            new Version(installed.FileMajorPart, installed.FileMinorPart, installed.FileBuildPart) > source;
     }
 
     private static bool IsDescendantOf(string path, string directory)

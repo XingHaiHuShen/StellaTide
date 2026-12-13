@@ -1,6 +1,7 @@
 using System.Windows;
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
+using StellaTide.Application.Updates;
 using StellaTide.Domain;
 using StellaTide.Infrastructure;
 using StellaTide.Infrastructure.Codex;
@@ -8,6 +9,7 @@ using StellaTide.Infrastructure.Codex.Hooks;
 using StellaTide.Infrastructure.Logging;
 using StellaTide.Infrastructure.Preview;
 using StellaTide.Infrastructure.Settings;
+using StellaTide.Infrastructure.Updates;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
 using StellaTide.Views;
@@ -25,6 +27,10 @@ public partial class App : System.Windows.Application, IDisposable
     private TrayIconService? _trayIcon;
     private CodexActivityMonitor? _activityMonitor;
     private UsagePresenter? _usage;
+    private AutoResetService? _autoReset;
+    private SystemClockMonitor? _clockMonitor;
+    private GitHubUpdateSource? _updateSource;
+    private UpdateService? _updates;
     private DetailedPluginCatalog? _plugins;
     private readonly AppLanguageController _languageController;
     private bool _disposed;
@@ -77,6 +83,11 @@ public partial class App : System.Windows.Application, IDisposable
             var usageMonitor = new UsageMonitor(usageProvider);
             usageMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
             var resetUseCase = new RateLimitResetUseCase(resetConsumer, usageMonitor);
+            _autoReset = new AutoResetService(usageMonitor, resetUseCase,
+                usagePreviewEnabled ? null : new AutoResetPreferenceStore());
+            _clockMonitor = new SystemClockMonitor(_autoReset.Recheck);
+            _updateSource = new GitHubUpdateSource();
+            _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(), typeof(App).Assembly.GetName().Version!);
 
             void Post(Action action)
             {
@@ -152,6 +163,9 @@ public partial class App : System.Windows.Application, IDisposable
                 _trayIcon,
                 _themeController,
                 _languageController,
+                _autoReset,
+                _updates,
+                usagePreviewEnabled ? null : new UpdatePreferenceStore(),
                 usagePreviewEnabled ? null :
                     new BridgeSessionMetadataReader(new CodexSessionMetadataReader(activitySession)));
             MainWindow = window;
@@ -163,6 +177,12 @@ public partial class App : System.Windows.Application, IDisposable
             }
 
             _logger.Info("StellaTide started.");
+            WindowsUpdateInstaller.NotifyStarted();
+            if (WindowsUpdateInstaller.ConsumeRollbackNotice())
+            {
+                System.Windows.MessageBox.Show(Strings.Get("Update_RolledBack"), Strings.Get("App_Name"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         catch (Exception ex)
         {
@@ -201,6 +221,18 @@ public partial class App : System.Windows.Application, IDisposable
 
         _disposed = true;
         _trayIcon?.Dispose();
+        _clockMonitor?.Dispose();
+        try
+        {
+            Task.WhenAll(
+                _autoReset?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                _updates?.DisposeAsync().AsTask() ?? Task.CompletedTask).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError($"Background shutdown error ({ex.GetType().Name}).");
+        }
+        _updateSource?.Dispose();
         try
         {
             Task.WhenAll(

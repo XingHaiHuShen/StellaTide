@@ -8,6 +8,7 @@ using StellaTide.Application.Plugins;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
+using StellaTide.Views.ViewModels;
 using Binding = System.Windows.Data.Binding;
 using CheckBox = System.Windows.Controls.CheckBox;
 
@@ -16,6 +17,8 @@ namespace StellaTide.Views.Controls;
 public partial class SettingsView : System.Windows.Controls.UserControl
 {
     private bool _suppressChangeEvents;
+    private AutoResetState? _autoReset;
+    private UpdateAction _updateAction;
 
     internal SettingsView(
         ThemePreference themePreference,
@@ -69,6 +72,12 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal event Action<PluginSelection>? SelectionChanged;
 
+    internal event Action<bool, AutoResetState>? AutoResetChanged;
+
+    internal event Action<bool>? UpdateOnStartupChanged;
+
+    internal event Action<UpdateAction>? UpdateRequested;
+
     public event Action<bool>? StartWithWindowsChanged;
 
     public event Action<LanguagePreference>? LanguagePreferenceChanged;
@@ -96,6 +105,95 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     internal PluginSelection Selection { get; private set; }
 
     internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
+
+    internal void ShowUpdatePage()
+    {
+        CloseOpenPicker();
+        RuntimeCategory.IsChecked = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (IsLoaded && RuntimeCategory.IsChecked == true)
+            {
+                UpdateCard.BringIntoView();
+                UpdateButton.Focus();
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    internal void ShowUpdate(UpdateCardViewModel model)
+    {
+        _updateAction = model.Action;
+        UpdateTitle.Text = model.Title;
+        UpdateDetail.Text = model.Detail;
+        UpdateButton.Content = model.ButtonText;
+        UpdateButton.Visibility = model.Action == UpdateAction.None ? Visibility.Collapsed : Visibility.Visible;
+        UpdateButton.Style = (Style)FindResource(model.Action is UpdateAction.Restart or UpdateAction.Download
+            ? "PrimaryDialogButton" : "DialogButton");
+        UpdateProgress.Visibility = model.Progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProgress.Value = model.Progress ?? 0;
+        ManualUpdateLink.Visibility = model.ShowManualLink ? Visibility.Visible : Visibility.Collapsed;
+        ReleaseDetails.Visibility = string.IsNullOrWhiteSpace(model.Notes) ? Visibility.Collapsed : Visibility.Visible;
+        if (ReleaseNotes.Text != model.Notes)
+        {
+            ReleaseNotesToggle.IsChecked = false;
+            ReleaseNotes.Text = model.Notes;
+        }
+    }
+
+    private void UpdateButton_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(_updateAction);
+
+    private void ManualUpdate_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(UpdateAction.Manual);
+
+    internal void SetUpdateOnStartup(bool enabled)
+    {
+        _suppressChangeEvents = true;
+        UpdateOnStartupOption.IsChecked = enabled;
+        _suppressChangeEvents = false;
+    }
+
+    private void UpdateOnStartup_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_suppressChangeEvents)
+        {
+            UpdateOnStartupChanged?.Invoke(UpdateOnStartupOption.IsChecked == true);
+        }
+    }
+
+    internal void ShowAutoReset(AutoResetState state, TimeFormatPreference timeFormat)
+    {
+        _autoReset = state;
+        _suppressChangeEvents = true;
+        AutoResetOption.IsEnabled = state.CanEnable;
+        AutoResetOption.Opacity = state.CanEnable ? 1 : 0.6;
+        AutoResetOption.IsChecked = state.Enabled;
+        _suppressChangeEvents = false;
+        var message = state switch
+        {
+            { CanEnable: false } => Strings.Get("AutoReset_Unavailable"),
+            { Enabled: false } => Strings.Get("AutoReset_Description"),
+            { IsRunning: true } => Strings.Get("AutoReset_Running"),
+            { NextAttemptAt: { } next } => Strings.Format("AutoReset_Next", next.ToLocalTime(),
+                TimeTextFormatter.FormatTimeWithSeconds(next.ToLocalTime(), timeFormat)),
+            _ => Strings.Get("AutoReset_Waiting")
+        };
+        var result = state.LastResult switch
+        {
+            RateLimitResetUseStatus.Reset => Strings.Get("AutoReset_Success"),
+            RateLimitResetUseStatus.NothingToReset => Strings.Get("AutoReset_Skipped"),
+            RateLimitResetUseStatus.Failed or RateLimitResetUseStatus.TimedOut => Strings.Get("AutoReset_Failed"),
+            _ => null
+        };
+        AutoResetDescription.Text = result is not null && state.Enabled && !state.IsRunning
+            ? result + Environment.NewLine + message : message;
+    }
+
+    private void AutoReset_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_suppressChangeEvents && _autoReset is { } observed)
+        {
+            AutoResetChanged?.Invoke(AutoResetOption.IsChecked == true, observed);
+        }
+    }
 
     private void Repository_OnClick(object sender, RoutedEventArgs e) =>
         CheckLinkOpened(GitHubReleaseLauncher.TryOpenRepository());

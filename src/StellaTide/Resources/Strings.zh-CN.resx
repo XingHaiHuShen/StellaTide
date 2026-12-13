@@ -118,7 +118,54 @@
   <data name="Settings_AboutName" xml:space="preserve"><value>星汐 StellaTide</value></data>
   <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT 许可证</value></data>
   <data name="Settings_AboutOrigin" xml:space="preserve"><value>基于 Ognjen Marinković 的 Codex Usage Widget</value></data>
-  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>星汐在本机运行，不上传对话内容、用量记录或诊断日志。&#10;账号用量由 Codex CLI 联网查询。</value></data>
+  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>星汐在本机运行，不上传对话内容、用量记录或诊断日志。&#10;Codex CLI 联网查询用量，星汐通过 GitHub 检查和下载更新。</value></data>
+  <data name="Error_ResetPending" xml:space="preserve"><value>上次重置结果尚未确认，请先核对该次重置。</value></data>
+  <data name="AutoReset_Title" xml:space="preserve"><value>临期自动重置</value></data>
+  <data name="AutoReset_Description" xml:space="preserve"><value>在重置卡到期前 1 分钟自动使用，仅对当前账号生效。</value></data>
+  <data name="AutoReset_ConfirmTitle" xml:space="preserve"><value>开启临期自动重置？</value></data>
+  <data name="AutoReset_ConfirmBody" xml:space="preserve"><value>星汐运行时，会在重置卡到期前 1 分钟核对当前账号和已用额度，符合条件时自动使用该卡。用卡后无法撤销。&#10;&#10;此设置仅对当前账号生效。星汐只在本机保存账号标识的摘要，换用其他账号时需单独开启。</value></data>
+  <data name="AutoReset_Enable" xml:space="preserve"><value>确认开启</value></data>
+  <data name="AutoReset_Unavailable" xml:space="preserve"><value>等待 Codex 提供账号信息后即可开启。</value></data>
+  <data name="AutoReset_Running" xml:space="preserve"><value>正在核对账号和临期重置卡…</value></data>
+  <data name="AutoReset_Next" xml:space="preserve"><value>预计于 {0:M月d日} {1} 核对并使用临期卡。</value></data>
+  <data name="AutoReset_Waiting" xml:space="preserve"><value>已开启，等待有明确到期时间的可用重置卡。</value></data>
+  <data name="AutoReset_Success" xml:space="preserve"><value>上次已自动使用一张重置卡。</value></data>
+  <data name="AutoReset_Skipped" xml:space="preserve"><value>上次没有可重置的额度，已跳过。</value></data>
+  <data name="AutoReset_Failed" xml:space="preserve"><value>上次未能确认重置结果，请核对额度。</value></data>
+  <data name="AutoReset_SaveFailed" xml:space="preserve"><value>账号信息或保存状态已变化。请核对当前账号和开关状态，确认设置可写后再试。</value></data>
+  <data name="Settings_GroupSoftwareUpdate" xml:space="preserve"><value>更新</value></data>
+  <data name="Update_Title" xml:space="preserve"><value>软件更新</value></data>
+  <data name="Update_Check" xml:space="preserve"><value>检查更新</value></data>
+  <data name="Update_Startup" xml:space="preserve"><value>启动时检查更新</value></data>
+  <data name="Update_Installed" xml:space="preserve"><value>当前版本 {0}</value></data>
+  <data name="Update_Stable" xml:space="preserve"><value>{0} · 正式版</value></data>
+  <data name="Update_Checking" xml:space="preserve"><value>正在检查更新…</value></data>
+  <data name="Update_Current" xml:space="preserve"><value>已是最新版本</value></data>
+  <data name="Update_Ahead" xml:space="preserve"><value>本地版本较新</value></data>
+  <data name="Update_Available" xml:space="preserve"><value>发现新版本 {0}</value></data>
+  <data name="Update_Notes" xml:space="preserve"><value>更新内容</value></data>
+  <data name="Update_PortableOnly" xml:space="preserve"><value>仅 Windows x64 便携版支持原位更新。</value></data>
+  <data name="Update_ReleasePage" xml:space="preserve"><value>查看发布页</value></data>
+  <data name="Update_Download" xml:space="preserve"><value>下载更新</value></data>
+  <data name="Update_Downloading" xml:space="preserve"><value>正在下载 {0}</value></data>
+  <data name="Update_Progress" xml:space="preserve"><value>更新下载进度</value></data>
+  <data name="Update_Ready" xml:space="preserve"><value>{0} 已准备就绪</value></data>
+  <data name="Update_Verified" xml:space="preserve"><value>SHA-256 校验通过</value></data>
+  <data name="Update_Restart" xml:space="preserve"><value>重启并更新</value></data>
+  <data name="Update_Installing" xml:space="preserve"><value>正在准备重启…</value></data>
+  <data name="Update_MainOnly" xml:space="preserve"><value>仅更新星汐主程序</value></data>
+  <data name="Update_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Update_CheckFailed" xml:space="preserve"><value>检查更新失败</value></data>
+  <data name="Update_SourceError" xml:space="preserve"><value>暂时无法从 {0} 获取版本信息。</value></data>
+  <data name="Update_DownloadFailed" xml:space="preserve"><value>下载更新失败</value></data>
+  <data name="Update_DownloadHelp" xml:space="preserve"><value>请检查网络连接和可用磁盘空间。</value></data>
+  <data name="Update_VerificationFailed" xml:space="preserve"><value>更新包校验失败</value></data>
+  <data name="Update_NotInstalled" xml:space="preserve"><value>已停止安装，当前版本未变。</value></data>
+  <data name="Update_InstallFailed" xml:space="preserve"><value>无法安装更新</value></data>
+  <data name="Update_InstallHelp" xml:space="preserve"><value>请检查安装目录的写入权限和可用空间。</value></data>
+  <data name="Update_Manual" xml:space="preserve"><value>从 GitHub 手动下载</value></data>
+  <data name="Update_SaveFailed" xml:space="preserve"><value>无法保存启动时检查更新的设置。</value></data>
+  <data name="Update_RolledBack" xml:space="preserve"><value>更新未能完成，已恢复此前版本。</value></data>
   <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows 无法打开 GitHub 页面。</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>选择星汐的外观和行为。</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
@@ -128,13 +175,13 @@
   <data name="Settings_TabRuntime" xml:space="preserve"><value>运行</value></data>
   <data name="Settings_GroupAppearance" xml:space="preserve"><value>外观</value></data>
   <data name="Settings_GroupDisplay" xml:space="preserve"><value>显示</value></data>
-  <data name="Settings_GroupDetailedModules" xml:space="preserve"><value>详情模块</value></data>
-  <data name="Settings_GroupUsageDisplay" xml:space="preserve"><value>用量显示</value></data>
+  <data name="Settings_GroupDetailedModules" xml:space="preserve"><value>模块</value></data>
+  <data name="Settings_GroupUsageDisplay" xml:space="preserve"><value>用量</value></data>
   <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>详情模块已全部关闭。</value></data>
   <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>打开插件设置</value></data>
   <data name="DetailPlugins_NoData" xml:space="preserve"><value>所选详情模块暂无可显示的数据。</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>启动</value></data>
-  <data name="Settings_GroupCodex" xml:space="preserve"><value>Codex 集成</value></data>
+  <data name="Settings_GroupCodex" xml:space="preserve"><value>集成</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>跟随系统</value></data>
   <data name="Settings_FiveHourUnavailableOption" xml:space="preserve"><value>5 小时限制（不可用）</value></data>
   <data name="Settings_ViewHookConfiguration" xml:space="preserve"><value>查看钩子配置</value></data>

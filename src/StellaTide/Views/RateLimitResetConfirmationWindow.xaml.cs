@@ -8,6 +8,16 @@ namespace StellaTide.Views;
 
 public partial class RateLimitResetConfirmationWindow : Window
 {
+    internal RateLimitResetConfirmationWindow()
+    {
+        InitializeComponent();
+        Title = ConfirmationHeading.Text = Strings.Get("AutoReset_ConfirmTitle");
+        DescriptionText.Text = Strings.Get("AutoReset_ConfirmBody");
+        ConfirmButton.Content = Strings.Get("AutoReset_Enable");
+        ConfirmButton.IsDefault = false;
+        CancelButton.IsDefault = true;
+    }
+
     public RateLimitResetConfirmationWindow(
         RateLimitResetCreditViewModel credit,
         TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic)

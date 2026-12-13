@@ -114,11 +114,58 @@
   <data name="Token_DurationHoursMinutes" xml:space="preserve"><value>{0}h {1}m</value></data>
   <data name="Token_DurationMinutes" xml:space="preserve"><value>{0}m</value></data>
   <data name="Error_LegacyResetPending" xml:space="preserve"><value>Check the previous reset in Codex Usage Widget before retrying. Its status could not be verified.</value></data>
-  <data name="Settings_GroupAbout" xml:space="preserve"><value>About</value></data>
+  <data name="Settings_GroupAbout" xml:space="preserve"><value>ABOUT</value></data>
   <data name="Settings_AboutName" xml:space="preserve"><value>StellaTide</value></data>
   <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT License</value></data>
   <data name="Settings_AboutOrigin" xml:space="preserve"><value>Based on Codex Usage Widget by Ognjen Marinković</value></data>
-  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>StellaTide processes data locally and does not upload conversations, usage records, or diagnostic logs. The Codex CLI checks account usage online.</value></data>
+  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>StellaTide processes data locally and does not upload conversations, usage records, or diagnostic logs. The Codex CLI checks account usage online. StellaTide contacts GitHub for update checks and downloads.</value></data>
+  <data name="Error_ResetPending" xml:space="preserve"><value>Check the previous reset before retrying. Its outcome is still unknown.</value></data>
+  <data name="AutoReset_Title" xml:space="preserve"><value>Auto-use expiring resets</value></data>
+  <data name="AutoReset_Description" xml:space="preserve"><value>Use a reset 1 minute before it expires, for this account only.</value></data>
+  <data name="AutoReset_ConfirmTitle" xml:space="preserve"><value>Automatically use expiring resets?</value></data>
+  <data name="AutoReset_ConfirmBody" xml:space="preserve"><value>While running, StellaTide will check this account and its usage 1 minute before a reset expires. It will use that reset automatically if eligible. This cannot be undone.&#10;&#10;This setting applies only to this account. StellaTide saves a hash of the account ID locally. Other accounts require separate opt-in.</value></data>
+  <data name="AutoReset_Enable" xml:space="preserve"><value>Enable</value></data>
+  <data name="AutoReset_Unavailable" xml:space="preserve"><value>Available when Codex provides an account ID.</value></data>
+  <data name="AutoReset_Running" xml:space="preserve"><value>Checking the account and expiring reset…</value></data>
+  <data name="AutoReset_Next" xml:space="preserve"><value>Next reset check on {0:MMM d} at {1}.</value></data>
+  <data name="AutoReset_Waiting" xml:space="preserve"><value>Enabled. Waiting for an eligible reset with a known expiry.</value></data>
+  <data name="AutoReset_Success" xml:space="preserve"><value>Last time, one reset was used automatically.</value></data>
+  <data name="AutoReset_Skipped" xml:space="preserve"><value>No eligible usage at the last check. Reset skipped.</value></data>
+  <data name="AutoReset_Failed" xml:space="preserve"><value>Last reset unconfirmed. Check your usage.</value></data>
+  <data name="AutoReset_SaveFailed" xml:space="preserve"><value>The account may have changed or the setting could not be saved. Check the account, switch and file permissions.</value></data>
+  <data name="Settings_GroupSoftwareUpdate" xml:space="preserve"><value>UPDATES</value></data>
+  <data name="Update_Title" xml:space="preserve"><value>Software update</value></data>
+  <data name="Update_Check" xml:space="preserve"><value>Check for updates</value></data>
+  <data name="Update_Startup" xml:space="preserve"><value>Check for updates at startup</value></data>
+  <data name="Update_Installed" xml:space="preserve"><value>Installed version {0}</value></data>
+  <data name="Update_Stable" xml:space="preserve"><value>{0} · Stable</value></data>
+  <data name="Update_Checking" xml:space="preserve"><value>Checking for updates…</value></data>
+  <data name="Update_Current" xml:space="preserve"><value>Up to date</value></data>
+  <data name="Update_Ahead" xml:space="preserve"><value>Local version is newer</value></data>
+  <data name="Update_Available" xml:space="preserve"><value>Version {0} available</value></data>
+  <data name="Update_Notes" xml:space="preserve"><value>What’s new</value></data>
+  <data name="Update_PortableOnly" xml:space="preserve"><value>In-place updates require the portable Windows x64 build.</value></data>
+  <data name="Update_ReleasePage" xml:space="preserve"><value>View releases</value></data>
+  <data name="Update_Download" xml:space="preserve"><value>Download update</value></data>
+  <data name="Update_Downloading" xml:space="preserve"><value>Downloading {0}</value></data>
+  <data name="Update_Progress" xml:space="preserve"><value>Download progress</value></data>
+  <data name="Update_Ready" xml:space="preserve"><value>Version {0} ready</value></data>
+  <data name="Update_Verified" xml:space="preserve"><value>SHA-256 verified</value></data>
+  <data name="Update_Restart" xml:space="preserve"><value>Restart and update</value></data>
+  <data name="Update_Installing" xml:space="preserve"><value>Preparing to restart…</value></data>
+  <data name="Update_MainOnly" xml:space="preserve"><value>Updating StellaTide only</value></data>
+  <data name="Update_Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Update_CheckFailed" xml:space="preserve"><value>Update check failed</value></data>
+  <data name="Update_SourceError" xml:space="preserve"><value>Could not get release information from {0}.</value></data>
+  <data name="Update_DownloadFailed" xml:space="preserve"><value>Download failed</value></data>
+  <data name="Update_DownloadHelp" xml:space="preserve"><value>Check your connection and free disk space.</value></data>
+  <data name="Update_VerificationFailed" xml:space="preserve"><value>Verification failed</value></data>
+  <data name="Update_NotInstalled" xml:space="preserve"><value>Installation stopped. Your current version is unchanged.</value></data>
+  <data name="Update_InstallFailed" xml:space="preserve"><value>Installation failed</value></data>
+  <data name="Update_InstallHelp" xml:space="preserve"><value>Check write access to the install folder and free disk space.</value></data>
+  <data name="Update_Manual" xml:space="preserve"><value>Download manually from GitHub</value></data>
+  <data name="Update_SaveFailed" xml:space="preserve"><value>Could not save the update check preference.</value></data>
+  <data name="Update_RolledBack" xml:space="preserve"><value>The update failed. The previous version has been restored.</value></data>
   <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows could not open the GitHub page.</value></data>
   <data name="Settings_Description" xml:space="preserve"><value>Choose how StellaTide looks and behaves.</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
@@ -128,13 +175,13 @@
   <data name="Settings_TabRuntime" xml:space="preserve"><value>Run</value></data>
   <data name="Settings_GroupAppearance" xml:space="preserve"><value>APPEARANCE</value></data>
   <data name="Settings_GroupDisplay" xml:space="preserve"><value>DISPLAY</value></data>
-  <data name="Settings_GroupDetailedModules" xml:space="preserve"><value>DETAIL MODULES</value></data>
-  <data name="Settings_GroupUsageDisplay" xml:space="preserve"><value>USAGE DISPLAY</value></data>
+  <data name="Settings_GroupDetailedModules" xml:space="preserve"><value>MODULES</value></data>
+  <data name="Settings_GroupUsageDisplay" xml:space="preserve"><value>USAGE</value></data>
   <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>All detail modules are turned off.</value></data>
   <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>Open plugin settings</value></data>
   <data name="DetailPlugins_NoData" xml:space="preserve"><value>The selected detail modules have no data to display.</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>STARTUP</value></data>
-  <data name="Settings_GroupCodex" xml:space="preserve"><value>CODEX INTEGRATION</value></data>
+  <data name="Settings_GroupCodex" xml:space="preserve"><value>INTEGRATION</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>System</value></data>
   <data name="Settings_FiveHourUnavailableOption" xml:space="preserve"><value>5-hour limit (unavailable)</value></data>
   <data name="Settings_ViewHookConfiguration" xml:space="preserve"><value>View hook configuration</value></data>
@@ -176,7 +223,7 @@
   <data name="Settings_HideScrollBarsDescription" xml:space="preserve"><value>Hide scroll bars in the main panel and Settings. You can still scroll with the mouse wheel or touchpad.</value></data>
   <data name="Settings_SectionUsage" xml:space="preserve"><value>USAGE</value></data>
   <data name="Settings_DisplayedLimit_Title" xml:space="preserve"><value>Displayed limit</value></data>
-  <data name="Settings_DisplayedLimit_Description" xml:space="preserve"><value>Choose the limit shown in the widget, taskbar label, and tray icon.</value></data>
+  <data name="Settings_DisplayedLimit_Description" xml:space="preserve"><value>Choose the limit shown on the panel, taskbar and tray.</value></data>
   <data name="Settings_DisplayedLimit_FiveHourDescription" xml:space="preserve"><value>Show the global five-hour usage window</value></data>
   <data name="Settings_DisplayedLimit_FiveHourAutomation" xml:space="preserve"><value>Display 5-hour limit</value></data>
   <data name="Settings_DisplayedLimit_FiveHourUnavailable" xml:space="preserve"><value>Codex did not return a global 5h limit for this account.</value></data>

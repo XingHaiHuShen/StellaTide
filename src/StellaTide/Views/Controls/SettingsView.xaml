@@ -1,6 +1,7 @@
 <UserControl x:Class="StellaTide.Views.Controls.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:StellaTide.Views.Controls"
              xmlns:localization="clr-namespace:StellaTide.Views.Localization"
              FontFamily="{StaticResource UiFont}"
              FontSize="12"
@@ -403,33 +404,43 @@
                     <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
                                Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
                     <Border Style="{StaticResource PreferenceCard}">
-                        <DockPanel Style="{StaticResource PreferenceRow}">
-                            <ComboBox x:Name="DisplayedLimitPicker" DockPanel.Dock="Right"
-                                      AutomationProperties.Name="{localization:Loc Settings_DisplayedLimit_Title}"
-                                      SelectionChanged="DisplayedLimitPicker_OnSelectionChanged"
-                                      Style="{StaticResource SettingsPicker}">
-                                <ComboBoxItem x:Name="WeeklyLimitOption" Content="{localization:Loc Usage_WeeklyLimit}" />
-                                <ComboBoxItem x:Name="FiveHourLimitOption"
-                                              ToolTipService.ShowOnDisabled="True"
-                                              ToolTip="{localization:Loc Settings_DisplayedLimit_FiveHourUnavailable}">
-                                    <ComboBoxItem.Style>
-                                        <Style TargetType="ComboBoxItem" BasedOn="{StaticResource SettingsPickerItem}">
-                                            <Setter Property="Content" Value="{localization:Loc Usage_FiveHourLimit}" />
-                                            <Style.Triggers>
-                                                <Trigger Property="IsEnabled" Value="False">
-                                                    <Setter Property="Content" Value="{localization:Loc Settings_FiveHourUnavailableOption}" />
-                                                </Trigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ComboBoxItem.Style>
-                                </ComboBoxItem>
-                                <ComboBoxItem x:Name="MostConstrainedLimitOption" Content="{localization:Loc Settings_DisplayedLimit_MostConstrained}" />
-                            </ComboBox>
-                            <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Title}" Style="{StaticResource PreferenceLabel}" />
-                        </DockPanel>
+                        <StackPanel>
+                            <DockPanel Style="{StaticResource PreferenceRow}">
+                                <ComboBox x:Name="DisplayedLimitPicker" DockPanel.Dock="Right"
+                                          AutomationProperties.Name="{localization:Loc Settings_DisplayedLimit_Title}"
+                                          SelectionChanged="DisplayedLimitPicker_OnSelectionChanged"
+                                          Style="{StaticResource SettingsPicker}">
+                                    <ComboBoxItem x:Name="WeeklyLimitOption" Content="{localization:Loc Usage_WeeklyLimit}" />
+                                    <ComboBoxItem x:Name="FiveHourLimitOption"
+                                                  ToolTipService.ShowOnDisabled="True"
+                                                  ToolTip="{localization:Loc Settings_DisplayedLimit_FiveHourUnavailable}">
+                                        <ComboBoxItem.Style>
+                                            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource SettingsPickerItem}">
+                                                <Setter Property="Content" Value="{localization:Loc Usage_FiveHourLimit}" />
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Content" Value="{localization:Loc Settings_FiveHourUnavailableOption}" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ComboBoxItem.Style>
+                                    </ComboBoxItem>
+                                    <ComboBoxItem x:Name="MostConstrainedLimitOption" Content="{localization:Loc Settings_DisplayedLimit_MostConstrained}" />
+                                </ComboBox>
+                                <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Title}" Style="{StaticResource PreferenceLabel}" />
+                            </DockPanel>
+                            <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Description}"
+                                       Margin="0,0,0,8" TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
+                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <CheckBox x:Name="AutoResetOption" IsEnabled="False"
+                                      Content="{localization:Loc AutoReset_Title}"
+                                      AutomationProperties.Name="{localization:Loc AutoReset_Title}"
+                                      Checked="AutoReset_OnChanged" Unchecked="AutoReset_OnChanged"
+                                      Style="{StaticResource SettingsSwitch}" />
+                            <TextBlock x:Name="AutoResetDescription" Margin="0,-2,0,8" TextWrapping="Wrap"
+                                       Style="{StaticResource SupportingText}" />
+                        </StackPanel>
                     </Border>
-                    <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Description}"
-                               Margin="1,7,0,0" TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
                 </StackPanel>
 
                 <StackPanel x:Name="RuntimeSection" Visibility="Collapsed">
@@ -476,6 +487,50 @@
                             </ContentControl.Style>
                         </ContentControl>
                     </StackPanel>
+                    <TextBlock Text="{localization:Loc Settings_GroupSoftwareUpdate}"
+                               Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
+                    <Border x:Name="UpdateCard" Style="{StaticResource PreferenceCard}">
+                        <StackPanel>
+                            <DockPanel MinHeight="56">
+                                <controls:AccentButton x:Name="UpdateButton" DockPanel.Dock="Right"
+                                                       VerticalAlignment="Center" Margin="8,0,0,0"
+                                                       Height="29" MinWidth="76" Padding="10,0"
+                                                       Style="{StaticResource DialogButton}"
+                                                       Click="UpdateButton_OnClick" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,7">
+                                    <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold"
+                                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                    <TextBlock x:Name="UpdateDetail" Margin="0,2,0,0" TextWrapping="Wrap"
+                                               Style="{StaticResource SupportingText}" />
+                                </StackPanel>
+                            </DockPanel>
+                            <ProgressBar x:Name="UpdateProgress" Margin="0,0,0,10" Height="4"
+                                         Visibility="Collapsed" DataContext="{x:Null}"
+                                         AutomationProperties.Name="{localization:Loc Update_Progress}"
+                                         Foreground="{DynamicResource AccentDataBrush}"
+                                         Style="{StaticResource UsageProgress}" />
+                            <StackPanel x:Name="ReleaseDetails" Visibility="Collapsed">
+                                <Border Style="{StaticResource PreferenceDivider}" />
+                                <ToggleButton x:Name="ReleaseNotesToggle"
+                                              Content="{localization:Loc Update_Notes}"
+                                              Style="{StaticResource HookDetailsToggleStyle}" />
+                                <TextBlock x:Name="ReleaseNotes" TextWrapping="Wrap"
+                                           Margin="0,0,0,10" Style="{StaticResource SupportingText}"
+                                           Visibility="{Binding IsChecked, ElementName=ReleaseNotesToggle, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                            </StackPanel>
+                            <TextBlock x:Name="ManualUpdateLink" Visibility="Collapsed" Margin="0,0,0,9">
+                                <Hyperlink Click="ManualUpdate_OnClick" Foreground="{DynamicResource AccentDataBrush}">
+                                    <Run Text="{localization:Loc Update_Manual}" />
+                                </Hyperlink>
+                            </TextBlock>
+                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <CheckBox x:Name="UpdateOnStartupOption"
+                                      Content="{localization:Loc Update_Startup}"
+                                      AutomationProperties.Name="{localization:Loc Update_Startup}"
+                                      Checked="UpdateOnStartup_OnChanged" Unchecked="UpdateOnStartup_OnChanged"
+                                      Style="{StaticResource SettingsSwitch}" />
+                        </StackPanel>
+                    </Border>
                     <TextBlock Text="{localization:Loc Settings_GroupAbout}" Margin="1,12,0,5"
                                Style="{StaticResource PreferenceHeading}" />
                     <Border Style="{StaticResource PreferenceCard}">
