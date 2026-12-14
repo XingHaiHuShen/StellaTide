@@ -65,4 +65,4 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 
 星汐由 [XingHaiHuShen](https://github.com/XingHaiHuShen) 独立维护，基于 Ognjen Marinković 的 [Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget) 开发，保留原项目的 Git 历史与版权声明，采用 [MIT 许可证](LICENSE)。本项目与 OpenAI 无隶属关系。
 
-[构建与测试](docs/USAGE.zh-CN.md#构建与测试) · [架构说明](docs/ARCHITECTURE.md) · [可靠性与维护](docs/LOCAL_FIXES.md) · [发布流程](docs/RELEASING.md)
+[构建与测试](docs/USAGE.zh-CN.md#构建与测试) · [架构说明](docs/ARCHITECTURE.md) · [技术决策](docs/DECISIONS.md) · [维护指南](docs/MAINTENANCE.md) · [发布流程](docs/RELEASING.md)

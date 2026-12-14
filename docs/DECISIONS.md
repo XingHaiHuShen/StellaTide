@@ -1,0 +1,132 @@
+# Engineering decisions
+
+These decisions explain constraints that are easy to lose when changing the
+code. [Architecture](ARCHITECTURE.md) describes current behavior. [Maintenance](MAINTENANCE.md#maintenance-queue)
+tracks remaining risks. Each entry is active unless marked superseded.
+When a choice changes, keep its ID, link its replacement and retain the reason.
+Commit IDs below work with `git show` in a full clone.
+
+## D01. Keep a separate Windows identity
+
+StellaTide grew from Codex Usage Widget. A shared startup entry, mutex, pipe or
+settings directory would let one installation disturb the other. Import missing
+display preferences once and leave the old app's files and hooks intact.
+The legacy pending-reset check prevents a second client from spending a credit
+whose first request is unresolved. It has a separate lifetime from migration.
+
+Keep both [MIT notices](../LICENSE). Review [upstream changes](MAINTENANCE.md#reviewing-upstream-changes)
+individually because some were already backported. Reconsider each compatibility
+path only after verifying the failure it prevents. History spans `203fdc5`,
+`9abc0f1` and the internal rename in `4880c4d`.
+
+## D02. Keep the Windows shell in one WPF application
+
+Tray, taskbar placement, DPI and activation share one Windows lifetime.
+[App.xaml.cs](../src/StellaTide/App.xaml.cs) assembles the services explicitly.
+Keep business rules testable outside WPF and platform calls in Infrastructure.
+The self-contained x64 package includes the runtime. Trimming stays off because
+WPF relies on runtime binding and resource lookup.
+
+Revisit a boundary when an actual change needs a different lifetime or an
+independent test seam. Prefer a focused controller before adding another
+project or framework. See [dependency direction](ARCHITECTURE.md#dependency-direction)
+and [Windows packaging](RELEASING.md#windows-widget).
+
+## D03. Separate data sources from built-in plugins
+
+The shell always needs quota, even with every detail section disabled. Optional
+sources should stop when their last consumer leaves. Typed feeds let several
+sections share one worker and let a new reading type stay independent of Codex.
+Keeping subscriptions alive while the panel is hidden avoids repeated startup.
+
+The [temperature example](../tests/StellaTide.Tests/DataFeedTests.cs) exercises
+that boundary. Revisit the in-process catalog if a real integration needs
+isolation or a separate installation. See `7267e7d` and [the extension guide](ARCHITECTURE.md#extending-the-app).
+
+## D04. Keep Codex sign-in with the CLI
+
+The local app-server already owns account access. Use its supported requests
+and let Codex manage hook trust. When trusted hooks miss events, recover only
+the required task metadata locally. Treat logs as private. Match question IDs
+in memory and request existing titles on hover. Never derive a title from a
+prompt or preview.
+
+Review any expansion of data access separately. GitHub update credentials
+have a different purpose and boundary under [D10](#d10-keep-updates-separate-from-codex).
+See `6a9d746`, `ee4f2a0` and [the data inventory](USAGE.md#local-data-and-privacy).
+
+## D05. Choose one token source per day
+
+Account history and local counts overlap. Adding them double counts work.
+An account entry wins for its date, including an explicit zero. Only missing
+dates use local counts. Keep lifetime statistics account-only. Local counts
+cover the machine's Codex home and can span multiple accounts.
+
+Revisit the merge rule if Codex distinguishes partial daily totals from final
+ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs).
+See `26f54ff` and `10465e2`.
+
+## D06. Verify task outcomes and keep reminders until acknowledged
+
+Hooks can arrive late or go missing. A stop can also mean an interruption.
+Reconcile by thread and turn, then require a verified terminal outcome before
+creating a reminder. A timeout proves neither success nor failure. Fixed
+display timers would lose results while the panel is closed. A read receipt
+or a newer turn retires the result.
+
+Codex can omit attached chats from its list. Use the attachment's own identity
+and read state. Revisit the fallback if the upstream list contract changes.
+The side-chat fix (`f5c9d71`) merged as 1.0.1 and first shipped in `v1.1.0`.
+Use `git tag --contains <commit>` to distinguish merged changes from tagged
+versions. See `9e64d3f`, `6a9d746` and [session transitions](ARCHITECTURE.md#session-activity-and-unread-results).
+
+## D07. Let Claudian own native read synchronization
+
+**Retired behavior.** Bridge originally wrote Codex read state (`5adc684`)
+and retried transient preflight checks (`4d77e7f`). Bridge 0.3.0 removed both
+the writer and its switch (`b4f41e0`) after [Claudian added native read synchronization](https://github.com/YishenTu/claudian/pull/2417).
+Two writers could race a new reply or a manual unread mark.
+
+Bridge still supplies local outcome receipts, waits and hover titles. A failed
+turn can clear locally while remaining unread in Codex. A delayed sidebar
+refresh alone is insufficient reason to add another writer. Recheck the
+[adapter](../integrations/obsidian/tests/claudian.test.js) when Claudian changes
+its capabilities. Verify actual visits independently of the connection badge.
+
+## D08. Bound the cost of a resident widget
+
+Account history changes less often than local activity. Query at plugin start,
+local date change and manual refresh. Close the dedicated connection after each
+query. This trades startup latency for fewer idle processes. Reuse validated
+local counts, defer hidden chart rendering and cap continuous breathing at
+24 fps. Quota and session checks keep their own schedules.
+
+Before increasing polling or animation frequency, compare the same visible
+and hidden workloads, including child processes, using consistent memory metrics.
+See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
+
+## D09. Treat credit redemption as irreversible
+
+Manual confirmation and account-specific opt-in share one submission slot.
+Automatic use needs fresh evidence of the same account, eligible card, deadline
+and quota consumption. Save the idempotency key before sending. A lost response
+can follow a successful redemption, so a retry must retain the original identity.
+
+Changing the request or persistence contract requires checking both unknown
+and confirmed outcomes across restarts. Their protections differ today. See
+`0a901b0`, [pending request tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs)
+and [open cases](MAINTENANCE.md#maintenance-queue).
+
+## D10. Keep updates separate from Codex
+
+Shared IP limits can block anonymous GitHub checks. Optional personal checks
+use the account's shared API quota. The current Windows user protects the saved
+token through DPAPI. Only the project's latest-release request may carry it.
+Downloads and redirects stay credential-free. A new channel must preserve
+source identity, package verification and rollback.
+
+The Windows app and optional Bridge have independent versions and installation
+locations. One [release](RELEASING.md) offers two clearly labeled ZIPs. GitHub
+asset digests replaced extra checksum downloads (`ecfd304`). In-app updates
+replace only the Windows package. Revisit distribution when another supported
+host can deliver Bridge independently. See `b6aaf49`, `0a901b0` and `8d5ecee`.

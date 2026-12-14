@@ -2,28 +2,32 @@
 
 ## Project
 
-StellaTide is a local-only Windows desktop utility that displays Codex usage in a movable WPF widget and beside the Windows notification area. It targets .NET 10 and obtains rate-limit data through the locally installed Codex CLI and its official app-server protocol.
+StellaTide is a .NET 10 WPF utility for Windows. It displays Codex usage and session activity on the desktop and taskbar. The local Codex CLI owns account access. The optional Obsidian companion runs separately. The widget checks GitHub for updates.
 
-Before changing code, read `README.md`, `docs/ARCHITECTURE.md`, and the files directly involved in the requested behavior. For release work, also read `docs/RELEASING.md`.
+Before changing code, read [README.md](README.md), [the architecture](docs/ARCHITECTURE.md) and the affected files and tests. Consult [decisions](docs/DECISIONS.md) for trade-offs and [maintenance](docs/MAINTENANCE.md) for known issues and verification. For release work, read [the release process](docs/RELEASING.md).
 
 ## Scope and decision discipline
 
-- Implement the smallest complete change that satisfies the explicit request.
-- Preserve behavior outside the requested scope.
-- Do not add speculative features, configuration, compatibility layers, dependencies, or refactors for possible future needs.
-- Prefer a direct implementation over a generalized system. Introduce an abstraction only when it solves a concrete current problem, protects an existing architectural boundary, or creates a necessary test seam.
-- Do not turn an isolated change into a repository-wide cleanup. Mention worthwhile out-of-scope improvements separately instead of implementing them.
-- Refactor only when the existing structure directly prevents a safe change. Keep the refactor proportional to the request.
-- Keep one cohesive responsibility per type and file, but do not split trivial logic into extra files merely to reduce file size.
-- Follow established project patterns unless the task explicitly requires changing them.
+- The maintainer decides product direction, UX and scope. Own the engineering assessment. Flag costly or fragile designs early, explain the trade-off and suggest a simpler alternative.
+- Make the smallest complete change and preserve unrelated behavior. Follow established patterns. Keep speculative features, configuration, dependencies and unrelated cleanup out of the change.
+- Introduce an abstraction only for a current problem, an existing boundary or a necessary test seam. Refactor when the structure prevents a safe change. Split by responsibility, never by line count alone.
+- Before removing a workaround, identify the failure it prevents, check supported clients and verify the regression case. Keep compatibility code only while its premise holds.
 - Resolve discoverable, reversible, in-scope implementation details by inspecting the repository and following its existing patterns. Do not stop for minor choices that do not materially affect the result.
 - Ask before making a choice that materially changes UX, architecture, public behavior, data handling, packaging, supported platforms, or dependencies.
+
+## Review and knowledge retention
+
+- Review your own diff, including failure paths and unrelated changes. For an independent review, check each finding against current code, history and a reproduction where possible. Explain the evidence for accepting, deferring or rejecting it. Identify what remains unverified.
+- Update the relevant guide with a behavior change. Keep English and Simplified Chinese user instructions aligned. Record durable design trade-offs in `docs/DECISIONS.md` and current contracts in `docs/ARCHITECTURE.md`.
+- Keep confirmed risks and their exit criteria in the [maintenance queue](docs/MAINTENANCE.md#maintenance-queue). When a risk is resolved, retire the entry and retain the regression test or a short explanation near the safeguard. Keep product ideas and private discussions out of the queue.
+- Make the reasoning recoverable from a clone. Prefer a focused test and a short explanation of the constraint over a transcript, an audit dump or duplicate documentation.
 
 ## Authorization and repository safety
 
 - Treat existing uncommitted changes as user-owned. Do not overwrite, revert, reformat, stage, or include them unless they are explicitly part of the task.
-- Do not commit, push, create or update a pull request, tag, publish a release, rewrite history, or otherwise change remote state unless the user explicitly requests that action.
+- Do not commit, push, create, update or merge a pull request, tag, publish a release, rewrite history, or otherwise change remote state unless the user explicitly requests that action.
 - When the user asks for a local implementation or preview, stop after local validation and wait for approval before any Git or GitHub publishing action.
+- Flag useful commit points as work becomes reviewable. When authorized, separate independent changes into focused commits with their tests and documentation. Explain non-obvious reasons in the commit body. Several commits can share a PR. Merging and releasing are separate decisions.
 - Never use destructive Git or filesystem commands to resolve an unrelated workspace problem.
 - Keep personal machine paths, usernames, credentials, tokens, and environment-specific values out of tracked files. Use repository-relative paths in documentation and configuration.
 
@@ -36,7 +40,7 @@ Before changing code, read `README.md`, `docs/ARCHITECTURE.md`, and the files di
 - Keep Win32 interop in `Infrastructure/Windows/` and UI presentation in `Views/`.
 - Preserve the explicit composition root in `App.xaml.cs`. Do not add a dependency-injection package without a concrete requirement.
 - Prefer the existing .NET, WPF, and Win32 stack. Add a NuGet dependency only when it solves a concrete current requirement, and verify that its license is compatible with this public repository.
-- Keep the Codex CLI as the owner of authentication. Do not read, copy, expose, or log authentication secrets.
+- Keep the optional Bridge under `integrations/obsidian/`. The desktop app must work without Obsidian. Check both ends of any change to their [local protocol](docs/ARCHITECTURE.md#bridge-protocol).
 
 ## Windows UI changes
 
@@ -48,7 +52,7 @@ Before changing code, read `README.md`, `docs/ARCHITECTURE.md`, and the files di
 
 ## Validation
 
-Run checks proportional to the change. Start with the narrowest relevant test, then use the repository-level checks for code changes:
+Start with the narrowest relevant test. For Windows code changes, run the solution checks from the repository root.
 
 ```powershell
 dotnet restore .\StellaTide.slnx
@@ -58,19 +62,21 @@ dotnet test .\StellaTide.slnx -c Release --no-build
 
 - Add or update regression tests for changed domain, application, parsing, settings, or testable Windows-integration behavior.
 - For a bug fix, verify both the original failure scenario and the corrected behavior.
+- For Bridge changes, run the [Node.js tests, bundle and syntax check](docs/MAINTENANCE.md#obsidian-companion). Run both suites for shared contracts. State which live checks were performed and which were simulated.
+- Use synthetic accounts, credits and credentials in tests. Never spend a real credit to verify redemption.
 - If Windows shell behavior cannot be covered reliably by an automated test, state that limitation and document the manual check performed.
 - Documentation-only changes do not require a full build unless they alter commands, packaging, or release instructions.
 - Use `scripts/publish.ps1` only when validating distribution or release-sensitive changes; it creates artifacts and is not required for ordinary edits.
 
 ## Privacy and product boundaries
 
-- Keep the application local-only unless a task explicitly changes that product decision.
-- Use the official local Codex app-server flow. Do not add browser scraping, credential extraction, telemetry, analytics, or a remote backend as an incidental implementation detail.
-- Log only what is needed for diagnostics and never log secrets or full sensitive payloads.
+- Use the official local Codex app-server flow. Never read, copy or log Codex sign-in secrets. Keep conversations, usage and diagnostics local. Do not add scraping, telemetry, analytics or a remote backend.
+- The optional GitHub token is for this repository's latest-release API request only. Preserve Windows current-user encryption and credential-free downloads and redirects. See [software updates](docs/ARCHITECTURE.md#software-updates).
+- Minimize diagnostics. Never log secrets or full sensitive payloads. Use synthetic fixtures and redact paths, IDs, titles and raw output before sharing evidence.
 
 ## Release discipline
 
-- The project version in `src/StellaTide/StellaTide.csproj` is the release source of truth.
-- Follow `docs/RELEASING.md`; do not invent a second release path.
+- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Bridge has its own `integrations/obsidian/stellatide-bridge/manifest.json` version.
+- Follow `docs/RELEASING.md` and keep a single release path.
 - Create or publish a release only after the requested changes are approved and the required CI checks pass.
 - Never reuse or move an existing release tag.

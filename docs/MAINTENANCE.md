@@ -1,8 +1,11 @@
-# StellaTide reliability and maintenance
+# Maintaining StellaTide
 
 Use the [user guide](USAGE.md#troubleshooting) for first checks and the
 [architecture diagrams](ARCHITECTURE.md#system-overview) to trace each path.
-Quota, token history and session activity can fail independently.
+Quota, token history and session activity can fail independently. Start with
+[troubleshooting](#troubleshooting) for a report, the [maintenance queue](#maintenance-queue)
+for open risks, or [validation](#validation-and-maintenance) before a change.
+See [decisions](DECISIONS.md) before removing a safeguard.
 
 ## Troubleshooting
 
@@ -14,6 +17,7 @@ Quota, token history and session activity can fail independently.
 | Today's bar is missing or looks low | Hover over the date to identify the source. Check **Settings → Plugins → Modules**. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
 | No running dot | Check hook status, trust and the Codex home used by each client. | Follow the [hook checks](ACTIVITY_DOTS.md#troubleshooting). A successful quota read says nothing about hook delivery. |
 | A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](../integrations/obsidian/README.md#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
+| Update check fails | Check the [channel and retry time](USAGE.md#update-channel). | Distinguish a quota limit from an unreadable or rejected token. A download failure is a separate stage. |
 
 ### Read-only diagnostics
 
@@ -28,8 +32,9 @@ an npm `codex.cmd` shim will not work here.
 The [script](../scripts/diagnose-local.ps1) checks initialization,
 `account/rateLimits/read`, hook configuration and recent thread and turn metadata.
 Use `-WorkingDirectory` to check hooks for a particular project. Inspect each
-stage separately. A successful quota request does not test `account/usage/read`,
-live hook delivery or the Obsidian connection. The script starts no model turn.
+stage separately. The script starts no model turn. It does not validate
+`account/usage/read`, experimental `readStates`, live hook delivery or the
+Obsidian connection.
 If Windows has a simple `host:port` proxy enabled, the script sets both proxy
 variables for its child process even when the widget would keep an override.
 Check the environment if the two results disagree.
@@ -40,6 +45,51 @@ last modified more than 14 days ago.
 Match the timestamp and failing stage before sharing a short excerpt. Redact
 local paths, thread and turn IDs, initialization details and sensitive error text.
 Keep raw diagnostic output, configuration files and session logs private.
+Use invented IDs, titles and paths in public reports and fixtures. Replace
+private examples with the shortest event sequence that reproduces the behavior.
+
+## Maintenance queue
+
+Open items are in work order. IDs remain stable when priority changes.
+The evidence below applies to `v1.2.0`. The simulations use synthetic inputs.
+They establish local behavior only. Recheck against the target commit before
+changing code. Close an item with a regression test or a documented manual check.
+
+| Item | Evidence and impact | Check before closing |
+| --- | --- | --- |
+| **TD-002 · Saving an opt-out** | Simulated. Enable automatic reset, reject preference writes, then disable it. The current process stops scheduling. A fresh [service](../src/StellaTide/Application/AutoResetService.cs) reads the old opt-in. | Exercise a failed write, re-login and restart. Distinguish temporary suppression from a saved opt-out. Verify a successful retry survives restart and cannot change another account. |
+| **TD-003 · Account change during confirmation** | Simulated. Switch accounts while a manual confirmation is open. A changed, previously known fingerprint blocked the request. After a failed quota read the [use case](../src/StellaTide/Application/RateLimitResetUseCase.cs) kept the old fingerprint and called a mock consumer. Server behavior is unverified. | Assert zero submissions from a stale dialog. Cover a failed read, an initially [missing fingerprint](../src/StellaTide/Infrastructure/Codex/CodexRateLimitsParser.cs) followed by a known account, and a request without a card ID. |
+| **TD-004 · Account token history** | [TokenActivityMonitor](../src/StellaTide/Application/TokenActivityMonitor.cs) retains a successful account snapshot on failed reads. A same-day account switch can leave the new quota beside the previous account's totals. | Switch accounts with a failed or delayed query. Exclude old totals and late responses. Keep local gap filling, authoritative zeros and the normal low-frequency schedule. |
+| **TD-005 · Diagnostic output** | Synthetic markers in stderr and malformed stdout reached [diagnostic events](../src/StellaTide/Infrastructure/Codex/JsonRpcConnection.cs). The usage path forwards them to the local logger. | Inject markers into both streams and check the logged output. Preserve a bounded error category and stage without raw content. |
+| **TD-006 · Release checks** | The [workflow](../.github/workflows/release.yml) checks tag equality. The [updater](../src/StellaTide/Infrastructure/Updates/GitHubUpdateSource.cs) also rejects a fourth component, leading zeros and prerelease suffixes. Main-branch CI provenance and final ZIP acceptance rely on [manual checks](RELEASING.md). | Verify automatic rejection of invalid tags, ineligible commits and incompatible archives before publication. Accept the two valid packages with their independent versions. |
+
+**Deferred TD-001 · Overlapping reset windows.** With two credits expiring
+30 seconds apart and fresh positive usage, the mock consumer received only A
+in one run, but A then B when the service was recreated after A succeeded.
+The second case requires a restart inside a short overlap. Revisit when
+changing redemption or if overlapping grants become common. Verify one
+redemption across that restart, an independent window at a full minute, and
+same-card retries after unknown outcomes. Keep the [persistence tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs)
+separate from [in-process scheduling tests](../tests/StellaTide.Tests/AutoResetServiceTests.cs).
+
+## Compatibility and regression checks
+
+Verify the affected capability before retiring a fallback. A client version
+alone cannot establish compatibility.
+
+| Boundary | Why it exists and how to check it |
+| --- | --- |
+| Previous widget | [Import only missing display preferences](../tests/StellaTide.Tests/LegacyPreferenceMigrationTests.cs). Keep existing hooks and handle conflicting pending redemptions separately. A completed import says nothing about an outstanding credit. |
+| Codex CLI | [Legacy quota responses](../tests/StellaTide.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
+| Short-lived hooks | A client can disconnect before the server accepts a buffered message. [Pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs) must keep complete frames and reject partial ones. Replay a late stop after another turn starts. |
+| Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Claudian support covers its main chats. |
+| Claudian internals | A provider can appear connected after its run fields change. Check the [adapter fixtures](../integrations/obsidian/tests/claudian.test.js), then [test the affected features separately](#obsidian-companion). A missing field should suspend the affected observation. |
+| Desktop UI | Check the idle dot and single-session center, a mixed group with an approval, six versus seven panel sessions, and 25 versus 26 taskbar sessions. Retain keyboard focus, taskbar interaction and the selected scale. |
+
+When changing session tracking, isolate one transition at a time and preserve
+late-event and restart tests. When changing settings, keep window activation
+in the shell and check whether a focused controller already owns the action.
+File length alone is a poor reason to split either path.
 
 ## Usage refresh
 
@@ -65,6 +115,7 @@ snapshot replaces the schedule.
   requires opt-in per account. Check **Settings → Plugins → Usage** for the
   scheduled check. The app must be running before the card expires. A count alone
   cannot identify the card or its deadline. Test with simulated credits.
+  See [the open reset cases](#maintenance-queue) for persistence limits.
 - **Pending resets.** StellaTide saves
   the idempotency key in `pending-rate-limit-reset.json` before sending the
   request. Preserve that file across retries, restarts and upgrades if the outcome
@@ -161,6 +212,14 @@ a clean runner, and uploads the portable build as a workflow artifact.
 For visual changes, run the app on Windows and check the affected layout, DPI,
 taskbar position and auto-hide behavior.
 
+The [usage preview](USAGE.md#build-and-test) simulates credits and skips token
+workers, Bridge input and saved reminders. `EnableActivityPreview` exposes a
+separate animation control in the taskbar menu. Display settings can still be
+saved. Use an isolated test environment for startup, update and rollback checks.
+For performance comparisons, hold the layout, session count and observation
+period constant. Distinguish private working set, total working set and child
+processes. Compare the visible panel with the taskbar-only state.
+
 ### Obsidian companion
 
 CI and the release workflow both run [the Bridge packaging script](../scripts/package-bridge.ps1).
@@ -174,11 +233,23 @@ node --check artifacts/obsidian/stellatide-bridge/main.js
 ```
 
 For changes to Claudian integration, use the [live check](../integrations/obsidian/README.md#try-it-out)
-in a test vault. Check that the matching reminder clears, an unrelated one stays
-and a renamed tab appears on the next hover. Check that queued input defers a
-receipt and that approval and question indicators clear as each request settles.
-Bridge sends no read updates to Codex. Check its local receipts independently
-of the Codex sidebar, which can change through Claudian's own read sync.
+in a test vault. The connection badge covers the adapter's observations.
+Check the [protocol](ARCHITECTURE.md#bridge-protocol) and each affected path.
+
+1. **Receipts.** Complete a background turn, restore its chat and observe
+   the matching reminder clear while an unrelated one remains. Check that
+   queued input defers acknowledgement. For failures, observe the run before
+   it ends. Keep local receipts separate from Claudian's native read update.
+2. **Titles.** Rename an open tab and hover again. Close the tab and verify
+   the saved title or fallback. A missing title pipe can coexist with working
+   receipts.
+3. **Waits.** Check approval and question indicators independently. Settle
+   one request while another remains. Confirm stale waits disappear after
+   the heartbeat stops and saved receipts still work.
+
+In the PR or test notes, identify the commit, component versions and the
+specific capability exercised. Label fixture results, live results and
+untested paths separately. A passing connection check cannot replace a visit.
 
 ### Local installation and rollback
 
