@@ -55,6 +55,10 @@ Review any expansion of data access separately. GitHub update credentials
 have a different purpose and boundary under [D10](#d10-keep-updates-separate-from-codex).
 See `6a9d746`, `ee4f2a0` and [the data inventory](USAGE.md#local-data-and-privacy).
 
+External diagnostics and exception messages can include private paths or
+payloads. Classify errors in memory and [test the resulting log](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs)
+with synthetic markers in both process streams.
+
 ## D05. Choose one token source per day
 
 Account history and local counts overlap. Adding them double counts work.

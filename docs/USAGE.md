@@ -216,7 +216,7 @@ The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin prov
 | `update-token.bin` | Update channel selection and optional GitHub token. Windows DPAPI encrypts the token for the current user (`CurrentUser`). |
 | `auto-reset-accounts.txt` | Fingerprints of accounts with automatic use of expiring resets enabled |
 | `pending-rate-limit-reset.json` | Stores the request key and credit ID for pending resets. Automatic requests also include the account fingerprint and expiry to prevent duplicate use after a restart. |
-| `logs\stellatide-YYYYMMDD.log` | At startup, StellaTide checks for diagnostic logs older than 14 days and removes them when possible. |
+| `logs\stellatide-YYYYMMDD.log` | New diagnostics report Codex output problems by category and omit raw output and exception text. At startup, StellaTide tries to remove logs older than 14 days. |
 | `app\<version>\` | A copy of the executable and license created when Windows launches StellaTide from a temporary ZIP location |
 
 To rebuild local counts from existing logs, exit StellaTide and delete only `token-activity.cache`. The plugin rebuilds the cache the next time it starts. Local counts stay in the rolling 28-day cache even after account totals arrive. Disabling Token Activity pauses cache updates. When you turn it back on, the plugin removes expired entries.

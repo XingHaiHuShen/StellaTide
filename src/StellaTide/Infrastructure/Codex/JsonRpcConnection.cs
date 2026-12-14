@@ -15,6 +15,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     private StreamWriter? _stdin;
     private Task? _readTask;
     private Task? _diagnosticTask;
+    private bool _reportedInvalidOutput;
     private long _nextRequestId;
 
     public event EventHandler<string>? NotificationReceived;
@@ -130,7 +131,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            DiagnosticMessage?.Invoke(this, ex.Message);
+            DiagnosticMessage?.Invoke(this, $"Codex app-server stdout processing failed ({ex.GetType().Name}).");
             FailPending(ex);
         }
     }
@@ -144,7 +145,12 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
         }
         catch (JsonException)
         {
-            DiagnosticMessage?.Invoke(this, $"Ignored non-JSON app-server output: {line}");
+            // Neither stream is safe to log verbatim. Report each kind of noise once per connection.
+            if (!_reportedInvalidOutput)
+            {
+                _reportedInvalidOutput = true;
+                DiagnosticMessage?.Invoke(this, "Ignored invalid JSON on Codex app-server stdout.");
+            }
             return;
         }
 
@@ -187,19 +193,23 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
 
     private async Task ReadDiagnosticsAsync(StreamReader reader, CancellationToken cancellationToken)
     {
+        // Drain even unterminated stderr in bounded chunks so the child can continue writing.
+        var buffer = new char[1024];
+        var reported = false;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                if (line is null)
+                var count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                if (count == 0)
                 {
                     break;
                 }
 
-                if (!string.IsNullOrWhiteSpace(line))
+                if (!reported && !buffer.AsSpan(0, count).IsWhiteSpace())
                 {
-                    DiagnosticMessage?.Invoke(this, line);
+                    reported = true;
+                    DiagnosticMessage?.Invoke(this, "Codex app-server wrote to stderr.");
                 }
             }
         }

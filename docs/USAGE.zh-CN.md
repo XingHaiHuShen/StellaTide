@@ -214,7 +214,7 @@
 | `update-token.bin` | 更新渠道选择和可选的 GitHub 个人令牌。令牌由 Windows DPAPI 按当前用户（`CurrentUser`）加密 |
 | `auto-reset-accounts.txt` | 已开启临期自动重置的账号指纹 |
 | `pending-rate-limit-reset.json` | 保存结果未明的请求编号和卡号。自动使用时还会记录账号指纹与到期时间，避免重启后重复用卡 |
-| `logs\stellatide-YYYYMMDD.log` | 本机诊断日志。星汐启动时会尝试清理超过 14 天的日志。 |
+| `logs\stellatide-YYYYMMDD.log` | 本机诊断日志。新日志只记录 Codex 输出异常的类别，省略原始输出和异常正文。启动时尝试清理超过 14 天的日志。 |
 | `app\<version>\` | 从 ZIP 临时位置启动时创建的程序副本与许可证 |
 
 退出星汐后，单独删除 `token-activity.cache` 即可让插件在下次启用时从现有日志重建本机统计。账号数据补齐后，本机缓存仍保留在滚动的 28 天范围内。关闭插件时缓存暂停更新，重新启用时清理过期记录。

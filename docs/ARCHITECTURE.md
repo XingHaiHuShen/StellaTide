@@ -121,8 +121,9 @@ proposed file changes for review. `CodexHomeDirectory` resolves `CODEX_HOME` (de
 The [local file inventory](USAGE.md#local-data-and-privacy) lists the data under
 `%LOCALAPPDATA%\StellaTide`. Settings, pending requests and reminders survive an
 in-place upgrade. The token cache is rebuildable from retained logs. Hover titles
-and question IDs live in memory. Logs can contain external diagnostics and should
-stay private. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
+and question IDs live in memory. The transport reports stderr and malformed
+stdout once per category per connection. The file logger keeps the stage and
+exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
 
 The quota and token readers each use a `CodexReadSession` to cancel and drain their own
 requests before disposing their session. `CodexAppServerSession` manages connection
@@ -267,7 +268,8 @@ The update path uses no Codex session or credentials.
 - Hook setup compares the reviewed configuration with the file on disk before writing.
   Users grant trust through `/hooks` in Codex. The widget can read trust status and
   open the interactive CLI.
-- Unhandled exceptions and CLI diagnostics are recorded locally for support.
+- Local diagnostics retain failure categories and exception types. Raw CLI output,
+  exception messages and stack traces stay out of new log entries.
 - Publish trimming is disabled because WPF is not a safe trimming boundary.
 
 ## Session activity and unread results

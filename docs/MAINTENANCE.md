@@ -42,6 +42,8 @@ Check the environment if the two results disagree.
 In `%LOCALAPPDATA%\StellaTide\logs`, filenames use UTC dates and entries
 show local time with an offset. At startup, StellaTide tries to remove logs
 last modified more than 14 days ago.
+New log entries report the diagnostic category and exception type. Historical
+logs may still contain raw output. Upgrading leaves those files intact.
 Match the timestamp and failing stage before sharing a short excerpt. Redact
 local paths, thread and turn IDs, initialization details and sensitive error text.
 Keep raw diagnostic output, configuration files and session logs private.

@@ -30,7 +30,8 @@ public sealed class FileLogger : IAppLogger
                 var entry = $"{DateTimeOffset.Now:O} [{level}] {message}";
                 if (exception is not null)
                 {
-                    entry += Environment.NewLine + exception;
+                    // Messages, inner exceptions and stack traces can contain private data or local paths.
+                    entry += $" ({exception.GetBaseException().GetType().Name})";
                 }
 
                 File.AppendAllText(path, entry + Environment.NewLine, System.Text.Encoding.UTF8);
