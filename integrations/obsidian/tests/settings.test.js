@@ -9,8 +9,7 @@ class Setting {
         this.controlEl = { createSpan: () => ({ style: {}, setText(text) { this.text = text; } }) };
     }
     setName(name) { this.name = name; return this; }
-    setDesc() { return this; }
-    addToggle(callback) { callback({ setValue() { return this; }, onChange() {} }); }
+    addToggle() { throw Error("Unexpected read sync switch"); }
 }
 
 // Use the real plugin lifecycle without loading Obsidian or writing a vault.
@@ -28,60 +27,35 @@ const hook = registerHooks({
 const Bridge = require("../stellatide-bridge/main");
 hook.deregister();
 
-async function load(data) {
+async function load() {
     const plugin = new Bridge();
     plugin.app = { workspace: { on() {}, onLayoutReady() {} } };
     plugin.addSettingTab = tab => { plugin.tab = tab; };
     plugin.registerDomEvent = plugin.registerInterval = plugin.registerEvent = () => {};
-    plugin.loadData = async () => {
-        if (data instanceof Error) throw data;
-        return data;
-    };
-    plugin.saveData = async value => { plugin.saved = value; };
+    plugin.loadData = plugin.saveData = () => { throw Error("Unexpected access to old settings"); };
     await plugin.onload();
     return plugin;
 }
 
-test("read sync defaults on, persists both choices and disables before saving",
+test("loading Bridge leaves the previous read preference alone and offers no write switch",
     { skip: process.platform !== "win32" }, async () => {
         global.window = { setInterval() {} };
-        global.document = {};
-        const plugin = await load(null);
-        assert.equal(plugin.syncCodexReadState, true);
+        global.document = { documentElement: { lang: "en" } };
+        const plugin = await load();
         assert.equal(plugin.tab.plugin, plugin);
-        const changes = [];
-        plugin.adapter = { setSyncEnabled: value => changes.push(value), dispose() {} };
-        const saving = plugin.setReadSync(false);
-        assert.deepEqual(changes, [false]);
-        await saving;
-        assert.deepEqual(plugin.saved, { syncCodexReadState: false });
-        const reopened = await load(plugin.saved);
-        assert.equal(reopened.syncCodexReadState, false);
-        await reopened.setReadSync(true);
-        assert.equal((await load(reopened.saved)).syncCodexReadState, true);
+        assert.equal(plugin.syncCodexReadState, undefined);
+        assert.equal(plugin.setReadSync, undefined);
+        plugin.tab.containerEl = { empty() {} };
+        plugin.tab.display();
+        assert.equal(plugin.tab.badge.text, "● Disconnected");
         plugin.onunload();
-        reopened.onunload();
-    });
-
-test("unreadable or invalid settings and failed writes cannot enable read sync",
-    { skip: process.platform !== "win32" }, async () => {
-        global.window = { setInterval() {} };
-        global.document = {};
-        for (const data of [new Error("busy"), { syncCodexReadState: "false" }, []]) {
-            const plugin = await load(data);
-            assert.equal(plugin.syncCodexReadState, false);
-            plugin.saveData = async () => { throw Error("busy"); };
-            await assert.rejects(plugin.setReadSync(true));
-            assert.equal(plugin.syncCodexReadState, false);
-            plugin.onunload();
-        }
     });
 
 test("the live connection row tracks the installed provider and recovers without reopening settings",
     { skip: process.platform !== "win32" }, async t => {
         global.window = { setInterval() {} };
         global.document = { documentElement: { lang: "zh-CN" } };
-        const plugin = await load(null);
+        const plugin = await load();
         let provider;
         plugin.app.plugins = { getPlugin: name => name === "realclaudian" && provider };
         plugin.transport = { publish() {}, clear() {} };
@@ -91,12 +65,12 @@ test("the live connection row tracks the installed provider and recovers without
         assert.equal(connection.name, "Claudian");
         assert.equal(badge.text, "● 未连接");
         provider = {
-            manifest: { id: "realclaudian", version: "2.3.57" },
+            manifest: { id: "realclaudian", version: "2.3.59" },
             chatHost: { getConversationMetadata() {} },
             sessionRuntimes: { get() {} }
         };
         plugin.refresh();
-        assert.equal(connection.name, "Claudian 2.3.57");
+        assert.equal(connection.name, "Claudian 2.3.59");
         assert.equal(badge.text, "● 接口不兼容");
         provider.sessionRuntimes.getAll = () => [];
         plugin.refresh();

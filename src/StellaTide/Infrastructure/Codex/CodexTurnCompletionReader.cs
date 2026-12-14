@@ -7,7 +7,7 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
 {
     public ValueTask DisposeAsync() => session.DisposeAsync();
 
-    public async Task<CodexTurnStatus> ReadStatusAsync(
+    public async Task<CodexTurnObservation> ReadStatusAsync(
         string sessionId, string turnId, CancellationToken cancellationToken)
     {
         string? cursor = null;
@@ -26,12 +26,12 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
             catch (InvalidOperationException ex) when (ex.Message.Equals(
                 $"Codex app-server error -32600: thread not loaded: {sessionId}", StringComparison.Ordinal))
             {
-                return CodexTurnStatus.NotLoaded;
+                return new(CodexTurnStatus.NotLoaded);
             }
             if (result.ValueKind != JsonValueKind.Object ||
                 !result.TryGetProperty("data", out var turns) || turns.ValueKind != JsonValueKind.Array)
             {
-                return CodexTurnStatus.Unknown;
+                return new(CodexTurnStatus.Unknown);
             }
 
             foreach (var turn in turns.EnumerateArray())
@@ -50,33 +50,35 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
         }
         while (!string.IsNullOrEmpty(cursor) && seenCursors.Add(cursor));
 
-        return CodexTurnStatus.Unknown;
+        return new(CodexTurnStatus.Unknown);
     }
 
-    private static CodexTurnStatus ReadStatus(JsonElement turn)
+    private static CodexTurnObservation ReadStatus(JsonElement turn)
     {
         if (!turn.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String)
         {
-            return CodexTurnStatus.Unknown;
+            return new(CodexTurnStatus.Unknown);
         }
 
         // A separate app-server can reconstruct a running turn as interrupted without an end time.
         if (!turn.TryGetProperty("completedAt", out var end) || end.ValueKind == JsonValueKind.Null)
         {
-            return status.ValueEquals("inProgress") ? CodexTurnStatus.Running : CodexTurnStatus.Unknown;
+            return new(status.ValueEquals("inProgress") ? CodexTurnStatus.Running : CodexTurnStatus.Unknown);
         }
 
-        if (end.ValueKind != JsonValueKind.Number || !end.TryGetInt64(out var timestamp) || timestamp <= 0)
+        if (end.ValueKind != JsonValueKind.Number || !end.TryGetInt64(out var timestamp) ||
+            timestamp <= 0 || timestamp > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
         {
-            return CodexTurnStatus.Unknown;
+            return new(CodexTurnStatus.Unknown);
         }
 
+        var completedAt = DateTimeOffset.FromUnixTimeSeconds(timestamp);
         return status.GetString() switch
         {
-            "completed" => CodexTurnStatus.Completed,
-            "interrupted" => CodexTurnStatus.Interrupted,
-            "failed" => CodexTurnStatus.Failed,
-            _ => CodexTurnStatus.Unknown
+            "completed" => new(CodexTurnStatus.Completed, completedAt),
+            "interrupted" => new(CodexTurnStatus.Interrupted, completedAt),
+            "failed" => new(CodexTurnStatus.Failed, completedAt),
+            _ => new(CodexTurnStatus.Unknown)
         };
     }
 }

@@ -1,6 +1,8 @@
 "use strict";
 
-const { syncNativeRead, isId } = require("./native-read");
+const nativeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isId = value => typeof value === "string" && nativeId.test(value) &&
+    value !== "00000000-0000-0000-0000-000000000000";
 
 // Check capabilities, never a release number. An empty pool is valid before
 // the first Codex chat opens. Never instantiate a model just to probe it.
@@ -24,22 +26,29 @@ function supportsView(rt, model) {
         "presentation" in model && (!model.presentation || typeof model.presentation.isVisible === "function") &&
         typeof pending?.get === "function" && typeof pending[Symbol.iterator] === "function" &&
         Number.isSafeInteger(pending.size) && state?.response?.messageId !== undefined &&
-        "messages" in state && "queuedMessage" in state && typeof state.hasPendingConversationSave === "boolean" &&
+        "messages" in state && typeof model.hasQueuedInput === "boolean" &&
+        typeof state.hasPendingConversationSave === "boolean" &&
         typeof model.conversationController?.hasPendingPersistence === "boolean";
+}
+
+function mainThreadId(id, metadata) {
+    const state = metadata?.providerState;
+    if (metadata?.providerId !== "codex" || metadata.origin || state?.forkSource || state?.pendingForkTarget ||
+        (metadata.id != null && metadata.id !== id)) return;
+    // Claudian can restore a chat from sessionId alone. Require the local ID to match in that case.
+    if (state?.threadId == null && metadata.id !== id) return;
+    const threadId = state?.threadId ?? metadata.sessionId;
+    if (isId(threadId) && (metadata.sessionId == null || metadata.sessionId === threadId)) return threadId;
 }
 
 function identify(plugin, rt, metadata = plugin.chatHost.getConversationMetadata(rt.conversationId)) {
     const conversationId = rt.conversationId;
     const coordinator = rt.executionCoordinator;
     const snapshot = coordinator.snapshot;
-    const threadId = metadata?.providerState?.threadId ?? metadata?.sessionId;
-    if (!isId(threadId) || metadata.providerId !== "codex" ||
-        (metadata.sessionId && metadata.sessionId !== threadId)) return;
-
-    for (const source of [metadata.providerState, snapshot?.providerState]) {
-        if (source?.forkSource || source?.pendingForkTarget ||
-            (source?.threadId && source.threadId !== threadId)) return;
-    }
+    const threadId = mainThreadId(conversationId, metadata);
+    const source = snapshot?.providerState;
+    if (!threadId || source?.forkSource || source?.pendingForkTarget ||
+        (source?.threadId && source.threadId !== threadId)) return;
 
     // A restored tab can be fully hydrated without a live execution session.
     if (snapshot === null) return { threadId };
@@ -54,14 +63,15 @@ function identify(plugin, rt, metadata = plugin.chatHost.getConversationMetadata
     for (const lease of leases ?? []) {
         if (lease.owner !== "chat" || !lease.isCurrent()) continue;
         const candidate = lease.session;
-        if (candidate.providerId !== "codex" || candidate.disposed || candidate.activeRun === undefined ||
+        if (candidate.providerId !== "codex" || candidate.disposal?.started !== false ||
+            candidate.activeRun === undefined || (candidate.activeRun && !candidate.activeRun.native) ||
             candidate.config.lifecycle !== "persistent" || candidate.threadId !== threadId ||
             !coordinator.isEventContextCurrent({ conversationId, bindingId, providerGeneration, session: candidate })) continue;
         const thread = candidate.connection.scope?.threads.get(threadId);
         if (session || thread?.parentId != null || thread?.abandoned) return;
         session = candidate;
     }
-    if (session) return { threadId, session, bindingId, providerGeneration };
+    if (session) return { threadId, session, bindingId };
 }
 
 function cleanTitle(raw) {
@@ -121,11 +131,8 @@ function lookupTitles(plugin, pool, keyFor, wanted) {
         if (!rt && (open.has(id) || pool.get(id))) return;
 
         const meta = plugin.chatHost.getConversationMetadata(id);
-        const state = meta?.providerState;
-        const threadId = state?.threadId;
-        if (!isId(threadId) || meta.providerId !== "codex" || meta.origin ||
-            (meta.id != null && meta.id !== id) || (meta.sessionId != null && meta.sessionId !== threadId) ||
-            state.forkSource || state.pendingForkTarget) return;
+        const threadId = mainThreadId(id, meta);
+        if (!threadId || !meta.providerState?.threadId) return;
         const key = keyFor(threadId);
         if (!wanted.has(key)) return;
         if (rt) {
@@ -134,9 +141,10 @@ function lookupTitles(plugin, pool, keyFor, wanted) {
             const session = identity.session;
             if (session) {
                 const active = session.activeRun;
+                const activeThread = active?.native.threadId;
                 if (session.connection.scope?.threads.get(threadId)?.parentId !== null ||
                     (active && (active.run.sessionInstanceId !== session.sessionInstanceId ||
-                        (active.nativeThreadId && active.nativeThreadId !== threadId)))) return;
+                        (activeThread && activeThread !== threadId)))) return;
             }
         }
         const label = rt && tabLabel(tabs ??= openTabs(plugin.chatHost), rt);
@@ -158,7 +166,7 @@ function lookupTitles(plugin, pool, keyFor, wanted) {
     }
     // Also check loaded summaries for conflicting aliases of the same native thread.
     let list;
-    try { list = plugin.chatHost.getConversationList?.() ?? plugin.getConversationList?.(); }
+    try { list = plugin.chatHost.getConversationList?.(); }
     catch { return found; }
     if (Array.isArray(list)) {
         for (let i = 0; i < Math.min(limit, list.length); i++) {
@@ -171,8 +179,7 @@ function lookupTitles(plugin, pool, keyFor, wanted) {
     return found;
 }
 
-// A temporary overlay isn't a departure. Distinguish it from an explicit
-// loss of focus or visibility so it cannot unlock another write.
+// An obscured tab cannot confirm a visit. Only a real departure unlocks initial history.
 function viewVisibility(model) {
     const view = model.presentation;
     if (!view) return;
@@ -227,7 +234,6 @@ function watch(rt, model, changed, first) {
         // Never acknowledge already-visible history just because the bridge loaded.
         opened: !first,
         dispose() {
-            cancelRead(this);
             for (const stop of unsubscribe.splice(0)) {
                 try { stop(); } catch { /* Continue releasing the other listeners. */ }
             }
@@ -253,7 +259,7 @@ function sameView(rt, state, pool) {
 // samples instead. Its native ID may arrive after the first observation.
 function trackRun(state, { threadId, session, bindingId }) {
     const active = session?.activeRun;
-    if (active) {
+    if (active && state.live?.active !== active) {
         const { sessionInstanceId } = session;
         const scope = "requested:" + sessionInstanceId + ":" + active.run.turnId;
         state.live = { threadId, scope, bindingId, sessionInstanceId, active };
@@ -267,51 +273,32 @@ function trackRun(state, { threadId, session, bindingId }) {
     if (!observed) return live.outcome === "completed" || (!!session && live.outcome === "failed");
     if (!session && !observed.run.isTerminal) return false;
     if (!active) live.active = undefined;
-    const { nativeThreadId, nativeTurnId, run, completion } = observed;
-    if (nativeThreadId !== threadId || !isId(nativeTurnId) || run.isCancellationRequested ||
-        run.sessionInstanceId !== live.sessionInstanceId || (live.turnId && live.turnId !== nativeTurnId)) return false;
-    live.turnId = nativeTurnId;
+    // Claudian replaces native on the same run as its turn is bound and finished.
+    const { run, native } = observed;
+    if ((native?.phase !== "bound" && native?.phase !== "completed") ||
+        native.threadId !== threadId || !isId(native.turnId) || run.isCancellationRequested ||
+        run.sessionInstanceId !== live.sessionInstanceId || (live.turnId && live.turnId !== native.turnId)) return false;
+    live.turnId = native.turnId;
     if (active) return !run.isTerminal;
-    if (!run.isTerminal || completion?.nativeTurnId !== nativeTurnId ||
-        !["completed", "failed"].includes(completion.status)) return false;
-    live.outcome = completion.status;
+    const outcome = native.phase === "completed" && native.completion?.status;
+    if (!run.isTerminal || (outcome !== "completed" && outcome !== "failed")) return false;
+    live.outcome = outcome;
     return !!session || live.outcome === "completed";
 }
 
-const retryDelays = [300, 1200];
-const checkWindowMs = 8000;
-
-function cancelRead(state) {
-    state.pendingRead?.controller.abort();
-    state.pendingRead = undefined;
-}
-
-function observe(plugin, rt, state, onRead, syncEnabled, connected) {
+function observe(plugin, rt, state, onRead) {
     const { model } = state;
     state.approvals.clear();
-    if (state.pendingRead && Date.now() >= state.pendingRead.expires) cancelRead(state);
-    const ready = model.hydrationState === "ready" && !model.historyRefresh && !rt.isConversationBusy;
-    // Capture a departure even during a refresh, but don't count initial hydration as a visit.
-    if (!ready && !state.visit && !state.live?.freshUntil) return;
+    if (model.hydrationState !== "ready" || model.historyRefresh || rt.isConversationBusy) return;
     const visible = viewVisibility(model);
-    if (!visible) {
-        cancelRead(state);
-        if (state.live) state.live.freshUntil = undefined;
-        // Claudian also detaches the presentation when switching tabs.
-        if (visible === false || (ready && !model.presentation)) {
-            state.opened = true;
-            state.visit = undefined;
-        }
-    }
-    if (!ready) return;
+    // A tab switch may detach the presentation instead of hiding it.
+    if (visible === false || !model.presentation) state.opened = true;
     if (!visible && !rt.turns.isActive && !state.live?.active && !model.inlinePrompts.pending.size) return;
 
     const identity = identify(plugin, rt);
     if (!identity) return;
     const { threadId, session } = identity;
     if (state.threadId && state.threadId !== threadId) {
-        cancelRead(state);
-        state.visit = undefined;
         state.opened = !visible;
         state.baseline = undefined;
         state.live = undefined;
@@ -320,15 +307,12 @@ function observe(plugin, rt, state, onRead, syncEnabled, connected) {
     }
     state.threadId = threadId;
     if (state.generation !== rt.turns.streamGeneration) {
-        cancelRead(state);
         state.generation = rt.turns.streamGeneration;
         state.live = undefined;
         state.newTurn = true;
     }
-    const wasRunning = !!state.live?.active;
     if (!trackRun(state, identity)) return;
     const live = state.live;
-    if (visible && wasRunning && live?.outcome) live.freshUntil = Date.now() + checkWindowMs;
     if (model.inlinePrompts.pending.size) {
         if (live && session) return waiting(model, session, live, state.approvals);
         return;
@@ -343,56 +327,13 @@ function observe(plugin, rt, state, onRead, syncEnabled, connected) {
         onRead(read);
         state.sent = turnId;
     }
-    // Reuse the existing sample loop. Only a preflight can schedule another
-    // check, never a write, a preference change or a saved receipt.
-    if (state.visit === turnId) {
-        const pending = state.pendingRead;
-        if (pending && Date.now() >= pending.retryAt) void pending.check();
-        return;
-    }
-    cancelRead(state);
-    state.visit = turnId;
-    if (!syncEnabled) return;
-    const presentation = model.presentation;
-    const messages = presentation.messagesEl;
-    const pending = state.pendingRead = {
-        controller: new AbortController(), expires: Date.now() + checkWindowMs,
-        fresh: live?.freshUntil > Date.now(), check
-    };
-    let retries = 0;
-    const generation = state.generation;
-    function isCurrent() {
-        if (state.pendingRead !== pending || Date.now() >= pending.expires ||
-            !connected() || !sameView(rt, state, plugin.sessionRuntimes) || !supportsView(rt, model) ||
-            rt.turns.streamGeneration !== generation ||
-            model.hydrationState !== "ready" || model.historyRefresh || rt.isConversationBusy ||
-            model.presentation !== presentation || presentation.messagesEl !== messages ||
-            model.inlinePrompts.pending.size || !viewVisibility(model)) return false;
-        const now = identify(plugin, rt);
-        if (!now || now.threadId !== threadId || now.session !== session || now.bindingId !== identity.bindingId ||
-            now.providerGeneration !== identity.providerGeneration) return false;
-        const result = visibleResult(rt, state, now);
-        return result?.turnId === turnId && result.outcome === read.outcome;
-    }
-    async function check() {
-        pending.retryAt = Infinity;
-        try {
-            const result = await syncNativeRead(rt, session, read, isCurrent, pending);
-            if (result === "retry" && retries < retryDelays.length && isCurrent()) {
-                pending.retryAt = Date.now() + retryDelays[retries++];
-                return;
-            }
-        } catch { /* Local reminders are independent of optional native sync. */ }
-        if (state.pendingRead === pending) state.pendingRead = undefined;
-    }
-    void check();
 }
 
 function visibleResult(rt, state, { threadId, session }) {
     const { model, live } = state;
     if (rt.attention.attention || session?.activeRun || rt.turns.isActive ||
         rt.isMainWorking || model.state.response.messageId ||
-        model.state.queuedMessage || model.state.hasPendingConversationSave ||
+        model.hasQueuedInput || model.state.hasPendingConversationSave ||
         model.conversationController.hasPendingPersistence) return;
 
     const last = model.state.messages.at(-1);
@@ -414,7 +355,7 @@ function visibleResult(rt, state, { threadId, session }) {
     return { threadId, turnId, outcome };
 }
 
-function createAdapter(plugin, onRead, onChanged, syncEnabled = true, isCurrentProvider = () => true) {
+function createAdapter(plugin, onRead, onChanged, isCurrentProvider = () => true) {
     const pool = plugin.sessionRuntimes;
     const watched = new Map();
     const baselines = new Set();
@@ -470,7 +411,7 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true, isCurrentP
                 watched.set(rt, state);
                 baselines.delete(rt.conversationId);
             }
-            const item = observe(plugin, rt, watched.get(rt), onRead, syncEnabled, connected);
+            const item = observe(plugin, rt, watched.get(rt), onRead);
             if (!item) continue;
             const key = item.threadId + "/" + item.turnId;
             const existing = waits.get(key);
@@ -503,20 +444,16 @@ function createAdapter(plugin, onRead, onChanged, syncEnabled = true, isCurrentP
             }
         }
     }
-    function setSyncEnabled(enabled) {
-        syncEnabled = enabled;
-        if (!enabled) for (const state of watched.values()) cancelRead(state);
-    }
     function titles(keyFor, wanted) {
         try {
             if (wanted.size && connected()) {
                 const matches = lookupTitles(plugin, pool, keyFor, wanted);
                 if (connected()) return matches;
             }
-        } catch { /* A failed optional lookup cannot disable activity or read sync. */ }
+        } catch { /* A failed optional lookup cannot disable waits or receipts. */ }
         return new Map();
     }
-    return { sample, dispose, settledApproval, setSyncEnabled, titles, get compatible() { return compatible; } };
+    return { sample, dispose, settledApproval, titles, get compatible() { return compatible; } };
 }
 
 module.exports = { createAdapter, supportsProvider };

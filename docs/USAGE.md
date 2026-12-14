@@ -144,6 +144,22 @@ Open **Settings → Run → Updates**, or right-click the taskbar label or tray 
 
 Only the single-file Windows x64 portable build on a local drive supports in-place updates. If you run from source, visit [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest) to check for new versions. StellaTide Bridge requires a [separate manual update](../integrations/obsidian/README.md#install-and-update).
 
+### Update channel
+
+Open **Settings → Run → Updates** and choose an **Update channel** from the dropdown. Both options check the same stable GitHub release. Neither affects your Codex limits.
+
+- **GitHub (anonymous)** is the default. GitHub counts API requests by public IP address, so other people using the same network or proxy can use up the shared quota.
+- **GitHub (personal)** uses your GitHub account's API quota. A new token draws on the same quota as other tokens for that account.
+
+If anonymous checks often hit the rate limit, you can enable personal checks.
+
+1. Choose **GitHub (personal)** and [create a fine-grained personal access token](https://github.com/settings/personal-access-tokens/new?name=StellaTide). Set an expiration date. Under **Repository access**, select **Public repositories** only and keep the default read-only permissions.
+2. Paste the token into StellaTide and click **Verify and save** to enable personal checks. If StellaTide can't verify or save a replacement, it keeps the previous token.
+
+Switching to anonymous keeps the saved token. Removing the token deletes the local copy and switches back to anonymous. To revoke the token, delete it in [GitHub's token settings](https://github.com/settings/personal-access-tokens).
+
+If Windows can't decrypt the saved token, GitHub rejects it as invalid or the response doesn't confirm authenticated access, StellaTide explains why and tries one anonymous request for that check. It keeps your channel selection. If GitHub rate-limits a request, StellaTide won't retry automatically. Check again later.
+
 ## Troubleshooting
 
 ### Sync status
@@ -174,11 +190,11 @@ Only one instance of StellaTide runs at a time. Look for the StellaTide tray ico
 
 ## Local data and privacy
 
-StellaTide checks usage and submits reset requests through the locally installed Codex CLI. Codex handles sign-in and online account requests. StellaTide extracts token counts and task events from local session logs and requests conversation titles only on hover. It doesn't read sign-in credentials or upload conversations, usage records or diagnostic logs.
+StellaTide checks usage and submits reset requests through the locally installed Codex CLI. Codex handles sign-in and online account requests. StellaTide extracts token counts and task events from local session logs and requests conversation titles only on hover. It doesn't read Codex sign-in credentials or upload conversations, usage records or diagnostic logs.
 
-When [checking for updates](#software-update), StellaTide requests public release details from GitHub. It fetches the package only after you click **Download update**. These requests exclude your Codex account fingerprint and session data.
+When [checking for updates](#software-update), StellaTide requests public release details from GitHub. To verify or use your personal token, it sends the token only to `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`. Downloads start only after you click **Download update**. Downloads and redirects never carry the token. Update requests exclude your Codex account fingerprint and session data.
 
-[StellaTide Bridge](../integrations/obsidian/README.md) is an optional Obsidian plugin. By default, when Bridge verifies that you've viewed the latest reply in Claudian, it marks the conversation as read in Codex. To clear only StellaTide reminders, turn off **Sync Codex read status** in the plugin's Obsidian settings.
+The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin provides local receipts, wait states for approvals and questions, and titles on hover. Bridge 0.3.0 leaves Codex read status to Claudian.
 
 <details>
 <summary>Files in %LOCALAPPDATA%\StellaTide</summary>
@@ -193,6 +209,7 @@ When [checking for updates](#software-update), StellaTide requests public releas
 | `activity-state\`, `activity-reminders.json` | IDs, events or states and timestamps used to restore session activity and pending results |
 | `bridge-v1\` | Read receipt hashes and temporary wait states from Bridge |
 | `update-check.txt` | Whether to check for updates at startup |
+| `update-token.bin` | Update channel selection and optional GitHub token. Windows DPAPI encrypts the token for the current user (`CurrentUser`). |
 | `auto-reset-accounts.txt` | Fingerprints of accounts with automatic use of expiring resets enabled |
 | `pending-rate-limit-reset.json` | Stores the request key and credit ID for pending resets. Automatic requests also include the account fingerprint and expiry to prevent duplicate use after a restart. |
 | `logs\stellatide-YYYYMMDD.log` | At startup, StellaTide checks for diagnostic logs older than 14 days and removes them when possible. |

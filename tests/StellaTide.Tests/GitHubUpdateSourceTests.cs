@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using StellaTide.Application.Updates;
@@ -8,6 +10,8 @@ namespace StellaTide.Tests;
 
 public sealed class GitHubUpdateSourceTests : IDisposable
 {
+    private const string Latest = "https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest";
+    private const string TestToken = "github_pat_example";
     private const string Releases = "https://github.com/XingHaiHuShen/StellaTide/releases";
     private const string Asset = "StellaTide-win-x64.zip";
     private const string Download = $"{Releases}/download/v1.10.0/{Asset}";
@@ -33,8 +37,8 @@ public sealed class GitHubUpdateSourceTests : IDisposable
             """;
         using var source = Source(request =>
         {
-            Assert.Equal("https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest",
-                request.RequestUri!.OriginalString);
+            Assert.Equal(Latest, request.RequestUri!.OriginalString);
+            Assert.Null(request.Headers.Authorization);
             Assert.Equal("application/vnd.github+json", request.Headers.Accept.Single().MediaType);
             return Json(data);
         });
@@ -45,6 +49,228 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         Assert.Equal(Package.Length, release.Size);
         Assert.Equal(Hash, release.Sha256);
         Assert.Equal(Download, release.DownloadUri.OriginalString);
+        Assert.Null(release.Quota);
+    }
+
+    [Fact]
+    public async Task OnlyPersonalMetadataRequestsCarryTheBearerToken()
+    {
+        var checks = 0;
+        using var source = Source(request =>
+        {
+            var url = request.RequestUri!.OriginalString;
+            if (url == Download) return Redirect(Cdn);
+            if (url == Cdn) return Bytes(Package);
+            Assert.Equal(Latest, url);
+            Assert.Equal("2026-03-10", Assert.Single(request.Headers.GetValues("X-GitHub-Api-Version")));
+            if (++checks == 1)
+            {
+                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+                Assert.Equal(TestToken, request.Headers.Authorization?.Parameter);
+                return WithQuota("5000", "4999");
+            }
+            Assert.Null(request.Headers.Authorization);
+            return WithQuota("60", "58");
+        });
+        var personal = await source.GetPersonalLatestAsync(TestToken, CancellationToken.None);
+        Assert.Equal(new UpdateQuota(4999, 5000), personal.Quota);
+        Assert.DoesNotContain(TestToken, personal.ToString(), StringComparison.Ordinal);
+        await DownloadAsync(source, personal);
+        Assert.Equal(Package, await File.ReadAllBytesAsync(Target));
+        var anonymous = await source.GetLatestAsync(CancellationToken.None);
+        Assert.Equal(new UpdateQuota(58, 60), anonymous.Quota);
+        Assert.Equal(2, checks);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("github_pat_")]
+    [InlineData("ghp_")]
+    [InlineData("another_service_key")]
+    [InlineData("gho_example")]
+    [InlineData("GHp_example")]
+    [InlineData("github_pat_example.with.dots")]
+    [InlineData("ghp_example_invalíd")]
+    [InlineData("ghp_with spaces")]
+    [InlineData("github_pat_example\r\nX-Unexpected: value")]
+    public async Task UnrelatedOrMalformedTokensNeverReachTheNetwork(string token)
+    {
+        using var source = Source(_ => throw new InvalidOperationException("Unexpected network request."));
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() =>
+            source.GetPersonalLatestAsync(token, CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.InvalidToken, error.Failure);
+    }
+
+    [Fact]
+    public async Task SupportsBothPersonalTokenFormatsWithoutDependingOnExactGitHubLengths()
+    {
+        const string prefix = "github_pat_";
+        var maximum = prefix + new string('a', 4096 - prefix.Length);
+        var count = 0;
+        using var source = Source(_ =>
+        {
+            count++;
+            return WithQuota("5000", "42");
+        });
+        await source.GetPersonalLatestAsync("ghp_example_A9", CancellationToken.None);
+        await source.GetPersonalLatestAsync(maximum, CancellationToken.None);
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() =>
+            source.GetPersonalLatestAsync(maximum + "x", CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.InvalidToken, error.Failure);
+        Assert.Equal(2, count);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("60")]
+    [InlineData("0")]
+    [InlineData("invalid")]
+    [InlineData("5000, 60")]
+    [InlineData("2147483648")]
+    public async Task AnAnonymousOrInvalidQuotaCannotProveAuthentication(string? limit)
+    {
+        using var source = Source(_ => WithQuota(limit, "59"));
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() =>
+            source.GetPersonalLatestAsync(TestToken, CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.Unverified, error.Failure);
+    }
+
+    [Fact]
+    public async Task PersonalChecksRejectDuplicateLimitsAndInvalidPackages()
+    {
+        using var duplicate = Source(_ =>
+        {
+            var response = WithQuota("5000", "1000");
+            response.Headers.Add("X-RateLimit-Limit", "5000");
+            return response;
+        });
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() =>
+            duplicate.GetPersonalLatestAsync(TestToken, CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.Unverified, error.Failure);
+        using var invalid = Source(_ =>
+        {
+            var data = Metadata();
+            data["assets"]![1]!["digest"] = null;
+            var response = Json(data);
+            response.Headers.Add("X-RateLimit-Limit", "5000");
+            return response;
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            invalid.GetPersonalLatestAsync(TestToken, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("-1")]
+    [InlineData("15001")]
+    public async Task AVerifiedResponseOmitsAnUnknownOrInconsistentRemainingCount(string? remaining)
+    {
+        using var source = Source(_ => WithQuota("15000", remaining));
+        var result = await source.GetPersonalLatestAsync(TestToken, CancellationToken.None);
+        Assert.Null(result.Quota);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    public async Task OnlyAPersonalUnauthorizedResponseRejectsTheCredential(HttpStatusCode status, bool personal)
+    {
+        var count = 0;
+        using var source = Source(_ =>
+        {
+            count++;
+            return new HttpResponseMessage(status) { ReasonPhrase = TestToken, Content = new StringContent(TestToken) };
+        });
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() => personal
+            ? source.GetPersonalLatestAsync(TestToken, CancellationToken.None)
+            : source.GetLatestAsync(CancellationToken.None));
+        Assert.Equal(personal && status == HttpStatusCode.Unauthorized
+            ? UpdateQueryFailure.InvalidToken : UpdateQueryFailure.Denied, error.Failure);
+        Assert.Equal(1, count);
+        Assert.DoesNotContain(TestToken, error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    public async Task ExhaustedQuotaHonorsTheLaterHourlyReset(HttpStatusCode status, bool personal)
+    {
+        var reset = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 900;
+        using var source = Source(_ =>
+        {
+            var response = new HttpResponseMessage(status);
+            response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Reset", reset.ToString(CultureInfo.InvariantCulture));
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
+            return response;
+        });
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() => personal
+            ? source.GetPersonalLatestAsync(TestToken, CancellationToken.None)
+            : source.GetLatestAsync(CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.RateLimited, error.Failure);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(reset), error.RetryAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecondaryLimitUsesRetryAfterEvenWithRemainingQuota(bool absolute)
+    {
+        var start = DateTimeOffset.UtcNow;
+        var date = DateTimeOffset.FromUnixTimeSeconds(start.ToUnixTimeSeconds() + 90);
+        using var source = Source(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            response.Headers.Add("X-RateLimit-Remaining", "42");
+            response.Headers.Add("X-RateLimit-Reset", start.AddHours(1).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+            response.Headers.RetryAfter = absolute
+                ? new RetryConditionHeaderValue(date)
+                : new RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+            return response;
+        });
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() => source.GetLatestAsync(CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.RateLimited, error.Failure);
+        if (absolute) Assert.Equal(date, error.RetryAt);
+        else Assert.InRange(error.RetryAt!.Value, start.AddSeconds(90), DateTimeOffset.UtcNow.AddSeconds(90));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("9223372036854775807")]
+    [InlineData("0")]
+    public async Task MissingOrInvalidResetDoesNotHideALimit(string? reset)
+    {
+        using var source = Source(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            if (reset is not null)
+            {
+                response.Headers.Add("X-RateLimit-Remaining", "0");
+                response.Headers.Add("X-RateLimit-Reset", reset);
+            }
+            return response;
+        });
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() => source.GetLatestAsync(CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.RateLimited, error.Failure);
+        Assert.Null(error.RetryAt);
+    }
+
+    [Fact]
+    public async Task PersonalChecksNeverFollowRedirectsOrSurfaceTransportDetails()
+    {
+        using var redirect = Source(request =>
+        {
+            Assert.Equal(Latest, request.RequestUri!.OriginalString);
+            return Redirect(Cdn);
+        });
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            redirect.GetPersonalLatestAsync(TestToken, CancellationToken.None));
+        using var failed = Source(_ => throw new HttpRequestException(TestToken));
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            failed.GetPersonalLatestAsync(TestToken, CancellationToken.None));
+        Assert.DoesNotContain(TestToken, error.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -266,6 +492,14 @@ public sealed class GitHubUpdateSourceTests : IDisposable
     private static HttpResponseMessage Json(JsonObject data) =>
         new(HttpStatusCode.OK) { Content = new StringContent(data.ToJsonString()) };
 
+    private static HttpResponseMessage WithQuota(string? limit, string? remaining)
+    {
+        var response = Json(Metadata());
+        if (limit is not null) response.Headers.Add("X-RateLimit-Limit", limit);
+        if (remaining is not null) response.Headers.Add("X-RateLimit-Remaining", remaining);
+        return response;
+    }
+
     private static HttpResponseMessage Bytes(byte[] bytes) =>
         new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
 
@@ -285,7 +519,7 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Null(request.Headers.Authorization);
+            if (request.RequestUri!.OriginalString != Latest) Assert.False(request.Headers.Contains("Authorization"));
             Assert.False(request.Headers.Contains("Cookie"));
             Assert.Equal("StellaTide", request.Headers.UserAgent.ToString());
             return Task.FromResult(respond(request));

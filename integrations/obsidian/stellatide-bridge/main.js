@@ -1,6 +1,6 @@
 "use strict";
 
-const { Plugin, PluginSettingTab, Setting, Notice } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting } = require("obsidian");
 const path = require("node:path");
 const { createAdapter, supportsProvider } = require("./claudian");
 const { createTransport } = require("./transport");
@@ -26,22 +26,6 @@ class BridgeSettings extends PluginSettingTab {
         this.connection = new Setting(containerEl);
         this.badge = this.connection.controlEl.createSpan({ attr: { role: "status" } });
         this.updateStatus();
-        new Setting(containerEl)
-            .setName(chinese() ? "同步 Codex 已读状态" : "Sync Codex read status")
-            .setDesc(chinese()
-                ? "在 Claudian 查看最新回复时，也将本机 Codex 中的对应对话标为已读。关闭后仍会清除星汐提醒。"
-                : "Viewing the latest reply in Claudian also marks the local Codex conversation as read. When off, StellaTide still clears its own reminder.")
-            .addToggle(toggle => toggle.setValue(plugin.syncCodexReadState).onChange(async enabled => {
-                toggle.setDisabled(true);
-                try {
-                    await plugin.setReadSync(enabled);
-                } catch {
-                    new Notice(chinese() ? "设置保存失败。请在重启后检查同步开关。" :
-                        "Could not save the setting. Check read sync after restarting.");
-                } finally {
-                    toggle.setValue(plugin.syncCodexReadState).setDisabled(false);
-                }
-            }));
     }
 
     updateStatus() {
@@ -59,17 +43,9 @@ class BridgeSettings extends PluginSettingTab {
 }
 
 module.exports = class StellaTideBridge extends Plugin {
-    async onload() {
+    onload() {
         if (process.platform !== "win32" || !process.env.LOCALAPPDATA) return;
         this.stopped = false;
-        try {
-            const data = await this.loadData();
-            this.syncCodexReadState = data == null || data.syncCodexReadState === true ||
-                (typeof data === "object" && !Array.isArray(data) && !Object.hasOwn(data, "syncCodexReadState"));
-        } catch {
-            this.syncCodexReadState = false;
-        }
-        if (this.stopped) return;
         this.status = "idle";
         this.settingsTab = new BridgeSettings(this.app, this);
         this.addSettingTab(this.settingsTab);
@@ -99,18 +75,6 @@ module.exports = class StellaTideBridge extends Plugin {
         workspace.onLayoutReady(schedule);
     }
 
-    async setReadSync(enabled) {
-        if (!enabled) {
-            this.syncCodexReadState = false;
-            this.adapter?.setSyncEnabled(false);
-        }
-        await this.saveData({ syncCodexReadState: enabled });
-        if (enabled && !this.stopped) {
-            this.syncCodexReadState = true;
-            this.adapter?.setSyncEnabled(true);
-        }
-    }
-
     refresh() {
         if (this.stopped) return;
         const { status, version } = this;
@@ -126,7 +90,7 @@ module.exports = class StellaTideBridge extends Plugin {
                 this.detach();
                 this.transport ??= createTransport(path.join(process.env.LOCALAPPDATA, "StellaTide", "bridge-v1"),
                     this.app.appId || this.app.vault.adapter.getBasePath());
-                this.adapter = createAdapter(plugin, this.transport.acknowledge, this.schedule, this.syncCodexReadState,
+                this.adapter = createAdapter(plugin, this.transport.acknowledge, this.schedule,
                     () => this.app.plugins.getPlugin("realclaudian") === plugin);
                 this.provider = plugin;
                 this.pool = plugin.sessionRuntimes;

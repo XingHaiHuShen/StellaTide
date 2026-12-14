@@ -132,6 +132,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         UpdateProgress.Visibility = model.Progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
         UpdateProgress.Value = model.Progress ?? 0;
         ManualUpdateLink.Visibility = model.ShowManualLink ? Visibility.Visible : Visibility.Collapsed;
+        ShowUpdateChannels(model.Channels);
         ReleaseDetails.Visibility = string.IsNullOrWhiteSpace(model.Notes) ? Visibility.Collapsed : Visibility.Visible;
         if (ReleaseNotes.Text != model.Notes)
         {
@@ -239,8 +240,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 ? TimeFormatPreference.TwelveHour
                 : TimeFormatPreference.Automatic;
 
-    public bool HasOpenPicker => LanguagePicker.IsDropDownOpen ||
-        TimeFormatPicker.IsDropDownOpen || DisplayedLimitPicker.IsDropDownOpen;
+    public bool HasOpenPicker => LanguagePicker.IsDropDownOpen || TimeFormatPicker.IsDropDownOpen ||
+        DisplayedLimitPicker.IsDropDownOpen || UpdateChannelPicker.IsDropDownOpen;
 
     public bool CloseOpenPicker()
     {
@@ -248,6 +249,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         LanguagePicker.IsDropDownOpen = false;
         TimeFormatPicker.IsDropDownOpen = false;
         DisplayedLimitPicker.IsDropDownOpen = false;
+        UpdateChannelPicker.IsDropDownOpen = false;
         return closed;
     }
 
@@ -256,6 +258,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         InterfaceSection.Visibility = InterfaceCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PluginsSection.Visibility = PluginsCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         RuntimeSection.Visibility = RuntimeCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (RuntimeCategory.IsChecked != true) ClearUpdateToken();
         SettingsScrollViewer.ScrollToTop();
     }
 

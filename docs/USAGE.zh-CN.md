@@ -142,6 +142,22 @@
 
 只有本机磁盘上的 Windows x64 单文件便携版支持在原目录更新。从源码运行时，请到 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 查看新版。StellaTide Bridge 需[单独手动更新](../integrations/obsidian/README.zh-CN.md#安装与更新)。
 
+### 更新渠道
+
+在 **设置 → 运行 → 更新** 的 **更新渠道** 下拉菜单中选择查询方式。两个渠道都检查同一份 GitHub 正式版，不影响 Codex 额度。
+
+- **GitHub 匿名**（默认）按出口 IP 共享 GitHub API 配额。使用代理或共用网络时，其他人的请求也会消耗这份配额。
+- **GitHub 个人** 使用你的 GitHub 账号配额。同一账号下的多个令牌共用这份配额。
+
+如果匿名查询经常受限，可以启用个人渠道。
+
+1. 选择 **GitHub 个人**，在 GitHub [创建细粒度个人访问令牌](https://github.com/settings/personal-access-tokens/new?name=StellaTide)。设置有效期，在 **Repository access** 下只选 **Public repositories**，保留默认只读权限即可。
+2. 将令牌粘贴到星汐，点击 **验证并保存** 即可启用个人渠道。如果新令牌验证或保存失败，星汐会保留原令牌。
+
+切回匿名会保留令牌。移除令牌会删除本机副本并切回匿名。若要彻底撤销令牌，请在 GitHub 的[令牌设置](https://github.com/settings/personal-access-tokens)中删除它。
+
+若已保存的令牌失效、无法解密，或 GitHub 的响应无法确认身份验证成功，星汐会说明原因，并在本次检查中尝试一次匿名查询，保留原有的渠道选择。遇到 GitHub 限流时，星汐不会自动重试，请稍后再检查。
+
 ## 常见问题
 
 ### 额度同步状态
@@ -172,11 +188,11 @@
 
 ## 本地数据与隐私
 
-星汐通过本机 Codex CLI 查询用量和提交重置请求，登录和账号联网请求由 Codex 处理。星汐从本机会话日志提取 Token 计数和任务事件，只在悬停时按需查询会话标题。星汐不读取登录密钥，不上传对话正文、用量记录或诊断日志。
+星汐通过本机 Codex CLI 查询用量和提交重置请求，登录和账号联网请求由 Codex 处理。星汐从本机会话日志提取 Token 计数和任务事件，只在悬停时按需查询会话标题。星汐不读取 Codex 登录密钥，不上传对话正文、用量记录或诊断日志。
 
-[检查更新](#软件更新)时，星汐向 GitHub 查询公开的版本信息。只有点击 **下载更新** 后才会获取更新包。更新请求不含 Codex 账号指纹或会话数据。
+[检查更新](#软件更新)时，星汐向 GitHub 查询公开的版本信息。验证或使用个人令牌时，星汐仅将令牌发往本项目的最新版本接口 `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`。只有点击 **下载更新** 后才会获取更新包，下载和重定向请求均不携带令牌。更新请求不含 Codex 账号指纹或会话数据。
 
-[StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 是可选的 Obsidian 插件，默认会将核对过的 Claudian 回复同步为 Codex 已读。只想撤下星汐提醒时，可在 Obsidian 的插件设置里关闭 **同步 Codex 已读状态**。
+可选的 Obsidian 插件 [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 在本机向星汐提供查看回执、等待授权或回答的状态，以及悬停时请求的标题。从 Bridge 0.3.0 起，Claudian 独立处理 Codex 已读状态。
 
 <details>
 <summary>查看 %LOCALAPPDATA%\StellaTide 中的文件用途</summary>
@@ -191,6 +207,7 @@
 | `activity-state\`、`activity-reminders.json` | 恢复会话状态和待查看的结果，记录标识、事件或状态及时间 |
 | `bridge-v1\` | Bridge 的已读摘要和临时等待记录 |
 | `update-check.txt` | 是否在启动时检查更新 |
+| `update-token.bin` | 更新渠道选择和可选的 GitHub 个人令牌。令牌由 Windows DPAPI 按当前用户（`CurrentUser`）加密 |
 | `auto-reset-accounts.txt` | 已开启临期自动重置的账号指纹 |
 | `pending-rate-limit-reset.json` | 保存结果未明的请求编号和卡号。自动使用时还会记录账号指纹与到期时间，避免重启后重复用卡 |
 | `logs\stellatide-YYYYMMDD.log` | 本机诊断日志。星汐启动时会尝试清理超过 14 天的日志。 |

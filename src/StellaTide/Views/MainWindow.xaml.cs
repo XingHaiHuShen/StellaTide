@@ -343,6 +343,9 @@ public partial class MainWindow : Window
         view.AutoResetChanged += SetAutoReset;
         view.UpdateOnStartupChanged += SetUpdateOnStartup;
         view.UpdateRequested += HandleUpdateAction;
+        view.UpdateChannelChanged += _updates.TrySelectChannel;
+        view.UpdateTokenSubmitted += _updates.VerifyAndSaveAsync;
+        view.UpdateTokenRemoved += _updates.TryRemoveToken;
         view.SetUpdateOnStartup(_checkOnStartup);
 
         _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
@@ -372,6 +375,8 @@ public partial class MainWindow : Window
         }
 
         _settingsView.CloseOpenPicker();
+        _settingsView.ClearUpdateToken();
+        _updates.CancelVerification();
         SettingsHost.Content = null;
         SettingsPage.Visibility = Visibility.Collapsed;
         _settingsView = null;
@@ -540,7 +545,7 @@ public partial class MainWindow : Window
             _trayIcon.SetUpdateMenuText(menuText);
         }
         _settingsView?.ShowUpdate(UpdateCardViewModel.Create(state, _updates.InstalledVersion,
-            _updates.SourceName, _updates.CanInstall));
+            _updates.SourceName, _updates.CanInstall, _usage.TimeFormat));
     }
 
     private void HandleUpdateAction(UpdateAction action)
@@ -582,7 +587,7 @@ public partial class MainWindow : Window
     {
         _taskbarLabel.SetTimeFormatPreference(preference);
         _usage.SetTimeFormat(preference);
-        _settingsView?.ShowAutoReset(_autoReset.Current, preference);
+        RefreshAutomationSettings();
     }
 
     private void Widget_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

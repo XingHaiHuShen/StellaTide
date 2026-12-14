@@ -414,6 +414,7 @@ public sealed class TaskbarSettingsMenuTests
         Show(UpdatePhase.Available, portable: false);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal([UpdateAction.Download, UpdateAction.Cancel, UpdateAction.Restart, UpdateAction.Manual], actions);
+        VerifyUpdateChannels(view, package);
 
         view.ShowPluginPage();
         var autoReset = Assert.IsType<CheckBox>(view.FindName("AutoResetOption"));
@@ -433,6 +434,80 @@ public sealed class TaskbarSettingsMenuTests
         Assert.True(Assert.IsType<Button>(confirmation.FindName("CancelButton")).IsDefault);
         Assert.False(Assert.IsType<AccentButton>(confirmation.FindName("ConfirmButton")).IsDefault);
         confirmation.Close();
+    }
+
+    private static void VerifyUpdateChannels(SettingsView view, UpdateRelease package)
+    {
+        var picker = Assert.IsType<ComboBox>(view.FindName("UpdateChannelPicker"));
+        var password = Assert.IsType<PasswordBox>(view.FindName("UpdateToken"));
+        var save = Assert.IsType<AccentButton>(view.FindName("VerifyTokenButton"));
+        var editor = Assert.IsType<StackPanel>(view.FindName("UpdateTokenEditor"));
+        var problem = Assert.IsType<TextBlock>(view.FindName("TokenValidationError"));
+        var warning = Assert.IsType<TextBlock>(view.FindName("UpdateChannelWarning"));
+        var quota = Assert.IsType<TextBlock>(view.FindName("UpdateTokenQuota"));
+        var changes = new List<UpdateChannel>();
+        view.UpdateChannelChanged += channel => { changes.Add(channel); return true; };
+        view.UpdateTokenSubmitted += _ => Task.FromResult<UpdateProblem?>(new(UpdateQueryFailure.InvalidToken));
+        void Show(UpdateAccess access, UpdatePhase phase = UpdatePhase.Current, UpdateProblem? error = null)
+        {
+            var state = new UpdateState(phase, package with { Quota = new UpdateQuota(4999, 5000) })
+                { Access = access, Problem = error };
+            view.ShowUpdate(UpdateCardViewModel.Create(state, package.Version, "GitHub", true));
+        }
+
+        Assert.Equal(Visibility.Collapsed, view.UpdateChannels.Visibility);
+        Show(new(false, UpdateChannel.GitHubAnonymous));
+        Assert.Equal(0, picker.SelectedIndex);
+        Assert.Equal(["GitHub (anonymous)", "GitHub (personal)"],
+            picker.Items.OfType<ComboBoxItem>().Select(i => i.Content));
+        Assert.Equal(Visibility.Collapsed, editor.Visibility);
+        picker.SelectedIndex = 1;
+        Assert.Empty(changes);
+        Assert.Equal(Visibility.Visible, editor.Visibility);
+        Assert.False(save.IsEnabled);
+        var sample = Guid.NewGuid().ToString("N");
+        password.Password = sample;
+        Assert.True(save.IsEnabled);
+        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Empty(password.Password);
+        Assert.Equal(Visibility.Visible, problem.Visibility);
+        Assert.DoesNotContain(sample, problem.Text, StringComparison.Ordinal);
+        password.Password = sample;
+        picker.SelectedIndex = 0;
+        Assert.Empty(password.Password);
+        Assert.Equal(Visibility.Collapsed, editor.Visibility);
+
+        // Starting a download from an existing anonymous result abandons unfinished setup.
+        picker.SelectedIndex = 1;
+        password.Password = sample;
+        Show(new(false, UpdateChannel.GitHubAnonymous), UpdatePhase.Ready);
+        Assert.Empty(password.Password);
+        Assert.Equal(0, picker.SelectedIndex);
+        Assert.Equal(Visibility.Collapsed, view.UpdateTokenPanel.Visibility);
+
+        Show(new(true, UpdateChannel.GitHubPersonal, Verified: true));
+        Assert.Equal(1, picker.SelectedIndex);
+        Assert.Empty(changes);
+        Assert.Equal(Visibility.Visible, quota.Visibility);
+        Assert.Contains("4,999", quota.Text, StringComparison.Ordinal);
+        Show(new(true, UpdateChannel.GitHubPersonal, Fallback: UpdateQueryFailure.InvalidToken), UpdatePhase.CheckFailed,
+            new UpdateProblem(UpdateQueryFailure.RateLimited));
+        Assert.Equal(Visibility.Visible, editor.Visibility);
+        Assert.Equal(Visibility.Collapsed, quota.Visibility);
+        Assert.Contains("invalid", warning.Text, StringComparison.Ordinal);
+        Assert.Contains("GitHub (anonymous)", view.UpdateDetail.Text, StringComparison.Ordinal);
+        password.Password = sample;
+        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains("unchanged", problem.Text, StringComparison.Ordinal);
+        password.Password = sample;
+        view.ShowPluginPage();
+        Assert.Empty(password.Password);
+        view.ShowUpdatePage();
+        Show(new(true, UpdateChannel.GitHubPersonal), UpdatePhase.Downloading);
+        Assert.False(picker.IsEnabled);
+        Show(new(true, UpdateChannel.GitHubPersonal));
+        picker.SelectedIndex = 0;
+        Assert.Equal(UpdateChannel.GitHubAnonymous, Assert.Single(changes));
     }
 
     private static void VerifyDetailedModuleOptions(SettingsView settings)

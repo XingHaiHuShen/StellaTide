@@ -59,7 +59,9 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 
 StellaTide runs locally. The Codex CLI handles sign-in, usage queries and reset requests. Each day in the token chart uses the account total when available and local counts when the account has no entry.
 
-By default, StellaTide checks GitHub once at startup for the latest stable release. You can turn this off under **Settings → Run → Updates**. Downloads start only when you choose to update. StellaTide collects no telemetry and doesn't upload conversations, usage records or diagnostic logs. [See what stays on your computer](docs/USAGE.md#local-data-and-privacy).
+By default, StellaTide checks GitHub anonymously once at startup for the latest stable release. Under **Settings → Run → Updates**, you can turn off the startup check or [use a personal GitHub token](docs/USAGE.md#update-channel) if you often hit a shared IP's rate limit. Downloads start only when you choose to update and never include your token.
+
+StellaTide collects no telemetry and doesn't upload conversations, usage records or diagnostic logs. [See what stays on your computer](docs/USAGE.md#local-data-and-privacy).
 
 ## Project and license
 

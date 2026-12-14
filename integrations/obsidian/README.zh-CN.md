@@ -6,7 +6,7 @@
 
 Bridge 是可选的 Obsidian 插件，支持 Windows 上 **Claudian 的 Codex 主会话**，不含侧边对话、分支预览和临时会话。只使用 Codex 桌面端或 CLI 时，直接运行星汐即可。
 
-> **「同步 Codex 已读状态」默认开启。** 如果你想在 Codex 侧栏保留未读标记，请在 **Obsidian → 设置 → StellaTide Bridge** 中关闭此项。星汐仍会撤下已查看的提醒。
+> **Bridge 0.3.0** 适配 [Claudian 2.3.59](https://github.com/YishenTu/claudian/releases/tag/2.3.59) 的接口。Bridge 只向星汐提供本机数据。你查看最新一轮正常完成的回复时，Claudian 会自行尝试将 Codex 会话标为已读。
 
 ## 安装与更新
 
@@ -14,12 +14,14 @@ Bridge 是可选的 Obsidian 插件，支持 Windows 上 **Claudian 的 Codex �
 
 ### 放入 Obsidian 仓库
 
-1. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-Bridge-<version>.zip`**。Bridge 与星汐主程序分开打包，使用独立的版本号。
+Bridge 与星汐主程序独立编号。星汐 v1.2.0 随附 **Bridge 0.3.0**，需单独下载。
+
+1. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-Bridge-<version>.zip`**。
 2. 解压后会得到一个 `stellatide-bridge/` 文件夹，内含 `main.js`、`manifest.json` 和 `LICENSE`。将这个文件夹复制到目标仓库的 `.obsidian/plugins/` 下，与 `realclaudian` 文件夹并列。若自定义了 Obsidian 配置目录，请相应替换 `.obsidian`。
 3. 在 **Obsidian → 设置 → 第三方插件** 中刷新列表，启用 **StellaTide Bridge**。
-4. 打开 **设置 → StellaTide Bridge**，确认 Claudian 版本旁显示 **已连接**，并按需调整已读同步开关。
+4. 在 Claudian 中打开一个 Codex 会话，再到 **设置 → StellaTide Bridge** 确认 Claudian 版本旁显示 **已连接**。
 
-**更新时**，先在 Obsidian 中停用 Bridge，用新版压缩包中的文件覆盖原有 `stellatide-bridge/` 目录中的同名文件，再启用 Bridge。保留原有的 `data.json`，即可保留同步设置。
+**更新时**，先在 Obsidian 中停用 Bridge，用新版文件覆盖原有 `stellatide-bridge/` 目录中的同名文件，再启用 Bridge。可保留旧版的 `data.json` 以便回退。0.3.0 已移除同步开关，忽略旧设置。
 
 ### 生成插件
 
@@ -31,7 +33,7 @@ node integrations/obsidian/build.js
 node --check artifacts/obsidian/stellatide-bridge/main.js
 ```
 
-这些命令会运行测试，并在 `artifacts/obsidian/stellatide-bridge/` 下生成本机安装所需的 `main.js` 和 `manifest.json`。如需生成含许可证的完整 ZIP，可改用 PowerShell 7 运行 `.\scripts\package-bridge.ps1`。
+这些命令会运行测试，并在 `artifacts/obsidian/stellatide-bridge/` 下生成本机安装所需的 `main.js` 和 `manifest.json`。如需含许可证的完整 ZIP，可改用 PowerShell 7 运行 `.\scripts\package-bridge.ps1`，生成 `artifacts/release/StellaTide-Bridge-<version>.zip`。
 
 ## 试一次联动
 
@@ -58,15 +60,11 @@ node --check artifacts/obsidian/stellatide-bridge/main.js
 
 重置标签名或关闭标签页后，只要 Claudian 仍能提供保存的标题，星汐就显示「整理资料」。悬停不会打开对话、标为已读或改写标题。
 
-### 已读同步何时生效
+### 星汐提醒与 Codex 未读标记
 
-星汐只撤下与本轮结果匹配的提醒。**Codex 会将整个会话标为已读**，所以 Bridge 在同步前还会核对以下条件。
+**星汐按轮次撤下提醒。** 当 Obsidian 在前台、会话已加载并保存完毕、最新回复可见时，Bridge 会核对会话、轮次和结果，再向星汐发送本机回执。成功回复即使重新加载过也能匹配。报错时，Bridge 需要在任务运行期间识别到对应轮次，才能确认这次失败。
 
-- Obsidian 窗口在前台，对话可见且已加载完毕，末条回复与最新结果一致。
-- Claudian 与本机 Windows 版 Codex 的连接可用，核对期间没有新回复或已读状态变化。
-- 如果有多轮未读，所有未读回复都在最近 100 轮内，且已按顺序加载。除最新一轮外，其余未读轮次都须正常完成。
-
-**手动标记的未读会保留。** 如果任务还在收尾、连接暂时不可用或查询超时，保持对话可见，Bridge 会在 8 秒内最多补查两次。每次查看最多提交一次已读更新。关闭同步会停止补查，已发出的请求仍可能完成。重新开启后，下次查看时才会尝试同步。
+**Codex 按会话标记已读。** Claudian 2.3.59 仅在你查看的回复对应最新一轮且该轮正常完成时尝试同步，保留手动标记的未读。若最新一轮报错，请在 Codex 中查看或标记已读。Bridge 不修改 Codex 的已读状态，停用 Bridge 也不会关闭 Claudian 的同步。
 
 ## 排查联动问题
 
@@ -74,16 +72,14 @@ node --check artifacts/obsidian/stellatide-bridge/main.js
 
 | 连接状态 | 含义与处理 |
 | --- | --- |
-| 已连接 | Bridge 能读取 Claudian 的状态。星汐是否正在运行、Codex 是否接受已读更新，需要分别确认 |
+| 已连接 | Bridge 能读取 Claudian 的状态。星汐是否正在运行、Codex 侧栏是否已更新，需要分别确认 |
 | 未连接 | 检查当前 Obsidian 仓库是否已安装并启用 Claudian |
-| 接口不兼容 | Claudian 缺少所需接口，Bridge 会暂停受影响的功能。请检查是否有兼容的插件更新 |
+| 接口不兼容 | Claudian 缺少所需接口，Bridge 会暂停受影响的功能。若使用旧版 Claudian，请先升级。若刚更新 Claudian，请检查是否有适配的 Bridge 版本 |
 | 暂时不可用 | 运行或写入本机文件时遇到错误。Bridge 会自动重试，恢复后请重新打开目标会话 |
 
 **已经看过，绿点或红点还在。** 安装或重载 Bridge 时，屏幕上原本显示的历史记录会保持原状。切到其他标签页再切回来，保持对话可见，等加载和保存结束。任务很快报错时，Bridge 可能来不及确认对应轮次，红点会保留到 Codex 确认已读或同一会话开始下一轮。
 
-**绿点消失了，Codex 侧栏仍有未读。** 先确认同步开关已开启。Claudian 和 Codex 桌面端通常各自运行独立的本地服务。即使已读记录已经更新，桌面端也可能要等下次刷新才撤下标记。需要立即查看时，可以在 Codex 中打开对应会话。
-
-如果标记一直保留，可在 Claudian 中切到其他标签页再切回来，保持会话可见，等最新回复加载并保存。若同步时有新回复、未读记录未加载完整，或较早的未读轮次中有报错或中断，Bridge 会保留 Codex 的未读标记。星汐仍可单独撤下本轮提醒。
+**绿点消失了，Codex 侧栏仍有未读。** 星汐收到本机回执就能撤下提醒。Claudian 和 Codex 桌面端通常各自运行独立的本地服务，侧栏可能要等下次刷新才更新。若标记一直保留，可在 Codex 中打开对应会话核对。
 
 **改名后只看到旧标题或编号。** 先确认打开的是对应的 Obsidian 仓库。多个窗口给同一会话设置了不同标签名时，Bridge 优先采用已保存的会话标题。若多个仓库提供的标题相互冲突，星汐会沿用 Codex 标题或会话编号。
 
@@ -93,4 +89,4 @@ Bridge 在本机通过 Windows 命名管道按需返回标题。关闭悬浮提�
 
 每个 Obsidian 仓库在 `%LOCALAPPDATA%\StellaTide\bridge-v1` 下保留一份状态文件，最多包含 256 条已读摘要和 64 条临时等待记录。摘要可供星汐重启后核对提醒，不会用于回写 Codex。临时记录包含会话与轮次 ID、等待状态和相关时间，超过 8 秒未更新便失效。
 
-**退出星汐后，Bridge 仍可同步 Codex 已读状态。** 要断开联动，请在 Obsidian 的 **第三方插件** 中停用或卸载 **StellaTide Bridge**。确认所有仓库都已停用后，可删除上述 `bridge-v1` 目录，清除所有仓库的联动记录。此操作会保留星汐主程序、Claudian、Codex 钩子和已经同步到 Codex 的已读状态。
+要断开与星汐的联动，请在 Obsidian 的 **第三方插件** 中停用或卸载 **StellaTide Bridge**。确认所有仓库都已停用后，可删除上述 `bridge-v1` 目录，清除所有仓库的联动记录。此操作会保留星汐主程序、Claudian、Codex 钩子和 Codex 的已读状态。

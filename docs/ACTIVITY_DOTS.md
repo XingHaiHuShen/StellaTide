@@ -59,6 +59,8 @@ Both **Compact** and **Detailed** layouts show up to six dots. StellaTide reserv
 
 In this example, **Update the docs** is a **Codex CLI** session. **2m** means StellaTide first saw the approval request two minutes ago. If the title is missing, StellaTide shows a label such as **Session 01**. An unknown source appears as **Codex**.
 
+Green and red dots show how long ago the turn ended. Restarting StellaTide preserves the original end time. Even after you close a conversation, the reminder stays until StellaTide receives a read receipt or a new turn starts in that session.
+
 For a Claudian session, [StellaTide Bridge](../integrations/obsidian/README.md) gives the open tab's custom label priority over the saved conversation title. Hover again after renaming a tab to see the new label.
 
 ### Taskbar
@@ -134,7 +136,7 @@ To remove StellaTide's hooks, run this command.
 
 StellaTide looks up session titles and sources only on hover and discards them when the popup closes. It matches questions and replies by ID in memory. The widget never stores or uploads conversation text, reads authentication secrets, changes read status or decides whether to approve a request.
 
-By default, the optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin also marks verified replies you view in Claudian as read in Codex. Turn off **Sync Codex read status** in the plugin settings if you want those visits to clear only StellaTide's reminders.
+The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin sends a local receipt for the exact turn you viewed, so StellaTide can dismiss its green or red dot. Claudian handles Codex read status independently. If the latest turn failed, open the conversation in Codex to clear its unread badge.
 
 ### Runtime behavior and recovery
 
