@@ -40,7 +40,8 @@ and can differ from the widget version.
 Verify that the ZIP contains exactly `stellatide-bridge/main.js`,
 `stellatide-bridge/manifest.json` and `stellatide-bridge/LICENSE`. The folder
 should be ready to copy into a vault's `.obsidian/plugins/` directory.
-Keep existing `data.json` settings when [updating Bridge](../integrations/obsidian/README.md#install-and-update).
+When [updating Bridge](../integrations/obsidian/README.md#install-and-update),
+leave any existing `data.json` in place for rollback. Bridge 0.3.0 ignores the old sync preference.
 
 ## Publish a version
 

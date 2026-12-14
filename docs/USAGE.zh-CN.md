@@ -176,7 +176,7 @@
 
 [检查更新](#软件更新)时，星汐向 GitHub 查询公开的版本信息。只有点击 **下载更新** 后才会获取更新包。更新请求不含 Codex 账号指纹或会话数据。
 
-[StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 是可选的 Obsidian 插件，默认会将核对过的 Claudian 回复同步为 Codex 已读。只想撤下星汐提醒时，可在 Obsidian 的插件设置里关闭 **同步 Codex 已读状态**。
+可选的 Obsidian 插件 [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 在本机向星汐提供查看回执、等待授权或回答的状态，以及悬停时请求的标题。从 Bridge 0.3.0 起，Claudian 独立处理 Codex 已读状态。
 
 <details>
 <summary>查看 %LOCALAPPDATA%\StellaTide 中的文件用途</summary>

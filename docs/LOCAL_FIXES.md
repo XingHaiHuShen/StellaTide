@@ -175,7 +175,10 @@ node --check artifacts/obsidian/stellatide-bridge/main.js
 
 For changes to Claudian integration, use the [live check](../integrations/obsidian/README.md#try-it-out)
 in a test vault. Check that the matching reminder clears, an unrelated one stays
-and a renamed tab appears on the next hover. Test native read sync both on and off.
+and a renamed tab appears on the next hover. Check that queued input defers a
+receipt and that approval and question indicators clear as each request settles.
+Bridge sends no read updates to Codex. Check its local receipts independently
+of the Codex sidebar, which can change through Claudian's own read sync.
 
 ### Local installation and rollback
 

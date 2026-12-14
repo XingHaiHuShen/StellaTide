@@ -30,8 +30,8 @@ flowchart TB
 ```
 
 Bridge supplies three kinds of data to the widget. Waits and receipts arrive
-through local files. Title lookups use a separate pipe on hover. Bridge can also
-update read status through Claudian's own connection to Codex.
+through local files. Title lookups use a separate pipe on hover. Claudian
+handles Codex read status independently.
 
 ## Project layout
 
@@ -289,17 +289,12 @@ in the same session supersedes it. A delayed reply cannot dismiss a newer result
   Claudian title, then the Codex name and finally a local session number. Closing
   the popup releases the names. Cancelling the lookup leaves other activity
   requests intact.
-- **Native read sync.** Only the companion can advance Codex's read position.
-  By default, a fresh visible visit in Claudian triggers a check of the unread
-  range and a revision-guarded update through Claudian's existing connection.
-  The existing sampling loop can repeat a transient preflight up to twice
-  within eight seconds. Each check verifies the same view and turn and keeps
-  the first observed unread range and revision. A submitted write is never
-  repeated during that visit. Stored receipts cannot authorize a write.
-  Turning sync off still lets Bridge clear the widget's own reminders.
-  Separate app-server processes can share a durable read position without
-  receiving each other's change notifications. The desktop sidebar can
-  therefore lag behind a successful update.
+- **Read status.** Bridge 0.3.0 issues no Codex requests. It checks the
+  visible reply in the focused Obsidian window and requires a verified live
+  session to confirm a failure. [Claudian 2.3.59](https://github.com/YishenTu/claudian/pull/2417)
+  independently attempts a revision-guarded read update for the latest
+  successful reply and preserves manual unread marks. The desktop sidebar
+  can lag behind a successful update across separate app-server processes.
 
 See [activity recovery](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) for
 timing, event names and limits.
@@ -313,7 +308,7 @@ timing, event names and limits.
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Worker scheduling](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
 | Windows activity and Bridge input | [Session transitions](../tests/StellaTide.Tests/CodexActivityMonitorTests.cs), [snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
-| Obsidian companion | [Node.js tests](../integrations/obsidian/tests) exercise the Claudian adapter, read sync, settings, title matching and transport with fixtures. |
+| Obsidian companion | [Node.js tests](../integrations/obsidian/tests) exercise the Claudian adapter, local receipts, connection status, title matching and transport with fixtures. |
 
 For a change to the shared file format or title protocol, run both suites.
 The [maintenance checklist](LOCAL_FIXES.md#validation-and-maintenance) covers

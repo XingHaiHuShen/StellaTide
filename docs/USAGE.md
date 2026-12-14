@@ -178,7 +178,7 @@ StellaTide checks usage and submits reset requests through the locally installed
 
 When [checking for updates](#software-update), StellaTide requests public release details from GitHub. It fetches the package only after you click **Download update**. These requests exclude your Codex account fingerprint and session data.
 
-[StellaTide Bridge](../integrations/obsidian/README.md) is an optional Obsidian plugin. By default, when Bridge verifies that you've viewed the latest reply in Claudian, it marks the conversation as read in Codex. To clear only StellaTide reminders, turn off **Sync Codex read status** in the plugin's Obsidian settings.
+The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin provides local receipts, wait states for approvals and questions, and titles on hover. Bridge 0.3.0 leaves Codex read status to Claudian.
 
 <details>
 <summary>Files in %LOCALAPPDATA%\StellaTide</summary>

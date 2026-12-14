@@ -9,6 +9,22 @@ namespace StellaTide.Tests;
 public sealed class SessionActivityDetailsTests
 {
     [Fact]
+    public void RestoredResultTimeSurvivesReorderingAndDoesNotLeakIntoANewLiveState()
+    {
+        var details = new SessionActivityDetails();
+        var now = DateTimeOffset.UnixEpoch.AddDays(2);
+        var result = new CodexSessionActivity("s", "last", CodexTurnStatus.Completed, now.AddMinutes(-73));
+        var other = new CodexSessionActivity("t", "future", CodexTurnStatus.Failed, now.AddSeconds(30));
+        details.Update([result, other], now);
+        details.Update([other, result], now.AddMinutes(1));
+        Assert.Equal("Completed · 1h 14m ago", details.Describe("s", null, now.AddMinutes(1)).Status);
+        Assert.Equal("Failed · 0s ago", details.Describe("t", null, now.AddSeconds(-1)).Status);
+
+        details.Update([result with { TurnId = "next", Status = CodexTurnStatus.Running }], now.AddMinutes(2));
+        Assert.Equal("Running for 5s", details.Describe("s", null, now.AddMinutes(2).AddSeconds(5)).Status);
+    }
+
+    [Fact]
     public void TitleAndSourceStaySeparateFromTheStateClockAndLocalNumber()
     {
         var original = Strings.Current.Culture;

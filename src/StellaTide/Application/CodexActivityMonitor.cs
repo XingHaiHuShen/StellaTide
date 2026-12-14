@@ -1,6 +1,7 @@
 namespace StellaTide.Application;
 
-public sealed record CodexSessionActivity(string SessionId, string TurnId, CodexTurnStatus Status);
+public sealed record CodexSessionActivity(
+    string SessionId, string TurnId, CodexTurnStatus Status, DateTimeOffset? ResultAt = null);
 
 public sealed class CodexActivityMonitor : IAsyncDisposable
 {
@@ -42,7 +43,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         CodexActivitySignal Origin, long Order, CodexTurnStatus Status, bool Observed,
         bool FromHook, DateTimeOffset? Expires = null, bool Corroborated = false,
         int Misses = 0, DateTimeOffset? RetryAt = null, long ProgressTicks = 0, long? ApprovalTicks = null,
-        long BatchCompletedTicks = 0, bool QuestionsPending = false)
+        long BatchCompletedTicks = 0, bool QuestionsPending = false, DateTimeOffset? ResultAt = null)
     {
         public bool Result => Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed;
         public bool Pending => Expires is not null;
@@ -51,7 +52,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         public long TurnOrderTicks => (Pending || Result) && Origin.Kind == CodexActivitySignalKind.TurnStarted &&
             Origin.TimestampTicks > 0 ? Origin.TimestampTicks : ProgressTicks;
         public CodexSessionActivity? Display => Pending || RetryAt is not null || Result && !Observed
-            ? null : new(Origin.SessionId, Origin.TurnId!, Status);
+            ? null : new(Origin.SessionId, Origin.TurnId!, Status, ResultAt);
     }
 
     public CodexActivityMonitor(
@@ -166,7 +167,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                         continue;
                     }
                     _turns[reminder.SessionId] = new(origin, ++_nextOrder, reminder.Status,
-                        Observed: false, FromHook: false, ProgressTicks: reminder.TimestampTicks);
+                        Observed: false, FromHook: false, ProgressTicks: reminder.TimestampTicks,
+                        ResultAt: new DateTimeOffset(reminder.TimestampTicks, TimeSpan.Zero));
                 }
                 if (_turns.Count > 0 || _remindersChanged)
                 {
@@ -688,7 +690,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             }
             _remindersChanged = false;
             reminders = _turns.Values.Where(t => t.Result).OrderBy(t => t.Order)
-                .Select(t => new ActivityReminder(t.Origin.SessionId, t.Origin.TurnId!, t.Status, t.ProgressTicks))
+                .Select(t => new ActivityReminder(t.Origin.SessionId, t.Origin.TurnId!, t.Status,
+                    t.ResultAt?.UtcTicks ?? t.ProgressTicks))
                 .ToArray();
         }
         _reminderStore.Save(reminders);
@@ -697,14 +700,14 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     private async Task<string?> CheckTurnAsync(TrackedTurn turn, CancellationToken cancellationToken)
     {
         var start = turn.Origin;
-        CodexTurnStatus status;
+        CodexTurnObservation observation;
         string? failure = null;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, _lifetime.Token);
             timeout.CancelAfter(_requestTimeout);
-            status = await _completionReader!.ReadStatusAsync(start.SessionId, start.TurnId!, timeout.Token)
+            observation = await _completionReader!.ReadStatusAsync(start.SessionId, start.TurnId!, timeout.Token)
                 .ConfigureAwait(false);
             timeout.Token.ThrowIfCancellationRequested();
         }
@@ -715,7 +718,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            status = CodexTurnStatus.Unknown;
+            observation = new(CodexTurnStatus.Unknown);
             failure = ex.GetType().Name;
         }
 
@@ -726,6 +729,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 return null;
             }
 
+            var status = observation.Status;
             // An approval pauses a live turn. A separate app-server can report
             // inProgress or notLoaded during the entire wait.
             if (turn.ApprovalTicks is not null && status is
@@ -772,9 +776,18 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             var show = turn.Observed && turn.RetryAt is null &&
                 status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
                 !_bridge.WasRead(start.SessionId, start.TurnId!, status);
+            // Codex reports whole seconds. Keep the finer Stop timestamp only for
+            // that same second. Without Stop, progress may be the start of a long turn.
+            var resultAt = observation.CompletedAt;
+            if (turn.Pending && resultAt is { } end &&
+                turn.ProgressTicks - end.UtcTicks is >= 0 and < TimeSpan.TicksPerSecond)
+            {
+                resultAt = new DateTimeOffset(turn.ProgressTicks, TimeSpan.Zero);
+            }
             SetTurn(start.SessionId, show ? turn with
             {
                 Status = status,
+                ResultAt = resultAt,
                 Expires = null,
                 ApprovalTicks = null,
                 QuestionsPending = false,

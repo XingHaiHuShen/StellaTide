@@ -12,7 +12,9 @@ public enum CodexTurnStatus
     WaitingForAnswer
 }
 
+public readonly record struct CodexTurnObservation(CodexTurnStatus Status, DateTimeOffset? CompletedAt = null);
+
 public interface ICodexTurnCompletionReader
 {
-    Task<CodexTurnStatus> ReadStatusAsync(string sessionId, string turnId, CancellationToken cancellationToken);
+    Task<CodexTurnObservation> ReadStatusAsync(string sessionId, string turnId, CancellationToken cancellationToken);
 }

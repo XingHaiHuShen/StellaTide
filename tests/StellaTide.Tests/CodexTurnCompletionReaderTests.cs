@@ -18,7 +18,7 @@ public sealed class CodexTurnCompletionReaderTests
         var result = reader.ReadStatusAsync("session", "target-turn", CancellationToken.None);
         if (notLoaded)
         {
-            Assert.Equal(CodexTurnStatus.NotLoaded, await result);
+            Assert.Equal(new CodexTurnObservation(CodexTurnStatus.NotLoaded), await result);
         }
         else
         {
@@ -39,7 +39,7 @@ public sealed class CodexTurnCompletionReaderTests
     {
         await using var session = new FakeSession(json);
         var reader = new CodexTurnCompletionReader(session);
-        Assert.Equal(CodexTurnStatus.Unknown,
+        Assert.Equal(new CodexTurnObservation(CodexTurnStatus.Unknown),
             await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
     }
 
@@ -48,7 +48,7 @@ public sealed class CodexTurnCompletionReaderTests
     {
         await using var session = new FakeSession("""{"data":[{"id":"target-turn","status":"inProgress"}]}""");
         var reader = new CodexTurnCompletionReader(session);
-        Assert.Equal(CodexTurnStatus.Running,
+        Assert.Equal(new CodexTurnObservation(CodexTurnStatus.Running),
             await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
     }
 
@@ -59,7 +59,7 @@ public sealed class CodexTurnCompletionReaderTests
             """{ "data": [{"id":"newer", "status":"inProgress"}], "nextCursor":"older" }""",
             """{ "data": [{"id":"target-turn", "status":"completed", "completedAt":1789463298}], "nextCursor":null }""");
         var reader = new CodexTurnCompletionReader(session);
-        Assert.Equal(CodexTurnStatus.Completed,
+        Assert.Equal(new CodexTurnObservation(CodexTurnStatus.Completed, DateTimeOffset.FromUnixTimeSeconds(1789463298)),
             await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
         Assert.Equal("older", session.LastParameters.GetProperty("cursor").GetString());
     }
@@ -70,7 +70,7 @@ public sealed class CodexTurnCompletionReaderTests
         const string page = """{"data":[],"nextCursor":"again"}""";
         await using var session = new FakeSession(page, page);
         var reader = new CodexTurnCompletionReader(session);
-        Assert.Equal(CodexTurnStatus.Unknown,
+        Assert.Equal(new CodexTurnObservation(CodexTurnStatus.Unknown),
             await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
         Assert.Equal("again", session.LastParameters.GetProperty("cursor").GetString());
     }
@@ -94,6 +94,7 @@ public sealed class CodexTurnCompletionReaderTests
     [InlineData("failed", "null", CodexTurnStatus.Unknown)]
     [InlineData("failed", "0", CodexTurnStatus.Unknown)]
     [InlineData("completed", "-1", CodexTurnStatus.Unknown)]
+    [InlineData("completed", "253402300800", CodexTurnStatus.Unknown)]
     [InlineData("interrupted", "1.5", CodexTurnStatus.Unknown)]
     [InlineData("inProgress", "null", CodexTurnStatus.Running)]
     [InlineData("inProgress", "1789463298", CodexTurnStatus.Unknown)]
@@ -103,14 +104,17 @@ public sealed class CodexTurnCompletionReaderTests
     {
         await using var session = new FakeSession($$"""
             { "data": [
-              { "id": "another-turn", "status": "completed", "completedAt": 1789463298 },
+              { "id": "another-turn", "status": "completed", "completedAt": 1789463000 },
               { "id": "target-turn", "status": "{{status}}", "completedAt": {{completedAt}},
                 "itemsView": "notLoaded", "items": [] }
             ], "nextCursor": null }
             """);
         var reader = new CodexTurnCompletionReader(session);
 
-        Assert.Equal(expected, await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
+        var result = await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None);
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(expected is CodexTurnStatus.Completed or CodexTurnStatus.Failed or CodexTurnStatus.Interrupted
+            ? DateTimeOffset.FromUnixTimeSeconds(1789463298) : (DateTimeOffset?)null, result.CompletedAt);
     }
 
     private sealed class FakeSession(params string[] results) : ICodexAppServerSession

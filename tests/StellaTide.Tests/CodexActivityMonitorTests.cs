@@ -1,4 +1,5 @@
 using StellaTide.Application;
+using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Tests;
 
@@ -306,6 +307,67 @@ public sealed class CodexActivityMonitorTests
         await monitor.ReconcileAsync();
         Assert.Empty(store.Load());
         Assert.Empty(monitor.Sessions);
+    }
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData(357, 357)]
+    [InlineData(4000, 0)]
+    public async Task ResultUsesConfirmedEndEvenWhenStopIsMissingOrDelayed(int? stopDelayMs, int expectedFractionMs)
+    {
+        var clock = new ManualClock();
+        var started = clock.GetUtcNow();
+        var completed = DateTimeOffset.FromUnixTimeSeconds(started.AddHours(2).ToUnixTimeSeconds());
+        var store = new MemoryReminders();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed), completed);
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(6),
+            clock: clock, reminderStore: store);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "long", started.UtcTicks));
+        clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(5));
+        if (stopDelayMs is { } delay)
+        {
+            source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "long", completed.AddMilliseconds(delay).UtcTicks));
+        }
+        await monitor.ReconcileAsync();
+
+        var expected = completed.AddMilliseconds(expectedFractionMs);
+        Assert.Equal(expected, Assert.Single(monitor.Sessions).ResultAt);
+        Assert.Equal(expected.UtcTicks, Assert.Single(store.Load()).TimestampTicks);
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "next", clock.GetUtcNow().UtcTicks));
+        Assert.Null(Assert.Single(monitor.Sessions).ResultAt);
+    }
+
+    [Theory]
+    [InlineData(CodexTurnStatus.Completed, CodexReadState.Unread, "Completed")]
+    [InlineData(CodexTurnStatus.Failed, CodexReadState.Unavailable, "Failed")]
+    public async Task RestartKeepsOriginalResultAgeUntilTheMatchingBridgeReceiptArrives(
+        CodexTurnStatus status, CodexReadState readState, string label)
+    {
+        var finished = new DateTimeOffset(2026, 1, 1, 23, 3, 15, TimeSpan.FromHours(8));
+        var restart = finished.AddHours(9).AddMinutes(21).AddSeconds(40);
+        var store = new MemoryReminders();
+        store.Save([new("s", "previous", status, finished.UtcTicks)]);
+        var bridge = ActivityBridgeSnapshot.Empty;
+        var receipts = new FakeReadStateReader((_, _) => Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(
+            new Dictionary<string, CodexReadState> { ["s"] = readState }));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Unknown));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readStateReader: receipts, reminderStore: store, readBridge: () => bridge);
+        await monitor.StartAsync();
+        await monitor.ReconcileAsync();
+        Assert.False(monitor.IsActive);
+        var details = new SessionActivityDetails();
+        details.Update(monitor.Sessions, restart);
+        Assert.Equal($"{label} · 9h 22m ago", details.Describe("s", null, restart.AddSeconds(20)).Status);
+
+        bridge = BridgeReceipt("s", "previous", status);
+        monitor.RefreshBridge();
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.Empty(store.Load());
     }
 
     [Fact]
@@ -1297,11 +1359,12 @@ public sealed class CodexActivityMonitorTests
     }
 
     private sealed class FakeCompletionReader(
-        Func<string, string, CancellationToken, Task<CodexTurnStatus>> read) : ICodexTurnCompletionReader
+        Func<string, string, CancellationToken, Task<CodexTurnStatus>> read,
+        DateTimeOffset? completedAt = null) : ICodexTurnCompletionReader
     {
-        public Task<CodexTurnStatus> ReadStatusAsync(
+        public async Task<CodexTurnObservation> ReadStatusAsync(
             string sessionId, string turnId, CancellationToken cancellationToken) =>
-            read(sessionId, turnId, cancellationToken);
+            new(await read(sessionId, turnId, cancellationToken), completedAt);
     }
 
     private sealed class MemoryReminders : IActivityReminderStore

@@ -32,7 +32,11 @@ internal sealed class SessionActivityDetails
             var previous = _entries.GetValueOrDefault(session.SessionId);
             if (previous?.Session != session)
             {
-                _entries[session.SessionId] = new(previous?.Number ?? ++_nextNumber, session, now);
+                // Only results carry their clock across restarts. A live state
+                // starts when the widget first observes the transition.
+                var since = session.Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
+                    session.ResultAt is { } resultAt && resultAt < now ? resultAt : now;
+                _entries[session.SessionId] = new(previous?.Number ?? ++_nextNumber, session, since);
             }
         }
     }
