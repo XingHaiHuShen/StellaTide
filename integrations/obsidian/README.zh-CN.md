@@ -14,9 +14,9 @@ Bridge 是可选的 Obsidian 插件，支持 Windows 上 **Claudian 的 Codex �
 
 ### 放入 Obsidian 仓库
 
-Bridge 与星汐主程序独立编号。星汐 v1.1.0 附带的 Bridge 0.2.3 有单独的已读同步开关，无法识别 Claudian 2.3.59 的消息队列。
+Bridge 与星汐主程序独立编号。星汐 v1.2.0 随附 **Bridge 0.3.0**，需单独下载。
 
-1. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-Bridge-<version>.zip`**。如果发布页仍是 0.2.x，请按下方的[构建说明](#生成插件)从本版源码生成 0.3.0 的完整 ZIP。
+1. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-Bridge-<version>.zip`**。
 2. 解压后会得到一个 `stellatide-bridge/` 文件夹，内含 `main.js`、`manifest.json` 和 `LICENSE`。将这个文件夹复制到目标仓库的 `.obsidian/plugins/` 下，与 `realclaudian` 文件夹并列。若自定义了 Obsidian 配置目录，请相应替换 `.obsidian`。
 3. 在 **Obsidian → 设置 → 第三方插件** 中刷新列表，启用 **StellaTide Bridge**。
 4. 在 Claudian 中打开一个 Codex 会话，再到 **设置 → StellaTide Bridge** 确认 Claudian 版本旁显示 **已连接**。

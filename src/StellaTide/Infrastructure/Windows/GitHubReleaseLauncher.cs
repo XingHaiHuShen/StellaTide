@@ -8,6 +8,9 @@ internal static class GitHubReleaseLauncher
     internal const string RepositoryUrl = "https://github.com/XingHaiHuShen/StellaTide";
     internal const string ReleasesUrl = RepositoryUrl + "/releases";
     internal const string LicenseUrl = RepositoryUrl + "/blob/main/LICENSE";
+    internal const string CreateTokenUrl = "https://github.com/settings/personal-access-tokens/new?name=StellaTide";
+
+    public static bool TryCreateToken() => TryOpen(CreateTokenUrl);
 
     public static bool TryOpenReleases() => TryOpen(ReleasesUrl);
 

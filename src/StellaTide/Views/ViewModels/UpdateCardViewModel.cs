@@ -1,3 +1,4 @@
+using StellaTide.Application;
 using StellaTide.Application.Updates;
 using StellaTide.Localization;
 
@@ -17,7 +18,18 @@ internal sealed record UpdateCardViewModel(
     string Title, string Detail, string ButtonText, UpdateAction Action,
     string Notes = "", double? Progress = null, bool ShowManualLink = false)
 {
-    internal static UpdateCardViewModel Create(UpdateState state, Version installed, string source, bool canInstall)
+    internal UpdateChannelViewModel? Channels { get; init; }
+
+    internal static UpdateCardViewModel Create(UpdateState state, Version installed, string source, bool canInstall,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
+    {
+        var channels = UpdateChannelViewModel.Create(state, timeFormat);
+        if (channels is not null) source = channels.ActiveSource;
+        return CreateCard(state, installed, source, canInstall, timeFormat) with { Channels = channels };
+    }
+
+    private static UpdateCardViewModel CreateCard(UpdateState state, Version installed, string source, bool canInstall,
+        TimeFormatPreference timeFormat)
     {
         var release = state.Release;
         var version = release?.Version;
@@ -30,6 +42,8 @@ internal sealed record UpdateCardViewModel(
         return state.Phase switch
         {
             UpdatePhase.Checking => new(Strings.Get("Update_Checking"), source, cancel, UpdateAction.Cancel),
+            UpdatePhase.VerifyingToken => new(Strings.Get("Update_VerifyingToken"), Strings.Get("Update_Personal"),
+                cancel, UpdateAction.Cancel),
             UpdatePhase.Current => new(Strings.Get("Update_Current"), $"{installed} · {source}", check, UpdateAction.Check),
             UpdatePhase.Ahead => new(Strings.Get("Update_Ahead"), $"{installed} · {source} {version}", check, UpdateAction.Check),
             UpdatePhase.Available when !canInstall => new(Strings.Format("Update_Available", version),
@@ -43,7 +57,8 @@ internal sealed record UpdateCardViewModel(
                 Strings.Get("Update_Restart"), UpdateAction.Restart, notes),
             UpdatePhase.Installing or UpdatePhase.Restarting => new(Strings.Get("Update_Installing"),
                 Strings.Get("Update_MainOnly"), string.Empty, UpdateAction.None, notes),
-            UpdatePhase.CheckFailed => new(Strings.Get("Update_CheckFailed"), Strings.Format("Update_SourceError", source),
+            UpdatePhase.CheckFailed => new(Strings.Get("Update_CheckFailed"),
+                UpdateChannelViewModel.DescribeProblem(state.Problem, source, timeFormat),
                 retry, UpdateAction.Check, ShowManualLink: true),
             UpdatePhase.DownloadFailed => new(Strings.Get("Update_DownloadFailed"), Strings.Get("Update_DownloadHelp"),
                 retry, UpdateAction.Download, notes, ShowManualLink: true),

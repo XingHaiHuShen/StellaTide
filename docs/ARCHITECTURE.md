@@ -187,6 +187,16 @@ The update path uses no Codex session or credentials.
   public release. `UpdatePackageDownloader` restricts redirects and checks the size
   and SHA-256 before making the file available. Another source can implement the same
   contract and its own URL policy without changing the UI or installer.
+- `IPersonalUpdateSource` extends `IUpdateSource` for authenticated version checks.
+  GitHub checks default to anonymous. In personal mode, `GitHubUpdateSource` adds
+  the token only to the request for `/repos/XingHaiHuShen/StellaTide/releases/latest`
+  on `api.github.com`. Package downloads and redirects carry no token.
+- `UpdateService` verifies a new token before replacing the saved one.
+  `IUpdateTokenStore` persists the channel preference and token in
+  `update-token.bin`. Windows DPAPI encrypts the token for `CurrentUser`.
+  If the saved token is invalid, unreadable or unverified, the service reports
+  the reason and tries one anonymous check, preserving the preference. Rate
+  limits do not trigger retries.
 - `IUpdateInstaller` owns the platform-specific handoff. `WindowsUpdateInstaller`
   checks the digest again, extracts only the three packaged files and verifies the
   executable's architecture, product and version. The backup copy of the running

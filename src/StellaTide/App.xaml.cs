@@ -87,7 +87,9 @@ public partial class App : System.Windows.Application, IDisposable
                 usagePreviewEnabled ? null : new AutoResetPreferenceStore());
             _clockMonitor = new SystemClockMonitor(_autoReset.Recheck);
             _updateSource = new GitHubUpdateSource();
-            _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(), typeof(App).Assembly.GetName().Version!);
+            _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(),
+                typeof(App).Assembly.GetName().Version!,
+                usagePreviewEnabled ? null : new PersonalUpdateChannel(_updateSource, new UpdateTokenStore()));
 
             void Post(Action action)
             {

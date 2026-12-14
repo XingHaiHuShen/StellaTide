@@ -137,6 +137,37 @@
   <data name="Update_Title" xml:space="preserve"><value>软件更新</value></data>
   <data name="Update_Check" xml:space="preserve"><value>检查更新</value></data>
   <data name="Update_Startup" xml:space="preserve"><value>启动时检查更新</value></data>
+  <data name="Update_Channel" xml:space="preserve"><value>更新渠道</value></data>
+  <data name="Update_Anonymous" xml:space="preserve"><value>GitHub 匿名</value></data>
+  <data name="Update_Personal" xml:space="preserve"><value>GitHub 个人</value></data>
+  <data name="Update_TokenName" xml:space="preserve"><value>GitHub 个人访问令牌</value></data>
+  <data name="Update_TokenSetup" xml:space="preserve"><value>GitHub Token · 验证后启用个人渠道</value></data>
+  <data name="Update_VerifyToken" xml:space="preserve"><value>验证并保存</value></data>
+  <data name="Update_VerifyingToken" xml:space="preserve"><value>正在验证令牌…</value></data>
+  <data name="Update_ReplaceTokenTitle" xml:space="preserve"><value>更换 GitHub Token</value></data>
+  <data name="Update_ReplaceToken" xml:space="preserve"><value>更换</value></data>
+  <data name="Update_RemoveToken" xml:space="preserve"><value>移除</value></data>
+  <data name="Update_TokenRemoved" xml:space="preserve"><value>已移除个人令牌</value></data>
+  <data name="Update_TokenRetained" xml:space="preserve"><value>已保留个人令牌</value></data>
+  <data name="Update_TokenSaved" xml:space="preserve"><value>个人令牌已保存</value></data>
+  <data name="Update_TokenVerified" xml:space="preserve"><value>个人令牌已验证</value></data>
+  <data name="Update_CreateToken" xml:space="preserve"><value>创建令牌</value></data>
+  <data name="Update_TokenPermission" xml:space="preserve"><value>只需公开仓库的只读权限。</value></data>
+  <data name="Update_TokenPrivacy" xml:space="preserve"><value>仅用于查询版本，由当前 Windows 账户加密保存。</value></data>
+  <data name="Update_PersonalQuota" xml:space="preserve"><value>GitHub 账号共享额度剩余 {0:N0} / {1:N0} 次</value></data>
+  <data name="Update_InvalidFallback" xml:space="preserve"><value>已保存的令牌已失效。本次已尝试匿名查询。</value></data>
+  <data name="Update_UnreadableFallback" xml:space="preserve"><value>无法读取或解密已保存的令牌。本次已尝试匿名查询。</value></data>
+  <data name="Update_UnverifiedFallback" xml:space="preserve"><value>无法确认个人额度。本次已尝试匿名查询。</value></data>
+  <data name="Update_LimitedUntil" xml:space="preserve"><value>{0} 请求受限，请在 {1} 后重试。</value></data>
+  <data name="Update_Limited" xml:space="preserve"><value>{0} 请求受限，请稍后重试。</value></data>
+  <data name="Update_Denied" xml:space="preserve"><value>{0} 拒绝了本次请求，请稍后重试。</value></data>
+  <data name="Update_TokenInvalid" xml:space="preserve"><value>令牌无效或已过期，请检查后重试。</value></data>
+  <data name="Update_TokenUnverified" xml:space="preserve"><value>GitHub 未确认个人额度，请检查网络或代理设置。</value></data>
+  <data name="Update_TokenSaveFailed" xml:space="preserve"><value>验证通过，但无法加密保存令牌。</value></data>
+  <data name="Update_KeptToken" xml:space="preserve"><value>{0}已保留原令牌。</value></data>
+  <data name="Update_ChannelSaveFailed" xml:space="preserve"><value>无法保存渠道选择，已保留原设置。</value></data>
+  <data name="Update_RemoveFailed" xml:space="preserve"><value>无法移除令牌，请检查本机文件权限。</value></data>
+  <data name="Update_Busy" xml:space="preserve"><value>另一项更新操作正在进行，请稍后重试。</value></data>
   <data name="Update_Installed" xml:space="preserve"><value>当前版本 {0}</value></data>
   <data name="Update_Stable" xml:space="preserve"><value>{0} · 正式版</value></data>
   <data name="Update_Checking" xml:space="preserve"><value>正在检查更新…</value></data>

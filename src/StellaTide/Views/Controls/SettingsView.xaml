@@ -523,6 +523,84 @@
                                     <Run Text="{localization:Loc Update_Manual}" />
                                 </Hyperlink>
                             </TextBlock>
+                            <StackPanel x:Name="UpdateChannels" Visibility="Collapsed">
+                                <TextBlock x:Name="UpdateChannelWarning" Visibility="Collapsed" Margin="0,0,0,8"
+                                           Style="{StaticResource SupportingText}" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource NoticeForegroundBrush}" AutomationProperties.LiveSetting="Polite" />
+                                <Border Style="{StaticResource PreferenceDivider}" />
+                                <DockPanel Style="{StaticResource PreferenceRow}">
+                                    <ComboBox x:Name="UpdateChannelPicker" DockPanel.Dock="Right" Width="158"
+                                              Style="{StaticResource SettingsPicker}"
+                                              AutomationProperties.Name="{localization:Loc Update_Channel}"
+                                              SelectionChanged="UpdateChannelPicker_OnSelectionChanged">
+                                        <ComboBoxItem x:Name="AnonymousUpdateOption" Content="{localization:Loc Update_Anonymous}" />
+                                        <ComboBoxItem x:Name="PersonalUpdateOption" Content="{localization:Loc Update_Personal}" />
+                                    </ComboBox>
+                                    <TextBlock Text="{localization:Loc Update_Channel}" Style="{StaticResource PreferenceLabel}" />
+                                </DockPanel>
+                                <StackPanel x:Name="UpdateTokenPanel" Visibility="Collapsed" Margin="0,0,0,9">
+                                    <Border Style="{StaticResource PreferenceDivider}" />
+                                    <DockPanel Margin="0,8,0,0" MinHeight="20">
+                                        <TextBlock x:Name="RemoveTokenLink" DockPanel.Dock="Right"
+                                                   Margin="12,0,0,0" VerticalAlignment="Center">
+                                            <Hyperlink Click="RemoveToken_OnClick" Foreground="{DynamicResource AccentDataBrush}">
+                                                <Run Text="{localization:Loc Update_RemoveToken}" />
+                                            </Hyperlink>
+                                        </TextBlock>
+                                        <TextBlock x:Name="EditTokenLink" DockPanel.Dock="Right"
+                                                   Margin="8,0,0,0" VerticalAlignment="Center">
+                                            <Hyperlink Click="EditToken_OnClick" Foreground="{DynamicResource AccentDataBrush}">
+                                                <Run x:Name="EditTokenText" />
+                                            </Hyperlink>
+                                        </TextBlock>
+                                        <Ellipse x:Name="VerifiedTokenDot" Width="6" Height="6" Margin="0,0,6,0"
+                                                 VerticalAlignment="Center" Fill="{DynamicResource ActivityCompletedBrush}" />
+                                        <TextBlock x:Name="UpdateTokenStatus" TextWrapping="Wrap" VerticalAlignment="Center"
+                                                   AutomationProperties.LiveSetting="Polite" />
+                                    </DockPanel>
+                                    <StackPanel x:Name="UpdateTokenEditor" Visibility="Collapsed">
+                                        <DockPanel Margin="0,6,0,7">
+                                            <controls:AccentButton x:Name="VerifyTokenButton" DockPanel.Dock="Right"
+                                                                   Content="{localization:Loc Update_VerifyToken}"
+                                                                   Height="29" Padding="10,0" Margin="6,0,0,0"
+                                                                   IsEnabled="False" Style="{StaticResource PrimaryDialogButton}"
+                                                                   Click="VerifyToken_OnClick" />
+                                            <Border Background="{DynamicResource DialogSurfaceBrush}" CornerRadius="6"
+                                                    BorderThickness="1" Padding="7,0">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentDataBrush}" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <PasswordBox x:Name="UpdateToken" MaxLength="4096" BorderThickness="0"
+                                                             AutomationProperties.Name="{localization:Loc Update_TokenName}"
+                                                             Background="Transparent" Foreground="{DynamicResource TextPrimary}"
+                                                             CaretBrush="{DynamicResource TextPrimary}" VerticalContentAlignment="Center"
+                                                             InputMethod.IsInputMethodEnabled="False" PasswordChanged="UpdateToken_OnChanged"
+                                                             KeyDown="UpdateToken_OnKeyDown" Unloaded="UpdateToken_OnUnloaded" />
+                                            </Border>
+                                        </DockPanel>
+                                        <TextBlock x:Name="TokenValidationError" Margin="0,0,0,6" Visibility="Collapsed"
+                                                   Style="{StaticResource SupportingText}" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource NoticeForegroundBrush}" AutomationProperties.LiveSetting="Polite" />
+                                        <TextBlock TextWrapping="Wrap" Style="{StaticResource SupportingText}">
+                                            <Hyperlink Click="CreateToken_OnClick" Foreground="{DynamicResource AccentDataBrush}">
+                                                <Run Text="{localization:Loc Update_CreateToken}" />
+                                            </Hyperlink>
+                                            <Run Text="{localization:Loc Update_TokenPermission}" />
+                                        </TextBlock>
+                                        <TextBlock Text="{localization:Loc Update_TokenPrivacy}" TextWrapping="Wrap"
+                                                   Style="{StaticResource SupportingText}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="UpdateTokenQuota" Visibility="Collapsed" Margin="0,3,0,0"
+                                               Style="{StaticResource SupportingText}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
                             <Border Style="{StaticResource PreferenceDivider}" />
                             <CheckBox x:Name="UpdateOnStartupOption"
                                       Content="{localization:Loc Update_Startup}"

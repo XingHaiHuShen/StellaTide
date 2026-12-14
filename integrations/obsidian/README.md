@@ -16,9 +16,9 @@ Bridge requires no extra hooks. You can keep Claudian's permission for other plu
 
 ### Add it to your vault
 
-Bridge has its own version number, separate from the Windows widget. Bridge 0.2.3, distributed with StellaTide v1.1.0, has a separate read sync toggle and cannot recognize Claudian 2.3.59's message queue.
+Bridge has its own version number. StellaTide v1.2.0 includes **Bridge 0.3.0** as a separate download.
 
-1. Download **`StellaTide-Bridge-<version>.zip`** from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest). If the latest ZIP is still 0.2.x, [build the full 0.3.0 ZIP](#build-the-plugin) from this source tree.
+1. Download **`StellaTide-Bridge-<version>.zip`** from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest).
 2. Extract the ZIP. It contains one folder, `stellatide-bridge/`, with `main.js`, `manifest.json` and `LICENSE`. Copy that folder into your vault's `.obsidian/plugins/` directory, alongside `realclaudian`. If you use a custom configuration folder, substitute it for `.obsidian`.
 3. In **Obsidian → Settings → Community plugins**, refresh the list and enable **StellaTide Bridge**.
 4. Open a Codex conversation in Claudian, then go to **Settings → StellaTide Bridge** and look for **Connected** next to the Claudian version.

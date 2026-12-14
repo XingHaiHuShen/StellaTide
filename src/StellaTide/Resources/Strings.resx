@@ -137,6 +137,37 @@
   <data name="Update_Title" xml:space="preserve"><value>Software update</value></data>
   <data name="Update_Check" xml:space="preserve"><value>Check for updates</value></data>
   <data name="Update_Startup" xml:space="preserve"><value>Check for updates at startup</value></data>
+  <data name="Update_Channel" xml:space="preserve"><value>Update channel</value></data>
+  <data name="Update_Anonymous" xml:space="preserve"><value>GitHub (anonymous)</value></data>
+  <data name="Update_Personal" xml:space="preserve"><value>GitHub (personal)</value></data>
+  <data name="Update_TokenName" xml:space="preserve"><value>GitHub personal access token</value></data>
+  <data name="Update_TokenSetup" xml:space="preserve"><value>GitHub token · Verify to enable personal access</value></data>
+  <data name="Update_VerifyToken" xml:space="preserve"><value>Verify and save</value></data>
+  <data name="Update_VerifyingToken" xml:space="preserve"><value>Verifying token…</value></data>
+  <data name="Update_ReplaceTokenTitle" xml:space="preserve"><value>Replace GitHub token</value></data>
+  <data name="Update_ReplaceToken" xml:space="preserve"><value>Replace</value></data>
+  <data name="Update_RemoveToken" xml:space="preserve"><value>Remove</value></data>
+  <data name="Update_TokenRemoved" xml:space="preserve"><value>Personal token removed</value></data>
+  <data name="Update_TokenRetained" xml:space="preserve"><value>Personal token retained</value></data>
+  <data name="Update_TokenSaved" xml:space="preserve"><value>Personal token saved</value></data>
+  <data name="Update_TokenVerified" xml:space="preserve"><value>Personal token verified</value></data>
+  <data name="Update_CreateToken" xml:space="preserve"><value>Create token</value></data>
+  <data name="Update_TokenPermission" xml:space="preserve"><value>Read-only access to public repositories is sufficient.</value></data>
+  <data name="Update_TokenPrivacy" xml:space="preserve"><value>Used only for release checks. Encrypted for your Windows account.</value></data>
+  <data name="Update_PersonalQuota" xml:space="preserve"><value>Shared GitHub account quota · {0:N0} of {1:N0} requests left</value></data>
+  <data name="Update_InvalidFallback" xml:space="preserve"><value>The saved token is invalid. Retried anonymously.</value></data>
+  <data name="Update_UnreadableFallback" xml:space="preserve"><value>Could not read or decrypt the saved token. Tried an anonymous check.</value></data>
+  <data name="Update_UnverifiedFallback" xml:space="preserve"><value>Could not confirm personal access. Retried anonymously.</value></data>
+  <data name="Update_LimitedUntil" xml:space="preserve"><value>{0} rate limit reached. Try again after {1}.</value></data>
+  <data name="Update_Limited" xml:space="preserve"><value>{0} rate limit reached. Try again later.</value></data>
+  <data name="Update_Denied" xml:space="preserve"><value>{0} denied this request. Try again later.</value></data>
+  <data name="Update_TokenInvalid" xml:space="preserve"><value>Token invalid or expired. Check the token and try again.</value></data>
+  <data name="Update_TokenUnverified" xml:space="preserve"><value>GitHub did not confirm personal access. Check your network or proxy.</value></data>
+  <data name="Update_TokenSaveFailed" xml:space="preserve"><value>Verified, but the token could not be encrypted and saved.</value></data>
+  <data name="Update_KeptToken" xml:space="preserve"><value>{0} Your previous token is unchanged.</value></data>
+  <data name="Update_ChannelSaveFailed" xml:space="preserve"><value>Could not save your channel selection. The previous setting is unchanged.</value></data>
+  <data name="Update_RemoveFailed" xml:space="preserve"><value>Could not remove the token. Check local file permissions.</value></data>
+  <data name="Update_Busy" xml:space="preserve"><value>An update operation is in progress. Try again later.</value></data>
   <data name="Update_Installed" xml:space="preserve"><value>Installed version {0}</value></data>
   <data name="Update_Stable" xml:space="preserve"><value>{0} · Stable</value></data>
   <data name="Update_Checking" xml:space="preserve"><value>Checking for updates…</value></data>
