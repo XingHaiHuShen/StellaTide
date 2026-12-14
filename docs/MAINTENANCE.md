@@ -117,12 +117,15 @@ snapshot replaces the schedule.
   requires opt-in per account. Check **Settings → Plugins → Usage** for the
   scheduled check. The app must be running before the card expires. A count alone
   cannot identify the card or its deadline. Test with simulated credits.
-  See [the open reset cases](#maintenance-queue) for persistence limits.
+  See [the reset rules](ARCHITECTURE.md#expiring-resets). A paused switch
+  means the old grant could not be cleared. Check file locks and directory
+  access, then refresh. Avoid restarting while the directory is unwritable.
 - **Pending resets.** StellaTide saves
   the idempotency key in `pending-rate-limit-reset.json` before sending the
   request. Preserve that file across retries, restarts and upgrades if the outcome
   is unknown. Resolve any conflicting request in Codex Usage Widget there.
   A definitive outcome triggers a fresh quota read after any read in progress.
+  Preserve the short-lived guard for overlapping credits after a confirmed reset.
 
 ## Software updates
 

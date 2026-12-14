@@ -94,6 +94,7 @@
   <data name="Usage_ResetConfirmNext" xml:space="preserve"><value>Codex will select the next available reset. It will be applied to an eligible Codex limit and cannot be recovered.</value></data>
   <data name="Usage_ResetNothingToReset" xml:space="preserve"><value>No eligible Codex limit can be reset right now. Your reset was not used.</value></data>
   <data name="Usage_ResetNoCredit" xml:space="preserve"><value>This rate-limit reset is no longer available.</value></data>
+  <data name="Usage_ResetAccountUnverified" xml:space="preserve"><value>StellaTide couldn't verify the same Codex account. No reset was requested. Refresh your limits and try again, or use the reset in Codex.</value></data>
   <data name="Usage_ResetFailure" xml:space="preserve"><value>The rate-limit reset could not be used. {0}</value></data>
   <data name="Usage_SectionOverview" xml:space="preserve"><value>OVERVIEW</value></data>
   <data name="Usage_SectionCreditsLimits" xml:space="preserve"><value>CREDITS &amp; LIMITS</value></data>
@@ -123,7 +124,8 @@
   <data name="AutoReset_Title" xml:space="preserve"><value>Auto-use expiring resets</value></data>
   <data name="AutoReset_Description" xml:space="preserve"><value>Use a reset 1 minute before it expires, for this account only.</value></data>
   <data name="AutoReset_ConfirmTitle" xml:space="preserve"><value>Automatically use expiring resets?</value></data>
-  <data name="AutoReset_ConfirmBody" xml:space="preserve"><value>While running, StellaTide will check this account and its usage 1 minute before a reset expires. It will use that reset automatically if eligible. This cannot be undone.&#10;&#10;This setting applies only to this account. StellaTide saves a hash of the account ID locally. Other accounts require separate opt-in.</value></data>
+  <data name="AutoReset_ConfirmBody" xml:space="preserve"><value>While running, StellaTide checks this account and its usage 1 minute before a reset expires. It uses an eligible reset automatically. This cannot be undone.&#10;&#10;This setting applies only to this account. StellaTide saves a hash of the account ID locally. The switch survives a normal exit or update. Turn it on again after a crash or a failed save.</value></data>
+  <data name="AutoReset_Paused" xml:space="preserve"><value>Automatic resets are paused. StellaTide could not update this account's permission. Restore write access to the settings folder, refresh usage and check the switch before restarting.</value></data>
   <data name="AutoReset_Enable" xml:space="preserve"><value>Enable</value></data>
   <data name="AutoReset_Unavailable" xml:space="preserve"><value>Available when Codex provides an account ID.</value></data>
   <data name="AutoReset_Running" xml:space="preserve"><value>Checking the account and expiring reset…</value></data>

@@ -32,9 +32,26 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
         CancellationToken cancellationToken)
     {
         var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await RequestCoreAsync(connection, method, parameters, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    Task<JsonElement> ICodexAppServerSession.RequestGuardedAsync(
+        string method, object parameters, Action beforeSend, CancellationToken cancellationToken)
+    {
+        // Do not start another app-server between the quota preflight and a reset.
+        if (_connection is not { IsRunning: true } connection)
+        {
+            throw new Application.ResetAccountChangedException();
+        }
+        return RequestCoreAsync(connection, method, parameters, beforeSend, cancellationToken);
+    }
+
+    private async Task<JsonElement> RequestCoreAsync(JsonRpcConnection connection, string method,
+        object? parameters, Action? beforeSend, CancellationToken cancellationToken)
+    {
         try
         {
-            return await connection.RequestAsync(method, parameters, cancellationToken).ConfigureAwait(false);
+            return await connection.RequestAsync(method, parameters, cancellationToken, beforeSend).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

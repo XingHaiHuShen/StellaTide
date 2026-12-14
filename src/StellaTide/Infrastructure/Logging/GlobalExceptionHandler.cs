@@ -16,11 +16,19 @@ public sealed class GlobalExceptionHandler : IDisposable
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
-    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e) =>
-        _logger.LogError("Unhandled UI exception.", e.Exception);
+    internal bool HasUnhandledException { get; private set; }
 
-    private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e) =>
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        HasUnhandledException = true;
+        _logger.LogError("Unhandled UI exception.", e.Exception);
+    }
+
+    private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        HasUnhandledException = true;
         _logger.LogError("Unhandled application exception.", e.ExceptionObject as Exception);
+    }
 
     private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {

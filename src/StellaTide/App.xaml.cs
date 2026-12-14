@@ -202,7 +202,7 @@ public partial class App : System.Windows.Application, IDisposable
     protected override void OnExit(ExitEventArgs e)
     {
         _logger?.Info("StellaTide stopped.");
-        Dispose();
+        Dispose(normalExit: e.ApplicationExitCode == 0);
         base.OnExit(e);
     }
 
@@ -216,6 +216,12 @@ public partial class App : System.Windows.Application, IDisposable
     }
 
     public void Dispose()
+    {
+        Dispose(normalExit: false);
+        GC.SuppressFinalize(this);
+    }
+
+    private void Dispose(bool normalExit)
     {
         if (_disposed)
         {
@@ -233,6 +239,7 @@ public partial class App : System.Windows.Application, IDisposable
         }
         catch (Exception ex)
         {
+            normalExit = false;
             _logger?.LogError($"Background shutdown error ({ex.GetType().Name}).");
         }
         _updateSource?.Dispose();
@@ -245,14 +252,19 @@ public partial class App : System.Windows.Application, IDisposable
         }
         catch (Exception ex)
         {
+            normalExit = false;
             _logger?.LogError($"Widget shutdown error ({ex.GetType().Name}).");
         }
+        normalExit &= _exceptionHandler?.HasUnhandledException != true;
         _exceptionHandler?.Dispose();
         _exceptionHandler = null;
         _themeController?.Dispose();
         _themeController = null;
+        if (normalExit && _autoReset?.SaveForCleanExit() == false)
+        {
+            _logger?.LogError("Automatic reset preferences could not be restored for the next start.");
+        }
         _singleInstanceGuard?.Dispose();
         _singleInstanceGuard = null;
-        GC.SuppressFinalize(this);
     }
 }

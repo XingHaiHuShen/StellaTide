@@ -117,9 +117,7 @@ public sealed record UsageWidgetViewModel
             GeneralLimits = generalLimits,
             ModelLimits = modelLimits,
             AccountMetrics = BuildAccountMetrics(snapshot.RateLimits, timeFormatPreference),
-            ResetCredits = BuildResetCredits(
-                snapshot.RateLimits.ResetCredits,
-                timeFormatPreference)
+            ResetCredits = BuildResetCredits(snapshot.RateLimits, timeFormatPreference)
         };
     }
 
@@ -175,10 +173,10 @@ public sealed record UsageWidgetViewModel
     }
 
     private static RateLimitResetSummaryViewModel? BuildResetCredits(
-        ResetCreditSummary? resetCredits,
+        UsageRateLimits limits,
         TimeFormatPreference timeFormatPreference)
     {
-        if (resetCredits is null)
+        if (limits.ResetCredits is not { } resetCredits)
         {
             return null;
         }
@@ -201,7 +199,7 @@ public sealed record UsageWidgetViewModel
                         expiresAt,
                         TimeTextFormatter.FormatTime(expiresAt, timeFormatPreference))
                     : Strings.Get("Usage_ResetExpirationUnavailable"),
-                Strings.Get("Usage_UseReset")))
+                Strings.Get("Usage_UseReset")) { AccountKey = limits.AccountKey })
             .ToList();
 
         if (availableCount > details.Count)
@@ -210,7 +208,7 @@ public sealed record UsageWidgetViewModel
                 CreditId: null,
                 ExpiresAt: null,
                 ExpirationText: Strings.Get("Usage_ResetExpirationUnavailable"),
-                UseButtonText: Strings.Get("Usage_UseNextReset")));
+                UseButtonText: Strings.Get("Usage_UseNextReset")) { AccountKey = limits.AccountKey });
         }
 
         var nextExpiration = details

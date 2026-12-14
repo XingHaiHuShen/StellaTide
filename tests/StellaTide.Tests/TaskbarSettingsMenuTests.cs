@@ -430,7 +430,14 @@ public sealed class TaskbarSettingsMenuTests
         view.ShowAutoReset(state, TimeFormatPreference.Automatic);
         Assert.False(autoReset.IsChecked);
         Assert.Single(changes);
+        view.ShowAutoReset(state with { PreferenceError = true }, TimeFormatPreference.Automatic);
+        Assert.Contains("paused", Assert.IsType<TextBlock>(view.FindName("AutoResetDescription")).Text,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.False(autoReset.IsChecked);
+        Assert.Single(changes);
         var confirmation = new RateLimitResetConfirmationWindow();
+        Assert.Contains("crash", Assert.IsType<TextBlock>(confirmation.FindName("DescriptionText")).Text,
+            StringComparison.OrdinalIgnoreCase);
         Assert.True(Assert.IsType<Button>(confirmation.FindName("CancelButton")).IsDefault);
         Assert.False(Assert.IsType<AccentButton>(confirmation.FindName("ConfirmButton")).IsDefault);
         confirmation.Close();

@@ -113,15 +113,20 @@ See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 
 ## D09. Treat credit redemption as irreversible
 
-Manual confirmation and account-specific opt-in share one submission slot.
-Automatic use needs fresh evidence of the same account, eligible card, deadline
-and quota consumption. Save the idempotency key before sending. A lost response
-can follow a successful redemption, so a retry must retain the original identity.
+Cached quota can remain visible after a failed read. It cannot authorize a
+reset. Confirm the account again after the dialog and check for revocation
+before writing to Codex. Older clients with a count alone can still support
+manual use if they identify the account.
 
-Changing the request or persistence contract requires checking both unknown
-and confirmed outcomes across restarts. Their protections differ today. See
-`0a901b0`, [pending request tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs)
-and [open cases](MAINTENANCE.md#maintenance-queue).
+Keeping an active opt-in on disk could revive a revoked permission after a
+failed save. Move it into memory before use and restore it only on clean exit.
+After a crash, the user must opt in again for affected accounts.
+
+A missing response may follow a successful reset. Retry the original key.
+A confirmed reset also needs a short guard so restarting during overlapping
+final minutes cannot trigger the next automatic credit. See `0a901b0`,
+[the current rules](ARCHITECTURE.md#expiring-resets) and
+[restart tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs).
 
 ## D10. Keep updates separate from Codex
 

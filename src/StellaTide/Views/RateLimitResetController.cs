@@ -66,7 +66,8 @@ internal sealed class RateLimitResetController : INotifyPropertyChanged
         try
         {
             var result = await _resetUseCase.TryUseAsync(
-                credit.CreditId, _ => Task.FromResult(Confirm(owner, credit)));
+                credit.CreditId, _ => Task.FromResult(Confirm(owner, credit)),
+                new ResetContext(credit.AccountKey), CancellationToken.None);
             if (result is null)
             {
                 return;
@@ -75,6 +76,7 @@ internal sealed class RateLimitResetController : INotifyPropertyChanged
             {
                 RateLimitResetUseStatus.NothingToReset => Strings.Get("Usage_ResetNothingToReset"),
                 RateLimitResetUseStatus.NoCredit => Strings.Get("Usage_ResetNoCredit"),
+                RateLimitResetUseStatus.AccountUnverified => Strings.Get("Usage_ResetAccountUnverified"),
                 RateLimitResetUseStatus.TimedOut => Strings.Get("Error_ResponseTimeout"),
                 RateLimitResetUseStatus.Failed => Strings.Format("Usage_ResetFailure", result.ErrorMessage ?? string.Empty),
                 _ => null

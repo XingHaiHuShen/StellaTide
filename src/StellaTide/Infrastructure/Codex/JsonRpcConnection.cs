@@ -64,7 +64,8 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     public async Task<JsonElement> RequestAsync(
         string method,
         object? parameters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action? beforeSend = null)
     {
         var id = Interlocked.Increment(ref _nextRequestId);
         var completion = new TaskCompletionSource<JsonElement>(
@@ -79,7 +80,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
             var payload = parameters is null
                 ? new { method, id }
                 : (object)new { method, id, @params = parameters };
-            await WriteMessageAsync(payload, cancellationToken).ConfigureAwait(false);
+            await WriteMessageAsync(payload, cancellationToken, beforeSend).ConfigureAwait(false);
 
             using var registration = cancellationToken.Register(
                 () => completion.TrySetCanceled(cancellationToken));
@@ -94,13 +95,14 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     public Task NotifyAsync(string method, object parameters, CancellationToken cancellationToken) =>
         WriteMessageAsync(new { method, @params = parameters }, cancellationToken);
 
-    private async Task WriteMessageAsync(object payload, CancellationToken cancellationToken)
+    private async Task WriteMessageAsync(object payload, CancellationToken cancellationToken, Action? beforeSend = null)
     {
         var writer = _stdin ?? throw new InvalidOperationException("Codex app-server is not running.");
         var json = JsonSerializer.Serialize(payload);
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            beforeSend?.Invoke();
             await writer.WriteLineAsync(json.AsMemory(), cancellationToken).ConfigureAwait(false);
             await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
