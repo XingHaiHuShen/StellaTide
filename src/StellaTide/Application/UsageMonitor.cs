@@ -18,9 +18,14 @@ public sealed class UsageMonitor : IAsyncDisposable
     private int _outstandingRefreshes;
     private TaskCompletionSource? _drained;
     private Task? _disposeTask;
-    private volatile string? _accountKey;
+    // Reference identity distinguishes a sign-out and return to the same account.
+    private sealed record AccountState(string? Key, bool Pending = false);
+    private volatile AccountState? _account;
 
-    internal string? AccountKey => _accountKey;
+    internal string? AccountKey => _account?.Key;
+    internal bool IsAccountPending => _account?.Pending == true;
+    internal object? AccountGeneration => _account;
+    internal event Action? AccountChanged;
 
     public UsageMonitor(
         IUsageProvider provider,
@@ -73,7 +78,8 @@ public sealed class UsageMonitor : IAsyncDisposable
         RefreshCoreAsync(waitForCurrent: true, cancellationToken, preflight: true);
 
     private async Task<UsageSnapshot?> RefreshCoreAsync(
-        bool waitForCurrent, CancellationToken cancellationToken, bool resetOnly = false, bool preflight = false)
+        bool waitForCurrent, CancellationToken cancellationToken, bool resetOnly = false, bool preflight = false,
+        AccountState? pendingAccount = null)
     {
         // Include queued post-redemption reads as well as the current gate owner.
         lock (_lifetimeLock)
@@ -94,6 +100,11 @@ public sealed class UsageMonitor : IAsyncDisposable
                 .ConfigureAwait(false);
             if (entered && !_lifetime.IsCancellationRequested)
             {
+                var account = _account;
+                if (pendingAccount is not null && !ReferenceEquals(pendingAccount, account))
+                {
+                    return null;
+                }
                 // A notification or manual refresh may already have handled this deadline.
                 var now = _clock.GetUtcNow();
                 if (resetOnly && (_resetChecks.Count == 0 || _resetChecks.Min > now))
@@ -101,7 +112,7 @@ public sealed class UsageMonitor : IAsyncDisposable
                     return null;
                 }
                 _resetChecks.RemoveWhere(check => check <= now);
-                return await RefreshWithGateHeldAsync(preflight, request.Token).ConfigureAwait(false);
+                return await RefreshWithGateHeldAsync(account, preflight, request.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -163,7 +174,8 @@ public sealed class UsageMonitor : IAsyncDisposable
         }
     }
 
-    private async Task<UsageSnapshot?> RefreshWithGateHeldAsync(bool preflight, CancellationToken cancellationToken)
+    private async Task<UsageSnapshot?> RefreshWithGateHeldAsync(
+        AccountState? account, bool preflight, CancellationToken cancellationToken)
     {
         try
         {
@@ -172,24 +184,28 @@ public sealed class UsageMonitor : IAsyncDisposable
                 NotifyIfRunning(() => RefreshStarted?.Invoke());
             }
             UsageSnapshot snapshot;
+            DateTimeOffset requestedAt;
             for (var attempt = 0; ; attempt++)
             {
+                if (!ReferenceEquals(account, _account))
+                {
+                    return null;
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(_requestTimeout);
                 try
                 {
-                    var requestedAt = _clock.GetUtcNow();
+                    requestedAt = _clock.GetUtcNow();
                     snapshot = await _provider.ReadUsageAsync(timeout.Token).ConfigureAwait(false);
-                    PlanResetChecks(snapshot, requestedAt);
-                    if (attempt > 0 && !_lifetime.IsCancellationRequested)
+                    if (attempt > 0 && !_lifetime.IsCancellationRequested && ReferenceEquals(account, _account))
                     {
                         DiagnosticMessage?.Invoke(this, $"Usage refresh recovered on attempt {attempt + 1}.");
                     }
 
                     break;
                 }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+                catch (Exception ex) when (ReferenceEquals(account, _account) && !cancellationToken.IsCancellationRequested &&
                     (attempt == 0 && IsTransient(ex) ||
                      attempt == 1 && UsageTextFormatter.IsRateLimitConnectionError(ex.Message)))
                 {
@@ -198,31 +214,54 @@ public sealed class UsageMonitor : IAsyncDisposable
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }
             }
+            var published = false;
             NotifyIfRunning(() =>
             {
-                _accountKey = snapshot.RateLimits.AccountKey;
+                // An account notification can arrive after the provider parsed
+                // its reply. The notification already queued an independent read.
+                if (!ReferenceEquals(account, _account))
+                {
+                    return;
+                }
+                PlanResetChecks(snapshot, requestedAt);
+                var key = snapshot.RateLimits.AccountKey;
+                if (account is null || account.Pending || account.Key != key)
+                {
+                    _account = new AccountState(key);
+                    if (account is not null)
+                    {
+                        AccountChanged?.Invoke();
+                    }
+                }
+                published = true;
                 SnapshotUpdated?.Invoke(snapshot);
             });
-            return snapshot;
+            return published ? snapshot : null;
         }
         catch (OperationCanceledException) when (preflight && cancellationToken.IsCancellationRequested)
         {
             // A caller cancelling a pending reset is not a quota outage.
         }
-        catch (Exception) when (_lifetime.IsCancellationRequested)
+        catch (Exception) when (_lifetime.IsCancellationRequested || !ReferenceEquals(account, _account))
         {
-            // A provider may throw a transport error while cancelling a pending read.
-        }
-        catch (OperationCanceledException)
-        {
-            DiagnosticMessage?.Invoke(this, "Usage refresh timed out; retaining the last successful reading.");
-            NotifyIfRunning(() => RefreshFailed?.Invoke(new UsageRefreshError("Error_ResponseTimeout")));
+            // A read superseded by shutdown or an account change cannot
+            // report an outage for the current account.
         }
         catch (Exception ex)
         {
-            var error = UsageTextFormatter.DescribeError(ex.Message);
-            DiagnosticMessage?.Invoke(this, $"Usage refresh failed ({error.ResourceKey}, {ex.GetType().Name}).");
-            NotifyIfRunning(() => RefreshFailed?.Invoke(error));
+            var error = ex is OperationCanceledException
+                ? new UsageRefreshError("Error_ResponseTimeout")
+                : UsageTextFormatter.DescribeError(ex.Message);
+            DiagnosticMessage?.Invoke(this, ex is OperationCanceledException
+                ? "Usage refresh timed out; retaining the last successful reading."
+                : $"Usage refresh failed ({error.ResourceKey}, {ex.GetType().Name}).");
+            NotifyIfRunning(() =>
+            {
+                if (ReferenceEquals(account, _account))
+                {
+                    RefreshFailed?.Invoke(error);
+                }
+            });
         }
         return null;
     }
@@ -245,8 +284,22 @@ public sealed class UsageMonitor : IAsyncDisposable
     private void ProviderOnDiagnosticMessage(object? sender, string message) =>
         NotifyIfRunning(() => DiagnosticMessage?.Invoke(this, message));
 
-    private void ProviderOnRateLimitsChanged(object? sender, EventArgs e) =>
+    private void ProviderOnRateLimitsChanged(object? sender, EventArgs e)
+    {
+        if (e is UsageAccountChangedEventArgs change)
+        {
+            var pending = new AccountState(null, Pending: true);
+            NotifyIfRunning(() =>
+            {
+                _account = pending;
+                change.RefreshQueued = true;
+                AccountChanged?.Invoke();
+            });
+            _ = RefreshCoreAsync(true, CancellationToken.None, pendingAccount: pending);
+            return;
+        }
         _ = RefreshAsync();
+    }
 
     private async Task RunPeriodicRefreshAsync(CancellationToken cancellationToken)
     {

@@ -106,7 +106,7 @@ flowchart TB
 | Data | Lifetime and consumers |
 | --- | --- |
 | Quota | `CodexUsageProvider` implements `IUsageProvider` using `account/rateLimits/read` and quota notifications. `UsagePresenter` publishes a `UsageWidgetViewModel` even with all detail plugins off. |
-| Token Activity | `LocalTokenUsageSource.ReadRecent` checks local counts about every five seconds. Plugin startup, a local date change or manual refresh triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. An account entry, including zero, wins for its date. Only missing dates use local counts. |
+| Token Activity | `LocalTokenUsageSource.ReadRecent` checks local counts about every five seconds. Plugin startup, a local date change, manual refresh or a confirmed account change triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. An account entry, including zero, wins for its date. Only missing dates use local counts. |
 | Activity dots | `CodexActivityMonitor` reconciles hook events with local evidence and Codex metadata. The panel shows six sessions plus overflow. `TaskbarActivityLayout` positions up to 25 dots before switching to a count. Both include pending result reminders. |
 
 `CodexRateLimitResetConsumer` borrows the quota session for confirmed resets.
@@ -121,13 +121,22 @@ proposed file changes for review. `CodexHomeDirectory` resolves `CODEX_HOME` (de
 The [local file inventory](USAGE.md#local-data-and-privacy) lists the data under
 `%LOCALAPPDATA%\StellaTide`. Settings, pending requests and reminders survive an
 in-place upgrade. The token cache is rebuildable from retained logs. Hover titles
-and question IDs live in memory. Logs can contain external diagnostics and should
-stay private. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
+and question IDs live in memory. The transport reports stderr and malformed
+stdout once per category per connection. The file logger keeps the stage and
+exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
 
 The quota and token readers each use a `CodexReadSession` to cancel and drain their own
 requests before disposing their session. `CodexAppServerSession` manages connection
 initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
 requests with replies. Endpoint-specific parsers convert payloads into domain records.
+
+`UsageMonitor` invalidates the current account on `account/updated` and queues
+a replacement read. Only the latest account can publish a quota result. The
+monitor also detects a changed or lost fingerprint on a successful read.
+`TokenActivityMonitor` clears old totals immediately, rejects late replies
+and keeps machine-local counts available while the new account is pending.
+The first quota result and ordinary notifications for unchanged usage do not
+duplicate the independent startup history query.
 
 For an auto-detected npm installation, `CodexNpmLauncher` checks the Windows shim,
 JavaScript launcher and matching package layout before starting the bundled binary
@@ -192,18 +201,28 @@ adapter hashes the account identifier locally. Only accounts explicitly enabled 
 Settings are eligible. A one-shot timer targets the last minute of the earliest eligible
 card. A resume or clock change recalculates the deadline.
 
-Manual confirmation and automatic checks reserve the same `RateLimitResetUseCase`
-slot. An automatic attempt waits for a fresh quota read and checks the account,
-specific card ID, reset type, validity window and general quota usage. A retry
-keeps the original ID and idempotency key. An unresolved automatic request records
-the account fingerprint and deadline alongside the pending key. The store blocks
-a conflicting automatic request after restart. A definitive response retires the
-key. After success, suppression of overlapping windows lives in the running
-service. If the user disables automatic use for the current account and saving
-fails, the service suppresses it for that account until exit. On restart the
-old opt-in can take effect again.
-See the [maintenance queue](MAINTENANCE.md#maintenance-queue) for restart and
-account-switch cases.
+The service removes each saved permission before activating it in memory.
+Turning it off then requires no write. A locked preferences file can leave a
+per-account `.off` marker. A failed removal pauses that account and is retried
+on refresh or shutdown. Only a clean exit after worker shutdown saves active
+permissions for the next run. An orderly update follows this same path.
+
+Manual confirmation and automatic checks reserve one `RateLimitResetUseCase`
+slot. Both need fresh limits for the displayed account. An account change
+invalidates confirmation even if the same account returns. A manual request
+can use a count alone. Automation requires a specific valid reset card, a
+deadline and positive usage in a general window. The transport rechecks the
+account generation and cancellation under the write lock. After writing, a
+missing response is an uncertain outcome.
+
+The [attempt store](../src/StellaTide/Infrastructure/Settings/RateLimitResetAttemptStore.cs)
+saves a key before sending. Retries retain that key and the original card.
+Confirmed redemptions leave a short guard against **automatic** use in an
+overlapping final minute, including after restart. The service checks manual
+resets at preflight and on confirmation, including details discovered later.
+Intervals are half-open. Deadlines exactly 60 seconds apart are independent.
+The next read prunes confirmed guards a minute after the protected deadline,
+or a minute after a manual result with no known deadline.
 
 ## Software updates
 
@@ -267,7 +286,8 @@ The update path uses no Codex session or credentials.
 - Hook setup compares the reviewed configuration with the file on disk before writing.
   Users grant trust through `/hooks` in Codex. The widget can read trust status and
   open the interactive CLI.
-- Unhandled exceptions and CLI diagnostics are recorded locally for support.
+- Local diagnostics retain failure categories and exception types. Raw CLI output,
+  exception messages and stack traces stay out of new log entries.
 - Publish trimming is disabled because WPF is not a safe trimming boundary.
 
 ## Session activity and unread results

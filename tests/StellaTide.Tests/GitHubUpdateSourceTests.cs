@@ -1,10 +1,14 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using StellaTide.Application.Updates;
 using StellaTide.Infrastructure.Updates;
+using StellaTide.Infrastructure.Windows;
 
 namespace StellaTide.Tests;
 
@@ -289,6 +293,69 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => source.GetLatestAsync(CancellationToken.None));
     }
 
+    [Fact]
+    public async Task AcceptsProjectVersionAndPackagedRelease()
+    {
+        var version = typeof(GitHubUpdateSource).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        var data = Metadata("v" + version);
+
+        // The packaging pass supplies the final archives. Ordinary unit tests only
+        // exercise the built version, independent of any stale local artifacts.
+        var root = Environment.GetEnvironmentVariable("STELLATIDE_VERIFY_RELEASE_ROOT");
+        if (root is not null)
+        {
+            var project = XDocument.Load(Path.Combine(root, "src", "StellaTide", "StellaTide.csproj"));
+            Assert.Equal(version, Assert.Single(project.Descendants("Version")).Value);
+            var path = Path.Combine(root, "artifacts", "release", Asset);
+            using var file = File.OpenRead(path);
+            var asset = data["assets"]![1]!;
+            asset["size"] = file.Length;
+            asset["digest"] = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(file));
+        }
+
+        using var source = Source(_ => Json(data));
+        var release = await source.GetLatestAsync(CancellationToken.None);
+        Assert.Equal(version, release.Version.ToString());
+        if (root is null) return;
+
+        var directory = Path.Combine(root, "artifacts", "release");
+        var actual = WindowsUpdatePackage.Extract(Path.Combine(directory, Asset), release, new Version(0, 0),
+            _directory.FullName, CancellationToken.None);
+        var expected = WindowsUpdateFiles.Names.ToArray().SelectMany(name =>
+        {
+            var folder = name == WindowsUpdateFiles.Executable ? Path.Combine(directory, "win-x64") : root;
+            using var file = File.OpenRead(Path.Combine(folder, name));
+            return SHA256.HashData(file);
+        });
+        Assert.Equal(expected, actual);
+        VerifyBridgeArchive(root, directory);
+    }
+
+    private static void VerifyBridgeArchive(string root, string directory)
+    {
+        var manifest = Path.Combine(root, "integrations", "obsidian", "stellatide-bridge", "manifest.json");
+        var bridge = JsonNode.Parse(File.ReadAllBytes(manifest))!;
+        Assert.Equal("stellatide-bridge", bridge["id"]!.GetValue<string>());
+        var bridgeVersion = bridge["version"]!.GetValue<string>();
+        Assert.Matches(@"\A(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}\z", bridgeVersion);
+        using var zip = ZipFile.OpenRead(Path.Combine(directory, $"StellaTide-Bridge-{bridgeVersion}.zip"));
+        Assert.Equal(3, zip.Entries.Count);
+        var bundle = Path.Combine(root, "artifacts", "obsidian", "stellatide-bridge", "main.js");
+        foreach (var path in new[] { manifest, Path.Combine(root, "LICENSE"), bundle })
+        {
+            var entry = zip.GetEntry("stellatide-bridge/" + Path.GetFileName(path));
+            Assert.NotNull(entry);
+            Assert.Equal(0, entry.ExternalAttributes & (int)(FileAttributes.Directory | FileAttributes.ReparsePoint));
+            Assert.True(((entry.ExternalAttributes >> 16) & 0xF000) is 0 or 0x8000);
+            using var expected = File.OpenRead(path);
+            Assert.True(expected.Length > 0);
+            Assert.Equal(expected.Length, entry.Length);
+            using var actual = entry.Open();
+            Assert.Equal(SHA256.HashData(expected), SHA256.HashData(actual));
+        }
+    }
+
     [Theory]
     [InlineData("draft", "true")]
     [InlineData("prerelease", "true")]
@@ -465,12 +532,12 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         Assert.Empty(_directory.GetFiles());
     }
 
-    private static JsonObject Metadata() => new()
+    private static JsonObject Metadata(string tag = "v1.10.0") => new()
     {
-        ["tag_name"] = "v1.10.0",
+        ["tag_name"] = tag,
         ["draft"] = false,
         ["prerelease"] = false,
-        ["html_url"] = Releases + "/tag/v1.10.0",
+        ["html_url"] = Releases + "/tag/" + tag,
         ["body"] = "Notes",
         ["assets"] = new JsonArray(
             new JsonObject { ["name"] = "StellaTide-Bridge-0.2.2.zip" },
@@ -480,7 +547,7 @@ public sealed class GitHubUpdateSourceTests : IDisposable
                 ["state"] = "uploaded",
                 ["size"] = Package.Length,
                 ["digest"] = "sha256:" + Hash.ToUpperInvariant(),
-                ["browser_download_url"] = Download
+                ["browser_download_url"] = $"{Releases}/download/{tag}/{Asset}"
             })
     };
 

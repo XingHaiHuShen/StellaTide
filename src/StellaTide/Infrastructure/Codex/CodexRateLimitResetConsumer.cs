@@ -1,3 +1,4 @@
+using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Settings;
 
@@ -7,6 +8,8 @@ public sealed class CodexRateLimitResetConsumer(
     ICodexAppServerSession session,
     RateLimitResetAttemptStore attemptStore) : IRateLimitResetConsumer
 {
+    IReadOnlyList<ResetWindow> IRateLimitResetConsumer.RestoreWindows() => attemptStore.RestoreWindows();
+
     public Task<RateLimitResetOutcome> ConsumeAsync(
         string? creditId,
         CancellationToken cancellationToken = default) =>
@@ -25,7 +28,7 @@ public sealed class CodexRateLimitResetConsumer(
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var idempotencyKey = attemptStore.GetOrCreate(creditId, context);
+        var idempotencyKey = attemptStore.GetOrCreate(creditId, context, out var created);
         var parameters = new Dictionary<string, object?>
         {
             ["idempotencyKey"] = idempotencyKey
@@ -35,12 +38,35 @@ public sealed class CodexRateLimitResetConsumer(
             parameters["creditId"] = creditId;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        var result = await session.RequestAsync(
-                "account/rateLimitResetCredit/consume",
-                parameters,
-                cancellationToken)
-            .ConfigureAwait(false);
+        const string method = "account/rateLimitResetCredit/consume";
+        var sending = false;
+        void BeforeSend()
+        {
+            context.BeforeSend?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            sending = true;
+        }
+
+        JsonElement result;
+        try
+        {
+            if (context.BeforeSend is not null)
+            {
+                result = await session.RequestGuardedAsync(method, parameters, BeforeSend, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                BeforeSend();
+                result = await session.RequestAsync(method, parameters, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch when (created && !sending)
+        {
+            // Only a new key that never reached the writer is safe to discard.
+            attemptStore.Complete(creditId);
+            throw;
+        }
 
         var outcome = result.GetProperty("outcome").GetString() switch
         {
@@ -51,7 +77,7 @@ public sealed class CodexRateLimitResetConsumer(
             var unknownOutcome => throw new InvalidOperationException(
                 $"Unknown rate-limit reset outcome: {unknownOutcome ?? "<null>"}.")
         };
-        attemptStore.Complete(creditId);
+        attemptStore.Complete(creditId, context, outcome);
         return outcome;
     }
 }

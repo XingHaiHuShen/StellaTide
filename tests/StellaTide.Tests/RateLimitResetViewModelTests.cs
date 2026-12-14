@@ -46,13 +46,14 @@ public sealed class RateLimitResetViewModelTests : IDisposable
                             new DateTimeOffset(2030, 9, 7, 8, 47, 0, TimeSpan.Zero),
                             "Rate-limit reset",
                             null)
-                    ])),
+                    ])) { AccountKey = "first" },
             FetchedAt: new DateTimeOffset(2030, 8, 31, 9, 0, 0, TimeSpan.Zero));
 
         var viewModel = UsageWidgetViewModel.FromSnapshot(snapshot, window, TimeFormatPreference.TwelveHour);
 
         var resets = Assert.IsType<RateLimitResetSummaryViewModel>(viewModel.ResetCredits);
         Assert.Equal("3 available", resets.AvailableText);
+        Assert.All(resets.Credits, row => Assert.Equal("first", row.AccountKey));
         Assert.Equal("Next reset expires Sep 7 at 8:47 AM", resets.ToolTipText);
         Assert.Collection(
             resets.Credits,

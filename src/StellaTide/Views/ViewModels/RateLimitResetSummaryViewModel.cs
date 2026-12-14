@@ -12,4 +12,8 @@ public sealed record RateLimitResetCreditViewModel(
     string? CreditId,
     DateTimeOffset? ExpiresAt,
     string ExpirationText,
-    string UseButtonText);
+    string UseButtonText)
+{
+    // Preserve the identity of the displayed row while a new reading is queued.
+    internal string? AccountKey { get; init; }
+}

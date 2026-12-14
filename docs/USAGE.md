@@ -75,19 +75,19 @@ If you see `Reset time reached · Awaiting update`, Codex hasn't returned the ne
 
 If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** under **Credits & Limits** to see when they expire. Click **Use reset** or **Use next reset**, review the dialog and confirm. Codex applies the reset to an eligible limit. **You can't undo a reset once you use it.**
 
-If you switch Codex accounts while the dialog is open, cancel it. Choose **Refresh** and wait for the new account's limits before starting over.
+After confirmation, StellaTide rechecks the account and limits. If the account changed during confirmation, the check fails or Codex omits the account ID, StellaTide stops the request. Choose **Refresh** and confirm again, or use the reset in Codex. With a verified account, **Use next reset** also works when Codex returns only a count.
 
 **Refresh** only checks usage. If the outcome of an earlier reset is still unknown, keep the pending record on your computer. If StellaTide flags a pending reset from Codex Usage Widget, check the outcome in that app first.
 
 ### Auto-use expiring resets
 
-**Settings → Plugins → Usage → Auto-use expiring resets** is off by default. Confirm once when you turn it on for the current account. StellaTide then uses eligible reset credits automatically. **You can't undo a reset.** StellaTide saves this preference locally for each account using its fingerprint.
+**Settings → Plugins → Usage → Auto-use expiring resets** is off by default. Turn it on separately for each account. **You can't undo a reset.** The switch survives a normal exit or update. After a crash, forced stop or failed save, turn it on again for each affected account.
 
-In the last 60 seconds before a credit expires, StellaTide checks your limits again. It asks Codex to use that specific credit only if the account still matches, the credit is valid and at least one general limit shows usage above zero. When these windows overlap, StellaTide prioritizes the earliest expiry. After a timeout it retries only the original credit.
+In the last 60 seconds before a credit expires, StellaTide checks your limits again. It asks Codex to use that specific credit only if the account still matches, the credit is valid and at least one general limit shows usage above zero. When these windows overlap, StellaTide prioritizes the earliest expiry. A successful manual or automatic reset suppresses automatic use in overlapping windows, even after a restart. After a timeout it retries only the original credit.
 
-If Codex provides only a count, or StellaTide can't verify the account, credit ID or expiration time, [use a reset manually](#use-a-rate-limit-reset). StellaTide skips credits that expire while your computer is asleep or the app is closed.
+If StellaTide can verify the account but Codex provides only a count or omits a credit ID or expiry, [use a reset manually](#use-a-rate-limit-reset). StellaTide skips credits that expire while your computer is asleep or the app is closed.
 
-**If StellaTide can't save your choice to turn off automatic resets**, check the account and file permissions. Even if the switch shows **Off**, the previous setting may take effect again when you restart StellaTide.
+Turning the switch off stops automatic requests that haven't been sent. If Settings says **Automatic resets are paused**, release any lock on the settings file, restore write access to its folder, choose **Refresh** and check the switch for this account.
 
 ## Token activity
 
@@ -105,7 +105,7 @@ The chart covers the last 28 local calendar days, with today on the right. Hover
 
 For example, if account history ends yesterday, today's bar initially shows the local count. The next time Codex returns a total for today, it replaces the local count. **Each day uses a single source. StellaTide never adds the two totals together.**
 
-- **Account statistics** refresh when the plugin starts, when the local date changes and when you refresh manually. A failed query leaves the last successful reading in place. After switching accounts, choose **Refresh**. Until the account query succeeds, totals may still belong to the previous account.
+- **Account statistics** refresh when the plugin starts, the local date changes, you refresh manually or StellaTide confirms an account switch. A failed query keeps the last reading for the same account. When StellaTide detects a switch, it clears the old account's statistics and shows available local data. Local counts can include several accounts on this computer.
 - **Local statistics** update about every five seconds as new records arrive. Once the account reports a total for today, new local counts leave that value unchanged. Choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 
@@ -214,9 +214,9 @@ The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin prov
 | `bridge-v1\` | Read receipt hashes and temporary wait states from Bridge |
 | `update-check.txt` | Whether to check for updates at startup |
 | `update-token.bin` | Update channel selection and optional GitHub token. Windows DPAPI encrypts the token for the current user (`CurrentUser`). |
-| `auto-reset-accounts.txt` | Fingerprints of accounts with automatic use of expiring resets enabled |
-| `pending-rate-limit-reset.json` | Stores the request key and credit ID for pending resets. Automatic requests also include the account fingerprint and expiry to prevent duplicate use after a restart. |
-| `logs\stellatide-YYYYMMDD.log` | At startup, StellaTide checks for diagnostic logs older than 14 days and removes them when possible. |
+| `auto-reset-accounts.txt`, `auto-reset-accounts.txt.*.off` | Account fingerprints eligible for restoration. StellaTide removes an account before activating its permission and saves it again on clean exit. An `.off` marker can block a stale permission when the file is locked. |
+| `pending-rate-limit-reset.json` | Account fingerprint, request key, available credit ID and times for safe retries and overlap protection. The next read after a protection window ends clears the completed record. |
+| `logs\stellatide-YYYYMMDD.log` | New diagnostics report Codex output problems by category and omit raw output and exception text. At startup, StellaTide tries to remove logs older than 14 days. |
 | `app\<version>\` | A copy of the executable and license created when Windows launches StellaTide from a temporary ZIP location |
 
 To rebuild local counts from existing logs, exit StellaTide and delete only `token-activity.cache`. The plugin rebuilds the cache the next time it starts. Local counts stay in the rolling 28-day cache even after account totals arrive. Disabling Token Activity pauses cache updates. When you turn it back on, the plugin removes expired entries.

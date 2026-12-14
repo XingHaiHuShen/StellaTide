@@ -71,6 +71,200 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task OnlyACleanStopCanRearmTheAccountsUsedInThisRun()
+    {
+        _preferences.TrySetEnabled("first", true);
+        _preferences.TrySetEnabled("other", true);
+        await _monitor.RefreshAsync();
+        Assert.True(_service.Current.Enabled);
+        Assert.False(_preferences.IsEnabled("first"));
+        Assert.True(_preferences.IsEnabled("other"));
+
+        // A replacement process after a crash has only the saved preferences.
+        var afterCrash = new UsageResetRefreshTests.Clock();
+        await using (var replacement = new AutoResetService(_monitor, _reset, _preferences, afterCrash))
+        {
+            await _monitor.RefreshAsync();
+            Assert.False(replacement.Current.Enabled);
+            Assert.Null(afterCrash.Due);
+        }
+
+        Assert.False(_service.SaveForCleanExit());
+        await _service.DisposeAsync();
+        Assert.False(_preferences.IsEnabled("first"));
+        Assert.True(_service.SaveForCleanExit());
+        Assert.True(_preferences.IsEnabled("first"));
+        await using var restarted = new AutoResetService(_monitor, _reset, _preferences, _clock);
+        await _monitor.RefreshAsync();
+        Assert.True(restarted.Current.Enabled);
+        _preferences.BlockWrites = true;
+        await restarted.DisposeAsync();
+        Assert.False(restarted.SaveForCleanExit());
+        Assert.False(_preferences.IsEnabled("first"));
+        Assert.True(_preferences.IsEnabled("other"));
+    }
+
+    [Fact]
+    public async Task StoredConsentMustBeDisarmedBeforeScheduling()
+    {
+        _preferences.TrySetEnabled("first", true);
+        _preferences.BlockWrites = true;
+        await _monitor.RefreshAsync();
+        Assert.False(_service.Current.Enabled);
+        Assert.True(_service.Current.PreferenceError);
+        Assert.Null(_clock.Due);
+        _preferences.BlockWrites = false;
+        Assert.True(_service.TrySetEnabled(true, _service.Current));
+        Assert.False(_preferences.IsEnabled("first"));
+        Assert.Equal(At(60), _clock.Due);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FailedStartupDisarmIsRetriedWithoutReactivatingTheAccount(bool refresh)
+    {
+        _preferences.TrySetEnabled("first", true);
+        _preferences.TrySetEnabled("other", true);
+        _preferences.BlockWrites = true;
+        await _monitor.RefreshAsync();
+        Assert.True(_service.Current.PreferenceError);
+        Assert.False(_service.TrySetEnabled(false, _service.Current));
+        _preferences.BlockWrites = false;
+        if (refresh)
+        {
+            await _monitor.RefreshAsync();
+            Assert.False(_service.Current.PreferenceError);
+            Assert.False(_service.Current.Enabled);
+            Assert.False(_preferences.IsEnabled("first"));
+        }
+        await _service.DisposeAsync();
+        Assert.True(_service.SaveForCleanExit());
+        Assert.False(_preferences.IsEnabled("first"));
+        Assert.True(_preferences.IsEnabled("other"));
+    }
+
+    [Fact]
+    public async Task FailedOptOutCannotReviveAfterRestart()
+    {
+        _preferences.TrySetEnabled("other", true);
+        await EnableAsync();
+        _preferences.BlockWrites = true;
+        Assert.True(_service.TrySetEnabled(false, _service.Current));
+        Assert.False(_service.Current.Enabled);
+        await _service.DisposeAsync();
+
+        _preferences.BlockWrites = false;
+        await using var restarted = new AutoResetService(_monitor, _reset, _preferences, _clock);
+        await _monitor.RefreshAsync();
+        Assert.False(restarted.Current.Enabled);
+        Assert.Null(_clock.Due);
+        _source.Account = "other";
+        await _monitor.RefreshAsync();
+        Assert.True(restarted.Current.Enabled);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("one")]
+    public async Task FailedQuotaReadDuringManualConfirmationCannotSpendAReset(string? id)
+    {
+        await _monitor.RefreshAsync();
+        var result = await _reset.TryUseAsync(id, async token =>
+        {
+            _source.Account = "other";
+            _source.FailReads = true;
+            await _monitor.RefreshAsync(token);
+            return true;
+        });
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result?.Status);
+        Assert.Empty(_source.Used);
+    }
+
+    [Fact]
+    public async Task AnUnidentifiedAccountCannotAuthorizeANewlyIdentifiedOne()
+    {
+        _source.Account = null;
+        await _monitor.RefreshAsync();
+        var stale = new ResetContext(_monitor.AccountKey);
+        _source.Account = "other";
+        await _monitor.RefreshAsync();
+        var result = await _reset.TryUseAsync(null, _ => Task.FromResult(true), stale, CancellationToken.None);
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result?.Status);
+        Assert.Empty(_source.Used);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("one")]
+    public async Task ANotificationInvalidatesAnOpenDialogEvenWhenTheSameAccountReturns(string? creditId)
+    {
+        await _monitor.StartAsync();
+        var result = await _reset.TryUseAsync(creditId, _ =>
+        {
+            _source.FailReads = true;
+            _source.ChangeAccount();
+            Assert.True(_monitor.IsAccountPending);
+            Assert.Null(_monitor.AccountKey);
+            Assert.False(_service.Current.CanEnable);
+            _source.FailReads = false;
+            _source.ChangeAccount();
+            Assert.Equal("first", _monitor.AccountKey);
+            return Task.FromResult(true);
+        });
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result?.Status);
+        Assert.Empty(_source.Used);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task ConfirmationRechecksTheAccountEvenWithoutANotification(string? next)
+    {
+        await _monitor.RefreshAsync();
+        _source.Account = next;
+        var result = await _reset.TryUseAsync(null, _ => Task.FromResult(true));
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result?.Status);
+        Assert.Equal(2, _source.Reads);
+        Assert.Empty(_source.Used);
+    }
+
+    [Fact]
+    public async Task NoAccountOrAnOldDisplayedRowCannotRequestTheNextReset()
+    {
+        _source.Account = null;
+        await _monitor.RefreshAsync();
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, (await _reset.UseAsync(null)).Status);
+        _source.Account = "second";
+        await _monitor.RefreshAsync();
+        var result = await _reset.TryUseAsync(null, _ => Task.FromResult(true),
+            new ResetContext("first"), CancellationToken.None);
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result?.Status);
+        Assert.Empty(_source.Used);
+    }
+
+    [Fact]
+    public async Task FreshCountOnlyCreditCanBeUsedOnTheVerifiedAccount()
+    {
+        _source.Credits = null;
+        await _monitor.RefreshAsync();
+        var result = await _reset.TryUseAsync(null, _ => Task.FromResult(true));
+        Assert.Equal(RateLimitResetUseStatus.Reset, result?.Status);
+        Assert.Null(Assert.Single(_source.Used));
+        Assert.Equal(3, _source.Reads);
+    }
+
+    [Fact]
+    public async Task MissingSelectedCardCannotSilentlyBecomeAnotherCard()
+    {
+        await _monitor.RefreshAsync();
+        _source.Credits = [Card("replacement")];
+        var result = await _reset.TryUseAsync("one", _ => Task.FromResult(true));
+        Assert.Equal(RateLimitResetUseStatus.NoCredit, result?.Status);
+        Assert.Empty(_source.Used);
+    }
+
+    [Fact]
     public async Task PreferenceFailuresDoNotEnableOrContinueScheduling()
     {
         await _monitor.RefreshAsync();
@@ -80,7 +274,7 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
         _preferences.BlockWrites = false;
         Assert.True(_service.TrySetEnabled(true, _service.Current));
         _preferences.BlockWrites = true;
-        Assert.False(_service.TrySetEnabled(false, _service.Current));
+        Assert.True(_service.TrySetEnabled(false, _service.Current));
         Assert.False(_service.Current.Enabled);
         Assert.Null(_clock.Due);
         _source.Account = null;
@@ -295,7 +489,11 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
         _source.Credits = [Card("a", 86400), Card("b", 86400)];
         _source.WindowReset = At(90000);
         await EnableAsync();
-        _source.Credits = [Card("b", 86400)];
+        _source.BeforeResponse = _ =>
+        {
+            _source.Credits = [Card("b", 86400)];
+            return Task.CompletedTask;
+        };
         await _reset.UseAsync("a");
         Assert.Equal(At(86340), _clock.Due);
         await TriggerAsync(86340);
@@ -512,6 +710,7 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
         private readonly HashSet<string> _enabled = [];
         public bool BlockWrites { get; set; }
         public bool IsEnabled(string accountKey) => _enabled.Contains(accountKey);
+        bool? IAutoResetPreferenceStore.IsEnabled(string accountKey) => IsEnabled(accountKey);
         public bool TrySetEnabled(string accountKey, bool enabled)
         {
             if (BlockWrites) return false;
@@ -523,7 +722,8 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
 
     private sealed class Source(TimeProvider clock) : IUsageProvider, IRateLimitResetConsumer
     {
-        public event EventHandler? RateLimitsChanged { add { } remove { } }
+        public event EventHandler? RateLimitsChanged;
+        public void ChangeAccount() => RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs());
         public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
         public string? Account { get; set; } = "first";
         public int Available { get; set; } = 3;

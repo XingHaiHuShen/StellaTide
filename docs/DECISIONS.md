@@ -55,12 +55,18 @@ Review any expansion of data access separately. GitHub update credentials
 have a different purpose and boundary under [D10](#d10-keep-updates-separate-from-codex).
 See `6a9d746`, `ee4f2a0` and [the data inventory](USAGE.md#local-data-and-privacy).
 
+External diagnostics and exception messages can include private paths or
+payloads. Classify errors in memory and [test the resulting log](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs)
+with synthetic markers in both process streams.
+
 ## D05. Choose one token source per day
 
 Account history and local counts overlap. Adding them double counts work.
 An account entry wins for its date, including an explicit zero. Only missing
 dates use local counts. Keep lifetime statistics account-only. Local counts
 cover the machine's Codex home and can span multiple accounts.
+Reusing an account snapshot after a failed read is valid only for that same
+account. A sign-in change invalidates both the snapshot and outstanding reads.
 
 Revisit the merge rule if Codex distinguishes partial daily totals from final
 ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs).
@@ -96,7 +102,7 @@ its capabilities. Verify actual visits independently of the connection badge.
 ## D08. Bound the cost of a resident widget
 
 Account history changes less often than local activity. Query at plugin start,
-local date change and manual refresh. Close the dedicated connection after each
+local date change, manual refresh and confirmed account changes. Close the dedicated connection after each
 query. This trades startup latency for fewer idle processes. Reuse validated
 local counts, defer hidden chart rendering and cap continuous breathing at
 24 fps. Quota and session checks keep their own schedules.
@@ -107,15 +113,20 @@ See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 
 ## D09. Treat credit redemption as irreversible
 
-Manual confirmation and account-specific opt-in share one submission slot.
-Automatic use needs fresh evidence of the same account, eligible card, deadline
-and quota consumption. Save the idempotency key before sending. A lost response
-can follow a successful redemption, so a retry must retain the original identity.
+Cached quota can remain visible after a failed read. It cannot authorize a
+reset. Confirm the account again after the dialog and check for revocation
+before writing to Codex. Older clients with a count alone can still support
+manual use if they identify the account.
 
-Changing the request or persistence contract requires checking both unknown
-and confirmed outcomes across restarts. Their protections differ today. See
-`0a901b0`, [pending request tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs)
-and [open cases](MAINTENANCE.md#maintenance-queue).
+Keeping an active opt-in on disk could revive a revoked permission after a
+failed save. Move it into memory before use and restore it only on clean exit.
+After a crash, the user must opt in again for affected accounts.
+
+A missing response may follow a successful reset. Retry the original key.
+A confirmed reset also needs a short guard so restarting during overlapping
+final minutes cannot trigger the next automatic credit. See `0a901b0`,
+[the current rules](ARCHITECTURE.md#expiring-resets) and
+[restart tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs).
 
 ## D10. Keep updates separate from Codex
 
@@ -130,3 +141,7 @@ locations. One [release](RELEASING.md) offers two clearly labeled ZIPs. GitHub
 asset digests replaced extra checksum downloads (`ecfd304`). In-app updates
 replace only the Windows package. Revisit distribution when another supported
 host can deliver Bridge independently. See `b6aaf49`, `0a901b0` and `8d5ecee`.
+
+Matching a tag to the project version alone can still produce a ZIP the
+updater rejects. Check the tagged commit's main CI job and exercise the real
+parser and installer on the built package before granting publication access.

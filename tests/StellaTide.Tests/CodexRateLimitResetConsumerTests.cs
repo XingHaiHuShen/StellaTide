@@ -30,6 +30,26 @@ public sealed class CodexRateLimitResetConsumerTests : IDisposable
     }
 
     [Fact]
+    public async Task RevokedRequestNeverReachesTheProcessInputStream()
+    {
+        Directory.CreateDirectory(_directory);
+        var script = Path.Combine(_directory, "read-first.cmd");
+        await File.WriteAllTextAsync(script, """
+            @echo off
+            set /p first=
+            echo {"id":2,"result":%first%}
+            set /p next=
+            """, System.Text.Encoding.ASCII);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var connection = new JsonRpcConnection();
+        connection.Start(CodexProcessStartInfoFactory.Create(script));
+        await Assert.ThrowsAsync<ResetAccountChangedException>(() => connection.RequestAsync(
+            "revoked", new { }, timeout.Token, () => throw new ResetAccountChangedException()));
+        var received = await connection.RequestAsync("allowed", new { }, timeout.Token);
+        Assert.Equal("allowed", received.GetProperty("method").GetString());
+    }
+
+    [Fact]
     public async Task RetryingAnUncertainAttemptReusesItsIdempotencyKey()
     {
         await using var session = new UncertainThenSuccessfulSession();

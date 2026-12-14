@@ -7,7 +7,8 @@ public enum RateLimitResetUseStatus
     NothingToReset,
     NoCredit,
     TimedOut,
-    Failed
+    Failed,
+    AccountUnverified
 }
 
 public sealed record RateLimitResetUseResult(

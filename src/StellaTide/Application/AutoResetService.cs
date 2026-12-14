@@ -10,11 +10,12 @@ internal sealed record AutoResetState(
     RateLimitResetUseStatus? LastResult)
 {
     internal object? AccountGeneration { get; init; }
+    internal bool PreferenceError { get; init; }
 }
 
 internal sealed class AutoResetService : IAsyncDisposable
 {
-    private static readonly TimeSpan LeadTime = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan LeadTime = ResetContext.LeadTime;
     private readonly Lock _gate = new();
     private readonly UsageMonitor _monitor;
     private readonly RateLimitResetUseCase _reset;
@@ -23,7 +24,10 @@ internal sealed class AutoResetService : IAsyncDisposable
     private readonly ITimer _timer;
     private readonly Dictionary<Batch, Attempt> _attempts = [];
     private readonly Dictionary<(string Account, string? CreditId), ManualReset> _manual = [];
-    private readonly HashSet<string> _unsavedOptOuts = [];
+    // An active grant lives only in this process. Remove it from the next
+    // startup's list before scheduling, so revocation never needs a disk write.
+    private readonly HashSet<string> _activeOptIns = [];
+    private readonly HashSet<string> _failedDisarms = [];
     private AutoResetState _current = new(false, false, null, false, null);
     private object? _accountGeneration;
     private UsageRateLimits? _limits;
@@ -43,7 +47,20 @@ internal sealed class AutoResetService : IAsyncDisposable
         _reset = reset;
         _preferences = preferences;
         _clock = clock ?? TimeProvider.System;
+        foreach (var window in reset.RestoreWindows())
+        {
+            if (window.Expiry is { } expiry)
+            {
+                _attempts[new Batch(window.Account, expiry)] = new Attempt(window.RetryCreditId, 0,
+                    window.RetryCreditId is null ? null : expiry - LeadTime);
+            }
+            if (window.ManualAt is { } at)
+            {
+                _manual[(window.Account, null)] = new ManualReset(at, window.Expiry);
+            }
+        }
         _timer = _clock.CreateTimer(_ => OnTimer(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _monitor.AccountChanged += OnAccountChanged;
         _monitor.SnapshotUpdated += OnSnapshot;
         _reset.AvailabilityChanged += Recheck;
         _reset.CreditRedeemed += OnCreditRedeemed;
@@ -62,31 +79,82 @@ internal sealed class AutoResetService : IAsyncDisposable
         {
             // Opting in needs an exact confirmation. Opting out must also work
             // if a preflight just started and the UI has not seen it yet.
-            if (_disposeTask is not null || _limits?.AccountKey is not { } account ||
+            if (_disposeTask is not null || _limits?.AccountKey is not { } account || _monitor.AccountKey != account ||
                 !ReferenceEquals(_accountGeneration, observed.AccountGeneration) ||
                 (enabled && !ReferenceEquals(_current, observed)))
             {
                 return false;
             }
 
-            if (!enabled)
+            if (enabled)
+            {
+                _enabled = Activate(account);
+            }
+            else
             {
                 _ = _active?.CancelAsync();
+                _activeOptIns.Remove(account);
+                _enabled = false;
+                if (_failedDisarms.Contains(account))
+                {
+                    Disarm(account);
+                }
             }
-            var saved = _preferences?.TrySetEnabled(account, enabled) ?? true;
-            if (saved)
-            {
-                _unsavedOptOuts.Remove(account);
-            }
-            else if (!enabled)
-            {
-                // Keep a failed opt-out effective across sign-out/sign-in in this process.
-                _unsavedOptOuts.Add(account);
-            }
-            _enabled = enabled && saved;
             _lastResult = null;
             Schedule();
-            return saved;
+            return _enabled == enabled && !_failedDisarms.Contains(account);
+        }
+    }
+
+    private bool Activate(string account)
+    {
+        if (_activeOptIns.Contains(account)) return true;
+        if (!Disarm(account))
+        {
+            return false;
+        }
+        _activeOptIns.Add(account);
+        return true;
+    }
+
+    private bool Disarm(string account)
+    {
+        if (_preferences?.TrySetEnabled(account, false) == false)
+        {
+            _failedDisarms.Add(account);
+            return false;
+        }
+        _failedDisarms.Remove(account);
+        return true;
+    }
+
+    private bool RestoreConsent(string account)
+    {
+        if (_activeOptIns.Contains(account)) return true;
+        if (_preferences is null || _failedDisarms.Contains(account)) return false;
+        var saved = _preferences.IsEnabled(account);
+        if (saved.HasValue) return saved.Value && Activate(account);
+        Disarm(account);
+        return false;
+    }
+
+    private void OnAccountChanged()
+    {
+        if (!_monitor.IsAccountPending)
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            if (_disposeTask is null)
+            {
+                _ = _active?.CancelAsync();
+                _limits = null;
+                _accountGeneration = new object();
+                _enabled = false;
+                _lastResult = null;
+                Schedule();
+            }
         }
     }
 
@@ -100,12 +168,15 @@ internal sealed class AutoResetService : IAsyncDisposable
             }
 
             var account = snapshot.RateLimits.AccountKey;
+            if (account is not null && _failedDisarms.Contains(account))
+            {
+                Disarm(account);
+            }
             if (_limits?.AccountKey != account)
             {
                 _ = _active?.CancelAsync();
                 _accountGeneration = new object();
-                _enabled = account is not null && !_unsavedOptOuts.Contains(account) &&
-                    _preferences?.IsEnabled(account) == true;
+                _enabled = account is not null && RestoreConsent(account);
                 _lastResult = null;
             }
             _limits = snapshot.RateLimits;
@@ -144,6 +215,10 @@ internal sealed class AutoResetService : IAsyncDisposable
             }
 
             var now = _clock.GetUtcNow();
+            if ((context.ManualWindowAt(now) ?? context.ManualWindowAt(context.ManualAt ?? now)) is { } closed)
+            {
+                _attempts[new Batch(account, closed)] = new Attempt(null, 0, null);
+            }
             var expiry = _limits?.AccountKey == account
                 ? _limits.ResetCredits?.Credits?.FirstOrDefault(credit => credit.Id == creditId)?.ExpiresAt
                 : null;
@@ -170,8 +245,7 @@ internal sealed class AutoResetService : IAsyncDisposable
             }
             foreach (var credit in credits)
             {
-                if (credit.IsCodexRateLimitReset && credit.Status == "available" && credit.GrantedAt <= reset.At &&
-                    credit.ExpiresAt is { } expiry && expiry > reset.At && expiry - reset.At <= LeadTime)
+                if (ResetContext.InWindow(credit, reset.At) && credit.ExpiresAt is { } expiry)
                 {
                     _attempts[new Batch(account, expiry)] = new Attempt(credit.Id, 0, null);
                 }
@@ -199,7 +273,11 @@ internal sealed class AutoResetService : IAsyncDisposable
             : Timeout.InfiniteTimeSpan;
         _timer.Change(delay, Timeout.InfiniteTimeSpan);
         var state = new AutoResetState(_limits?.AccountKey is not null, _enabled, next?.Due,
-            _active is { IsCancellationRequested: false }, _lastResult) { AccountGeneration = _accountGeneration };
+            _active is { IsCancellationRequested: false }, _lastResult)
+        {
+            AccountGeneration = _accountGeneration,
+            PreferenceError = _limits?.AccountKey is { } account && _failedDisarms.Contains(account)
+        };
         if (_current != state)
         {
             _current = state;
@@ -226,10 +304,12 @@ internal sealed class AutoResetService : IAsyncDisposable
             }
             var batch = new Batch(account, expiry);
             // [expiry - 60s, expiry) is half-open: exact neighboring minutes
-            // are independent. Only the originally selected credit may retry.
+            // are independent. A manual retry's guard can extend past the
+            // selected credit's expiry. Only that same credit may retry.
             if (_manual.ContainsKey((account, credit.Id)) ||
-                _attempts.Keys.Any(other => other.Account == account && other.ExpiresAt != expiry &&
-                    other.ExpiresAt > credit.GrantedAt && (other.ExpiresAt - expiry).Duration() < LeadTime))
+                _attempts.Any(other => other.Key.Account == account && other.Key.ExpiresAt != expiry &&
+                    (other.Value.RetryAt is null || other.Value.CreditId != credit.Id) &&
+                    ResetContext.Overlaps(other.Key.ExpiresAt, expiry, credit.GrantedAt)))
             {
                 continue;
             }
@@ -246,7 +326,7 @@ internal sealed class AutoResetService : IAsyncDisposable
             if (next is null || due < next.Due ||
                 (due == next.Due && string.CompareOrdinal(credit.Id, next.CreditId) < 0))
             {
-                next = new Target(batch, credit.Id, due);
+                next = new Target(batch, credit.Id, due, credit.GrantedAt);
             }
         }
         return next;
@@ -314,7 +394,8 @@ internal sealed class AutoResetService : IAsyncDisposable
 
         try
         {
-            var context = new ResetContext(target.Batch.Account, target.Batch.ExpiresAt);
+            var context = new ResetContext(target.Batch.Account, target.Batch.ExpiresAt)
+                { GrantedAt = target.GrantedAt };
             var result = await _reset.TryUseAsync(target.CreditId, ConfirmAsync, context, source.Token).ConfigureAwait(false);
             status = result?.Status ?? status;
         }
@@ -370,18 +451,40 @@ internal sealed class AutoResetService : IAsyncDisposable
         {
             if (_disposeTask is null)
             {
+                _monitor.AccountChanged -= OnAccountChanged;
                 _monitor.SnapshotUpdated -= OnSnapshot;
                 _reset.AvailabilityChanged -= Recheck;
                 _reset.CreditRedeemed -= OnCreditRedeemed;
-                _disposeTask = Task.WhenAll(_active?.CancelAsync() ?? Task.CompletedTask,
-                    _worker, _timer.DisposeAsync().AsTask());
+                _disposeTask = StopAsync();
             }
             return new ValueTask(_disposeTask);
         }
     }
 
+    private async Task StopAsync()
+    {
+        await Task.WhenAll(_active?.CancelAsync() ?? Task.CompletedTask,
+            _worker, _timer.DisposeAsync().AsTask()).ConfigureAwait(false);
+        foreach (var account in _failedDisarms)
+        {
+            _preferences?.TrySetEnabled(account, false);
+        }
+    }
+
+    // The host calls this only when all workers have stopped on a clean exit.
+    internal bool SaveForCleanExit()
+    {
+        if (_disposeTask?.IsCompletedSuccessfully != true) return false;
+        var saved = true;
+        foreach (var account in _activeOptIns)
+        {
+            saved &= _preferences?.TrySetEnabled(account, true) != false;
+        }
+        return saved;
+    }
+
     private readonly record struct Batch(string Account, DateTimeOffset ExpiresAt);
-    private sealed record Attempt(string CreditId, int Failures, DateTimeOffset? RetryAt);
+    private sealed record Attempt(string? CreditId, int Failures, DateTimeOffset? RetryAt);
     private sealed record ManualReset(DateTimeOffset At, DateTimeOffset? ExpiresAt);
-    private sealed record Target(Batch Batch, string CreditId, DateTimeOffset Due);
+    private sealed record Target(Batch Batch, string CreditId, DateTimeOffset Due, DateTimeOffset GrantedAt);
 }

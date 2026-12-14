@@ -76,6 +76,87 @@ public sealed class UsageMonitorTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyTheLastAccountChangeCanPublishAndFailureKeepsTheAccountPending(bool failOldRead)
+    {
+        var provider = new SwitchingProvider();
+        await using var monitor = new UsageMonitor(provider);
+        var snapshots = new List<string?>();
+        var failed = 0;
+        var newReadFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.SnapshotUpdated += snapshot => snapshots.Add(snapshot.RateLimits.AccountKey);
+        monitor.RefreshFailed += _ =>
+        {
+            failed++;
+            if (provider.ReadCount == 3)
+            {
+                newReadFailed.TrySetResult();
+            }
+        };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await monitor.StartAsync(timeout.Token);
+        var original = monitor.AccountGeneration;
+        var oldRead = monitor.RefreshAsync(timeout.Token);
+        provider.NotifyAccountChange();
+        var first = monitor.AccountGeneration;
+        Assert.NotSame(original, first);
+        Assert.True(monitor.IsAccountPending);
+        Assert.Null(monitor.AccountKey);
+        provider.NotifyAccountChange();
+        var last = monitor.AccountGeneration;
+        Assert.NotSame(first, last);
+        Assert.False(provider.OldReadToken.IsCancellationRequested);
+
+        if (failOldRead)
+        {
+            provider.Delayed.SetException(new InvalidOperationException("obsolete read"));
+        }
+        else
+        {
+            provider.Delayed.SetResult(SwitchingProvider.Snapshot("old"));
+        }
+        await oldRead.WaitAsync(timeout.Token);
+        await newReadFailed.Task.WaitAsync(timeout.Token);
+        Assert.Equal(1, failed);
+        Assert.Same(last, monitor.AccountGeneration);
+        Assert.True(monitor.IsAccountPending);
+        Assert.Null(monitor.AccountKey);
+        Assert.Equal(["old"], snapshots);
+
+        await monitor.RefreshAfterCurrentAsync(timeout.Token);
+        Assert.Equal(4, provider.ReadCount);
+        Assert.Equal(["old", "new"], snapshots);
+        Assert.NotSame(last, monitor.AccountGeneration);
+        Assert.False(monitor.IsAccountPending);
+        Assert.Equal("new", monitor.AccountKey);
+    }
+
+    private sealed class SwitchingProvider : IUsageProvider
+    {
+        public int ReadCount { get; private set; }
+        public TaskCompletionSource<UsageSnapshot> Delayed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken OldReadToken { get; private set; }
+        public event EventHandler? RateLimitsChanged;
+        public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
+        public void NotifyAccountChange() => RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs());
+        public static UsageSnapshot Snapshot(string key) =>
+            new(new UsageRateLimits([], null, null) { AccountKey = key }, DateTimeOffset.UtcNow);
+        public Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
+        {
+            if (++ReadCount == 2)
+            {
+                OldReadToken = cancellationToken;
+                return Delayed.Task.WaitAsync(cancellationToken);
+            }
+            return ReadCount == 3
+                ? Task.FromException<UsageSnapshot>(new InvalidOperationException("new account unavailable"))
+                : Task.FromResult(Snapshot(ReadCount == 1 ? "old" : "new"));
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     [Fact]
     public async Task RefreshAfterCurrentWaitsAndReadsFreshUsage()
     {

@@ -8,25 +8,36 @@ Keep upstream tags out of `XingHaiHuShen/StellaTide`.
 
 ## Check the two packages
 
-From the repository root, use PowerShell 7 with the .NET SDK specified in
-[global.json](../global.json) and Node.js 24 or later.
+From the repository root on Windows, use PowerShell 7 with the .NET SDK
+specified in [global.json](../global.json) and Node.js 24 or later.
+Run these checks in order.
 
 ```powershell
+.\tests\ReleaseSource.Tests.ps1
 .\scripts\publish.ps1 -Runtime win-x64
 .\scripts\package-bridge.ps1
+.\scripts\test-release-packages.ps1
 ```
 
-[CI](../.github/workflows/ci.yml) tests startup from the Windows build folder
-and a simulated temporary ZIP location. Manually check both archives below.
-Each must include the complete MIT [LICENSE](../LICENSE) with both copyright notices.
+- `ReleaseSource.Tests.ps1` tests the tag and CI rules offline with simulated
+  GitHub responses. The ordinary .NET tests check the built version.
+- After both packaging scripts succeed, [the final check](../scripts/test-release-packages.ps1)
+  reuses the Release build. It passes simulated release metadata to the
+  updater, extracts the actual Windows ZIP with the installer code and checks
+  every file in both ZIPs against its source or build output. Windows `tar.exe`
+  also reads both archives to catch damaged ZIP headers or checksums.
+- [CI](../.github/workflows/ci.yml) also tests startup from the Windows build
+  folder and a simulated temporary ZIP location.
+
+Check that the MIT [LICENSE](../LICENSE) retains both copyright notices.
 
 ### Windows widget
 
-The first script runs the .NET tests and produces
+`publish.ps1` runs the .NET tests and produces
 `artifacts/release/StellaTide-win-x64.zip`. It also supports `win-arm64` for
 local builds.
 
-Check that the x64 ZIP is at most 256 MiB and contains exactly `StellaTide.exe`,
+The x64 ZIP must be at most 256 MiB and contain exactly `StellaTide.exe`,
 `README.md` and `LICENSE` at its root. The [installer](../src/StellaTide/Infrastructure/Windows/WindowsUpdatePackage.cs)
 expects an x64 Windows GUI executable with product name `StellaTide` and file
 version `X.Y.Z.0`. The executable can be up to 512 MiB uncompressed and each
@@ -44,28 +55,25 @@ the explicit `-UpdateHooks` switch and separate trust approval in Codex.
 
 ### Obsidian companion
 
-The second script runs the Node.js tests, bundles the plugin, checks its syntax
-and creates `artifacts/release/StellaTide-Bridge-<version>.zip`. Its version
-comes from the [plugin manifest](../integrations/obsidian/stellatide-bridge/manifest.json)
-and can differ from the widget version.
+`package-bridge.ps1` runs the Node.js tests, bundles the plugin, checks its syntax
+and creates `artifacts/release/StellaTide-Bridge-<version>.zip`. The
+[plugin manifest](../integrations/obsidian/stellatide-bridge/manifest.json)
+supplies its own `X.Y.Z` version, independent of the widget.
 
-Verify that the ZIP contains exactly `stellatide-bridge/main.js`,
+The ZIP contains exactly `stellatide-bridge/main.js`,
 `stellatide-bridge/manifest.json` and `stellatide-bridge/LICENSE`. The folder
 should be ready to copy into a vault's `.obsidian/plugins/` directory.
+For changes to Claudian integration, [test in a vault](MAINTENANCE.md#obsidian-companion).
 When [updating Bridge](../integrations/obsidian/README.md#install-and-update),
 leave any existing `data.json` in place for rollback. Bridge 0.3.0 ignores the old sync preference.
 
 ## Publish a version
 
-Pushing a `v*` tag starts the [release workflow](../.github/workflows/release.yml).
-It compares the tag with `v` plus the project version, runs both packaging
-scripts and publishes both ZIPs. Check the tag format, the commit's CI result
-and the updater's package requirements manually before tagging.
-
 1. Submit a pull request to `main` in `XingHaiHuShen/StellaTide`. Merge it
    after the required checks pass.
-2. Check out the merged commit on `main`. Verify that `build-test-package`
-   passed for that exact commit.
+2. Check out the merged commit on `main`. Wait for its **push** run of
+   `ci.yml` and the `build-test-package` job to succeed. Pull request runs,
+   manual runs and skipped jobs do not qualify.
 3. Confirm release approval for that commit and verify that the `vX.Y.Z`
    tag is unused. Create and push the annotated tag.
 
@@ -75,6 +83,19 @@ and the updater's package requirements manually before tagging.
    git tag -a $tag -m "StellaTide $tag"
    if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }
    ```
+
+The [release workflow](../.github/workflows/release.yml) processes newly
+created `v*` tags only. Forced updates and deletions are skipped.
+
+- `verify-release` has read access. It checks that the annotated tag points to the
+  checked-out commit and that the commit is on `main`. The
+  [source check](../scripts/test-release-source.ps1) matches the canonical
+  tag to the project version and queries GitHub for the run and job on that
+  exact commit. Once these checks pass, `verify-release` rebuilds and checks
+  both ZIPs.
+- Only `publish-release` has write access. It downloads the verified artifact
+  by ID, checks its digest and confirms the tag still points to the same Git
+  object before publishing both ZIPs.
 
 ## Verify the published release
 

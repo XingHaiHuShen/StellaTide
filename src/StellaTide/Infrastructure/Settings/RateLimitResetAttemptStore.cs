@@ -29,39 +29,70 @@ public sealed class RateLimitResetAttemptStore
 
     public string GetOrCreate(string? creditId) => GetOrCreate(creditId, default);
 
-    internal string GetOrCreate(string? creditId, ResetContext context)
+    internal IReadOnlyList<ResetWindow> RestoreWindows()
+    {
+        lock (_sync)
+        {
+            try
+            {
+                var now = _clock.GetUtcNow();
+                return GetAttempts()
+                    .Where(entry => entry.Redeemed || now - entry.WindowExpiry < ResetContext.LeadTime)
+                    .Select(entry => new ResetWindow(entry.AccountKey!, entry.WindowExpiry,
+                        entry.Redeemed ? null : entry.CreditId, entry.Redeemed ? entry.ManualAt : null)).ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
+            {
+                // A damaged file must not prevent startup. GetOrCreate still
+                // requires a valid, writable store before any RPC can be sent.
+                return [];
+            }
+        }
+    }
+
+    internal string GetOrCreate(string? creditId, ResetContext context) => GetOrCreate(creditId, context, out _);
+
+    internal string GetOrCreate(string? creditId, ResetContext context, out bool created)
     {
         lock (_sync)
         {
             var attempts = GetAttempts();
             var now = _clock.GetUtcNow();
+            if ((context.AccountKey is not null || context.ManualAt.HasValue || context.AutomaticExpiry.HasValue) &&
+                !IsFingerprint(context.AccountKey))
+            {
+                throw new ResetAccountChangedException();
+            }
             if (context.AutomaticExpiry is { } deadline &&
-                (string.IsNullOrWhiteSpace(creditId) || !IsFingerprint(context.AccountKey) ||
-                 deadline <= now || deadline - now > TimeSpan.FromMinutes(1)))
+                (string.IsNullOrWhiteSpace(creditId) || deadline <= now || deadline - now > ResetContext.LeadTime))
             {
                 throw new InvalidOperationException(Strings.Get("Usage_ResetNoCredit"));
             }
-            var existing = attempts.FirstOrDefault(attempt =>
-                string.Equals(attempt.CreditId, creditId, StringComparison.Ordinal));
+            var existing = attempts.FirstOrDefault(attempt => !attempt.Redeemed && attempt.CreditId == creditId);
+            created = existing is null;
             if (attempts.Exists(attempt => Conflicts(attempt, creditId, context, now)))
             {
                 throw new InvalidOperationException(Strings.Get("Error_ResetPending"));
             }
-            if (existing is not null)
+            if (created)
             {
-                return existing.IdempotencyKey;
+                CheckLegacyAttempt(creditId);
             }
-
-            CheckLegacyAttempt(creditId);
-            var created = new PersistedRateLimitResetAttempt(
+            // A retry may switch between manual and automatic. Add the
+            // relevant window before sending, without changing the key.
+            var pending = new PersistedRateLimitResetAttempt(
                 creditId,
-                Guid.NewGuid().ToString(),
-                context.AutomaticExpiry.HasValue ? context.AccountKey : null,
-                context.AutomaticExpiry);
-            var updated = attempts.Append(created).ToList();
-            Save(updated);
-            _attempts = updated;
-            return created.IdempotencyKey;
+                existing?.IdempotencyKey ?? Guid.NewGuid().ToString(),
+                existing?.AccountKey ?? context.AccountKey,
+                existing?.AutomaticExpiry ?? context.AutomaticExpiry,
+                ManualAt: existing?.ManualAt,
+                ManualWindowExpiry: existing?.ManualWindowExpiry)
+                .WithManualWindow(context, context.ManualAt);
+            if (pending != existing)
+            {
+                Commit([.. attempts.Where(item => item != existing), pending]);
+            }
+            return pending.IdempotencyKey;
         }
     }
 
@@ -70,37 +101,60 @@ public sealed class RateLimitResetAttemptStore
     private static bool Conflicts(PersistedRateLimitResetAttempt pending, string? creditId,
         ResetContext context, DateTimeOffset now)
     {
+        if (pending.AccountKey is not null && context.AccountKey is not null &&
+            pending.AccountKey != context.AccountKey)
+        {
+            // Never reuse another account's key, including a count-only request.
+            return !pending.Redeemed && pending.CreditId == creditId;
+        }
+        if (context.AutomaticExpiry is { } due && (pending.Redeemed || pending.CreditId != creditId))
+        {
+            // Until a definitive response, a named manual request may also
+            // have succeeded. Keep the same key eligible, never its neighbor.
+            if (pending.WindowExpiry is { } previous && ResetContext.Overlaps(previous, due, context.GrantedAt) ||
+                pending.ManualAt is { } at && due > at && due - at <= ResetContext.LeadTime &&
+                    (context.GrantedAt is null || context.GrantedAt <= at))
+            {
+                return true;
+            }
+        }
+        if (pending.Redeemed)
+        {
+            return creditId is not null && pending.CreditId == creditId;
+        }
         if (pending.AutomaticExpiry is not { } expiry)
         {
             // Keep the original manual retry behavior. An uncertain, unnumbered
             // request could have consumed any card, so never follow it automatically.
             return context.AutomaticExpiry.HasValue && pending.CreditId is null;
         }
-        if (pending.AccountKey != context.AccountKey && context.AccountKey is not null)
-        {
-            return pending.CreditId == creditId;
-        }
         if (creditId is null)
         {
             return expiry > now;
         }
-        return context.AutomaticExpiry is { } next &&
-            (creditId == pending.CreditId ? next != expiry : (next - expiry).Duration() < TimeSpan.FromMinutes(1));
+        return creditId == pending.CreditId && context.AutomaticExpiry is { } next && next != expiry;
     }
 
-    public void Complete(string? creditId)
+    public void Complete(string? creditId) => Complete(creditId, default, RateLimitResetOutcome.NoCredit);
+
+    internal void Complete(string? creditId, ResetContext context, RateLimitResetOutcome outcome)
     {
         lock (_sync)
         {
             var attempts = GetAttempts();
-            var updated = attempts.Where(attempt =>
-                    !string.Equals(attempt.CreditId, creditId, StringComparison.Ordinal))
-                .ToList();
-            if (updated.Count != attempts.Count)
+            var pending = attempts.FirstOrDefault(attempt => !attempt.Redeemed && attempt.CreditId == creditId);
+            if (pending is null)
             {
-                Save(updated);
-                _attempts = updated;
+                return;
             }
+            var updated = attempts.Where(attempt => attempt != pending).ToList();
+            if (outcome is RateLimitResetOutcome.Reset or RateLimitResetOutcome.AlreadyRedeemed &&
+                (pending.AutomaticExpiry.HasValue || pending.ManualAt.HasValue))
+            {
+                // Replace the uncertain attempt with its short-lived guard in one write.
+                updated.Add(pending.WithManualWindow(context, _clock.GetUtcNow()) with { Redeemed = true });
+            }
+            Commit(updated);
         }
     }
 
@@ -131,8 +185,28 @@ public sealed class RateLimitResetAttemptStore
         throw new InvalidOperationException(Strings.Get("Error_LegacyResetPending"));
     }
 
-    private List<PersistedRateLimitResetAttempt> GetAttempts() =>
-        _attempts ??= File.Exists(_path) ? Parse(File.ReadAllText(_path)) : [];
+    private List<PersistedRateLimitResetAttempt> GetAttempts()
+    {
+        if (_attempts is null)
+        {
+            try
+            {
+                _attempts = Parse(File.ReadAllText(_path));
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                _attempts = [];
+            }
+        }
+        var now = _clock.GetUtcNow();
+        var retained = _attempts.Where(entry => !entry.Redeemed ||
+            now - (entry.WindowExpiry ?? entry.ManualAt) < ResetContext.LeadTime).ToList();
+        if (retained.Count != _attempts.Count)
+        {
+            Commit(retained);
+        }
+        return _attempts;
+    }
 
     private static List<PersistedRateLimitResetAttempt> Parse(string content)
     {
@@ -145,9 +219,15 @@ public sealed class RateLimitResetAttemptStore
                     attempt is null ||
                     (attempt.CreditId is not null && string.IsNullOrWhiteSpace(attempt.CreditId)) ||
                     string.IsNullOrWhiteSpace(attempt.IdempotencyKey) ||
+                    (attempt.AccountKey is not null && !IsFingerprint(attempt.AccountKey)) ||
+                    (attempt.Redeemed && (attempt.AccountKey is null ||
+                        (attempt.AutomaticExpiry is null && attempt.ManualAt is null))) ||
+                    (attempt.ManualAt.HasValue && attempt.AccountKey is null) ||
+                    (attempt.ManualWindowExpiry is { } end && (attempt.ManualAt is not { } at ||
+                        end <= at || end - at > ResetContext.LeadTime)) ||
                     (attempt.AutomaticExpiry is not null &&
                         (attempt.CreditId is null || !IsFingerprint(attempt.AccountKey)))) ||
-                attempts.GroupBy(attempt => attempt.CreditId, StringComparer.Ordinal)
+                attempts.Where(attempt => !attempt.Redeemed).GroupBy(attempt => attempt.CreditId, StringComparer.Ordinal)
                     .Any(group => group.Count() > 1))
             {
                 throw new InvalidDataException(
@@ -164,7 +244,7 @@ public sealed class RateLimitResetAttemptStore
         }
     }
 
-    private void Save(IReadOnlyList<PersistedRateLimitResetAttempt> attempts)
+    private void Commit(List<PersistedRateLimitResetAttempt> attempts)
     {
         var directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
@@ -191,6 +271,7 @@ public sealed class RateLimitResetAttemptStore
             {
                 File.Move(temporaryPath, _path);
             }
+            _attempts = attempts;
         }
         finally
         {
@@ -216,5 +297,23 @@ public sealed class RateLimitResetAttemptStore
         string? CreditId,
         string IdempotencyKey,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccountKey = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? AutomaticExpiry = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? AutomaticExpiry = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Redeemed = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ManualAt = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ManualWindowExpiry = null)
+    {
+        internal DateTimeOffset? WindowExpiry => AutomaticExpiry > ManualWindowExpiry
+            ? AutomaticExpiry : ManualWindowExpiry ?? AutomaticExpiry;
+
+        internal PersistedRateLimitResetAttempt WithManualWindow(ResetContext context, DateTimeOffset? at)
+        {
+            if (context.ManualAt is null || at is null) return this;
+            var end = context.ManualWindowAt(at.Value);
+            if (ManualWindowExpiry is { } prior && !(end > prior) && at - prior < ResetContext.LeadTime)
+            {
+                return this;
+            }
+            return this with { ManualAt = at, ManualWindowExpiry = end };
+        }
+    }
 }

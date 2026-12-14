@@ -16,11 +16,12 @@ public sealed class RateLimitResetUseCaseTests
                 new Win32Exception("The Codex executable could not be found.")),
             monitor);
 
+        await monitor.RefreshAsync();
         var result = await useCase.UseAsync("reset-2");
 
         Assert.Equal(RateLimitResetUseStatus.Failed, result.Status);
         Assert.Equal("The Codex executable could not be found.", result.ErrorMessage);
-        Assert.Equal(0, provider.ReadCount);
+        Assert.Equal(2, provider.ReadCount); // initial and preflight, no post-redemption refresh
     }
 
     private sealed class ThrowingResetConsumer(Exception exception) : IRateLimitResetConsumer
@@ -59,7 +60,9 @@ public sealed class RateLimitResetUseCaseTests
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _readCount);
             return Task.FromResult(new UsageSnapshot(
-                new UsageRateLimits([], PlanType: null, ResetCredits: null),
+                new UsageRateLimits([], null, new ResetCreditSummary(1,
+                    [new("reset-2", "available", DateTimeOffset.UnixEpoch, null, null, null)]))
+                    { AccountKey = "account" },
                 FetchedAt: DateTimeOffset.Now));
         }
 

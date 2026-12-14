@@ -40,6 +40,31 @@ public sealed class AutoResetPreferenceStoreTests : IDisposable
         Assert.False(store.IsEnabled(First));
     }
 
+    [Theory]
+    [InlineData(FileShare.Read)]
+    [InlineData(FileShare.None)]
+    public void StartupLockCannotRestoreTheOldGrantWhenTheFileIsReleased(FileShare share)
+    {
+        var path = Path.Combine(_directory, "accounts.txt");
+        var store = new AutoResetPreferenceStore(path);
+        Assert.True(store.TrySetEnabled(First, true));
+        Assert.True(store.TrySetEnabled(Second, true));
+        using (File.Open(path, FileMode.Open, FileAccess.Read, share))
+        {
+            Assert.Equal(share == FileShare.Read ? true : (bool?)null, store.IsEnabled(First));
+            Assert.False(store.TrySetEnabled(First, false));
+        }
+
+        var reopened = new AutoResetPreferenceStore(path);
+        Assert.False(reopened.IsEnabled(First));
+        Assert.True(reopened.IsEnabled(Second));
+        Assert.True(reopened.TrySetEnabled(First, false));
+        Assert.Equal(Second, Assert.Single(File.ReadAllLines(path)));
+        Assert.Single(Directory.GetFiles(_directory));
+        Assert.True(reopened.TrySetEnabled(First, true));
+        Assert.True(new AutoResetPreferenceStore(path).IsEnabled(First));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

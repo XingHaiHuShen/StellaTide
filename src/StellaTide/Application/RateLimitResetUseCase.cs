@@ -10,6 +10,7 @@ public sealed class RateLimitResetUseCase
     internal event Action? AvailabilityChanged;
     internal event Action<string?, ResetContext>? CreditRedeemed;
     internal bool IsBusy => Volatile.Read(ref _busy) != 0;
+    internal IReadOnlyList<ResetWindow> RestoreWindows() => _consumer.RestoreWindows();
 
     public RateLimitResetUseCase(
         IRateLimitResetConsumer consumer,
@@ -46,21 +47,49 @@ public sealed class RateLimitResetUseCase
 
         try
         {
+            var generation = _usageMonitor.AccountGeneration;
             AvailabilityChanged?.Invoke();
-            cancellationToken.ThrowIfCancellationRequested();
+            var account = context.AccountKey;
+            void VerifyBeforeSend()
+            {
+                // CancelAsync marks the original token before cancellation reaches
+                // its linked timeout. Recheck both after persisting the request.
+                cancellationToken.ThrowIfCancellationRequested();
+                if (account is null || account != _usageMonitor.AccountKey ||
+                    !ReferenceEquals(generation, _usageMonitor.AccountGeneration))
+                {
+                    throw new ResetAccountChangedException();
+                }
+            }
+            VerifyBeforeSend();
             if (confirm is not null && !await confirm(cancellationToken).ConfigureAwait(false))
             {
                 return null;
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (context.AccountKey is not null && context.AccountKey != _usageMonitor.AccountKey)
+            VerifyBeforeSend();
+            // The modal dialog may outlive a sign-in. A cached quota is still
+            // useful for display but cannot authorize an irreversible request.
+            if (context.AutomaticExpiry is null)
             {
-                return new RateLimitResetUseResult(RateLimitResetUseStatus.NoCredit);
+                var fresh = await _usageMonitor.ReadForResetAsync(cancellationToken).ConfigureAwait(false);
+                VerifyBeforeSend();
+                if (fresh is null || fresh.RateLimits.AccountKey != account)
+                {
+                    return new RateLimitResetUseResult(RateLimitResetUseStatus.AccountUnverified);
+                }
+                if (fresh.RateLimits.ResetCredits is not { AvailableCount: > 0 } credits ||
+                    (creditId is not null && credits.Credits?.Any(credit =>
+                        credit.Id == creditId && string.Equals(credit.Status, "available", StringComparison.OrdinalIgnoreCase) &&
+                        credit.GrantedAt <= fresh.FetchedAt &&
+                        (credit.ExpiresAt is null || credit.ExpiresAt > fresh.FetchedAt)) != true))
+                {
+                    return new RateLimitResetUseResult(RateLimitResetUseStatus.NoCredit);
+                }
+                context = context with { ManualAt = fresh.FetchedAt, ManualCredits = credits.Credits };
             }
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_requestTimeout);
-            var outcome = await _consumer.ConsumeAsync(creditId, context, timeout.Token)
+            var outcome = await _consumer.ConsumeAsync(creditId, context with { BeforeSend = VerifyBeforeSend }, timeout.Token)
                 .ConfigureAwait(false);
 
             if (outcome is RateLimitResetOutcome.Reset or RateLimitResetOutcome.AlreadyRedeemed)
@@ -78,6 +107,10 @@ public sealed class RateLimitResetUseCase
                 _ => throw new InvalidOperationException(
                     $"Unknown rate-limit reset outcome: {outcome}.")
             });
+        }
+        catch (ResetAccountChangedException)
+        {
+            return new RateLimitResetUseResult(RateLimitResetUseStatus.AccountUnverified);
         }
         catch (OperationCanceledException)
         {

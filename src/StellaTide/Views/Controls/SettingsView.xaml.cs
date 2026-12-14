@@ -171,6 +171,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         var message = state switch
         {
             { CanEnable: false } => Strings.Get("AutoReset_Unavailable"),
+            { PreferenceError: true } => Strings.Get("AutoReset_Paused"),
             { Enabled: false } => Strings.Get("AutoReset_Description"),
             { IsRunning: true } => Strings.Get("AutoReset_Running"),
             { NextAttemptAt: { } next } => Strings.Format("AutoReset_Next", next.ToLocalTime(),
