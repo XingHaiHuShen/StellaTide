@@ -106,7 +106,7 @@ flowchart TB
 | Data | Lifetime and consumers |
 | --- | --- |
 | Quota | `CodexUsageProvider` implements `IUsageProvider` using `account/rateLimits/read` and quota notifications. `UsagePresenter` publishes a `UsageWidgetViewModel` even with all detail plugins off. |
-| Token Activity | `LocalTokenUsageSource.ReadRecent` checks local counts about every five seconds. Plugin startup, a local date change or manual refresh triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. An account entry, including zero, wins for its date. Only missing dates use local counts. |
+| Token Activity | `LocalTokenUsageSource.ReadRecent` checks local counts about every five seconds. Plugin startup, a local date change, manual refresh or a confirmed account change triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. An account entry, including zero, wins for its date. Only missing dates use local counts. |
 | Activity dots | `CodexActivityMonitor` reconciles hook events with local evidence and Codex metadata. The panel shows six sessions plus overflow. `TaskbarActivityLayout` positions up to 25 dots before switching to a count. Both include pending result reminders. |
 
 `CodexRateLimitResetConsumer` borrows the quota session for confirmed resets.
@@ -129,6 +129,14 @@ The quota and token readers each use a `CodexReadSession` to cancel and drain th
 requests before disposing their session. `CodexAppServerSession` manages connection
 initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
 requests with replies. Endpoint-specific parsers convert payloads into domain records.
+
+`UsageMonitor` invalidates the current account on `account/updated` and queues
+a replacement read. Only the latest account can publish a quota result. The
+monitor also detects a changed or lost fingerprint on a successful read.
+`TokenActivityMonitor` clears old totals immediately, rejects late replies
+and keeps machine-local counts available while the new account is pending.
+The first quota result and ordinary notifications for unchanged usage do not
+duplicate the independent startup history query.
 
 For an auto-detected npm installation, `CodexNpmLauncher` checks the Windows shim,
 JavaScript launcher and matching package layout before starting the bundled binary

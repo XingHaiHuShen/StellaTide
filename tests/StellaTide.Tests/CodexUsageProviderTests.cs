@@ -1,4 +1,5 @@
 using System.Text.Json;
+using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
 
@@ -105,6 +106,7 @@ public sealed class CodexUsageProviderTests
     {
         var session = new FakeCodexAppServerSession();
         await using var provider = new CodexUsageProvider(session);
+        provider.RateLimitsChanged += (_, _) => { }; // An observer alone does not schedule a refresh.
         session.OnQuotaRead = () =>
         {
             session.OnQuotaRead = null;
@@ -120,17 +122,42 @@ public sealed class CodexUsageProviderTests
     }
 
     [Fact]
+    public async Task MonitorCoalescesAccountChangesWithoutAnExtraProviderRead()
+    {
+        var session = new FakeCodexAppServerSession();
+        await using var monitor = new UsageMonitor(new CodexUsageProvider(session));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failed = 0;
+        monitor.SnapshotUpdated += _ => ready.TrySetResult();
+        monitor.RefreshFailed += _ => failed++;
+        session.OnQuotaRead = () =>
+        {
+            session.OnQuotaRead = null;
+            session.RaiseNotification("account/updated");
+            session.RaiseNotification("account/updated");
+        };
+
+        await monitor.StartAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, session.QuotaRequests);
+        Assert.Equal(0, failed);
+        Assert.False(monitor.IsAccountPending);
+    }
+
+    [Fact]
     public async Task ProviderForwardsRateLimitAndAccountNotificationsOnly()
     {
         var session = new FakeCodexAppServerSession();
         await using var provider = new CodexUsageProvider(session);
-        var notifications = 0;
-        provider.RateLimitsChanged += (_, _) => notifications++;
+        var notifications = new List<EventArgs>();
+        provider.RateLimitsChanged += (_, args) => notifications.Add(args);
         session.RaiseNotification("thread/updated");
         session.RaiseNotification("account/rateLimits/updated");
         session.RaiseNotification("account/updated");
 
-        Assert.Equal(2, notifications);
+        Assert.Collection(notifications,
+            args => Assert.Same(EventArgs.Empty, args),
+            args => Assert.IsType<UsageAccountChangedEventArgs>(args));
     }
 
     private sealed class FakeCodexAppServerSession(bool slow = false, Exception? error = null)

@@ -110,7 +110,8 @@ public partial class App : System.Windows.Application, IDisposable
                 var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve(),
                     cachePath: System.IO.Path.Combine(AppPaths.LocalDataDirectory, "token-activity.cache"));
                 var monitor = new TokenActivityMonitor(
-                    static () => new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent);
+                    static () => new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent,
+                    usage: usageMonitor);
                 monitor.DiagnosticMessage += (_, message) => _logger.Info(message);
                 return monitor;
             }

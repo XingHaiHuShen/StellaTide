@@ -105,7 +105,7 @@ The chart covers the last 28 local calendar days, with today on the right. Hover
 
 For example, if account history ends yesterday, today's bar initially shows the local count. The next time Codex returns a total for today, it replaces the local count. **Each day uses a single source. StellaTide never adds the two totals together.**
 
-- **Account statistics** refresh when the plugin starts, when the local date changes and when you refresh manually. A failed query leaves the last successful reading in place. After switching accounts, choose **Refresh**. Until the account query succeeds, totals may still belong to the previous account.
+- **Account statistics** refresh when the plugin starts, the local date changes, you refresh manually or StellaTide confirms an account switch. A failed query keeps the last reading for the same account. When StellaTide detects a switch, it clears the old account's statistics and shows available local data. Local counts can include several accounts on this computer.
 - **Local statistics** update about every five seconds as new records arrive. Once the account reports a total for today, new local counts leave that value unchanged. Choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 

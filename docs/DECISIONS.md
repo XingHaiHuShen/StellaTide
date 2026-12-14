@@ -65,6 +65,8 @@ Account history and local counts overlap. Adding them double counts work.
 An account entry wins for its date, including an explicit zero. Only missing
 dates use local counts. Keep lifetime statistics account-only. Local counts
 cover the machine's Codex home and can span multiple accounts.
+Reusing an account snapshot after a failed read is valid only for that same
+account. A sign-in change invalidates both the snapshot and outstanding reads.
 
 Revisit the merge rule if Codex distinguishes partial daily totals from final
 ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs).
@@ -100,7 +102,7 @@ its capabilities. Verify actual visits independently of the connection badge.
 ## D08. Bound the cost of a resident widget
 
 Account history changes less often than local activity. Query at plugin start,
-local date change and manual refresh. Close the dedicated connection after each
+local date change, manual refresh and confirmed account changes. Close the dedicated connection after each
 query. This trades startup latency for fewer idle processes. Reuse validated
 local counts, defer hidden chart rendering and cap continuous breathing at
 24 fps. Quota and session checks keep their own schedules.

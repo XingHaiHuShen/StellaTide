@@ -11,12 +11,15 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     private readonly Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> _readLocal;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _localRefreshInterval;
+    private readonly UsageMonitor? _usage;
     private readonly object _stateLock = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _localWake = new(0, 1);
     private readonly SemaphoreSlim _accountWake = new(0, 1);
     private Task? _runTask;
     private DateOnly? _accountRequestedOn;
+    private int _accountGeneration;
+    private bool _accountQueued;
     private TokenActivitySummary? _account;
     private IReadOnlyList<DailyTokenUsage> _local = [];
     private TokenActivitySummary? _published;
@@ -27,12 +30,14 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
         Func<IAccountTokenSource> createAccountSource,
         Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> readLocal,
         TimeProvider? clock = null,
-        TimeSpan? localRefreshInterval = null)
+        TimeSpan? localRefreshInterval = null,
+        UsageMonitor? usage = null)
     {
         _createAccountSource = createAccountSource;
         _readLocal = readLocal;
         _clock = clock ?? TimeProvider.System;
         _localRefreshInterval = localRefreshInterval ?? TimeSpan.FromSeconds(5);
+        _usage = usage;
     }
 
     public event EventHandler<string>? DiagnosticMessage;
@@ -49,6 +54,10 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             }
 
             _publish = publish;
+            if (_usage is not null)
+            {
+                _usage.AccountChanged += OnAccountChanged;
+            }
             var stopping = _lifetime.Token;
             _runTask = Task.WhenAll(
                 Task.Run(() => RunLocalAsync(stopping)),
@@ -66,7 +75,38 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             }
 
             Wake(_localWake);
-            _accountRequestedOn = Today;
+            RequestAccount(Today);
+        }
+    }
+
+    private void OnAccountChanged()
+    {
+        lock (_stateLock)
+        {
+            if (_publish is null)
+            {
+                return;
+            }
+
+            // Only count changes. The first quota snapshot can arrive during
+            // the independent startup read without invalidating its result.
+            _accountGeneration++;
+            _accountQueued = false;
+            _account = null;
+            Publish();
+            if (_usage?.AccountKey is not null)
+            {
+                RequestAccount(Today);
+            }
+        }
+    }
+
+    private void RequestAccount(DateOnly day)
+    {
+        _accountRequestedOn = day;
+        if (_usage?.IsAccountPending != true)
+        {
+            _accountQueued = true;
             Wake(_accountWake);
         }
     }
@@ -92,8 +132,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 today = Today;
                 if (_accountRequestedOn != today)
                 {
-                    _accountRequestedOn = today;
-                    Wake(_accountWake);
+                    RequestAccount(today);
                 }
             }
             IReadOnlyList<DailyTokenUsage> local;
@@ -133,6 +172,17 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
         while (!stopping.IsCancellationRequested)
         {
             await _accountWake.WaitAsync(stopping).ConfigureAwait(false);
+            int generation;
+            lock (_stateLock)
+            {
+                // A queued wake may have been invalidated or coalesced by a switch.
+                if (!_accountQueued || _publish is null)
+                {
+                    continue;
+                }
+                _accountQueued = false;
+                generation = _accountGeneration;
+            }
             TokenActivitySummary? account = null;
             try
             {
@@ -157,8 +207,11 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             {
                 lock (_stateLock)
                 {
-                    _account = account;
-                    Publish();
+                    if (generation == _accountGeneration)
+                    {
+                        _account = account;
+                        Publish();
+                    }
                 }
             }
         }
@@ -166,7 +219,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
 
     private DateOnly Today => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
 
-    // Both workers enqueue notifications in the order that merged snapshots are produced.
+    // The workers and account changes enqueue snapshots in the same order under _stateLock.
     private void Publish()
     {
         if (_publish is null)
@@ -190,6 +243,10 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     {
         lock (_stateLock)
         {
+            if (_usage is not null)
+            {
+                _usage.AccountChanged -= OnAccountChanged;
+            }
             _publish = null;
             return new ValueTask(_shutdown ??= StopAsync());
         }

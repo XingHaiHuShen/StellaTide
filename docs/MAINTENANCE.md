@@ -146,7 +146,7 @@ them running. Disabling the plugin stops both and preserves the local index.
 
 | Source | When it runs | What survives a failed read |
 | --- | --- | --- |
-| Account | Plugin startup, a change of local date including after sleep, and manual refresh. Each request has an eight-second timeout and closes its own app-server session. | The last successful account snapshot in this run. The next trigger retries the request. |
+| Account | Plugin startup, a change of local date including after sleep, manual refresh and a confirmed account change. Each request has an eight-second timeout and closes its own app-server session. | The last successful snapshot for the same account. A switch clears it immediately. |
 | Local | About every five seconds and on manual refresh. The reader scans `sessions` and `archived_sessions` under `CODEX_HOME` (default `%USERPROFILE%\.codex`). | The reader can continue in memory if the disk cache is unavailable. A large backlog can take several passes. |
 
 For each of the last 28 local calendar dates, an account entry wins even when it
