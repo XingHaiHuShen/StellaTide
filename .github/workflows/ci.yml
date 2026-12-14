@@ -21,41 +21,18 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Restore
-        run: dotnet restore .\StellaTide.slnx
-
-      - name: Build
-        run: dotnet build .\StellaTide.slnx -c Release --no-restore
-
-      - name: Test
-        run: dotnet test .\StellaTide.slnx -c Release --no-build
-
-      - name: Publish portable Windows build
-        run: >-
-          dotnet publish .\src\StellaTide\StellaTide.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:PublishTrimmed=false
-          -p:DebugType=None
-          -p:DebugSymbols=false
-          -o .\artifacts\ci\win-x64
-
-      - name: Verify StellaTide package contents
+      - name: Test release eligibility rules offline
         shell: pwsh
-        run: |
-          foreach ($file in 'StellaTide.exe', 'LICENSE', 'README.md') {
-            if (-not (Test-Path -LiteralPath ".\artifacts\ci\win-x64\$file" -PathType Leaf)) {
-              throw "Missing package file: $file"
-            }
-          }
+        run: .\tests\ReleaseSource.Tests.ps1
+
+      - name: Build, test and package Windows x64
+        shell: pwsh
+        run: .\scripts\publish.ps1 -Runtime win-x64
 
       - name: Check extracted and temporary ZIP startup on the clean Windows runner
         shell: pwsh
         run: |
-          $build = (Resolve-Path '.\artifacts\ci\win-x64').Path
+          $build = (Resolve-Path '.\artifacts\release\win-x64').Path
           $data = Join-Path $env:LOCALAPPDATA 'StellaTide'
           if ((Test-Path "$data\app") -or (Get-Process -Name StellaTide -ErrorAction SilentlyContinue)) {
             throw 'Startup checks require a clean runner.'
@@ -110,9 +87,13 @@ jobs:
         shell: pwsh
         run: .\scripts\package-bridge.ps1
 
+      - name: Check both ZIPs against the release contracts
+        shell: pwsh
+        run: .\scripts\test-release-packages.ps1
+
       - name: Upload portable build
         uses: actions/upload-artifact@v7
         with:
           name: StellaTide-win-x64
-          path: .\artifacts\ci\win-x64\
+          path: .\artifacts\release\win-x64\
           if-no-files-found: error

@@ -52,27 +52,18 @@ private examples with the shortest event sequence that reproduces the behavior.
 
 ## Maintenance queue
 
-Open items are in work order. IDs remain stable when priority changes.
-The evidence below applies to `v1.2.0`. The simulations use synthetic inputs.
-They establish local behavior only. Recheck against the target commit before
-changing code. Close an item with a regression test or a documented manual check.
+No open items from the first review. Record the failure, evidence and
+exit check for each new risk. Keep IDs stable and retire fixed items to their
+regression tests. Check tags separately to determine which changes shipped.
 
-| Item | Evidence and impact | Check before closing |
-| --- | --- | --- |
-| **TD-002 · Saving an opt-out** | Simulated. Enable automatic reset, reject preference writes, then disable it. The current process stops scheduling. A fresh [service](../src/StellaTide/Application/AutoResetService.cs) reads the old opt-in. | Exercise a failed write, re-login and restart. Distinguish temporary suppression from a saved opt-out. Verify a successful retry survives restart and cannot change another account. |
-| **TD-003 · Account change during confirmation** | Simulated. Switch accounts while a manual confirmation is open. A changed, previously known fingerprint blocked the request. After a failed quota read the [use case](../src/StellaTide/Application/RateLimitResetUseCase.cs) kept the old fingerprint and called a mock consumer. Server behavior is unverified. | Assert zero submissions from a stale dialog. Cover a failed read, an initially [missing fingerprint](../src/StellaTide/Infrastructure/Codex/CodexRateLimitsParser.cs) followed by a known account, and a request without a card ID. |
-| **TD-004 · Account token history** | [TokenActivityMonitor](../src/StellaTide/Application/TokenActivityMonitor.cs) retains a successful account snapshot on failed reads. A same-day account switch can leave the new quota beside the previous account's totals. | Switch accounts with a failed or delayed query. Exclude old totals and late responses. Keep local gap filling, authoritative zeros and the normal low-frequency schedule. |
-| **TD-005 · Diagnostic output** | Synthetic markers in stderr and malformed stdout reached [diagnostic events](../src/StellaTide/Infrastructure/Codex/JsonRpcConnection.cs). The usage path forwards them to the local logger. | Inject markers into both streams and check the logged output. Preserve a bounded error category and stage without raw content. |
-| **TD-006 · Release checks** | The [workflow](../.github/workflows/release.yml) checks tag equality. The [updater](../src/StellaTide/Infrastructure/Updates/GitHubUpdateSource.cs) also rejects a fourth component, leading zeros and prerelease suffixes. Main-branch CI provenance and final ZIP acceptance rely on [manual checks](RELEASING.md). | Verify automatic rejection of invalid tags, ineligible commits and incompatible archives before publication. Accept the two valid packages with their independent versions. |
-
-**Deferred TD-001 · Overlapping reset windows.** With two credits expiring
-30 seconds apart and fresh positive usage, the mock consumer received only A
-in one run, but A then B when the service was recreated after A succeeded.
-The second case requires a restart inside a short overlap. Revisit when
-changing redemption or if overlapping grants become common. Verify one
-redemption across that restart, an independent window at a full minute, and
-same-card retries after unknown outcomes. Keep the [persistence tests](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs)
-separate from [in-process scheduling tests](../tests/StellaTide.Tests/AutoResetServiceTests.cs).
+| Retired item | Regression check |
+| --- | --- |
+| TD-001 · Overlapping resets | [Restart with pending and completed credits](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Preserve the original key and keep an independent window 60 seconds later. |
+| TD-002 · Revoking automatic use | [Stop without a clean exit](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [lock the preferences file](../tests/StellaTide.Tests/AutoResetPreferenceStoreTests.cs). Check the other account separately. |
+| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Expect zero requests. |
+| TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
+| TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
+| TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the built ZIPs](RELEASING.md#check-the-two-packages) against both consumers. |
 
 ## Compatibility and regression checks
 
@@ -211,7 +202,7 @@ dotnet build .\StellaTide.slnx -c Release --no-restore
 dotnet test .\StellaTide.slnx -c Release --no-build
 ```
 
-[CI](../.github/workflows/ci.yml) also checks the Windows x64 package contents,
+[CI](../.github/workflows/ci.yml) also tests [release eligibility and both ZIPs](RELEASING.md#check-the-two-packages),
 launches the executable from a regular folder and a temporary ZIP location on
 a clean runner, and uploads the portable build as a workflow artifact.
 For visual changes, run the app on Windows and check the affected layout, DPI,

@@ -141,3 +141,7 @@ locations. One [release](RELEASING.md) offers two clearly labeled ZIPs. GitHub
 asset digests replaced extra checksum downloads (`ecfd304`). In-app updates
 replace only the Windows package. Revisit distribution when another supported
 host can deliver Bridge independently. See `b6aaf49`, `0a901b0` and `8d5ecee`.
+
+Matching a tag to the project version alone can still produce a ZIP the
+updater rejects. Check the tagged commit's main CI job and exercise the real
+parser and installer on the built package before granting publication access.

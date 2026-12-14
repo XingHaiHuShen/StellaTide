@@ -6,32 +6,51 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish-release:
+  verify-release:
+    if: github.event.created && !github.event.deleted && !github.event.forced
     runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag-object: ${{ steps.source.outputs.tag-object }}
+      bridge-version: ${{ steps.packages.outputs.bridge-version }}
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the tagged commit to have passed CI on main
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $commit = git rev-parse --verify HEAD
+          $tag = git rev-parse --verify "$env:GITHUB_REF^{tag}"
+          if (!$tag -or (git rev-parse --verify "$tag^{commit}") -cne $commit -or
+              (git rev-parse --verify "$env:GITHUB_SHA^{commit}") -cne $commit) {
+            throw 'The checked-out commit does not match the pushed tag.'
+          }
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'The tagged commit is not on main.' }
+          .\scripts\test-release-source.ps1 -Tag $env:GITHUB_REF_NAME -Commit $commit
+          "tag-object=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-
-      - name: Validate release version
-        shell: pwsh
-        run: |
-          [xml]$project = Get-Content .\src\StellaTide\StellaTide.csproj
-          $version = $project.Project.PropertyGroup.Version
-          if ($env:GITHUB_REF_NAME -ne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME does not match project version v$version."
-          }
 
       - name: Build and test portable release
         shell: pwsh
@@ -46,14 +65,52 @@ jobs:
         shell: pwsh
         run: .\scripts\package-bridge.ps1
 
+      - name: Check both ZIPs against the release contracts
+        id: packages
+        shell: pwsh
+        run: |
+          .\scripts\test-release-packages.ps1
+          $plugin = Get-Content -Raw .\integrations\obsidian\stellatide-bridge\manifest.json | ConvertFrom-Json
+          "bridge-version=$($plugin.version)" >> $env:GITHUB_OUTPUT
+
+      - name: Stage only the verified packages
+        id: bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-release
+          path: |
+            artifacts/release/StellaTide-win-x64.zip
+            artifacts/release/StellaTide-Bridge-${{ steps.packages.outputs.bridge-version }}.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  publish-release:
+    needs: verify-release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Retrieve the verified packages
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.verify-release.outputs.artifact-id }}
+          path: artifacts/release
+          digest-mismatch: error
+
       - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_OBJECT: ${{ needs.verify-release.outputs.tag-object }}
+          BRIDGE_VERSION: ${{ needs.verify-release.outputs.bridge-version }}
         run: |
-          $plugin = Get-Content -Raw .\integrations\obsidian\stellatide-bridge\manifest.json | ConvertFrom-Json
+          $tag = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:GITHUB_REF_NAME" --jq '.object.sha'
+          if ($LASTEXITCODE -ne 0 -or !$tag -or $tag -cne $env:TAG_OBJECT) {
+            throw 'The release tag changed after verification.'
+          }
           $widget = 'StellaTide-win-x64.zip'
-          $bridge = "StellaTide-Bridge-$($plugin.version).zip"
+          $bridge = "StellaTide-Bridge-$env:BRIDGE_VERSION.zip"
           $repo = "https://github.com/$env:GITHUB_REPOSITORY"
           $downloads = "$repo/releases/download/$env:GITHUB_REF_NAME"
           $docs = "$repo/blob/$env:GITHUB_REF_NAME"
@@ -63,7 +120,7 @@ jobs:
           | 下载 ZIP · Download ZIP | 适用场景 · Who it's for |
           | --- | --- |
           | **[星汐主程序 · StellaTide $env:GITHUB_REF_NAME (Windows x64)]($downloads/$widget)** | 大多数用户只需下载此包。<br>Most users only need this ZIP. |
-          | **[Obsidian 插件 · StellaTide Bridge v$($plugin.version)]($downloads/$bridge)** | 可选，用于同步 Claudian 会话状态。<br>Optional for Claudian users in Obsidian. |
+          | **[Obsidian 插件 · StellaTide Bridge v$env:BRIDGE_VERSION]($downloads/$bridge)** | 可选，用于同步 Claudian 会话状态。<br>Optional for Claudian users in Obsidian. |
 
           ## 安装 · Installation
 
