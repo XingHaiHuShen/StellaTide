@@ -67,4 +67,4 @@ StellaTide collects no telemetry and doesn't upload conversations, usage records
 
 [XingHaiHuShen](https://github.com/XingHaiHuShen) maintains StellaTide independently. It builds on [Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget) by Ognjen Marinković under the [MIT License](LICENSE) and preserves the original Git history and copyright notice. This project is unaffiliated with OpenAI.
 
-[Build and test](docs/USAGE.md#build-and-test) · [Architecture](docs/ARCHITECTURE.md) · [Reliability and maintenance](docs/LOCAL_FIXES.md) · [Release process](docs/RELEASING.md)
+[Build and test](docs/USAGE.md#build-and-test) · [Architecture](docs/ARCHITECTURE.md) · [Engineering decisions](docs/DECISIONS.md) · [Maintenance](docs/MAINTENANCE.md) · [Release process](docs/RELEASING.md)

@@ -134,7 +134,7 @@ To remove StellaTide's hooks, run this command.
 
 ## Local data and privacy
 
-StellaTide looks up session titles and sources only on hover and discards them when the popup closes. It matches questions and replies by ID in memory. The widget never stores or uploads conversation text, reads authentication secrets, changes read status or decides whether to approve a request.
+StellaTide looks up session titles and sources only on hover and discards them when the popup closes. It matches questions and replies by ID in memory without saving or uploading conversation text. Codex manages its own sign-in credentials, read state and approval decisions.
 
 The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin sends a local receipt for the exact turn you viewed, so StellaTide can dismiss its green or red dot. Claudian handles Codex read status independently. If the latest turn failed, open the conversation in Codex to clear its unread badge.
 

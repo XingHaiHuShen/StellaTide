@@ -75,6 +75,8 @@ If you see `Reset time reached · Awaiting update`, Codex hasn't returned the ne
 
 If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** under **Credits & Limits** to see when they expire. Click **Use reset** or **Use next reset**, review the dialog and confirm. Codex applies the reset to an eligible limit. **You can't undo a reset once you use it.**
 
+If you switch Codex accounts while the dialog is open, cancel it. Choose **Refresh** and wait for the new account's limits before starting over.
+
 **Refresh** only checks usage. If the outcome of an earlier reset is still unknown, keep the pending record on your computer. If StellaTide flags a pending reset from Codex Usage Widget, check the outcome in that app first.
 
 ### Auto-use expiring resets
@@ -84,6 +86,8 @@ If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** 
 In the last 60 seconds before a credit expires, StellaTide checks your limits again. It asks Codex to use that specific credit only if the account still matches, the credit is valid and at least one general limit shows usage above zero. When these windows overlap, StellaTide prioritizes the earliest expiry. After a timeout it retries only the original credit.
 
 If Codex provides only a count, or StellaTide can't verify the account, credit ID or expiration time, [use a reset manually](#use-a-rate-limit-reset). StellaTide skips credits that expire while your computer is asleep or the app is closed.
+
+**If StellaTide can't save your choice to turn off automatic resets**, check the account and file permissions. Even if the switch shows **Off**, the previous setting may take effect again when you restart StellaTide.
 
 ## Token activity
 
@@ -101,7 +105,7 @@ The chart covers the last 28 local calendar days, with today on the right. Hover
 
 For example, if account history ends yesterday, today's bar initially shows the local count. The next time Codex returns a total for today, it replaces the local count. **Each day uses a single source. StellaTide never adds the two totals together.**
 
-- **Account statistics** refresh when the plugin starts, when the local date changes and when you refresh manually. If a query fails, the plugin keeps its last successful reading from the current run.
+- **Account statistics** refresh when the plugin starts, when the local date changes and when you refresh manually. A failed query leaves the last successful reading in place. After switching accounts, choose **Refresh**. Until the account query succeeds, totals may still belong to the previous account.
 - **Local statistics** update about every five seconds as new records arrive. Once the account reports a total for today, new local counts leave that value unchanged. Choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 
