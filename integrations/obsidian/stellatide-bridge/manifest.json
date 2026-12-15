@@ -1,9 +1,0 @@
-{
-  "id": "stellatide-bridge",
-  "name": "StellaTide Bridge",
-  "version": "0.3.0",
-  "minAppVersion": "1.13.0",
-  "description": "Show Claudian chat titles and pending requests in StellaTide on Windows, and clear local reminders when you view a reply.",
-  "author": "XingHaiHuShen",
-  "isDesktopOnly": true
-}

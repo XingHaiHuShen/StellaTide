@@ -40,7 +40,7 @@ Before changing code, read [README.md](README.md), [the architecture](docs/ARCHI
 - Keep Win32 interop in `Infrastructure/Windows/` and UI presentation in `Views/`.
 - Preserve the explicit composition root in `App.xaml.cs`. Do not add a dependency-injection package without a concrete requirement.
 - Prefer the existing .NET, WPF, and Win32 stack. Add a NuGet dependency only when it solves a concrete current requirement, and verify that its license is compatible with this public repository.
-- Keep the optional Bridge under `integrations/obsidian/`. The desktop app must work without Obsidian. Check both ends of any change to their [local protocol](docs/ARCHITECTURE.md#bridge-protocol).
+- Maintain the optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) in its own repository. The desktop app must work without Obsidian. Check both ends of any change to their [local protocol](docs/ARCHITECTURE.md#bridge-protocol).
 
 ## Windows UI changes
 
@@ -62,7 +62,7 @@ dotnet test .\StellaTide.slnx -c Release --no-build
 
 - Add or update regression tests for changed domain, application, parsing, settings, or testable Windows-integration behavior.
 - For a bug fix, verify both the original failure scenario and the corrected behavior.
-- For Bridge changes, run the [Node.js tests, bundle and syntax check](docs/MAINTENANCE.md#obsidian-companion). Run both suites for shared contracts. State which live checks were performed and which were simulated.
+- For shared protocol changes, run both projects’ suites and [check interoperability](docs/MAINTENANCE.md#obsidian-companion) with their released versions. State which live checks were performed and which were simulated.
 - Use synthetic accounts, credits and credentials in tests. Never spend a real credit to verify redemption.
 - If Windows shell behavior cannot be covered reliably by an automated test, state that limitation and document the manual check performed.
 - Documentation-only changes do not require a full build unless they alter commands, packaging, or release instructions.
@@ -76,7 +76,7 @@ dotnet test .\StellaTide.slnx -c Release --no-build
 
 ## Release discipline
 
-- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Bridge has its own `integrations/obsidian/stellatide-bridge/manifest.json` version.
+- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Publish only the Windows x64 ZIP here. Bridge has its own [manifest and release process](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md#release).
 - Follow `docs/RELEASING.md` and keep a single release path.
 - Create or publish a release only after the requested changes are approved and the required CI checks pass.
 - Never reuse or move an existing release tag.

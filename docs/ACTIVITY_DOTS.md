@@ -1,6 +1,6 @@
 # Activity dots and Codex hooks
 
-[简体中文](ACTIVITY_DOTS.zh-CN.md) · English | [Home](../README.md) · [User guide](USAGE.md) · [StellaTide Bridge](../integrations/obsidian/README.md)
+[简体中文](ACTIVITY_DOTS.zh-CN.md) · English | [Home](../README.md) · [User guide](USAGE.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge)
 
 The taskbar shows how many sessions StellaTide is tracking. To find a specific session, open the panel and hover over a dot or `+N` beside **StellaTide**. The separate dot beside **Codex** on the next line shows [quota sync status](USAGE.md#sync-status).
 
@@ -61,7 +61,7 @@ In this example, **Update the docs** is a **Codex CLI** session. **2m** means St
 
 Green and red dots show how long ago the turn ended. Restarting StellaTide preserves the original end time. Even after you close a conversation, the reminder stays until StellaTide receives a read receipt or a new turn starts in that session.
 
-For a Claudian session, [StellaTide Bridge](../integrations/obsidian/README.md) gives the open tab's custom label priority over the saved conversation title. Hover again after renaming a tab to see the new label.
+For a Claudian session, [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) gives the open tab's custom label priority over the saved conversation title. Hover again after renaming a tab to see the new label.
 
 ### Taskbar
 
@@ -82,7 +82,7 @@ Hover over the dot to check the title and source. Open the latest reply in the c
 
 StellaTide clears the reminder when it receives a read receipt. Side chats in Codex Desktop have their own titles and read receipts. Open the side chat itself to review its reply. Reading the main chat alone leaves the side chat's reminder in place.
 
-Some temporary sessions have no receipts. In that case the next turn in the same session clears the reminder. If you read the reply in Claudian, check that [StellaTide Bridge](../integrations/obsidian/README.md) is connected and open the reply with Obsidian in the foreground.
+Some temporary sessions have no receipts. In that case the next turn in the same session clears the reminder. If you read the reply in Claudian, check that [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) is connected and open the reply with Obsidian in the foreground.
 
 ### Why hasn't the color changed after I approved a request or answered a question?
 
@@ -136,7 +136,7 @@ To remove StellaTide's hooks, run this command.
 
 StellaTide looks up session titles and sources only on hover and discards them when the popup closes. It matches questions and replies by ID in memory without saving or uploading conversation text. Codex manages its own sign-in credentials, read state and approval decisions.
 
-The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin sends a local receipt for the exact turn you viewed, so StellaTide can dismiss its green or red dot. Claudian handles Codex read status independently. If the latest turn failed, open the conversation in Codex to clear its unread badge.
+The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin sends a local receipt for the exact turn you viewed, so StellaTide can dismiss its green or red dot. Claudian handles Codex read status independently. If the latest turn failed, open the conversation in Codex to clear its unread badge.
 
 ### Runtime behavior and recovery
 

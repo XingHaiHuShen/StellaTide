@@ -1,6 +1,6 @@
 # StellaTide · 星汐
 
-[简体中文](README.zh-CN.md) · English | [User guide](docs/USAGE.md) · [Session dots](docs/ACTIVITY_DOTS.md) · [Obsidian integration](integrations/obsidian/README.md)
+[简体中文](README.zh-CN.md) · English | [User guide](docs/USAGE.md) · [Session dots](docs/ACTIVITY_DOTS.md) · [Obsidian integration](https://github.com/XingHaiHuShen/StellaTide-Bridge)
 
 **See your remaining Codex quota and session activity on the Windows taskbar.**
 
@@ -51,7 +51,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | Use a reset before it expires | [Auto-use expiring resets](docs/USAGE.md#auto-use-expiring-resets) (off by default) |
 | Show only quota or review daily token counts | [Customize the panel](docs/USAGE.md#customize-the-panel) · [Token Activity](docs/USAGE.md#token-activity) |
 | Track sessions on the taskbar | [Install and trust the Codex hooks](docs/ACTIVITY_DOTS.md#first-time-setup) |
-| Clear reminders when you read Claudian replies in Obsidian | [Install the optional StellaTide Bridge](integrations/obsidian/README.md) |
+| Clear reminders when you read Claudian replies in Obsidian | [Install the optional StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) |
 | Check for and install a new version | [Settings → Run → Updates](docs/USAGE.md#software-update) |
 | Migrate from Codex Usage Widget, build a portable ZIP or troubleshoot missing usage | [User guide](docs/USAGE.md) |
 

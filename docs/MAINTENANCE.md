@@ -16,7 +16,7 @@ See [decisions](DECISIONS.md) before removing a safeguard.
 | A reset time passed but the percentage did not change | Check whether Codex has returned a new reset deadline. | Allow the [deadline checks](#usage-refresh) to run. **Refresh** requests a reading without spending a reset. |
 | Today's bar is missing or looks low | Hover over the date to identify the source. Check **Settings → Plugins → Modules**. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
 | No running dot | Check hook status, trust and the Codex home used by each client. | Follow the [hook checks](ACTIVITY_DOTS.md#troubleshooting). A successful quota read says nothing about hook delivery. |
-| A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](../integrations/obsidian/README.md#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
+| A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](https://github.com/XingHaiHuShen/StellaTide-Bridge#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
 | Update check fails | Check the [channel and retry time](USAGE.md#update-channel). | Distinguish a quota limit from an unreadable or rejected token. A download failure is a separate stage. |
 
 ### Read-only diagnostics
@@ -63,7 +63,7 @@ regression tests. Check tags separately to determine which changes shipped.
 | TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Expect zero requests. |
 | TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
-| TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the built ZIPs](RELEASING.md#check-the-two-packages) against both consumers. |
+| TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
 
 ## Compatibility and regression checks
 
@@ -76,7 +76,7 @@ alone cannot establish compatibility.
 | Codex CLI | [Legacy quota responses](../tests/StellaTide.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
 | Short-lived hooks | A client can disconnect before the server accepts a buffered message. [Pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs) must keep complete frames and reject partial ones. Replay a late stop after another turn starts. |
 | Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Claudian support covers its main chats. |
-| Claudian internals | A provider can appear connected after its run fields change. Check the [adapter fixtures](../integrations/obsidian/tests/claudian.test.js), then [test the affected features separately](#obsidian-companion). A missing field should suspend the affected observation. |
+| Claudian internals | Reproduce the affected action first. Use the feature and interface shown in Bridge settings to find the [adapter fixture](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js). Confirm [recovery](#obsidian-companion) as well as detection. |
 | Desktop UI | Check the idle dot and single-session center, a mixed group with an approval, six versus seven panel sessions, and 25 versus 26 taskbar sessions. Retain keyboard focus, taskbar interaction and the selected scale. |
 
 When changing session tracking, isolate one transition at a time and preserve
@@ -202,7 +202,7 @@ dotnet build .\StellaTide.slnx -c Release --no-restore
 dotnet test .\StellaTide.slnx -c Release --no-build
 ```
 
-[CI](../.github/workflows/ci.yml) also tests [release eligibility and both ZIPs](RELEASING.md#check-the-two-packages),
+[CI](../.github/workflows/ci.yml) also tests [release eligibility and the Windows ZIP](RELEASING.md#check-the-windows-package),
 launches the executable from a regular folder and a temporary ZIP location on
 a clean runner, and uploads the portable build as a workflow artifact.
 For visual changes, run the app on Windows and check the affected layout, DPI,
@@ -218,17 +218,13 @@ processes. Compare the visible panel with the taskbar-only state.
 
 ### Obsidian companion
 
-CI and the release workflow both run [the Bridge packaging script](../scripts/package-bridge.ps1).
-For a local check without packaging, run the following commands with Node.js
-24 or later. Run both suites when changing the shared snapshot format or title protocol.
+[StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) has its own source, CI and release process.
+The Windows build runs the [reader tests](ARCHITECTURE.md#test-boundaries)
+without Node.js, Obsidian or the companion repository. For a shared protocol
+change, also run `npm ci` and `npm run check` from a separate Bridge checkout
+on Windows with Node.js 24. See the [plugin maintenance guide](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md).
 
-```powershell
-node --test integrations/obsidian/tests/*.test.js
-node integrations/obsidian/build.js
-node --check artifacts/obsidian/stellatide-bridge/main.js
-```
-
-For changes to Claudian integration, use the [live check](../integrations/obsidian/README.md#try-it-out)
+For changes to Claudian integration, use the [live check](https://github.com/XingHaiHuShen/StellaTide-Bridge#try-it-out)
 in a test vault. The connection badge covers the adapter's observations.
 Check the [protocol](ARCHITECTURE.md#bridge-protocol) and each affected path.
 
@@ -242,6 +238,15 @@ Check the [protocol](ARCHITECTURE.md#bridge-protocol) and each affected path.
 3. **Waits.** Check approval and question indicators independently. Settle
    one request while another remains. Confirm stale waits disappear after
    the heartbeat stops and saved receipts still work.
+4. **Diagnostics.** Use the [settings fixtures](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/settings.test.js)
+   to test missing interfaces and recovery. An unrelated chat should keep
+   working. Retry a title check by hovering over the affected chat.
+
+For a protocol change, run the Node writer and title server against the
+Windows readers with synthetic IDs, a temporary directory and a random vault
+key. Check success and failure receipts, wait expiry after eight seconds and
+two successive titles. Repeat with the last released peer on each side.
+See the [distribution decision](DECISIONS.md#d11-distribute-bridge-independently).
 
 In the PR or test notes, identify the commit, component versions and the
 specific capability exercised. Label fixture results, live results and

@@ -96,7 +96,7 @@ Two writers could race a new reply or a manual unread mark.
 Bridge still supplies local outcome receipts, waits and hover titles. A failed
 turn can clear locally while remaining unread in Codex. A delayed sidebar
 refresh alone is insufficient reason to add another writer. Recheck the
-[adapter](../integrations/obsidian/tests/claudian.test.js) when Claudian changes
+[adapter](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js) when Claudian changes
 its capabilities. Verify actual visits independently of the connection badge.
 
 ## D08. Bound the cost of a resident widget
@@ -136,12 +136,30 @@ token through DPAPI. Only the project's latest-release request may carry it.
 Downloads and redirects stay credential-free. A new channel must preserve
 source identity, package verification and rollback.
 
-The Windows app and optional Bridge have independent versions and installation
-locations. One [release](RELEASING.md) offers two clearly labeled ZIPs. GitHub
-asset digests replaced extra checksum downloads (`ecfd304`). In-app updates
-replace only the Windows package. Revisit distribution when another supported
-host can deliver Bridge independently. See `b6aaf49`, `0a901b0` and `8d5ecee`.
+In-app updates replace only the Windows package. GitHub asset digests replaced
+extra checksum downloads (`ecfd304`). See `0a901b0`, `8d5ecee` and the
+[Bridge distribution decision](#d11-distribute-bridge-independently).
 
 Matching a tag to the project version alone can still produce a ZIP the
 updater rejects. Check the tagged commit's main CI job and exercise the real
 parser and installer on the built package before granting publication access.
+
+## D11. Distribute Bridge independently
+
+The [previous release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/v1.2.1)
+offered two ZIPs (`b6aaf49`). The Windows updater expects the latest stable
+release to use `vX.Y.Z` and contain `StellaTide-win-x64.zip`. Obsidian expects
+a tag matching the plugin manifest exactly, such as `0.4.0`, with separate
+`main.js` and `manifest.json` assets. Sharing a latest release would let a
+plugin update break Windows update checks.
+
+[Bridge 0.4.0](https://github.com/XingHaiHuShen/StellaTide-Bridge/releases/tag/0.4.0) starts a separate release history.
+Keep the plugin source, tests and installation guide in its repository.
+Publish only the Windows ZIP here and leave past releases intact.
+The Windows app never installs a plugin into a vault. Users can update
+manually or use Obsidian when the plugin is listed.
+
+The plugin ID, installation directory, vault key, snapshot and title protocol
+stay stable. Maintain [the Windows reader contract](ARCHITECTURE.md#bridge-protocol)
+here and [check both peers](MAINTENANCE.md#obsidian-companion) when changing it.
+Each project must build and test without checking out the other.

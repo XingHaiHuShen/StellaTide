@@ -1,6 +1,6 @@
 # 会话状态点与 Codex 钩子
 
-简体中文 · [English](ACTIVITY_DOTS.md)　｜　[星汐首页](../README.zh-CN.md) · [星汐使用指南](USAGE.zh-CN.md) · [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md)
+简体中文 · [English](ACTIVITY_DOTS.md)　｜　[星汐首页](../README.zh-CN.md) · [星汐使用指南](USAGE.zh-CN.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)
 
 任务栏点阵显示有多少个会话，主面板能告诉你具体是哪些。把鼠标移到 **StellaTide** 旁的圆点或 `+N` 上，就能看到会话标题和状态。下一行 **Codex** 旁的圆点表示[额度同步状态](USAGE.zh-CN.md#额度同步状态)。
 
@@ -78,7 +78,7 @@
 
 星汐收到已读标记后会撤下提醒。Codex 桌面端的侧边聊天有独立的标题和已读标记，请打开对应的侧边聊天查看回复。只打开主聊天会保留侧边聊天的未读提醒。
 
-某些临时会话没有已读标记，提醒会保留到同一会话开始新一轮。若在 Obsidian 的 Claudian 中阅读，请检查 [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 是否已连接，并在窗口处于前台时打开对应回复。
+某些临时会话没有已读标记，提醒会保留到同一会话开始新一轮。若在 Obsidian 的 Claudian 中阅读，请检查 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) 是否已连接，并在窗口处于前台时打开对应回复。
 
 ### 已经批准或回答，为什么颜色没变？
 
@@ -132,7 +132,7 @@
 
 星汐主程序只在悬停时查询会话标题和来源，关闭浮窗后清除。它仅在内存中按编号匹配问答，不保存或上传对话正文。Codex 自行管理登录凭据、会话已读标记和授权决定。
 
-配套插件 [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 为你查看的那一轮发送本机回执，星汐据此撤下对应的绿点或红点。Claudian 独立处理 Codex 已读状态。若最新一轮报错，可在 Codex 中打开该会话清除未读标记。
+配套插件 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) 为你查看的那一轮发送本机回执，星汐据此撤下对应的绿点或红点。Claudian 独立处理 Codex 已读状态。若最新一轮报错，可在 Codex 中打开该会话清除未读标记。
 
 <details>
 <summary>星汐如何补齐漏报和恢复提醒</summary>
