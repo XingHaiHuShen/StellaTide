@@ -6,26 +6,25 @@ to the next stable `X.Y.Z`. The [in-app updater](../src/StellaTide/Infrastructur
 a fourth component, prerelease suffixes and build metadata.
 Keep upstream tags out of `XingHaiHuShen/StellaTide`.
 
-## Check the two packages
+## Check the Windows package
 
 From the repository root on Windows, use PowerShell 7 with the .NET SDK
-specified in [global.json](../global.json) and Node.js 24 or later.
+specified in [global.json](../global.json).
 Run these checks in order.
 
 ```powershell
 .\tests\ReleaseSource.Tests.ps1
 .\scripts\publish.ps1 -Runtime win-x64
-.\scripts\package-bridge.ps1
 .\scripts\test-release-packages.ps1
 ```
 
 - `ReleaseSource.Tests.ps1` tests the tag and CI rules offline with simulated
   GitHub responses. The ordinary .NET tests check the built version.
-- After both packaging scripts succeed, [the final check](../scripts/test-release-packages.ps1)
+- After `publish.ps1` succeeds, [the final check](../scripts/test-release-packages.ps1)
   reuses the Release build. It passes simulated release metadata to the
   updater, extracts the actual Windows ZIP with the installer code and checks
-  every file in both ZIPs against its source or build output. Windows `tar.exe`
-  also reads both archives to catch damaged ZIP headers or checksums.
+  every file against its source or build output. Windows `tar.exe`
+  also reads the archive to catch damaged ZIP headers or checksums.
 - [CI](../.github/workflows/ci.yml) also tests startup from the Windows build
   folder and a simulated temporary ZIP location.
 
@@ -55,17 +54,12 @@ the explicit `-UpdateHooks` switch and separate trust approval in Codex.
 
 ### Obsidian companion
 
-`package-bridge.ps1` runs the Node.js tests, bundles the plugin, checks its syntax
-and creates `artifacts/release/StellaTide-Bridge-<version>.zip`. The
-[plugin manifest](../integrations/obsidian/stellatide-bridge/manifest.json)
-supplies its own `X.Y.Z` version, independent of the widget.
-
-The ZIP contains exactly `stellatide-bridge/main.js`,
-`stellatide-bridge/manifest.json` and `stellatide-bridge/LICENSE`. The folder
-should be ready to copy into a vault's `.obsidian/plugins/` directory.
-For changes to Claudian integration, [test in a vault](MAINTENANCE.md#obsidian-companion).
-When [updating Bridge](../integrations/obsidian/README.md#install-and-update),
-leave any existing `data.json` in place for rollback. Bridge 0.3.0 ignores the old sync preference.
+[StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) has a [separate release process](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md#release).
+Keep the Windows download at the top of the release notes. Link to the
+plugin's own installation guide for Claudian users. Select the Windows ZIP
+by its exact name so older local outputs cannot be included by accident.
+Preserve both assets on historical releases. For changes to the shared
+protocol, [test both components](MAINTENANCE.md#obsidian-companion).
 
 ## Publish a version
 
@@ -92,27 +86,27 @@ created `v*` tags only. Forced updates and deletions are skipped.
   [source check](../scripts/test-release-source.ps1) matches the canonical
   tag to the project version and queries GitHub for the run and job on that
   exact commit. Once these checks pass, `verify-release` rebuilds and checks
-  both ZIPs.
+  the Windows ZIP.
 - Only `publish-release` has write access. It downloads the verified artifact
   by ID, checks its digest and confirms the tag still points to the same Git
-  object before publishing both ZIPs.
+  object before publishing the Windows ZIP.
 
 ## Verify the published release
 
 1. Confirm that GitHub shows this tag as the latest stable release. **Assets**
-   should list exactly two uploaded files, the Windows x64 ZIP and the optional
-   Bridge ZIP. GitHub adds the source code links automatically.
-2. Download both ZIPs using the direct links at the top of the release notes.
-   Check that each link points to the correct package for this release.
-3. Run `Get-FileHash -Algorithm SHA256 .\StellaTide-*.zip` in the download folder.
-   Compare each hash with the SHA-256 digest GitHub displays beside that ZIP
-   under **Assets**, then verify the contents of both archives as described above.
+   should list one uploaded file, `StellaTide-win-x64.zip`. GitHub adds source
+   code links automatically.
+2. Download the ZIP using the direct link at the top of the release notes.
+   Verify the tag in the URL and check both links to the independent plugin guide.
+3. Run `Get-FileHash -Algorithm SHA256 .\StellaTide-win-x64.zip` in the download
+   folder. Compare the hash with the SHA-256 digest on GitHub and verify the
+   contents of the archive as described above.
 
 When the updater, packaging or release metadata changes, also test
 [in-app updates](USAGE.md#software-update) in the isolated environment.
 Use a previous x64 portable build (v1.1.0 or later) on a local drive.
 Confirm the offered version, download it and choose **Restart and update**.
 Verify that the new version starts in place and the previous version remains
-under `backup\`. Bridge is a separate manual update.
+under `backup\`. The Windows updater leaves Bridge untouched.
 
 Never move or reuse a release tag. Publish corrections as a new patch version.

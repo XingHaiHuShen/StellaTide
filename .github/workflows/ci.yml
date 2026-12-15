@@ -78,16 +78,7 @@ jobs:
             }
           }
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
-      - name: Test and package Obsidian Bridge
-        shell: pwsh
-        run: .\scripts\package-bridge.ps1
-
-      - name: Check both ZIPs against the release contracts
+      - name: Check the Windows ZIP against the updater contract
         shell: pwsh
         run: .\scripts\test-release-packages.ps1
 
