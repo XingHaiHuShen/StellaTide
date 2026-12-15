@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
+using StellaTide.Infrastructure.Windows;
 
 namespace StellaTide.Tests;
 
@@ -152,9 +153,37 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
         var path = Write(line + Count(10, 10) + new string('y', 8192) + "\n");
         var modified = File.GetLastWriteTimeUtc(path);
         Assert.Equal(10, Tokens(Open()));
-        File.WriteAllText(path, line + Count(13, 13) + new string('y', 8192) + "\n");
-        File.SetLastWriteTimeUtc(path, modified);
+
+        var scope = LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc);
+        var cache = new LocalTokenUsageCache(CacheFile);
+        LocalTokenUsageCache.Entry ReadEntry()
+        {
+            var saved = Assert.IsType<LocalTokenUsageCache.Snapshot>(
+                cache.Load(scope, Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today));
+            return Assert.Single(saved.Files.Values);
+        }
+
+        var entry = ReadEntry();
+        Assert.True(entry.Changed > 0);
+
+        // Two fast writes can share an NTFS clock tick. Only retry the fixture write,
+        // never the cache read. A later stamp must be the sole invalidation signal.
+        var replacement = line + Count(13, 13) + new string('y', 8192) + "\n";
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            File.WriteAllText(path, replacement);
+            File.SetLastWriteTimeUtc(path, modified);
+            using var handle = File.OpenHandle(path);
+            return FileChangeStamp.Read(handle) > entry.Changed;
+        }, TimeSpan.FromSeconds(2)), "NTFS did not advance ChangeTime for the rewritten fixture.");
+
         Assert.Equal(13, Tokens(Open()));
+        var updated = ReadEntry();
+        Assert.True(updated.Changed > entry.Changed);
+        Assert.Equal(entry.Length, updated.Length);
+        Assert.Equal(entry.Created, updated.Created);
+        Assert.Equal(entry.Written, updated.Written);
+        Assert.Equal(entry.Sample, updated.Sample);
     }
 
     [Fact]
