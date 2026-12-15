@@ -69,9 +69,7 @@ src/StellaTide/
 └── Views/                   WPF shell, presentation models and controllers
     └── Controls/            Built-in plugin catalog, section views and settings
 tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tests
-integrations/obsidian/
-├── stellatide-bridge/       Optional Obsidian plugin and Claudian adapter
-└── tests/                   Node.js tests for the companion
+integrations/obsidian/       Links to the standalone plugin and its guides
 ```
 
 ## Startup and data ownership
@@ -362,13 +360,21 @@ timing, event names and limits.
 
 ### Optional Claudian integration
 
-[StellaTide Bridge](../integrations/obsidian/README.md) observes Claudian's
-persistent Codex main chats. Its [adapter](../integrations/obsidian/stellatide-bridge/claudian.js)
+[StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) observes Claudian's
+persistent Codex main chats. Its [adapter](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/claudian.js)
 checks focus, visibility of the message container and the latest settled reply
 in the model. Loading existing history alone never counts as a visit. A restored
 success can match its native assistant ID even if the local turn was renumbered.
 A failure needs the observed live binding. These checks establish a visit to the
 chat, without measuring how much of the reply the user read.
+
+Bridge checks capabilities as needed. A detached view or a restored chat
+without a live snapshot can be normal. A missing interface suspends the
+affected observation. Other chats can keep working, and the title pipe can
+recover independently of receipts. [Settings](https://github.com/XingHaiHuShen/StellaTide-Bridge#troubleshooting)
+reports the feature and interface, without chat data or raw errors.
+A healthy connection covers the interfaces checked so far. It does not
+establish that the widget is running or that a specific reply was seen.
 
 Since 0.3.0 Bridge issues no Codex requests. [Claudian 2.3.59](https://github.com/YishenTu/claudian/pull/2417)
 independently attempts a revision-guarded read update for the latest successful
@@ -377,11 +383,11 @@ across separate app-server processes.
 
 ### Bridge protocol
 
-The file and pipe protocols each use version 1. The plugin manifest and the
-Claudian version can change independently. Both processes run as the same
+The file and pipe protocols each use version 1. The Windows app, Bridge and
+Claudian [ship independently](DECISIONS.md#d11-distribute-bridge-independently). Both processes run as the same
 Windows user. Hashes below use UTF-8 input and lowercase hexadecimal SHA-256.
 
-**Snapshots.** [The plugin](../integrations/obsidian/stellatide-bridge/transport.js)
+**Snapshots.** [The plugin](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/transport.js)
 atomically replaces `bridge-v1/<vaultId>.json` under the widget's data directory.
 The vault key uses the first 16 hex characters of the hash of the Obsidian app ID
 or vault path. [The reader](../src/StellaTide/Infrastructure/Settings/ActivityBridgeReader.cs)
@@ -394,7 +400,7 @@ considers up to 32 files of at most 64 KiB each. A file can outlive its writer.
 | `waits` | Up to 64 entries with native `threadId`, `turnId`, `approval`, `question` and optional `approvalEndedAt`. Nonempty waits refresh about every two seconds. At eight seconds the reader ignores stale waits and still accepts receipts. |
 
 **Hover titles.** For confirmed Claudian threads, [the widget](../src/StellaTide/Infrastructure/Settings/BridgeSessionMetadataReader.cs)
-queries [each vault](../integrations/obsidian/stellatide-bridge/titles.js) over
+queries [each vault](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/titles.js) over
 `StellaTide.Titles.v1.<vaultId>` with a 500 ms budget per vault per batch.
 One connection carries one request and reply. Each frame starts with a
 four-byte little-endian byte count followed by UTF-8 JSON. The request
@@ -416,7 +422,7 @@ without interrupting activity checks.
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Worker scheduling](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
 | Windows activity and Bridge input | [Session transitions](../tests/StellaTide.Tests/CodexActivityMonitorTests.cs), [snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
-| Obsidian companion | [Node.js tests](../integrations/obsidian/tests) exercise the Claudian adapter, local receipts, connection status, title matching and transport with fixtures. |
+| Obsidian companion | [Node.js tests](https://github.com/XingHaiHuShen/StellaTide-Bridge/tree/main/tests) exercise the Claudian adapter, local receipts, connection status, title matching and transport with fixtures. |
 
 For a change to the shared file format or title protocol, run both suites.
 The [maintenance checklist](MAINTENANCE.md#validation-and-maintenance) covers

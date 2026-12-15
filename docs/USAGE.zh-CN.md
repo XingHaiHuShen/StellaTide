@@ -1,6 +1,6 @@
 # 星汐使用指南
 
-简体中文 · [English](USAGE.md)　｜　[星汐首页](../README.zh-CN.md) · [会话状态点与钩子](ACTIVITY_DOTS.zh-CN.md) · [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md)
+简体中文 · [English](USAGE.md)　｜　[星汐首页](../README.zh-CN.md) · [会话状态点与钩子](ACTIVITY_DOTS.zh-CN.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)
 
 [首次启动](#首次启动) · [额度与重置](#额度与重置) · [Token 活动](#读懂-token-活动) · [自定义面板](#自定义面板) · [软件更新](#软件更新) · [常见问题](#常见问题) · [构建便携版](#构建便携版) · [卸载](#卸载)
 
@@ -13,7 +13,7 @@
 3. 全新安装默认打开桌面紧凑面板。首次同步成功后，面板会显示 `Synced` 和剩余百分比。点击右上角的箭头切到详情，查看 **Token 活动**。
 4. 点击右上角的 **−** 将面板收进任务栏。若已在任务栏模式，单击通知区域旁的 **Codex** 标签即可展开面板。
 
-只查看额度和 Token 记录时，到这里就设置好了。想看到多会话状态点，请继续[配置 Codex 钩子](ACTIVITY_DOTS.zh-CN.md#首次启用)。使用 Obsidian 的 Claudian 时，还可以安装 [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md)。
+只查看额度和 Token 记录时，到这里就设置好了。想看到多会话状态点，请继续[配置 Codex 钩子](ACTIVITY_DOTS.zh-CN.md#首次启用)。使用 Obsidian 的 Claudian 时，还可以安装 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)。
 
 ### 常用操作
 
@@ -144,7 +144,7 @@
 2. 星汐会核对更新包的大小和 GitHub 提供的 SHA-256 校验值。校验通过后，点击 **重启并更新** 才会安装。
 3. 星汐将旧版备份到程序目录下的 `backup` 文件夹，在原目录安装并启动新版。如果新版启动失败，星汐会尝试恢复旧版。
 
-只有本机磁盘上的 Windows x64 单文件便携版支持在原目录更新。从源码运行时，请到 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 查看新版。StellaTide Bridge 需[单独手动更新](../integrations/obsidian/README.zh-CN.md#安装与更新)。
+只有本机磁盘上的 Windows x64 单文件便携版支持在原目录更新。从源码运行时，请到 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 查看新版。StellaTide Bridge [独立安装和更新](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md#安装与更新)。
 
 ### 更新渠道
 
@@ -196,7 +196,7 @@
 
 [检查更新](#软件更新)时，星汐向 GitHub 查询公开的版本信息。验证或使用个人令牌时，星汐仅将令牌发往本项目的最新版本接口 `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`。只有点击 **下载更新** 后才会获取更新包，下载和重定向请求均不携带令牌。更新请求不含 Codex 账号指纹或会话数据。
 
-可选的 Obsidian 插件 [StellaTide Bridge](../integrations/obsidian/README.zh-CN.md) 在本机向星汐提供查看回执、等待授权或回答的状态，以及悬停时请求的标题。从 Bridge 0.3.0 起，Claudian 独立处理 Codex 已读状态。
+可选的 Obsidian 插件 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) 在本机向星汐提供查看回执、等待授权或回答的状态，以及悬停时请求的标题。从 Bridge 0.3.0 起，Claudian 独立处理 Codex 已读状态。
 
 <details>
 <summary>查看 %LOCALAPPDATA%\StellaTide 中的文件用途</summary>
@@ -247,13 +247,13 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -p:EnableUsagePreview=tr
 .\scripts\publish.ps1 -Runtime win-x64
 ```
 
-脚本运行主程序和相关组件的 .NET 测试，生成包含 .NET 运行时的 `artifacts/release/StellaTide-win-x64.zip`。Windows on Arm 可将参数改为 `win-arm64`。使用 Claudian 时，可从同一发布页下载独立的 [Bridge 插件包](../integrations/obsidian/README.zh-CN.md#安装与更新)。
+脚本运行主程序和相关组件的 .NET 测试，生成包含 .NET 运行时的 `artifacts/release/StellaTide-win-x64.zip`。Windows on Arm 可将参数改为 `win-arm64`。使用 Claudian 时，可前往 [StellaTide Bridge 发布页](https://github.com/XingHaiHuShen/StellaTide-Bridge/releases/latest)单独下载插件。
 
 解压后从固定目录运行。当前程序未签名，Windows 可能提示发布者未知。如果直接从 ZIP 临时位置启动，星汐会将程序和许可证复制到 `%LOCALAPPDATA%\StellaTide\app\<version>` 后重新启动。
 
 ## 卸载
 
-1. 如果使用了 Bridge，先在各个 Obsidian 仓库中[停用或卸载插件](../integrations/obsidian/README.zh-CN.md#本机数据与卸载)。
+1. 如果使用了 Bridge，先在各个 Obsidian 仓库中[停用或卸载插件](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md#本机数据与卸载)。
 2. 如果配置过会话监测，在星汐的 **设置 → 运行 → 集成** 中[移除星汐的钩子](ACTIVITY_DOTS.zh-CN.md#移除钩子)。
 3. 在 **设置 → 运行 → 启动** 中关闭 **开机启动**，从任务栏或托盘菜单选择 **退出**，再删除解压出的星汐程序目录。
 4. 如需清除全部偏好、统计缓存、日志和程序副本，先确认没有待处理的重置请求，再删除 `%LOCALAPPDATA%\StellaTide`。旧版 Codex Usage Widget 的文件和设置会保留。

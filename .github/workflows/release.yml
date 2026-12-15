@@ -21,7 +21,6 @@ jobs:
       contents: read
     outputs:
       tag-object: ${{ steps.source.outputs.tag-object }}
-      bridge-version: ${{ steps.packages.outputs.bridge-version }}
       artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       - name: Checkout
@@ -56,31 +55,16 @@ jobs:
         shell: pwsh
         run: .\scripts\publish.ps1 -Runtime win-x64
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
-      - name: Test and package Obsidian Bridge
+      - name: Check the Windows ZIP against the updater contract
         shell: pwsh
-        run: .\scripts\package-bridge.ps1
+        run: .\scripts\test-release-packages.ps1
 
-      - name: Check both ZIPs against the release contracts
-        id: packages
-        shell: pwsh
-        run: |
-          .\scripts\test-release-packages.ps1
-          $plugin = Get-Content -Raw .\integrations\obsidian\stellatide-bridge\manifest.json | ConvertFrom-Json
-          "bridge-version=$($plugin.version)" >> $env:GITHUB_OUTPUT
-
-      - name: Stage only the verified packages
+      - name: Stage the verified Windows ZIP
         id: bundle
         uses: actions/upload-artifact@v7
         with:
           name: verified-release
-          path: |
-            artifacts/release/StellaTide-win-x64.zip
-            artifacts/release/StellaTide-Bridge-${{ steps.packages.outputs.bridge-version }}.zip
+          path: artifacts/release/StellaTide-win-x64.zip
           compression-level: 0
           if-no-files-found: error
 
@@ -90,7 +74,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Retrieve the verified packages
+      - name: Retrieve the verified Windows ZIP
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.verify-release.outputs.artifact-id }}
@@ -103,42 +87,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_OBJECT: ${{ needs.verify-release.outputs.tag-object }}
-          BRIDGE_VERSION: ${{ needs.verify-release.outputs.bridge-version }}
         run: |
           $tag = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:GITHUB_REF_NAME" --jq '.object.sha'
           if ($LASTEXITCODE -ne 0 -or !$tag -or $tag -cne $env:TAG_OBJECT) {
             throw 'The release tag changed after verification.'
           }
           $widget = 'StellaTide-win-x64.zip'
-          $bridge = "StellaTide-Bridge-$env:BRIDGE_VERSION.zip"
           $repo = "https://github.com/$env:GITHUB_REPOSITORY"
           $downloads = "$repo/releases/download/$env:GITHUB_REF_NAME"
           $docs = "$repo/blob/$env:GITHUB_REF_NAME"
           $notes = @"
           ## 下载 · Downloads
 
-          | 下载 ZIP · Download ZIP | 适用场景 · Who it's for |
-          | --- | --- |
-          | **[星汐主程序 · StellaTide $env:GITHUB_REF_NAME (Windows x64)]($downloads/$widget)** | 大多数用户只需下载此包。<br>Most users only need this ZIP. |
-          | **[Obsidian 插件 · StellaTide Bridge v$env:BRIDGE_VERSION]($downloads/$bridge)** | 可选，用于同步 Claudian 会话状态。<br>Optional for Claudian users in Obsidian. |
+          **[下载星汐 · Download StellaTide $env:GITHUB_REF_NAME (Windows x64 ZIP)]($downloads/$widget)**
 
           ## 安装 · Installation
-
-          **星汐主程序 · StellaTide**
 
           登录 Codex CLI，将压缩包解压到固定目录，运行 StellaTide.exe。已包含 .NET 运行时。[使用指南]($docs/docs/USAGE.zh-CN.md)
 
           Sign in to the Codex CLI, extract the ZIP to a permanent folder and run StellaTide.exe. The .NET runtime is included. [User guide]($docs/docs/USAGE.md)
 
-          **Obsidian 插件 · StellaTide Bridge**
+          ## 可选插件 · Optional plugin
 
-          将解压得到的 stellatide-bridge 文件夹复制到仓库的 .obsidian/plugins/ 下，在第三方插件中启用。[安装指南]($docs/integrations/obsidian/README.zh-CN.md)
+          在 Obsidian 中使用 Claudian 时，可单独安装或更新 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md#安装与更新)。
 
-          Copy the extracted stellatide-bridge folder into your vault's .obsidian/plugins/ directory and enable it in Community plugins. [Installation guide]($docs/integrations/obsidian/README.md)
+          If you use Claudian in Obsidian, [install or update StellaTide Bridge separately](https://github.com/XingHaiHuShen/StellaTide-Bridge#install-and-update).
           "@
           gh release create $env:GITHUB_REF_NAME `
             ".\artifacts\release\$widget" `
-            ".\artifacts\release\$bridge" `
             --verify-tag `
             --notes $notes `
             --generate-notes `

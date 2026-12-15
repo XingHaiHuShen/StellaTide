@@ -1,6 +1,6 @@
 # 星汐 · StellaTide
 
-简体中文 · [English](README.md)　｜　[使用指南](docs/USAGE.zh-CN.md) · [会话状态点](docs/ACTIVITY_DOTS.zh-CN.md) · [Obsidian 联动](integrations/obsidian/README.zh-CN.md)
+简体中文 · [English](README.md)　｜　[使用指南](docs/USAGE.zh-CN.md) · [会话状态点](docs/ACTIVITY_DOTS.zh-CN.md) · [Obsidian 联动](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)
 
 **在 Windows 任务栏查看 Codex 剩余额度和会话状态。**
 
@@ -49,7 +49,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | 自动使用即将到期的重置卡 | [临期自动重置](docs/USAGE.zh-CN.md#临期自动重置)（默认关闭） |
 | 只看额度，或查看每天用了多少 Token | [自定义面板](docs/USAGE.zh-CN.md#自定义面板) · [读懂 Token 活动](docs/USAGE.zh-CN.md#读懂-token-活动) |
 | 让任务栏显示会话状态点 | [安装并信任 Codex 钩子](docs/ACTIVITY_DOTS.zh-CN.md#首次启用) |
-| 在 Obsidian 里读完 Claudian 回复后清除提醒 | [安装可选的 StellaTide Bridge](integrations/obsidian/README.zh-CN.md) |
+| 在 Obsidian 里读完 Claudian 回复后清除提醒 | [安装可选的 StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) |
 | 检查并安装星汐新版 | [设置 → 运行 → 更新](docs/USAGE.zh-CN.md#软件更新) |
 | 从旧版迁移、构建便携版或排查用量问题 | [星汐使用指南](docs/USAGE.zh-CN.md) |
 

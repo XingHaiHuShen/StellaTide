@@ -1,6 +1,6 @@
 # StellaTide user guide
 
-[简体中文](USAGE.zh-CN.md) · English | [Home](../README.md) · [Session dots](ACTIVITY_DOTS.md) · [StellaTide Bridge](../integrations/obsidian/README.md)
+[简体中文](USAGE.zh-CN.md) · English | [Home](../README.md) · [Session dots](ACTIVITY_DOTS.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge)
 
 [First launch](#first-launch) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Software update](#software-update) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
 
@@ -13,7 +13,7 @@ StellaTide runs on Windows 10 version 1809 or later. It tracks your Codex subscr
 3. A fresh installation opens the **Compact** panel on your desktop. After the first successful sync, you'll see `Synced` and the percentage remaining. Click the arrow in the upper-right corner to switch to **Detailed** and see **Token Activity**.
 4. Click **−** in the upper-right corner to move StellaTide to the taskbar. If it's already there, click the **Codex** label next to the notification area to open the panel.
 
-You're ready to check your limits and token history. To see [session states](ACTIVITY_DOTS.md#session-states) for individual conversations, [set up the Codex hooks](ACTIVITY_DOTS.md#first-time-setup). If you use Claudian in Obsidian, you can also install [StellaTide Bridge](../integrations/obsidian/README.md).
+You're ready to check your limits and token history. To see [session states](ACTIVITY_DOTS.md#session-states) for individual conversations, [set up the Codex hooks](ACTIVITY_DOTS.md#first-time-setup). If you use Claudian in Obsidian, you can also install [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge).
 
 ### Common actions
 
@@ -146,7 +146,7 @@ Open **Settings → Run → Updates**, or right-click the taskbar label or tray 
 2. StellaTide checks the package size and SHA-256 digest against GitHub's release details. Once verification succeeds, click **Restart and update** to install.
 3. StellaTide saves the previous version in the `backup` folder inside the app directory, then installs and launches the new version in place. If the new version fails to start, StellaTide tries to restore the previous version.
 
-Only the single-file Windows x64 portable build on a local drive supports in-place updates. If you run from source, visit [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest) to check for new versions. StellaTide Bridge requires a [separate manual update](../integrations/obsidian/README.md#install-and-update).
+Only the single-file Windows x64 portable build on a local drive supports in-place updates. If you run from source, visit [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest) to check for new versions. StellaTide Bridge has its own [installation and update instructions](https://github.com/XingHaiHuShen/StellaTide-Bridge#install-and-update).
 
 ### Update channel
 
@@ -198,7 +198,7 @@ StellaTide checks usage and submits reset requests through the locally installed
 
 When [checking for updates](#software-update), StellaTide requests public release details from GitHub. To verify or use your personal token, it sends the token only to `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`. Downloads start only after you click **Download update**. Downloads and redirects never carry the token. Update requests exclude your Codex account fingerprint and session data.
 
-The optional [StellaTide Bridge](../integrations/obsidian/README.md) plugin provides local receipts, wait states for approvals and questions, and titles on hover. Bridge 0.3.0 leaves Codex read status to Claudian.
+The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin provides local receipts, wait states for approvals and questions, and titles on hover. Claudian handles Codex read status separately.
 
 <details>
 <summary>Files in %LOCALAPPDATA%\StellaTide</summary>
@@ -249,13 +249,13 @@ Run this command at the repository root.
 .\scripts\publish.ps1 -Runtime win-x64
 ```
 
-The script runs the .NET tests for the app and its components, then creates `artifacts/release/StellaTide-win-x64.zip` with the .NET runtime included. For Windows on Arm, use `win-arm64`. If you use Claudian, the same release includes a separate [Bridge download](../integrations/obsidian/README.md#install-and-update).
+The script runs the .NET tests for the app and its components, then creates `artifacts/release/StellaTide-win-x64.zip` with the .NET runtime included. For Windows on Arm, use `win-arm64`. If you use Claudian, download the optional plugin from [StellaTide Bridge releases](https://github.com/XingHaiHuShen/StellaTide-Bridge/releases/latest).
 
 Extract the ZIP to a permanent folder and run StellaTide from there. The executable is unsigned, so Windows may show an unknown-publisher warning. If Windows launches the app from a temporary ZIP location, StellaTide copies the executable and license to `%LOCALAPPDATA%\StellaTide\app\<version>` and restarts there.
 
 ## Uninstall
 
-1. If you use Bridge, [disable or uninstall the plugin](../integrations/obsidian/README.md#local-data-and-removal) in each Obsidian vault first.
+1. If you use Bridge, [disable or uninstall the plugin](https://github.com/XingHaiHuShen/StellaTide-Bridge#local-data-and-removal) in each Obsidian vault first.
 2. If you set up session monitoring, [remove StellaTide's hooks](ACTIVITY_DOTS.md#remove-the-hooks) under **Settings → Run → Integration**.
 3. Under **Settings → Run → Startup**, turn off **Start with Windows**. Choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
 4. To clear all preferences, cached counts, logs and installed copies, make sure no reset requests are pending before deleting `%LOCALAPPDATA%\StellaTide`. Codex Usage Widget keeps its own files and settings.
