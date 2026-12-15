@@ -52,9 +52,18 @@ private examples with the shortest event sequence that reproduces the behavior.
 
 ## Maintenance queue
 
-No open items from the first review. Record the failure, evidence and
-exit check for each new risk. Keep IDs stable and retire fixed items to their
-regression tests. Check tags separately to determine which changes shipped.
+Record the failure, evidence and exit check for each new risk. Keep IDs stable
+and retire fixed items to their regression tests. Check tags separately to
+determine which changes shipped.
+
+**TD-007 · Equal-stamp log rewrites.** A synthetic restart with an equal-length
+edit outside the three samples reused the old token count when creation, write
+and NTFS change times all matched. A changed sample or later change time
+invalidated the entry. This requires rewriting existing bytes outside the
+normal append-only flow. The [NTFS test](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs)
+checks the distinct-stamp case. Close this item when a controlled equal-stamp
+rewrite also yields the new count without scanning every unchanged log in full.
+See [cache recovery](#rebuilding-local-counts).
 
 | Retired item | Regression check |
 | --- | --- |
