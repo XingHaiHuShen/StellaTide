@@ -73,6 +73,7 @@ See [cache recovery](#rebuilding-local-counts).
 | TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
+| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
 
 ## Compatibility and regression checks
 
