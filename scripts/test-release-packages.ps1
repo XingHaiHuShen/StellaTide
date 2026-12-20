@@ -10,8 +10,9 @@ if ((Test-Path -LiteralPath $notes) -and ((Get-Item -LiteralPath $notes).Attribu
 $body = & (Join-Path $PSScriptRoot 'get-release-notes.ps1')
 Set-Content -LiteralPath $notes -Value $body -Encoding utf8NoBOM -NoNewline
 
-# Run after publish.ps1. Use the same parser and extractor as the app.
-dotnet test (Join-Path $root 'StellaTide.slnx') -c Release --no-build `
+# Run after publish.ps1. The package contract belongs to the Windows test project.
+# TreatNoTestsAsError would also fail every Mac project for having no Windows test.
+dotnet test (Join-Path $root 'tests\StellaTide.Tests\StellaTide.Tests.csproj') -c Release --no-build `
     --filter 'FullyQualifiedName=StellaTide.Tests.GitHubUpdateSourceTests.AcceptsProjectVersionAndPackagedRelease' `
     --environment "STELLATIDE_VERIFY_RELEASE_ROOT=$root" -- RunConfiguration.TreatNoTestsAsError=true
 if ($LASTEXITCODE -ne 0) { throw 'Release package verification failed.' }
