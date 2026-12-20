@@ -1,4 +1,8 @@
 <Solution>
   <Project Path="src/StellaTide/StellaTide.csproj" />
+  <Project Path="src/StellaTide.Mac/StellaTide.Mac.csproj" />
+  <Project Path="tools/StellaTide.MacCheck/StellaTide.MacCheck.csproj" />
+  <Project Path="tests/StellaTide.MacCheck.Tests/StellaTide.MacCheck.Tests.csproj" />
+  <Project Path="tests/StellaTide.Mac.Tests/StellaTide.Mac.Tests.csproj" />
   <Project Path="tests/StellaTide.Tests/StellaTide.Tests.csproj" />
 </Solution>

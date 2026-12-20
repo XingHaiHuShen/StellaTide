@@ -1,0 +1,126 @@
+using System.Globalization;
+using StellaTide.Application;
+using StellaTide.Domain;
+using StellaTide.Localization;
+using StellaTide.MacCheck;
+using static StellaTide.Mac.Views.MacText;
+
+namespace StellaTide.Mac.Views;
+
+internal static class MacText
+{
+    internal static string Text(string zh, string en) => Program.Chinese ? zh : en;
+}
+
+// These values belong to the Mac preference only. Resolve the displayed window
+// against the live response without replacing a preference when accounts change.
+internal enum MenuMode { FiveHours, Weekly, Lowest, Icon }
+
+internal sealed record Reading(UsageSnapshot? Snapshot = null, CheckReport? Report = null,
+    bool Refreshing = true, CheckResult? Error = null)
+{
+    internal bool Failed => Error.HasValue;
+
+    internal Reading Failure(CheckReport? report, UsageRefreshError? error = null)
+    {
+        // The monitor can cancel a read before the probe publishes its report.
+        // Never export a previous attempt as evidence of the current failure.
+        if (error?.ResourceKey == "Error_ResponseTimeout")
+            return new(Snapshot, null, Refreshing: false, CheckResult.TimedOut);
+        if (report?.Result == CheckResult.Ready || ReferenceEquals(report, Report)) report = null;
+
+        // Keep a last-known value during a transient outage. A different CLI,
+        // sign-out or an account without general quota invalidates it.
+        bool transient = report?.Result is CheckResult.Network or CheckResult.TimedOut or
+            CheckResult.Throttled or CheckResult.Disconnected;
+        return new(transient ? Snapshot : null, report, Refreshing: false, report?.Result ?? CheckResult.InvalidReply);
+    }
+}
+
+internal sealed record QuotaRow(string Name, double Remaining, string Reset, double? Pace)
+{
+    internal string Percent => FormatPercent(Remaining);
+
+    internal string Margin => Pace is { } pace
+        ? Strings.Format("Usage_WeeklyMargin", Math.Round(Remaining) - Math.Round(pace))
+        : string.Empty;
+
+    internal static string FormatPercent(double value) =>
+        Math.Round(value).ToString("0", CultureInfo.InvariantCulture) + "%";
+
+    internal static QuotaRow From(UsageWindow window, DateTimeOffset now)
+    {
+        string name = window.WindowDurationMinutes switch
+        {
+            300 => Text("5 小时额度", "5-hour quota"),
+            >= 10_000 => Text("每周额度", "Weekly quota"),
+            _ => UsageLabelLocalizer.Localize(window.Label)
+        };
+        string reset = window.ResetsAt is { } whenReset
+            ? UsageTextFormatter.FormatReset(whenReset.ToLocalTime(), now, preciseCountdown: true)
+            : Strings.Get("Usage_ResetUnavailable");
+        double? pace = window.WindowDurationMinutes == 10_080 && window.ResetsAt is { } end && end >= now
+            ? Math.Clamp(100 * (end - now).TotalDays / 7, 0, 100) : null;
+        return new(name, window.RemainingPercent, reset, pace);
+    }
+}
+
+internal sealed record QuotaPanel(
+    string Title, string Tooltip, string Plan, string Sync, string Warning,
+    QuotaRow[] Rows, MenuMode Selected, MenuMode[] Options)
+{
+    internal static QuotaPanel From(Reading reading, MenuMode mode, DateTimeOffset now)
+    {
+        var snapshot = reading.Snapshot;
+        bool five = snapshot != null && DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.FiveHour);
+        bool weekly = snapshot != null && DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.Weekly);
+        var options = new List<MenuMode>(4);
+        if (five) options.Add(MenuMode.FiveHours);
+        if (weekly) options.Add(MenuMode.Weekly);
+        if (snapshot?.GeneralWindows.Count > 1 || options.Count == 0) options.Add(MenuMode.Lowest);
+        options.Add(MenuMode.Icon);
+
+        var selected = options.Contains(mode) ? mode : options[0];
+        var preference = selected switch
+        {
+            MenuMode.Weekly => DisplayedLimitPreference.Weekly,
+            MenuMode.Lowest => DisplayedLimitPreference.MostConstrained,
+            _ => DisplayedLimitPreference.FiveHour
+        };
+        var displayed = snapshot is null ? null : DisplayedUsageSelector.Select(snapshot, preference);
+        string value = displayed is null ? "--%" : QuotaRow.FormatPercent(displayed.RemainingPercent);
+        string warning = reading.Error is { } error ? Problem(error) : string.Empty;
+        string sync = reading.Refreshing ? Text("正在刷新…", "Refreshing…")
+            : snapshot is null ? Text("尚未更新", "No reading")
+            : (reading.Failed ? Text("上次成功 ", "Last success ") : Text("更新于 ", "Updated "))
+                + TimeTextFormatter.FormatTime(snapshot.FetchedAt.ToLocalTime());
+        string summary = displayed is null ? sync :
+            QuotaRow.From(displayed, now).Name + Text("剩余 ", " left ") + value;
+        return new(mode == MenuMode.Icon ? string.Empty : value + (reading.Failed ? " !" : string.Empty),
+            "StellaTide · " + summary + (warning.Length == 0 ? "" : "\n" + warning),
+            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning,
+            snapshot?.GeneralWindows.Select(window => QuotaRow.From(window, now)).ToArray() ?? [],
+            selected, [.. options]);
+    }
+
+    private static string PlanLabel(string? plan) => plan?.Trim().ToLowerInvariant() switch
+    {
+        "pro" => "Pro", "plus" => "Plus", "go" => "Go", "free" => "Free", "team" => "Team",
+        "business" => "Business", "enterprise" => "Enterprise", "edu" => "Edu",
+        _ => string.Empty
+    };
+
+    private static string Problem(CheckResult result) => result switch
+    {
+        CheckResult.Missing => Text("未找到 Codex。请在设置中选择 CLI。", "Codex not found. Choose the CLI in Settings."),
+        CheckResult.InvalidOverride or CheckResult.LaunchFailed or CheckResult.Disconnected =>
+            Text("无法启动 Codex。请检查 CLI 路径和 Node 环境。", "Check the CLI path and Node installation."),
+        CheckResult.SignIn => Text("请在 Codex 登录后刷新。", "Sign in to Codex, then refresh."),
+        CheckResult.TimedOut => Text("查询超时，请稍后刷新。", "Request timed out. Try refreshing later."),
+        CheckResult.Network => Text("连接失败，请检查网络后刷新。", "Check your connection, then refresh."),
+        CheckResult.Throttled => Text("请求频繁，请稍后再试。", "Too many requests. Try again later."),
+        CheckResult.Unsupported => Text("请更新 Codex CLI 后重试。", "Update the Codex CLI and try again."),
+        CheckResult.NoGeneralQuota => Text("已连接，当前账号未返回通用额度。", "Connected. No general quota available."),
+        _ => Text("未能获取额度，可在设置中查看诊断。", "Quota unavailable. See diagnostics in Settings.")
+    };
+}

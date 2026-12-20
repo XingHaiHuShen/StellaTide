@@ -1,0 +1,135 @@
+using System.Runtime.InteropServices;
+
+namespace StellaTide.Mac.Infrastructure.AppKit;
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct Pair(double X, double Y);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct Rect(double X, double Y, double Width, double Height);
+
+// Only public runtime and Cocoa selectors. arm64 passes CGFloat and homogeneous
+// floating point aggregates in FP registers. Never send a CGRect as a pointer
+// or use a variadic P/Invoke for objc_msgSend.
+internal static class ObjC
+{
+    private const string Runtime = "/usr/lib/libobjc.A.dylib";
+    private const string Message = "objc_msgSend";
+
+    [DllImport(Runtime, EntryPoint = "objc_getClass", ExactSpelling = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    private static extern nint GetClass([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Runtime, EntryPoint = "sel_registerName", ExactSpelling = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    internal static extern nint Sel([MarshalAs(UnmanagedType.LPUTF8Str)] string selector);
+    [DllImport(Runtime, EntryPoint = "objc_allocateClassPair", ExactSpelling = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    internal static extern nint AllocateClass(nint parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, nuint extra);
+    [DllImport(Runtime, EntryPoint = "objc_registerClassPair", ExactSpelling = true)]
+    internal static extern void RegisterClass(nint cls);
+    [DllImport(Runtime, EntryPoint = "class_addMethod", ExactSpelling = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    internal static extern byte AddMethod(nint cls, nint selector, nint impl, [MarshalAs(UnmanagedType.LPUTF8Str)] string encoding);
+
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, nint a);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, nint a, nint b);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, nint a, nint b, nint c);
+    [DllImport(Runtime, EntryPoint = Message, ExactSpelling = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    private static extern nint StringValue(nint id, nint sel, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Bytes(nint id, nint sel, [In] byte[] bytes, nuint count);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern byte Test(nint id, nint sel);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern byte Test(nint id, nint sel, nint a);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, Rect frame);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, Rect frame, double rx, double ry);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, double a);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, double a, double b);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Write(nint id, nint sel);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Write(nint id, nint sel, nint a);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Write(nint id, nint sel, nint a, nint b);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void WriteBool(nint id, nint sel, byte value);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void WriteReal(nint id, nint sel, double value);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Write(nint id, nint sel, Rect value);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Write(nint id, nint sel, Pair value);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Show(nint id, nint sel, Rect bounds, nint view, nuint edge);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Post(nint id, nint sel, nint method, nint arg, byte wait);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern void Observe(nint id, nint sel, nint target, nint method, nint name, nint source);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Schedule(nint id, nint sel, double seconds, nint target, nint method, nint info, byte repeat);
+
+    internal static nint Class(string name) => GetClass(name) is var cls && cls != 0
+        ? cls : throw new InvalidOperationException("Missing AppKit class.");
+    internal static nint Get(nint id, string method) => Read(id, Sel(method));
+    internal static nint Get(nint id, string method, nint a) => Read(id, Sel(method), a);
+    internal static nint Get(nint id, string method, nint a, nint b) => Read(id, Sel(method), a, b);
+    internal static nint Get(nint id, string method, nint a, nint b, nint c) => Read(id, Sel(method), a, b, c);
+    internal static bool Flag(nint id, string method) => Test(id, Sel(method)) != 0;
+    internal static bool Flag(nint id, string method, nint a) => Test(id, Sel(method), a) != 0;
+    internal static void Send(nint id, string method) => Write(id, Sel(method));
+    internal static void Send(nint id, string method, nint a) => Write(id, Sel(method), a);
+    internal static void Send(nint id, string method, nint a, nint b) => Write(id, Sel(method), a, b);
+    internal static void Set(nint id, string method, bool value) => WriteBool(id, Sel(method), (byte)(value ? 1 : 0));
+    internal static void Real(nint id, string method, double value) => WriteReal(id, Sel(method), value);
+    internal static void Frame(nint id, Rect rect) => Write(id, Sel("setFrame:"), rect);
+    internal static void SetPair(nint id, string method, double x, double y) => Write(id, Sel(method), new Pair(x, y));
+
+    internal static nint Str(string value) => StringValue(Class("NSString"), Sel("stringWithUTF8String:"), value);
+    internal static string? Managed(nint value) =>
+        value == 0 ? null : Marshal.PtrToStringUTF8(Get(value, "UTF8String"));
+    internal static nint New(string name) => Get(Class(name), "new");
+    internal static nint View(nint cls, Rect frame) =>
+        Get(Read(Get(cls, "alloc"), Sel("initWithFrame:"), frame), "autorelease");
+    internal static nint Font(double size, double weight) =>
+        Read(Class("NSFont"), Sel("systemFontOfSize:weight:"), size, weight);
+    internal static nint Rounded(Rect rect, double radius) =>
+        Read(Class("NSBezierPath"), Sel("bezierPathWithRoundedRect:xRadius:yRadius:"), rect, radius, radius);
+    internal static nint Image(byte[] png)
+    {
+        var data = Bytes(Class("NSData"), Sel("dataWithBytes:length:"), png, (nuint)png.Length);
+        return Get(Get(Class("NSImage"), "alloc"), "initWithData:", data);
+    }
+
+    internal static nint StatusItem(nint bar) => Read(bar, Sel("statusItemWithLength:"), -1d);
+    internal static void ShowPopover(nint popover, nint button) =>
+        Show(popover, Sel("showRelativeToRect:ofView:preferredEdge:"), default, button,
+            Flag(button, "isFlipped") ? 3u : 1u);
+
+    internal static void ObserveWake(nint center, nint target, nint appKit) =>
+        Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("wake:"),
+            Marshal.ReadIntPtr(NativeLibrary.GetExport(appKit, "NSWorkspaceDidWakeNotification")), 0);
+
+    internal static nint ScheduleTick(nint target) =>
+        Schedule(Class("NSTimer"), Sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
+            30, target, Sel("tick:"), 0, 1);
+
+    internal static void OnMainThread(nint target)
+    {
+        // .NET worker threads do not inherit AppKit's event-loop pool.
+        var pool = New("NSAutoreleasePool");
+        try
+        {
+            Post(target, Sel("performSelectorOnMainThread:withObject:waitUntilDone:"), Sel("refreshView:"), 0, 0);
+        }
+        finally
+        {
+            Send(pool, "drain");
+        }
+    }
+}

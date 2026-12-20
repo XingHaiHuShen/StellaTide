@@ -72,6 +72,28 @@ tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tes
 integrations/obsidian/       Links to the standalone plugin and its guides
 ```
 
+## Apple silicon preview
+
+[StellaTide.Mac](../src/StellaTide.Mac/) is a separate, read-only AppKit
+menu bar application. [MenuApplication](../src/StellaTide.Mac/MenuApplication.cs)
+owns the main thread, status item, popover, wake notifications and shutdown.
+The shared `UsageMonitor` serializes reads and schedules refreshes. Only an
+open popover needs a countdown timer. [PanelLayout](../src/StellaTide.Mac/Views/PanelLayout.cs)
+maps immutable readings to controls using the returned general windows.
+
+[MacUsageProvider](../src/StellaTide.Mac/Infrastructure/MacUsageProvider.cs)
+uses the same CLI locator, probe and diagnostic allowlist as
+[MacCheck](../tools/StellaTide.MacCheck/). Each read opens a short-lived
+app-server. Switching executable invalidates the previous reading and
+cancels outstanding work. Only the menu mode persists in user defaults.
+Manual CLI selection, quota and the last diagnostic stay in memory. Export
+requires preview and a destination. The diagnostic excludes paths, raw
+messages, identities, balances and deadlines.
+
+This preview has no session hooks, history, redemption, Bridge or updater.
+See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently) and
+[hardware checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+
 ## Startup and data ownership
 
 `Program` handles activity hooks and the update helper before WPF startup. A launch from a temporary

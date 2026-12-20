@@ -1,0 +1,37 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using StellaTide.Localization;
+
+namespace StellaTide.Mac;
+
+internal static class Program
+{
+    internal static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+
+    // AppKit owns the original process thread for the entire event loop.
+    public static int Main()
+    {
+        if (!OperatingSystem.IsMacOSVersionAtLeast(15) ||
+            RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
+        {
+            Console.Error.WriteLine(Chinese ? "需要配备 Apple 芯片的 Mac 和 macOS 15 或更高版本。" :
+                "Requires an Apple silicon Mac with macOS 15 or later.");
+            return 2;
+        }
+
+        try
+        {
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo(Chinese ? "zh-CN" : "en-US"),
+                CultureInfo.CurrentCulture);
+            using var app = new MenuApplication();
+            app.Run();
+            return 0;
+        }
+        catch (Exception)
+        {
+            // Launch failures can include local paths. Only a stable code may reach stderr.
+            Console.Error.WriteLine("StellaTide · MAC_START_FAILED");
+            return 1;
+        }
+    }
+}
