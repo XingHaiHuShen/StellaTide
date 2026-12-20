@@ -119,13 +119,17 @@ internal static class ObjC
         Schedule(Class("NSTimer"), Sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
             30, target, Sel("tick:"), 0, 1);
 
-    internal static void OnMainThread(nint target)
+    internal static void ScheduleRelaunchCheck(nint target) =>
+        Schedule(Class("NSTimer"), Sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
+            1.5, target, Sel("confirmRelaunch:"), 0, 0);
+
+    internal static void OnMainThread(nint target, string callback = "refreshView:")
     {
         // .NET worker threads do not inherit AppKit's event-loop pool.
         var pool = New("NSAutoreleasePool");
         try
         {
-            Post(target, Sel("performSelectorOnMainThread:withObject:waitUntilDone:"), Sel("refreshView:"), 0, 0);
+            Post(target, Sel("performSelectorOnMainThread:withObject:waitUntilDone:"), Sel(callback), 0, 0);
         }
         finally
         {

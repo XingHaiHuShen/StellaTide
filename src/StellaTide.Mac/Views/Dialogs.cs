@@ -50,15 +50,19 @@ internal static class Dialogs
         if (Select(directory: true) is not { } folder) return;
         try
         {
-            string path = Path.Combine(folder, report.Save(folder));
-            var workspace = Get(Class("NSWorkspace"), "sharedWorkspace");
-            var url = Get(Class("NSURL"), "fileURLWithPath:", Str(path));
-            Send(workspace, "activateFileViewerSelectingURLs:", Get(Class("NSArray"), "arrayWithObject:", url));
+            Reveal(Path.Combine(folder, report.Save(folder)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             Alert("StellaTide · SAVE_ERROR", Text("请选择可写的文件夹后重试。", "Try again in a writable folder."),
                 Text("好", "OK"));
         }
+    }
+
+    internal static void Reveal(string path)
+    {
+        var workspace = Get(Class("NSWorkspace"), "sharedWorkspace");
+        var url = Get(Class("NSURL"), "fileURLWithPath:", Str(path));
+        Send(workspace, "activateFileViewerSelectingURLs:", Get(Class("NSArray"), "arrayWithObject:", url));
     }
 }

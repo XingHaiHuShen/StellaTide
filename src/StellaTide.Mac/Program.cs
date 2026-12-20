@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using StellaTide.Localization;
+using StellaTide.Mac.Infrastructure;
 
 namespace StellaTide.Mac;
 
@@ -9,7 +10,7 @@ internal static class Program
     internal static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
     // AppKit owns the original process thread for the entire event loop.
-    public static int Main()
+    public static int Main(string[] args)
     {
         if (!OperatingSystem.IsMacOSVersionAtLeast(15) ||
             RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
@@ -23,7 +24,7 @@ internal static class Program
         {
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo(Chinese ? "zh-CN" : "en-US"),
                 CultureInfo.CurrentCulture);
-            using var app = new MenuApplication();
+            using var app = new MenuApplication(MacRelaunch.Parse(args));
             app.Run();
             return 0;
         }

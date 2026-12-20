@@ -11,6 +11,8 @@ internal sealed class NativePanel
     private readonly nint _host;
     private readonly Dictionary<nint, Meter> _meters = [];
     private nint _page;
+    private PanelLayout? _downloadPage;
+    private nint _progressLabel;
 
     internal nint Popover { get; }
     internal bool IsVisible => Flag(Popover, "isShown");
@@ -36,6 +38,14 @@ internal sealed class NativePanel
 
     internal void Display(PanelLayout layout)
     {
+        // Keep scrolling and cancel-button tracking intact during network progress.
+        if (_downloadPage != null && layout.ProgressOnlyChange(_downloadPage) is { } progress)
+        {
+            Send(_progressLabel, "setStringValue:", Str(progress));
+            return;
+        }
+        _downloadPage = null;
+
         // Swap only the page inside the controller. Replacing the whole popover
         // closes it and makes refreshing steal focus from the status button.
         nint page = View(Class("NSView"), new Rect(0, 0, PanelLayout.Width, layout.Height));
@@ -48,6 +58,7 @@ internal sealed class NativePanel
             {
                 Caption caption => Label(caption),
                 Control control => Button(control),
+                ReleaseNotes notes => ScrollingNotes(notes),
                 Meter meter => Bar(meter, frame),
                 Rule => Separator(),
                 Logo => Get(Class("NSImageView"), "imageViewWithImage:", _logo),
@@ -55,6 +66,12 @@ internal sealed class NativePanel
             };
             Frame(child, frame);
             Send(page, "addSubview:", child);
+            if (part is Control { Badge: true }) AddUpdateDot(child, frame.Width, frame.Height);
+            if (part is Caption { Style: LabelStyle.Progress })
+            {
+                _progressLabel = child;
+                _downloadPage = layout;
+            }
         }
         if (_page != 0)
         {
@@ -78,14 +95,14 @@ internal sealed class NativePanel
 
     private static nint Label(Caption text)
     {
-        var label = Get(Class("NSTextField"), text.Style == LabelStyle.Warning
+        var label = Get(Class("NSTextField"), text.Style is LabelStyle.Warning or LabelStyle.Hint
             ? "wrappingLabelWithString:" : "labelWithString:", Str(text.Value));
         var (size, weight, color) = text.Style switch
         {
             LabelStyle.Heading => (16d, .23, "labelColor"),
             LabelStyle.Limit => (14d, .23, "labelColor"),
             LabelStyle.Value => (18d, .23, "labelColor"),
-            LabelStyle.Plan => (12d, .23, "secondaryLabelColor"),
+            LabelStyle.Plan or LabelStyle.Progress => (12d, .23, "secondaryLabelColor"),
             LabelStyle.Positive => (12d, .18, "systemGreenColor"),
             LabelStyle.Negative or LabelStyle.Warning => (12d, .18, "systemOrangeColor"),
             _ => (12d, 0d, "secondaryLabelColor")
@@ -106,7 +123,8 @@ internal sealed class NativePanel
     {
         var symbol = item.Symbol == null ? 0 : Get(Class("NSImage"),
             "imageWithSystemSymbolName:accessibilityDescription:", Str(item.Symbol), Str(item.Name));
-        string method = item.Checked.HasValue ? "radioButtonWithTitle:target:action:"
+        string method = item.Action == Command.CheckOnLaunch ? "checkboxWithTitle:target:action:"
+            : item.Checked.HasValue ? "radioButtonWithTitle:target:action:"
             : symbol != 0 ? "buttonWithImage:target:action:" : "buttonWithTitle:target:action:";
         nint button = Get(Class("NSButton"), method, symbol != 0 ? symbol : Str(item.Name), _target, Sel("performAction:"));
         Send(button, "setTag:", (nint)item.Action);
@@ -119,6 +137,35 @@ internal sealed class NativePanel
             Send(button, "setAccessibilityLabel:", Str(item.Name));
         }
         return button;
+    }
+
+    private static void AddUpdateDot(nint button, double width, double height)
+    {
+        // A layer has no AppKit hit target. The whole gear still works as one button.
+        Set(button, "setWantsLayer:", true);
+        var layer = Get(button, "layer");
+        var dot = Get(Class("CALayer"), "layer");
+        Send(dot, "setName:", Str("StellaTideUpdateDot"));
+        Frame(dot, new Rect(width - 10, Flag(layer, "isGeometryFlipped") ? 3 : height - 10, 7, 7));
+        Real(dot, "setCornerRadius:", 3.5);
+        Send(dot, "setBackgroundColor:", Get(Get(Class("NSColor"), "systemRedColor"), "CGColor"));
+        Send(layer, "addSublayer:", dot);
+    }
+
+    private static nint ScrollingNotes(ReleaseNotes notes)
+    {
+        var scroller = Get(Class("NSTextView"), "scrollableTextView");
+        var text = Get(scroller, "documentView");
+        Set(scroller, "setDrawsBackground:", false);
+        Set(scroller, "setAutohidesScrollers:", true);
+        Set(text, "setDrawsBackground:", false);
+        Set(text, "setEditable:", false);
+        Set(text, "setRichText:", false);
+        Real(Get(text, "textContainer"), "setLineFragmentPadding:", 0);
+        Send(text, "setString:", Str(notes.Text));
+        Send(text, "setFont:", Font(12, 0));
+        Send(text, "setTextColor:", Get(Class("NSColor"), "labelColor"));
+        return scroller;
     }
 
     private nint Bar(Meter meter, Rect frame)

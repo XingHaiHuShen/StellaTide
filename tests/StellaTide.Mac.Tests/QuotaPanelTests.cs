@@ -114,7 +114,8 @@ public sealed class QuotaPanelTests
         Assert.Equal(MenuMode.Weekly, panel.Selected);
         Assert.Single(panel.Rows);
         var settings = PanelLayout.Build(panel, reading, true, null, false);
-        var choices = settings.Parts.OfType<Control>().Where(control => control.Checked.HasValue);
+        var choices = settings.Parts.OfType<Control>().Where(control => control.Checked.HasValue &&
+            control.Action != Command.CheckOnLaunch);
         Assert.Equal([Command.Weekly, Command.Icon], choices.Select(control => control.Action));
         Assert.Equal(Command.Weekly, Assert.Single(choices, control => control.Checked == true).Action);
     }

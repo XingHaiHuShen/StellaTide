@@ -25,28 +25,30 @@ jobs:
       - name: Check the native signing regression and the diagnostic
         run: |
           test "$(uname -m)" = arm64
-          python3 -B -m unittest discover -s scripts -p test_mac_kit.py -v
+          python3 -B -m unittest discover -s scripts -p 'test_mac_*.py' -v
           dotnet test tests/StellaTide.MacCheck.Tests -c Release
 
-      - name: Check AppKit popover placement across refresh and page changes
+      - name: Check the AppKit popover, update indicators and download quarantine
         timeout-minutes: 2
         run: dotnet run --project tests/StellaTide.Mac.Tests -c Release -- --check-popover
 
       - name: Test the menu bar app, sign its bundle and verify the ZIP
         run: python3 -B scripts/pack-mac-preview.py
 
-      - name: Start the extracted app with a synthetic Codex CLI
+      - name: Exercise signed bundle exchange, rollback and app startup with a synthetic CLI
         id: preview
         shell: bash
         run: |
           set -euo pipefail
           packages=(artifacts/mac-preview/StellaTide-Mac-Preview-*-arm64.zip)
           test "${#packages[@]}" = 1 && test -f "${packages[0]}" || exit 1
+          dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "${packages[0]}"
           scratch="$(mktemp -d "$RUNNER_TEMP/preview.XXXXXXXX")"
           ditto -x -k "${packages[0]}" "$scratch"
           app="$scratch/StellaTide-Mac-Preview/StellaTide.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           python3 -B tests/mac_preview_startup.py "$app"
+          dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-launch "$app"
           echo "path=${packages[0]}" >> "$GITHUB_OUTPUT"
           shasum -a 256 "${packages[0]}" >> "$GITHUB_STEP_SUMMARY"
 
