@@ -57,6 +57,7 @@ internal static class PopoverCheck
             ShowPopover(panel.Popover, button);
             var initial = Measure();
             Console.WriteLine($"AppKit initial content frame: {initial}");
+            Assert.Equal((PanelLayout.Width, weekly.Height), ((int)initial.Width, (int)initial.Height));
             foreach (var layout in new[] { weekly, settings, weekly, both, weekly })
             {
                 panel.Display(layout);
@@ -66,6 +67,10 @@ internal static class PopoverCheck
                 var page = Get(Get(host, "subviews"), "lastObject");
                 Assert.Equal(new Rect(0, 0, PanelLayout.Width, layout.Height), ReadFrame(page, Sel("frame")));
             }
+            panel.Close();
+            panel.Display(weekly);
+            ShowPopover(panel.Popover, button);
+            Assert.Equal(initial, Measure());
             panel.Close();
         }
         finally

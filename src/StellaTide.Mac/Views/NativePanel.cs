@@ -62,8 +62,9 @@ internal sealed class NativePanel
             Get(Get(_page, "retain"), "autorelease");
             Send(_page, "removeFromSuperview");
         }
+        // AppKit positions the controller's root view inside the popover.
+        // Only the page uses a local (0, 0) origin, including on a live refresh.
         SetPair(Popover, "setContentSize:", PanelLayout.Width, layout.Height);
-        Frame(_host, new Rect(0, 0, PanelLayout.Width, layout.Height));
         Send(_host, "addSubview:", page);
         _page = page;
     }

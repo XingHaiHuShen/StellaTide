@@ -103,6 +103,7 @@ dotnet test tests/StellaTide.MacCheck.Tests -c Release
 dotnet test tests/StellaTide.Mac.Tests -c Release
 python3 -B -m unittest discover -s scripts -p test_mac_kit.py
 # On Apple silicon macOS
+dotnet run --project tests/StellaTide.Mac.Tests -c Release -- --check-popover
 python3 -B scripts/pack-mac-preview.py
 ```
 
@@ -111,6 +112,9 @@ the [menu tests](../tests/StellaTide.Mac.Tests/), builds the self-contained
 executable and signs the assembled app. It verifies the resource seal,
 metadata and executable permissions before compression and after extraction.
 The result is `artifacts/mac-preview/StellaTide-Mac-Preview-<version>-arm64.zip`.
+The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
+opens an AppKit status item with synthetic data. The system positions the
+controller view. Its origin must survive a refresh, page changes and reopening.
 The runner also [starts the extracted executable](../tests/mac_preview_startup.py)
 against a synthetic CLI in a temporary profile and waits for a quota request.
 This does not cover Finder launch or Gatekeeper. The trial has an ad hoc
@@ -121,8 +125,10 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 - Double-click the app in Finder. Compare CLI discovery and the returned
   windows with the Terminal probe. Check path selection and automatic
   discovery. A weekly-only response should offer weekly and icon modes.
-- Check the popover placement, light and dark appearance, opening again
-  when the menu bar is crowded, and the saved mode after relaunch.
+- Check the popover placement on first open, after 30 seconds, after a refresh
+  and after returning from settings. The bar should retain equal side margins.
+  Check both appearances, reopening when the menu bar is crowded, and the
+  saved mode after relaunch.
 - Refresh offline and reconnect. Verify the warning and last success time,
   wake refresh, reset timing and idle impact with the popover closed.
   Quit during a read and check that the spawned CLI exits.
