@@ -19,13 +19,18 @@ internal sealed record UpdateCardViewModel(
     string Notes = "", double? Progress = null, bool ShowManualLink = false)
 {
     internal UpdateChannelViewModel? Channels { get; init; }
+    internal Version? ReleaseVersion { get; init; }
 
     internal static UpdateCardViewModel Create(UpdateState state, Version installed, string source, bool canInstall,
         TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         var channels = UpdateChannelViewModel.Create(state, timeFormat);
         if (channels is not null) source = channels.ActiveSource;
-        return CreateCard(state, installed, source, canInstall, timeFormat) with { Channels = channels };
+        return CreateCard(state, installed, source, canInstall, timeFormat) with
+        {
+            Channels = channels,
+            ReleaseVersion = state.Release?.Version
+        };
     }
 
     private static UpdateCardViewModel CreateCard(UpdateState state, Version installed, string source, bool canInstall,
@@ -33,7 +38,8 @@ internal sealed record UpdateCardViewModel(
     {
         var release = state.Release;
         var version = release?.Version;
-        var notes = release?.Notes ?? string.Empty;
+        var notes = (Strings.Current.Culture.TwoLetterISOLanguageName == "zh"
+            ? release?.ChineseNotes : release?.EnglishNotes) ?? string.Empty;
         var current = Strings.Format("Update_Installed", installed);
         var check = Strings.Get("Update_Check");
         var cancel = Strings.Get("Common_Cancel");

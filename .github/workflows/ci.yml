@@ -21,9 +21,11 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Test release eligibility rules offline
+      - name: Test release eligibility and bilingual notes offline
         shell: pwsh
-        run: .\tests\ReleaseSource.Tests.ps1
+        run: |
+          .\tests\ReleaseSource.Tests.ps1
+          .\tests\ReleaseNotes.Tests.ps1
 
       - name: Build, test and package Windows x64
         shell: pwsh
@@ -78,7 +80,7 @@ jobs:
             }
           }
 
-      - name: Check the Windows ZIP against the updater contract
+      - name: Check the Windows ZIP and release notes against the updater contract
         shell: pwsh
         run: .\scripts\test-release-packages.ps1
 

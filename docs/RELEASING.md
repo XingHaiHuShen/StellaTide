@@ -6,6 +6,29 @@ to the next stable `X.Y.Z`. The [in-app updater](../src/StellaTide/Infrastructur
 a fourth component, prerelease suffixes and build metadata.
 Keep upstream tags out of `XingHaiHuShen/StellaTide`.
 
+## Write the release notes
+
+Add `docs/releases/vX.Y.Z.md` for the project version. Follow the
+[v1.2.3 example](releases/v1.2.3.md). Use exactly these headings, in order.
+
+```markdown
+## 更新内容
+
+- 用简体中文说明用户会看到的变化。
+
+## What’s new
+
+- Describe the same change in English.
+```
+
+Use the curly apostrophe in `What’s new` (U+2019). Write at least one
+single-line plain-text bullet per language. Start each with `- ` and keep
+consecutive bullets together. Review both lists for matching meaning.
+Preview the full GitHub body with `.\scripts\get-release-notes.ps1`.
+The script adds the Windows download, installation instructions and Bridge
+links. The updater reads only the two change lists. Earlier releases using
+GitHub's generated notes have no localized list.
+
 ## Check the Windows package
 
 From the repository root on Windows, use PowerShell 7 with the .NET SDK
@@ -14,16 +37,19 @@ Run these checks in order.
 
 ```powershell
 .\tests\ReleaseSource.Tests.ps1
+.\tests\ReleaseNotes.Tests.ps1
 .\scripts\publish.ps1 -Runtime win-x64
 .\scripts\test-release-packages.ps1
 ```
 
 - `ReleaseSource.Tests.ps1` tests the tag and CI rules offline with simulated
   GitHub responses. The ordinary .NET tests check the built version.
+- `ReleaseNotes.Tests.ps1` checks the two sections and download links offline.
 - After `publish.ps1` succeeds, [the final check](../scripts/test-release-packages.ps1)
-  reuses the Release build. It passes simulated release metadata to the
-  updater, extracts the actual Windows ZIP with the installer code and checks
-  every file against its source or build output. Windows `tar.exe`
+  writes the full release body to `artifacts/release/release-notes.md`.
+  It passes that text in simulated release metadata to the built updater
+  and checks both languages. It also extracts the Windows ZIP with the
+  installer code and checks each file against its source or build output. Windows `tar.exe`
   also reads the archive to catch damaged ZIP headers or checksums.
 - [CI](../.github/workflows/ci.yml) also tests startup from the Windows build
   folder and a simulated temporary ZIP location.
@@ -86,10 +112,11 @@ created `v*` tags only. Forced updates and deletions are skipped.
   [source check](../scripts/test-release-source.ps1) matches the canonical
   tag to the project version and queries GitHub for the run and job on that
   exact commit. Once these checks pass, `verify-release` rebuilds and checks
-  the Windows ZIP.
+  the Windows ZIP and the release body.
 - Only `publish-release` has write access. It downloads the verified artifact
   by ID, checks its digest and confirms the tag still points to the same Git
-  object before publishing the Windows ZIP.
+  object before publishing the Windows ZIP. The verified Markdown becomes
+  the GitHub release description. The ZIP is the only uploaded asset.
 
 ## Verify the published release
 
@@ -97,7 +124,8 @@ created `v*` tags only. Forced updates and deletions are skipped.
    should list one uploaded file, `StellaTide-win-x64.zip`. GitHub adds source
    code links automatically.
 2. Download the ZIP using the direct link at the top of the release notes.
-   Verify the tag in the URL and check both links to the independent plugin guide.
+   Verify the tag in the URL, compare both language sections with the tagged
+   source and check both links to the independent plugin guide.
 3. Run `Get-FileHash -Algorithm SHA256 .\StellaTide-win-x64.zip` in the download
    folder. Compare the hash with the SHA-256 digest on GitHub and verify the
    contents of the archive as described above.

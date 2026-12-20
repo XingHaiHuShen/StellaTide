@@ -140,6 +140,8 @@ When **Start with Windows** is on, each normal launch updates the startup entry 
 
 Open **Settings → Run → Updates**, or right-click the taskbar label or tray icon and choose **Check for updates**. When an update is available or ready to install, this menu item shows its version and status.
 
+When a newer version is available, expand **What’s new** to read the changes. Starting with v1.2.3, switching the app language updates this list immediately, even during a download. If the release has no list in your language, you can still download the update.
+
 **Check for updates at startup** is on by default. StellaTide checks GitHub once in the background at each launch for the latest stable release. You can turn it off and still check manually.
 
 1. If a new version is available, click **Download update**. You can cancel the download.

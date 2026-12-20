@@ -207,8 +207,12 @@ internal sealed class GitHubUpdateSource : IPersonalUpdateSource, IDisposable
                 throw new InvalidDataException("Invalid GitHub package metadata.");
             }
 
-            release = new UpdateRelease(version, ReleaseNotes(Text(root, "body")), length, digest[7..].ToLowerInvariant(),
-                new Uri(url));
+            var lines = (Text(root, "body") ?? string.Empty).ReplaceLineEndings("\n").Split('\n');
+            release = new UpdateRelease(version, ReleaseNotes(lines, "## What’s new"), length,
+                digest[7..].ToLowerInvariant(), new Uri(url))
+            {
+                ChineseNotes = ReleaseNotes(lines, "## 更新内容")
+            };
         }
 
         return release ?? throw new InvalidDataException("Missing Windows x64 package.");
@@ -217,31 +221,30 @@ internal sealed class GitHubUpdateSource : IPersonalUpdateSource, IDisposable
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static string ReleaseNotes(string? body)
+    private static string ReleaseNotes(string[] lines, string heading)
     {
-        // Our workflow puts download and installation instructions above GitHub's generated changes.
-        const string heading = "## What's Changed";
-        var lines = (body ?? string.Empty).ReplaceLineEndings("\n").Split('\n');
+        // Notes are optional. Never substitute the full release body or GitHub's generated PR list.
         var start = Array.IndexOf(lines, heading);
-        if (start < 0)
+        if (start < 0 || Array.LastIndexOf(lines, heading) != start)
         {
-            return body?.Trim() ?? string.Empty;
+            return string.Empty;
         }
 
         var notes = new List<string>();
         foreach (var line in lines.Skip(start + 1))
         {
-            if (line.StartsWith("## ", StringComparison.Ordinal) ||
-                line.StartsWith("**Full Changelog**", StringComparison.Ordinal))
+            if (line.StartsWith("## ", StringComparison.Ordinal))
             {
                 break;
             }
-            var author = line.LastIndexOf(" by @", StringComparison.Ordinal);
-            var text = author > 0 && line.Contains($" in https://github.com/{Repository}/pull/", StringComparison.Ordinal)
-                ? line[..author] : line;
-            notes.Add(text.StartsWith("* ", StringComparison.Ordinal) ? "• " + text[2..] : text);
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            if (!line.StartsWith("- ", StringComparison.Ordinal) || line.Length == 2 || char.IsWhiteSpace(line[2]))
+            {
+                return string.Empty;
+            }
+            notes.Add("• " + line[2..].TrimEnd());
         }
-        return string.Join(Environment.NewLine, notes).Trim();
+        return string.Join(Environment.NewLine, notes);
     }
 
     public void Dispose() => _client.Dispose();

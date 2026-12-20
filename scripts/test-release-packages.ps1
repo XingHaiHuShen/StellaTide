@@ -2,6 +2,14 @@
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 
+# Check the same release body that the publication job sends to GitHub.
+$notes = Join-Path $root 'artifacts\release\release-notes.md'
+if ((Test-Path -LiteralPath $notes) -and ((Get-Item -LiteralPath $notes).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Release notes output must not be a link.'
+}
+$body = & (Join-Path $PSScriptRoot 'get-release-notes.ps1')
+Set-Content -LiteralPath $notes -Value $body -Encoding utf8NoBOM -NoNewline
+
 # Run after publish.ps1. Use the same parser and extractor as the app.
 dotnet test (Join-Path $root 'StellaTide.slnx') -c Release --no-build `
     --filter 'FullyQualifiedName=StellaTide.Tests.GitHubUpdateSourceTests.AcceptsProjectVersionAndPackagedRelease' `

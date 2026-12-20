@@ -144,6 +144,12 @@ Matching a tag to the project version alone can still produce a ZIP the
 updater rejects. Check the tagged commit's main CI job and exercise the real
 parser and installer on the built package before granting publication access.
 
+GitHub's generated PR titles mix languages and describe implementation details.
+Write [two short change lists](RELEASING.md#write-the-release-notes) per version
+and check both with the updater before publication. Keeping both in the release
+body lets readers switch languages offline. Older free-form descriptions stay
+on GitHub and never appear in the new update card.
+
 ## D11. Distribute Bridge independently
 
 The [previous release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/v1.2.1)
