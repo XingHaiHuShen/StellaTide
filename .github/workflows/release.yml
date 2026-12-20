@@ -55,16 +55,18 @@ jobs:
         shell: pwsh
         run: .\scripts\publish.ps1 -Runtime win-x64
 
-      - name: Check the Windows ZIP against the updater contract
+      - name: Check the Windows ZIP and release notes against the updater contract
         shell: pwsh
         run: .\scripts\test-release-packages.ps1
 
-      - name: Stage the verified Windows ZIP
+      - name: Stage the verified Windows ZIP and release notes
         id: bundle
         uses: actions/upload-artifact@v7
         with:
           name: verified-release
-          path: artifacts/release/StellaTide-win-x64.zip
+          path: |
+            artifacts/release/StellaTide-win-x64.zip
+            artifacts/release/release-notes.md
           compression-level: 0
           if-no-files-found: error
 
@@ -74,7 +76,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Retrieve the verified Windows ZIP
+      - name: Retrieve the verified Windows ZIP and release notes
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.verify-release.outputs.artifact-id }}
@@ -92,30 +94,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !$tag -or $tag -cne $env:TAG_OBJECT) {
             throw 'The release tag changed after verification.'
           }
-          $widget = 'StellaTide-win-x64.zip'
-          $repo = "https://github.com/$env:GITHUB_REPOSITORY"
-          $downloads = "$repo/releases/download/$env:GITHUB_REF_NAME"
-          $docs = "$repo/blob/$env:GITHUB_REF_NAME"
-          $notes = @"
-          ## 下载 · Downloads
-
-          **[下载星汐 · Download StellaTide $env:GITHUB_REF_NAME (Windows x64 ZIP)]($downloads/$widget)**
-
-          ## 安装 · Installation
-
-          登录 Codex CLI，将压缩包解压到固定目录，运行 StellaTide.exe。已包含 .NET 运行时。[使用指南]($docs/docs/USAGE.zh-CN.md)
-
-          Sign in to the Codex CLI, extract the ZIP to a permanent folder and run StellaTide.exe. The .NET runtime is included. [User guide]($docs/docs/USAGE.md)
-
-          ## 可选插件 · Optional plugin
-
-          在 Obsidian 中使用 Claudian 时，可单独安装或更新 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md#安装与更新)。
-
-          If you use Claudian in Obsidian, [install or update StellaTide Bridge separately](https://github.com/XingHaiHuShen/StellaTide-Bridge#install-and-update).
-          "@
           gh release create $env:GITHUB_REF_NAME `
-            ".\artifacts\release\$widget" `
+            ".\artifacts\release\StellaTide-win-x64.zip" `
             --verify-tag `
-            --notes $notes `
-            --generate-notes `
+            --notes-file ".\artifacts\release\release-notes.md" `
             --title "StellaTide $env:GITHUB_REF_NAME"

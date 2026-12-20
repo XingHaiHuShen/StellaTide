@@ -390,7 +390,7 @@ public sealed class TaskbarSettingsMenuTests
         Assert.False(Assert.Single(startupChanges));
 
         var package = new UpdateRelease(new Version(1, 1, 1), "• Example", 100, new string('A', 64),
-            new Uri("https://example.invalid/release.zip"));
+            new Uri("https://example.invalid/release.zip")) { ChineseNotes = "• 示例" };
         var button = Assert.IsType<AccentButton>(view.FindName("UpdateButton"));
         var notes = Assert.IsType<TextBlock>(view.FindName("ReleaseNotes"));
         var progress = Assert.IsType<ProgressBar>(view.FindName("UpdateProgress"));
@@ -399,7 +399,8 @@ public sealed class TaskbarSettingsMenuTests
                 "GitHub", portable));
         Show(UpdatePhase.Available);
         Assert.Equal("Download update", button.Content);
-        Assert.Equal(package.Notes, notes.Text);
+        Assert.Equal(package.EnglishNotes, notes.Text);
+        VerifyLocalizedReleaseNotes(view, package);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Downloading);
         Assert.Equal(Visibility.Visible, progress.Visibility);
@@ -441,6 +442,49 @@ public sealed class TaskbarSettingsMenuTests
         Assert.True(Assert.IsType<Button>(confirmation.FindName("CancelButton")).IsDefault);
         Assert.False(Assert.IsType<AccentButton>(confirmation.FindName("ConfirmButton")).IsDefault);
         confirmation.Close();
+    }
+
+    private static void VerifyLocalizedReleaseNotes(SettingsView view, UpdateRelease package)
+    {
+        var language = new AppLanguageController(LanguagePreference.English, CultureInfo.GetCultureInfo("zh-CN"),
+            Strings.Current.WindowsRegionalCulture);
+        void Show(UpdateRelease release, UpdatePhase phase = UpdatePhase.Available) =>
+            view.ShowUpdate(UpdateCardViewModel.Create(new UpdateState(phase, release), new Version(1, 1, 0),
+                "GitHub", true));
+
+        Assert.Equal(Visibility.Visible, view.ReleaseDetails.Visibility);
+        Assert.False(view.ReleaseNotesToggle.IsChecked);
+        view.ReleaseNotesToggle.IsChecked = true;
+        try
+        {
+            language.SetPreference(LanguagePreference.System);
+            Show(package);
+            Assert.Equal("更新内容", view.ReleaseNotesToggle.Content);
+            Assert.Equal(package.ChineseNotes, view.ReleaseNotes.Text);
+            Assert.True(view.ReleaseNotesToggle.IsChecked);
+            Show(package, UpdatePhase.Downloading);
+            Assert.Equal(package.ChineseNotes, view.ReleaseNotes.Text);
+            Assert.True(view.ReleaseNotesToggle.IsChecked);
+        }
+        finally
+        {
+            language.SetPreference(LanguagePreference.English);
+        }
+        Show(package);
+        Assert.Equal("What’s new", view.ReleaseNotesToggle.Content);
+        Assert.Equal(package.EnglishNotes, view.ReleaseNotes.Text);
+        Assert.True(view.ReleaseNotesToggle.IsChecked);
+
+        var next = package with { Version = new Version(1, 1, 2) };
+        Show(next);
+        Assert.False(view.ReleaseNotesToggle.IsChecked);
+        view.ReleaseNotesToggle.IsChecked = true;
+        Show(next with { EnglishNotes = string.Empty, ChineseNotes = string.Empty });
+        Assert.Equal(Visibility.Collapsed, view.ReleaseDetails.Visibility);
+        Assert.Empty(view.ReleaseNotes.Text);
+        Assert.False(view.ReleaseNotesToggle.IsChecked);
+        Assert.Equal("Download update", view.UpdateButton.Content);
+        Show(package);
     }
 
     private static void VerifyUpdateChannels(SettingsView view, UpdateRelease package)

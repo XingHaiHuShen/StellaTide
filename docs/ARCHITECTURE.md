@@ -234,6 +234,10 @@ The update path uses no Codex session or credentials.
   public release. `UpdatePackageDownloader` restricts redirects and checks the size
   and SHA-256 before making the file available. Another source can implement the same
   contract and its own URL policy without changing the UI or installer.
+- `GitHubUpdateSource` reads the [two change lists](RELEASING.md#write-the-release-notes)
+  from the same release response. `UpdateCardViewModel` selects English or
+  Simplified Chinese on each refresh. A missing, duplicate or malformed
+  section hides the notes for that language without affecting the package.
 - `IPersonalUpdateSource` extends `IUpdateSource` for authenticated version checks.
   GitHub checks default to anonymous. In personal mode, `GitHubUpdateSource` adds
   the token only to the request for `/repos/XingHaiHuShen/StellaTide/releases/latest`

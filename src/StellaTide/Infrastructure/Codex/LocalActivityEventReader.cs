@@ -286,7 +286,7 @@ internal sealed class LocalActivityEventReader(string codexHome)
             if (!IsType(root, "session_meta") || !root.TryGetProperty("payload", out var meta) ||
                 meta.ValueKind != JsonValueKind.Object || !meta.TryGetProperty("id", out var id) ||
                 id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var session) ||
-                !name.EndsWith($"-{session:D}.jsonl", StringComparison.OrdinalIgnoreCase))
+                !MatchesSessionFile(name, session))
             {
                 return null;
             }
@@ -303,6 +303,26 @@ internal sealed class LocalActivityEventReader(string codexHome)
         {
             return null;
         }
+    }
+
+    private static bool MatchesSessionFile(string name, Guid session)
+    {
+        // RecentFiles already checks the rollout prefix and .jsonl extension.
+        // Only the first ID in <session>[_<extra>] identifies the session.
+        var stem = Path.GetFileNameWithoutExtension(name.AsSpan());
+        var separator = stem.IndexOf('_');
+        if (separator >= 0)
+        {
+            var extra = stem[(separator + 1)..];
+            // TryParseExact also accepts whitespace and legacy 0x notation.
+            if (!Guid.TryParseExact(extra, "D", out var id) ||
+                !extra.Equals(id.ToString("D"), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            stem = stem[..separator];
+        }
+        return stem.EndsWith($"-{session:D}", StringComparison.OrdinalIgnoreCase);
     }
 
     private static CodexActivitySignal? ReadEvent(ReadOnlyMemory<byte> line, string session, DateTime startedAtUtc,

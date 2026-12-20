@@ -19,6 +19,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     private bool _suppressChangeEvents;
     private AutoResetState? _autoReset;
     private UpdateAction _updateAction;
+    private Version? _notesVersion;
 
     internal SettingsView(
         ThemePreference themePreference,
@@ -133,12 +134,14 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         UpdateProgress.Value = model.Progress ?? 0;
         ManualUpdateLink.Visibility = model.ShowManualLink ? Visibility.Visible : Visibility.Collapsed;
         ShowUpdateChannels(model.Channels);
-        ReleaseDetails.Visibility = string.IsNullOrWhiteSpace(model.Notes) ? Visibility.Collapsed : Visibility.Visible;
-        if (ReleaseNotes.Text != model.Notes)
+        var hasNotes = !string.IsNullOrWhiteSpace(model.Notes);
+        ReleaseDetails.Visibility = hasNotes ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasNotes || _notesVersion != model.ReleaseVersion)
         {
             ReleaseNotesToggle.IsChecked = false;
-            ReleaseNotes.Text = model.Notes;
         }
+        _notesVersion = model.ReleaseVersion;
+        ReleaseNotes.Text = model.Notes;
     }
 
     private void UpdateButton_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(_updateAction);

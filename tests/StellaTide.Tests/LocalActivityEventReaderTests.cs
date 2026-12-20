@@ -214,6 +214,67 @@ public sealed class LocalActivityEventReaderTests : IDisposable
         Assert.Equal(Signal("live", 1), signal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TrustedLogRecoveryFindsTheMainTurnWithoutAStartHook(bool extraId)
+    {
+        File.WriteAllText(Path.Combine(_home.FullName, "hooks.json"), "{}");
+        var recovery = new LocalActivityRecovery(_home.FullName, new FakeSetup { State = ActivityHookSetupState.Active });
+        Task<IReadOnlyList<CodexActivitySignal>> Poll() => recovery.ReadAsync(_started, default);
+        var suffix = extraId ? $"_{Guid.NewGuid():D}" : "";
+        var file = Create(_session + suffix, metadataId: _session);
+
+        Append(file, Event("task_started", "live", 1));
+        Assert.Equal(Signal("live", 1), Assert.Single(await Poll()));
+        Assert.Empty(await Poll());
+        Append(file, Rollout(new
+        {
+            type = "item_completed", thread_id = _session, turn_id = "live", item = new { type = "CommandExecution" }
+        }, 2));
+        Assert.Equal(Signal("live", 2) with { Kind = CodexActivitySignalKind.ToolCompleted }, Assert.Single(await Poll()));
+        Append(file, Event("task_complete", "live", 3));
+        Assert.Equal(Signal("live", 3, stopped: true), Assert.Single(await Poll()));
+        Assert.Empty(await Poll());
+    }
+
+    [Fact]
+    public void ExtraIdCannotOwnProgressOrOverrideTheHeader()
+    {
+        var extra = Guid.NewGuid().ToString("D").ToUpperInvariant();
+        var file = Create($"{_session.ToUpperInvariant()}_{extra}", metadataId: _session);
+        Append(file, Rollout(new { type = "item_completed", thread_id = extra, turn_id = "foreign" }, 1));
+        Append(Create($"{extra}_{_session}", metadataId: _session), Event("task_started", "wrong", 2));
+        Assert.Empty(Read());
+
+        // The start may already have scrolled out of the bounded tail.
+        Append(file, Rollout(new { type = "item_completed", thread_id = _session, turn_id = "live" }, 3));
+        Assert.Equal(Signal("live", 3), Assert.Single(Read()));
+    }
+
+    [Fact]
+    public void ExtraIdDoesNotAllowReplayedSubagentsOrStaleHistory()
+    {
+        string Log(object? source = null) => Create($"{_session}_{Guid.NewGuid():D}", source: source, metadataId: _session);
+        Append(Log("subagent"), Event("task_started", "agent", 1));
+        Append(Log(new { subagent = new { thread_spawn = true } }), Event("task_started", "copy", 2));
+        Append(Log(), Event("task_started", "old", -3600));
+        Assert.Empty(Read());
+    }
+
+    [Fact]
+    public void RejectsMalformedOrRepeatedExtraIds()
+    {
+        var extra = Guid.NewGuid();
+        string[] suffixes = ["", "invalid", $"{extra:N}", $"{extra:B}", $" {extra:D}", $"{extra:D} ",
+            $"{extra:D}_{Guid.NewGuid():D}", "0x123456-1234-1234-1234-1234567890ab"];
+        foreach (var suffix in suffixes)
+        {
+            Append(Create($"{_session}_{suffix}", metadataId: _session), Event("task_started", "bad", 1));
+        }
+        Assert.Empty(Read());
+    }
+
     [Fact]
     public void ToolCompletionsAreKeptSeparateFromOtherProgressInTheSameRead()
     {

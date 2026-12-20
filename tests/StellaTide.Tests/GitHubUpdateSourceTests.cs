@@ -33,10 +33,19 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         data["body"] = $"""
             ## 下载 · Downloads
             **[StellaTide]({Download})**
-            ## What's Changed
-            * Side chats by @user in https://github.com/XingHaiHuShen/StellaTide/pull/13
-            * 版本检查
-            **Full Changelog**: https://github.com/XingHaiHuShen/StellaTide/compare/...
+
+            ## 更新内容
+
+            - 侧边对话
+            - 版本检查
+
+            ## What’s new
+
+            - Side chats
+            - Version checks
+
+            ## 安装 · Installation
+            - Extract the ZIP
             """;
         using var source = Source(request =>
         {
@@ -48,11 +57,45 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         var release = await source.GetLatestAsync(CancellationToken.None);
         Assert.Equal("GitHub", source.Name);
         Assert.Equal(new Version(1, 10, 0), release.Version);
-        Assert.Equal($"• Side chats{Environment.NewLine}• 版本检查", release.Notes);
+        Assert.Equal($"• Side chats{Environment.NewLine}• Version checks", release.EnglishNotes);
+        Assert.Equal($"• 侧边对话{Environment.NewLine}• 版本检查", release.ChineseNotes);
         Assert.Equal(Package.Length, release.Size);
         Assert.Equal(Hash, release.Sha256);
         Assert.Equal(Download, release.DownloadUri.OriginalString);
         Assert.Null(release.Quota);
+    }
+
+    [Fact]
+    public async Task MissingOrInvalidTranslationNeverShowsTheOtherLanguage()
+    {
+        var data = Metadata();
+        data["body"] = "## What’s new\r\n\r\n- English only\r\n## 更新内容\r\ninvalid";
+        using var source = Source(_ => Json(data));
+        var release = await source.GetLatestAsync(CancellationToken.None);
+        Assert.Equal("• English only", release.EnglishNotes);
+        Assert.Empty(release.ChineseNotes);
+
+        data["body"] = "## 更新内容\n- 仅中文\n";
+        release = await source.GetLatestAsync(CancellationToken.None);
+        Assert.Empty(release.EnglishNotes);
+        Assert.Equal("• 仅中文", release.ChineseNotes);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Unstructured release body")]
+    [InlineData("## What's Changed\n* Fix by @user in https://github.com/XingHaiHuShen/StellaTide/pull/13")]
+    [InlineData("## 更新内容\n- \n## What’s new\n* Old")]
+    [InlineData("## 更新内容\n- 第一项\n## 更新内容\n- 第二项")]
+    public async Task LegacyOrAmbiguousNotesDoNotHideAnOtherwiseValidUpdate(string? body)
+    {
+        var data = Metadata();
+        data["body"] = body;
+        using var source = Source(_ => Json(data));
+        var release = await source.GetLatestAsync(CancellationToken.None);
+        Assert.Empty(release.EnglishNotes);
+        Assert.Empty(release.ChineseNotes);
+        Assert.Equal(Download, release.DownloadUri.OriginalString);
     }
 
     [Fact]
@@ -314,7 +357,7 @@ public sealed class GitHubUpdateSourceTests : IDisposable
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         var data = Metadata("v" + version);
 
-        // The packaging pass supplies the Windows archive. Ordinary unit tests only
+        // The packaging pass supplies the Windows archive and release notes. Ordinary unit tests only
         // exercise the built version, independent of any stale local artifacts.
         var root = Environment.GetEnvironmentVariable("STELLATIDE_VERIFY_RELEASE_ROOT");
         if (root is not null)
@@ -322,6 +365,7 @@ public sealed class GitHubUpdateSourceTests : IDisposable
             var project = XDocument.Load(Path.Combine(root, "src", "StellaTide", "StellaTide.csproj"));
             Assert.Equal(version, Assert.Single(project.Descendants("Version")).Value);
             var path = Path.Combine(root, "artifacts", "release", Asset);
+            data["body"] = await File.ReadAllTextAsync(Path.Combine(root, "artifacts", "release", "release-notes.md"));
             using var file = File.OpenRead(path);
             var asset = data["assets"]![0]!;
             asset["size"] = file.Length;
@@ -333,6 +377,10 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         Assert.Equal(version, release.Version.ToString());
         if (root is null) return;
 
+        Assert.Contains($"({release.DownloadUri.OriginalString})", data["body"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.NotEmpty(release.EnglishNotes);
+        Assert.NotEmpty(release.ChineseNotes);
+        Assert.NotEqual(release.EnglishNotes, release.ChineseNotes);
         var directory = Path.Combine(root, "artifacts", "release");
         var actual = WindowsUpdatePackage.Extract(Path.Combine(directory, Asset), release, new Version(0, 0),
             _directory.FullName, CancellationToken.None);
@@ -409,7 +457,8 @@ public sealed class GitHubUpdateSourceTests : IDisposable
             _ => Json(Metadata())
         });
         var release = await source.GetLatestAsync(CancellationToken.None);
-        Assert.Equal("Notes", release.Notes);
+        Assert.Empty(release.EnglishNotes);
+        Assert.Empty(release.ChineseNotes);
         long previous = 0;
         await source.DownloadAsync(release, Target, new ProgressProbe(received =>
         {

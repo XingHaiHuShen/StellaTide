@@ -154,7 +154,9 @@ StellaTide keeps two kinds of recovery records under `%LOCALAPPDATA%\StellaTide`
 
 The reader looks for starts (`task_started` or `turn_started`), progress (`item_completed`) and endings (`task_complete`, `turn_complete` or `turn_aborted`).
 
-On startup, the reader looks back ten minutes in recently updated logs. It verifies the session ID, skips subagent copies and reads up to 1 MiB of events per file within an 8 MiB budget per pass. Very long lines or missing events can leave gaps. A newer historical end can retire an older reminder without replaying past notifications.
+On startup, the reader looks back ten minutes in recently updated logs. It checks the first ID in the filename against the session ID in the log header. An optional second ID never creates a separate dot.
+
+The reader skips subagent copies and reads up to 1 MiB of events per file within an 8 MiB budget per pass. Very long lines or missing events can leave gaps. A newer historical end can retire an older reminder without replaying past notifications.
 
 **Questions.** For asynchronous `AgentMessage` events, the reader matches the call ID and zero-based question index within the same session log and turn. An `accepted` response confirms delivery only. A legacy group receipt resolves the entire call. Synchronous `request_user_input` calls resolve on the matching `function_call_output`. The reader tracks up to 32 questions per call and 128 calls per turn, keeping open calls ahead of settled ones.
 
