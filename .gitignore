@@ -7,3 +7,5 @@ artifacts/
 TestResults/
 .idea/
 *.zip
+StellaTide-MacCheck-*.json
+/scripts/__pycache__/
