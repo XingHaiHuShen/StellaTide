@@ -169,3 +169,28 @@ The plugin ID, installation directory, vault key, snapshot and title protocol
 stay stable. Maintain [the Windows reader contract](ARCHITECTURE.md#bridge-protocol)
 here and [check both peers](MAINTENANCE.md#obsidian-companion) when changing it.
 Each project must build and test without checking out the other.
+
+## D12. Validate the Mac shell independently
+
+The first Apple silicon preview needs a native menu bar and local tests
+on Windows. Use a separate .NET 10 executable with a small set of public
+AppKit selectors and explicit arm64 signatures. This leaves ABI, object
+lifetime and event delivery to us. Exercise them on hardware. Revisit
+official .NET macOS bindings when a Mac build host is available or the
+native surface grows beyond the menu and dialogs.
+
+Link existing quota rules, scheduling, resources and Codex transport by
+source while the Windows project targets WPF. Keep platform concerns out
+of shared files. Extract a shared library when another use case would
+duplicate the source lists or require different behavior. Each quota read
+starts a short-lived CLI. This trades startup time for a simple lifecycle
+and avoids keeping a second client resident between reads. Measure the
+cost on the target machine before changing that policy.
+
+The SDK signs the executable before the packer adds Finder metadata and the
+icon. In 0.1.0 the ZIP was intact but macOS rejected the app because it had
+no signed resource manifest. Keep cross-platform tests and the standalone
+diagnostic, but assemble and sign the completed preview on Apple silicon.
+Verify the extracted copy with Apple tools. An ad hoc signature protects
+bundle integrity. Gatekeeper also evaluates developer identity and
+notarization. See [the preview checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).

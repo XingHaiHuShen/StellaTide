@@ -1,0 +1,55 @@
+name: Mac preview
+
+on:
+  push:
+    branches: [codex/mac-preview]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check the native signing regression and the diagnostic
+        run: |
+          test "$(uname -m)" = arm64
+          python3 -B -m unittest discover -s scripts -p test_mac_kit.py -v
+          dotnet test tests/StellaTide.MacCheck.Tests -c Release
+
+      - name: Test the menu bar app, sign its bundle and verify the ZIP
+        run: python3 -B scripts/pack-mac-preview.py
+
+      - name: Start the extracted app with a synthetic Codex CLI
+        id: preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(artifacts/mac-preview/StellaTide-Mac-Preview-*-arm64.zip)
+          test "${#packages[@]}" = 1 && test -f "${packages[0]}" || exit 1
+          scratch="$(mktemp -d "$RUNNER_TEMP/preview.XXXXXXXX")"
+          ditto -x -k "${packages[0]}" "$scratch"
+          app="$scratch/StellaTide-Mac-Preview/StellaTide.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          python3 -B tests/mac_preview_startup.py "$app"
+          echo "path=${packages[0]}" >> "$GITHUB_OUTPUT"
+          shasum -a 256 "${packages[0]}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the single verified trial ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.preview.outputs.path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

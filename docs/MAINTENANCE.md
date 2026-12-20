@@ -50,6 +50,89 @@ Keep raw diagnostic output, configuration files and session logs private.
 Use invented IDs, titles and paths in public reports and fixtures. Replace
 private examples with the shortest event sequence that reproduces the behavior.
 
+### Apple silicon connectivity check
+
+The [Mac Check kit](../tools/StellaTide.MacCheck/README.md)
+([简体中文](../tools/StellaTide.MacCheck/README.zh-CN.md)) is a local test
+tool. It links the widget's JSON-RPC client and quota parser without WPF.
+The Windows release still contains only the widget. From the repository root,
+use Python 3.10+ and the pinned .NET SDK to test and build the kit.
+
+```powershell
+python scripts/pack-mac-check.py
+```
+
+Give the tester `artifacts/mac-check/StellaTide-MacCheck-arm64.zip` and its
+printed SHA-256. The kit has an ad-hoc signature. Record any macOS launch block
+separately. With consent, the CLI checks its version and runs one
+`account/rateLimits/read` request. The tester previews the report before
+saving and chooses whether to share it. Read the exported file locally on
+Windows. Build once before the first offline inspection. Inspection never
+starts the CLI.
+
+```powershell
+dotnet build .\tools\StellaTide.MacCheck -c Release
+dotnet run --project .\tools\StellaTide.MacCheck -c Release --no-build -- --inspect "<report.json>"
+```
+
+Compare `Locate`, `Start`, `Initialize` and `Quota` results. A source names
+a directory category. A variable flag records presence
+only. For multiple installations, the tester can set `STELLATIDE_CODEX_PATH`
+to an absolute executable path in their Terminal session. An invalid override
+stops discovery. Keep real exports private and use synthetic cases in
+[regression tests](../tests/StellaTide.MacCheck.Tests/).
+
+Double-clicking the check tool opens Terminal. A successful probe confirms
+connectivity in that environment. Check the Finder launch separately.
+
+### Apple silicon menu bar preview
+
+The [Mac preview workflow](../.github/workflows/mac-preview.yml) runs on
+pushes to `codex/mac-preview`. It uploads one versioned trial ZIP for
+14 days, independently of the Windows release. Download the artifact
+while signed in to GitHub. Verify the SHA-256 in the run summary before
+sharing it with the [English](../src/StellaTide.Mac/README.md) or
+[Simplified Chinese](../src/StellaTide.Mac/README.zh-CN.md) instructions.
+
+On Windows or macOS, run the two .NET test projects and the Python tests.
+Only Apple silicon macOS can produce the final bundle. Use the .NET SDK
+from `global.json`, Python 3.10+ and Apple command line tools.
+
+```sh
+dotnet test tests/StellaTide.MacCheck.Tests -c Release
+dotnet test tests/StellaTide.Mac.Tests -c Release
+python3 -B -m unittest discover -s scripts -p test_mac_kit.py
+# On Apple silicon macOS
+python3 -B scripts/pack-mac-preview.py
+```
+
+Use `python` if that is the Python 3 command on Windows. The packer runs
+the [menu tests](../tests/StellaTide.Mac.Tests/), builds the self-contained
+executable and signs the assembled app. It verifies the resource seal,
+metadata and executable permissions before compression and after extraction.
+The result is `artifacts/mac-preview/StellaTide-Mac-Preview-<version>-arm64.zip`.
+The runner also [starts the extracted executable](../tests/mac_preview_startup.py)
+against a synthetic CLI in a temporary profile and waits for a quota request.
+This does not cover Finder launch or Gatekeeper. The trial has an ad hoc
+signature without Developer ID or notarization.
+
+On an Apple silicon Mac with macOS 15 or later, check these behaviors.
+
+- Double-click the app in Finder. Compare CLI discovery and the returned
+  windows with the Terminal probe. Check path selection and automatic
+  discovery. A weekly-only response should offer weekly and icon modes.
+- Check the popover placement, light and dark appearance, opening again
+  when the menu bar is crowded, and the saved mode after relaunch.
+- Refresh offline and reconnect. Verify the warning and last success time,
+  wake refresh, reset timing and idle impact with the popover closed.
+  Quit during a read and check that the spawned CLI exits.
+- Review and export a diagnostic in Settings and use the same offline
+  inspector as above. A whole-request timeout reports `Request.TimedOut`
+  without an export. Record the code if no fresh report exists.
+
+Windows tests cover synthetic responses and layout, with live rendering,
+activation, launch policy and power use reserved for hardware checks.
+
 ## Maintenance queue
 
 Record the failure, evidence and exit check for each new risk. Keep IDs stable
