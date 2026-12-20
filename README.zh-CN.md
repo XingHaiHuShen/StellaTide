@@ -24,6 +24,8 @@
 
 ## 快速开始
 
+使用 Apple 芯片 Mac 时，请参阅 [Mac 试用版指南](src/StellaTide.Mac/README.zh-CN.md)。
+
 1. 在 Windows 10 1809 或更高版本的 x64 电脑上，安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)。
 2. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-win-x64.zip`**。便携包已包含 .NET 运行时。
 3. 将 ZIP 解压到固定目录，双击 `StellaTide.exe`。

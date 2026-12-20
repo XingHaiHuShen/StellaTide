@@ -194,3 +194,30 @@ diagnostic, but assemble and sign the completed preview on Apple silicon.
 Verify the extracted copy with Apple tools. An ad hoc signature protects
 bundle integrity. Gatekeeper also evaluates developer identity and
 notarization. See [the preview checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+
+## D13. Ship Mac previews independently
+
+Mac trials iterate more frequently than Windows releases. Use a
+[separate tag and workflow](RELEASING.md#mac-prereleases) in this repository.
+Publish the exact tested ZIP as a prerelease with Latest disabled. This
+keeps the Windows `/releases/latest` contract intact and avoids rebuilding
+a different binary for testers. Actions artifacts alone expire and require
+a GitHub sign-in.
+
+Keep checks anonymous and share the bilingual notes parser and verified
+download stream. Installation requires a separate click. Let the running
+app keep the previous bundle until its replacement responds. A successful
+launch request alone cannot detect a crash during startup. Limit in-place
+exchange to the known bundle layout and a writable local installation.
+Keep quarantine and [manual recovery](../src/StellaTide.Mac/README.md#if-an-update-fails)
+for OS policy, unsupported locations and interrupted updates.
+
+[Sparkle](https://sparkle-project.org/documentation/) supports ad hoc
+apps with dedicated EdDSA keys. It would add a framework, a separate
+appcast and a release signing key lifecycle. The [2.11.0 installer](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Autoupdate/AppInstaller.m#L838-L856)
+retires the old version without waiting for our menu bar readiness check.
+For the arm64 trial, keep the exchange in the existing process with
+no privileged helper. This relies on GitHub over HTTPS for the asset
+digest. Neither the ad hoc seal nor the local handoff authenticates the
+publisher. Reassess independent update signing and Sparkle before wider
+distribution, privileged installs or a more complex bundle layout.

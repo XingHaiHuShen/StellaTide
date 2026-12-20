@@ -93,6 +93,8 @@ pushes to `codex/mac-preview`. It uploads one versioned trial ZIP for
 while signed in to GitHub. Verify the SHA-256 in the run summary before
 sharing it with the [English](../src/StellaTide.Mac/README.md) or
 [Simplified Chinese](../src/StellaTide.Mac/README.zh-CN.md) instructions.
+For in-app discovery, follow [Mac prereleases](RELEASING.md#mac-prereleases).
+Pushing the trial branch alone never publishes a version.
 
 On Windows or macOS, run the two .NET test projects and the Python tests.
 Only Apple silicon macOS can produce the final bundle. Use the .NET SDK
@@ -101,10 +103,12 @@ from `global.json`, Python 3.10+ and Apple command line tools.
 ```sh
 dotnet test tests/StellaTide.MacCheck.Tests -c Release
 dotnet test tests/StellaTide.Mac.Tests -c Release
-python3 -B -m unittest discover -s scripts -p test_mac_kit.py
+python3 -B -m unittest discover -s scripts -p 'test_mac_*.py'
 # On Apple silicon macOS
 dotnet run --project tests/StellaTide.Mac.Tests -c Release -- --check-popover
 python3 -B scripts/pack-mac-preview.py
+version=$(dotnet msbuild src/StellaTide.Mac/StellaTide.Mac.csproj -nologo -getProperty:Version)
+dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "artifacts/mac-preview/StellaTide-Mac-Preview-$version-arm64.zip"
 ```
 
 Use `python` if that is the Python 3 command on Windows. The packer runs
@@ -115,10 +119,19 @@ The result is `artifacts/mac-preview/StellaTide-Mac-Preview-<version>-arm64.zip`
 The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
-The runner also [starts the extracted executable](../tests/mac_preview_startup.py)
-against a synthetic CLI in a temporary profile and waits for a quota request.
-This does not cover Finder launch or Gatekeeper. The trial has an ad hoc
-signature without Developer ID or notarization.
+The same check exercises the gear dot, scrollable notes, bilingual update
+buttons, [quarantine](../tests/StellaTide.Mac.Tests/DownloadDestinationCheck.cs)
+and [exchange safeguards](../tests/StellaTide.Mac.Tests/BundleSwapCheck.cs).
+HTTP tests use simulated GitHub responses. The [upgrade check](../tests/StellaTide.Mac.Tests/MacUpgradeCheck.cs)
+uses two temporary copies of that build to test signatures, exchange and
+rollback with simulated launch decisions. The runner separately
+[starts the extracted app](../tests/mac_preview_startup.py) against a
+synthetic CLI with startup update checks disabled. It tests normal launch,
+acceptance, rejection and timeout. Only normal or accepted launches may
+query quota. A final runner-only check uses LaunchServices on the local
+build and declines handoff after the app responds with its identity.
+Verify cross-version launch of an Internet download and Gatekeeper separately.
+The trial has an ad hoc signature without Developer ID or notarization.
 
 On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 
@@ -135,6 +148,18 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 - Review and export a diagnostic in Settings and use the same offline
   inspector as above. A whole-request timeout reports `Request.TimedOut`
   without an export. Record the code if no fresh report exists.
+- From an older preview with updates, disable startup checks and relaunch.
+  Confirm a manual check shows the gear dot and the selected language's
+  notes. Re-enable startup checks and relaunch. Cancel a download, retry
+  and verify that existing downloads survive. Expect **Restart & Update**
+  alone after verification. Leave the app running until clicked. From a
+  writable folder, check the system prompt, new version, single status
+  item, retained preferences, quota refresh and absence of a dot.
+- On a disposable copy, decline launch if prompted. Check the old app is
+  back in place and still running. Verify **Show in Finder** reveals the
+  ZIP after rollback or a read-only install. Alter a test ZIP before
+  restarting and check that verification failure offers a fresh download
+  without launching anything. Keep both copies if recovery is uncertain.
 
 Windows tests cover synthetic responses and layout, with live rendering,
 activation, launch policy and power use reserved for hardware checks.

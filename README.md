@@ -24,6 +24,8 @@ The taskbar shows up to 25 dots, then switches to a count. The main panel shows 
 
 ## Quick start
 
+For the Apple silicon trial, see the [Mac preview guide](src/StellaTide.Mac/README.md).
+
 1. On an x64 PC running Windows 10 version 1809 or later, install and sign in to the [Codex CLI](https://developers.openai.com/codex/cli/).
 2. Download **`StellaTide-win-x64.zip`** from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest). The portable build includes the .NET runtime.
 3. Extract the ZIP to a permanent folder and double-click `StellaTide.exe`.

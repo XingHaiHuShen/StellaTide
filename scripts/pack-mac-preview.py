@@ -2,13 +2,13 @@
 
 import platform
 import plistlib
-import re
 import struct
 import subprocess
 import sys
 from xml.etree import ElementTree
 
 from mac_kit import ROOT, create_kit, file_bytes
+from mac_release import check_tag
 
 
 PROJECT = ROOT / "src" / "StellaTide.Mac" / "StellaTide.Mac.csproj"
@@ -43,8 +43,7 @@ def make_icns(ico):
 
 def project_version():
     version = ElementTree.parse(PROJECT).findtext("./PropertyGroup/Version", "")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("Set a three-part preview version in the Mac project")
+    check_tag(f"mac-v{version}", version)
     return version
 
 
