@@ -5,7 +5,7 @@
     <IsPackable>false</IsPackable>
     <OutputType>Exe</OutputType>
     <GenerateProgramFile>false</GenerateProgramFile>
-    <StartupObject>StellaTide.MacCheck.Tests.FakeCli</StartupObject>
+    <StartupObject>StellaTide.Mac.Tests.PopoverCheck</StartupObject>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Xunit" />
