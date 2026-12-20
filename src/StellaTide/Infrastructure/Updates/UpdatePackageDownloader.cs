@@ -14,7 +14,7 @@ internal static class UpdatePackageDownloader
     // so every request is checked before a download can leave the source's trust boundary.
     internal static async Task DownloadAsync(
         HttpClient client, UpdateRelease release, string destinationPath, IProgress<long>? bytesReceived,
-        Func<Uri, bool> allowRedirect, CancellationToken cancellationToken)
+        Func<Uri, bool> allowRedirect, CancellationToken cancellationToken, Action<string, string, CancellationToken>? commit = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsHttps(release.DownloadUri) || release.Size is <= 0 or > MaximumPackageBytes ||
@@ -47,7 +47,7 @@ internal static class UpdatePackageDownloader
                 throw new InvalidDataException("Unexpected update package response.");
             }
 
-            await SaveVerifiedAsync(response.Content, release, target, folder, bytesReceived, timeout.Token)
+            await SaveVerifiedAsync(response.Content, release, target, folder, bytesReceived, commit, timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -87,7 +87,7 @@ internal static class UpdatePackageDownloader
 
     private static async Task SaveVerifiedAsync(
         HttpContent content, UpdateRelease release, string target, string folder, IProgress<long>? bytesReceived,
-        CancellationToken cancellationToken)
+        Action<string, string, CancellationToken>? commit, CancellationToken cancellationToken)
     {
         await using var input = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -95,8 +95,13 @@ internal static class UpdatePackageDownloader
         var owned = false;
         try
         {
-            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                BufferSize = 64 * 1024, Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+            };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using (var output = new FileStream(temporary, options))
             {
                 owned = true;
                 var buffer = new byte[64 * 1024];
@@ -135,7 +140,9 @@ internal static class UpdatePackageDownloader
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, target);
+            // macOS records Internet provenance before making the verified file visible.
+            if (commit is null) File.Move(temporary, target);
+            else commit(temporary, target, cancellationToken);
             owned = false;
         }
         finally

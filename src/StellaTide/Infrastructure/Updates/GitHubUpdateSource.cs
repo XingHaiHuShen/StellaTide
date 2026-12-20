@@ -207,11 +207,10 @@ internal sealed class GitHubUpdateSource : IPersonalUpdateSource, IDisposable
                 throw new InvalidDataException("Invalid GitHub package metadata.");
             }
 
-            var lines = (Text(root, "body") ?? string.Empty).ReplaceLineEndings("\n").Split('\n');
-            release = new UpdateRelease(version, ReleaseNotes(lines, "## What’s new"), length,
-                digest[7..].ToLowerInvariant(), new Uri(url))
+            var notes = GitHubReleaseNotes.Parse(Text(root, "body") ?? string.Empty);
+            release = new UpdateRelease(version, notes.English, length, digest[7..].ToLowerInvariant(), new Uri(url))
             {
-                ChineseNotes = ReleaseNotes(lines, "## 更新内容")
+                ChineseNotes = notes.Chinese
             };
         }
 
@@ -220,32 +219,6 @@ internal sealed class GitHubUpdateSource : IPersonalUpdateSource, IDisposable
 
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    private static string ReleaseNotes(string[] lines, string heading)
-    {
-        // Notes are optional. Never substitute the full release body or GitHub's generated PR list.
-        var start = Array.IndexOf(lines, heading);
-        if (start < 0 || Array.LastIndexOf(lines, heading) != start)
-        {
-            return string.Empty;
-        }
-
-        var notes = new List<string>();
-        foreach (var line in lines.Skip(start + 1))
-        {
-            if (line.StartsWith("## ", StringComparison.Ordinal))
-            {
-                break;
-            }
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            if (!line.StartsWith("- ", StringComparison.Ordinal) || line.Length == 2 || char.IsWhiteSpace(line[2]))
-            {
-                return string.Empty;
-            }
-            notes.Add("• " + line[2..].TrimEnd());
-        }
-        return string.Join(Environment.NewLine, notes);
-    }
 
     public void Dispose() => _client.Dispose();
 }

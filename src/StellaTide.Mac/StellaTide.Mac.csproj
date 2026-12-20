@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <Version>0.1.2</Version>
+    <Version>0.2.0</Version>
     <IsPackable>false</IsPackable>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>StellaTide</RootNamespace>
@@ -13,6 +13,9 @@
     <!-- Keep the first native shell independent of the WPF build. Compile the same
          source and resources on both platforms until the shared library is extracted. -->
     <Compile Include="../StellaTide/Domain/*.cs" LinkBase="Domain" />
+    <Compile Include="../StellaTide/Application/Updates/UpdateRelease.cs" LinkBase="Application/Updates" />
+    <Compile Include="../StellaTide/Infrastructure/Updates/GitHubReleaseNotes.cs" LinkBase="Infrastructure/Updates" />
+    <Compile Include="../StellaTide/Infrastructure/Updates/UpdatePackageDownloader.cs" LinkBase="Infrastructure/Updates" />
     <Compile Include="../StellaTide/Application/Displayed*.cs;../StellaTide/Application/IUsageProvider.cs;../StellaTide/Application/UsageMonitor.cs;../StellaTide/Application/UsageTextFormatter.cs;../StellaTide/Application/Time*Formatter.cs;../StellaTide/Application/TimeFormatPreference.cs" LinkBase="Application" />
     <Compile Include="../StellaTide/Localization/Strings.cs;../StellaTide/Localization/UsageLabelLocalizer.cs" LinkBase="Localization" />
     <Compile Include="../StellaTide/Infrastructure/Codex/JsonRpcConnection.cs;../StellaTide/Infrastructure/Codex/CodexRateLimitsParser.cs" LinkBase="Infrastructure/Codex" />
