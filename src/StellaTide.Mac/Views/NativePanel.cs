@@ -187,10 +187,7 @@ internal sealed class NativePanel
             Send(outline, "fill");
             Send(outline, "addClip");
 
-            double actual = bounds.Width * meter.Row.Remaining / 100;
-            double reference = bounds.Width * (meter.Row.Pace ?? meter.Row.Remaining) / 100;
-            double leading = Math.Min(actual, reference);
-            double trailing = Math.Max(actual, reference);
+            var (solid, striped) = meter.Widths;
             var tint = Get(color, meter.Row.Remaining switch
             {
                 <= 10 => "systemRedColor",
@@ -198,11 +195,11 @@ internal sealed class NativePanel
                 _ => "controlAccentColor"
             });
             Send(tint, "setFill");
-            if (leading > 0) Send(Rounded(bounds with { Width = leading }, 0), "fill");
-            if (trailing - leading < .5) return;
-            Send(Rounded(new Rect(leading, 0, trailing - leading, bounds.Height), 0), "addClip");
+            if (solid > 0) Send(Rounded(bounds with { Width = solid }, 0), "fill");
+            if (striped == 0) return;
+            Send(Rounded(new Rect(solid, 0, striped, bounds.Height), 0), "addClip");
             var stripes = Get(Class("NSBezierPath"), "bezierPath");
-            for (double x = leading - 4; x < trailing; x += 4)
+            for (double x = solid - Meter.StripeSpacing; x < solid + striped; x += Meter.StripeSpacing)
             {
                 SetPair(stripes, "moveToPoint:", x, 0);
                 SetPair(stripes, "lineToPoint:", x + 3.5, bounds.Height);

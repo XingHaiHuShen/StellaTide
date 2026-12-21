@@ -18,9 +18,27 @@ internal sealed record Caption(Rect Box, string Value, LabelStyle Style, bool Ri
 internal sealed record Control(Rect Box, string Name, Command Action, string? Symbol = null,
     bool Enabled = true, bool? Checked = null, bool Badge = false) : Part(Box);
 internal sealed record ReleaseNotes(Rect Box, string Text) : Part(Box);
-internal sealed record Meter(Rect Box, QuotaRow Row) : Part(Box);
 internal sealed record Rule(Rect Box) : Part(Box);
 internal sealed record Logo(Rect Box) : Part(Box);
+
+internal sealed record Meter(Rect Box, QuotaRow Row) : Part(Box)
+{
+    internal const double StripeSpacing = 4;
+
+    internal (double Solid, double Striped) Widths
+    {
+        get
+        {
+            double actual = Bounds.Width * Row.Remaining / 100;
+            if (Row.Pace is not { } pace) return (actual, 0);
+            double reference = Bounds.Width * pace / 100;
+            double gap = Math.Abs(actual - reference);
+            // A clipped diagonal looks like a nick in the fill. Keep small
+            // differences in the margin label and fill to the actual balance.
+            return gap < 2 * StripeSpacing ? (actual, 0) : (Math.Min(actual, reference), gap);
+        }
+    }
+}
 
 // All dimensions are points from the top left. The native renderer converts to
 // AppKit coordinates once the number of available quota windows is known.

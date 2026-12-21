@@ -178,6 +178,45 @@ public sealed class QuotaPanelTests
         }
     }
 
+    [Theory]
+    [InlineData(97, 98.2, -1)]
+    [InlineData(96, 98.2, -2)]
+    [InlineData(52, 50, 2)]
+    [InlineData(51, 50, 1)]
+    [InlineData(50, 50, 0)]
+    [InlineData(0, 1, -1)]
+    [InlineData(100, 99, 1)]
+    public void NarrowWeeklyGapKeepsTheActualFillAndSignedMargin(double remaining, double pace, int margin)
+    {
+        var reading = Read(Week with { UsedPercent = 100 - remaining, ResetsAt = Now.AddDays(7 * pace / 100) });
+        var panel = QuotaPanel.From(reading, MenuMode.Weekly, Now);
+        var layout = PanelLayout.Build(panel, reading, false, null, false);
+        var meter = Assert.Single(layout.Parts.OfType<Meter>());
+        Assert.Equal((meter.Bounds.Width * remaining / 100, 0d), meter.Widths);
+        Assert.Contains(layout.Parts.OfType<Caption>(), c => c.Value == Strings.Format("Usage_WeeklyMargin", margin));
+    }
+
+    [Theory]
+    [InlineData(35, 50d, 35, 15)]
+    [InlineData(65, 50d, 50, 15)]
+    [InlineData(73, null, 73, 0)]
+    public void WideWeeklyGapsAndUnreferencedBarsKeepTheirGeometry(
+        double remaining, double? pace, double solid, double striped)
+    {
+        var meter = new Meter(new Rect(0, 0, 300, 7), new QuotaRow("Quota", remaining, "", pace));
+        Assert.Equal((3 * solid, 3 * striped), meter.Widths);
+    }
+
+    [Fact]
+    public void StripesRequireTwoIntervalsAtTheRenderedWidth()
+    {
+        var row = new QuotaRow("Weekly", 55, "", 50);
+        var narrow = new Meter(new Rect(0, 0, 158, 7), row);
+        var wide = new Meter(new Rect(0, 0, 160, 7), row);
+        Assert.Equal((86.9, 0d), narrow.Widths);
+        Assert.Equal((80d, 8d), wide.Widths);
+    }
+
     [Fact]
     public void PreciseResetAndWeeklyMarginDisappearWhenTheDeadlineHasPassed()
     {
