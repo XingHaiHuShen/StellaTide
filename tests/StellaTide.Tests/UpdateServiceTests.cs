@@ -214,6 +214,27 @@ public sealed class UpdateServiceTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task OpenDiagnosticsPreservesVerifiedPackageUntilUserRetries()
+    {
+        await _service.CheckAsync();
+        await _service.DownloadAsync();
+        _backend.Install = _ => throw new DiagnosticInProgressException();
+        await _service.InstallAsync();
+        Assert.Equal(UpdatePhase.Ready, _service.Current.Phase);
+        Assert.True(_service.Current.DiagnosticsOpen);
+        Assert.Equal(0, _backend.Package.Disposals);
+
+        _backend.Install = null;
+        await _service.InstallAsync();
+        Assert.Equal(UpdatePhase.Restarting, _service.Current.Phase);
+        Assert.False(_service.Current.DiagnosticsOpen);
+        Assert.Single(_backend.Downloads);
+        Assert.Equal(2, _backend.Installs.Count);
+        Assert.Equal(_backend.Installs[0], _backend.Installs[1]);
+        Assert.Equal(1, _backend.Package.Disposals);
+    }
+
+    [Fact]
     public async Task ConfirmedHandoffRunsOnceAndReleasesPackageOnlyAfterInstallerReturns()
     {
         await _service.CheckAsync();

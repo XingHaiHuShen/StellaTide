@@ -2,14 +2,14 @@ using System.Net;
 using System.Security.Cryptography;
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure;
-using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Tests;
 
 public sealed class MacUpdaterTests : IDisposable
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(5);
-    private static readonly Version Newer = new(0, CheckReport.VersionNumber.Minor + 1, 0);
+    private static readonly Version HostVersion = new(typeof(MacUpdater).Assembly.GetName().Version!.ToString(3));
+    private static readonly Version Newer = new(0, HostVersion.Minor + 1, 0);
     private static readonly byte[] Payload = [1, 2, 3, 4];
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("StellaTide.Tests.MacUpdater.");
     private string Target => Path.Combine(_folder.FullName, MacGitHubUpdates.Package(Newer));
@@ -29,7 +29,7 @@ public sealed class MacUpdaterTests : IDisposable
         using var handler = new Handler(call => call == 1 ? Preview(Newer) : scenario switch
         {
             "older" => Preview(new Version(0, 0, 0)),
-            "same" => Preview(CheckReport.VersionNumber),
+            "same" => Preview(HostVersion),
             _ => new(HttpStatusCode.OK) { Content = new StringContent("[]") }
         });
         await using var updater = Create(handler);

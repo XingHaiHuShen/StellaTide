@@ -2,11 +2,14 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using StellaTide.Diagnostics;
 
 namespace StellaTide.MacCheck;
 
 internal static class Program
 {
+    internal static readonly Version VersionNumber = new(typeof(Program).Assembly.GetName().Version!.ToString(3));
+
     private static string Text(string zh, string en) =>
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
 
@@ -58,8 +61,8 @@ internal static class Program
     internal static async Task<int> RunAsync(CliLocation location, string directory,
         Func<string, string, ProcessStartInfo> start)
     {
-        Console.WriteLine($"StellaTide Mac Check · {CheckReport.VersionNumber}");
-        var report = CheckReport.For(location);
+        Console.WriteLine($"StellaTide Mac Check · {VersionNumber}");
+        var report = CheckReport.For(location, VersionNumber);
         if (location.Executable is { } executable)
         {
             Console.WriteLine(Text("请核对本机 Codex 路径，勿转发终端截图。", "Verify this local Codex path. Keep terminal screenshots private."));
@@ -76,7 +79,7 @@ internal static class Program
             Console.WriteLine(Text("正在检查 Codex 版本和额度…", "Checking the Codex version and quota…"));
             report = report with
             {
-                CliVersion = await CodexProbe.ReadVersionAsync(start(executable, "--version")).ConfigureAwait(false)
+                CliVersion = await CodexCheck.ReadVersionAsync(start(executable, "--version")).ConfigureAwait(false)
             };
             report = await CodexProbe.QueryAsync(report, start(executable, "app-server")).ConfigureAwait(false);
         }

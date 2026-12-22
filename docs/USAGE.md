@@ -168,6 +168,34 @@ If Windows can't decrypt the saved token, GitHub rejects it as invalid or the re
 
 ## Troubleshooting
 
+### Run diagnostics
+
+Open **Settings → Run → About → Run diagnostics**. The window can also
+open on its own. From PowerShell in the extracted folder, run
+`.\StellaTide.exe --diagnose`. This entry is available in the source
+build and is absent from the v1.2.3 download.
+
+1. Opening the window checks the installation, access to saved display
+   settings, CLI source, proxy and hook configuration. **Multiple paths**
+   means more than one launcher was found. They may point to the same
+   installation. The local check does not start Codex. To run this
+   check again without opening the widget, choose **Create desktop shortcut**.
+   Keep the app in the same folder or recreate the shortcut after moving it.
+2. **Check connection** starts your local CLI, checks its version, requests
+   quota once and checks trust for configured hooks. Codex may go online.
+   The check starts no model task and uses no reset. A weekly limit alone
+   is valid. Trust does not confirm event delivery. Use a new task to
+   [verify the dots](ACTIVITY_DOTS.md#troubleshooting).
+3. **Preview report** shows the full JSON before you choose **Save report**.
+   Save to a new file. The report includes versions, source categories,
+   check results, timings and window types. It excludes paths, proxy addresses,
+   account and session identifiers, prompts, credentials, exact usage and raw
+   errors. Nothing is uploaded automatically.
+
+Close the diagnostic window before **Restart and update**. The verified
+download is retained for another attempt. If the executable itself is
+damaged, extract a clean copy and start diagnostics from that folder.
+
 ### Sync status
 
 The text beside **Codex** shows the sync status of your limits. The dots above it track individual sessions independently.
@@ -259,5 +287,6 @@ Extract the ZIP to a permanent folder and run StellaTide from there. The executa
 
 1. If you use Bridge, [disable or uninstall the plugin](https://github.com/XingHaiHuShen/StellaTide-Bridge#local-data-and-removal) in each Obsidian vault first.
 2. If you set up session monitoring, [remove StellaTide's hooks](ACTIVITY_DOTS.md#remove-the-hooks) under **Settings → Run → Integration**.
-3. Under **Settings → Run → Startup**, turn off **Start with Windows**. Choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
+3. Under **Settings → Run → Startup**, turn off **Start with Windows**. Close any diagnostic windows, choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
 4. To clear all preferences, cached counts, logs and installed copies, make sure no reset requests are pending before deleting `%LOCALAPPDATA%\StellaTide`. Codex Usage Widget keeps its own files and settings.
+5. If you created a **StellaTide Diagnostics** desktop shortcut or saved a report, remove those separately when you no longer need them.

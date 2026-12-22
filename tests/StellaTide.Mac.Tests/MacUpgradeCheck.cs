@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.Mac.Infrastructure.AppKit;
-using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Tests;
 
@@ -24,7 +23,7 @@ internal static class MacUpgradeCheck
             throw new InvalidOperationException("Expected a freshly built app in the Mac runner's temporary directory.");
 
         app = MacBundleVerifierCheck.PhysicalPath(Path.GetFullPath(app));
-        var version = CheckReport.VersionNumber;
+        var version = Program.VersionNumber;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         MacBundleVerifier.Verify(app, version, deadline.Token);
         var decline = new IOException("Simulated refusal at the commit point.");
@@ -41,7 +40,7 @@ internal static class MacUpgradeCheck
             throw new PlatformNotSupportedException("Upgrade checks require Apple silicon macOS.");
 
         var zip = Path.GetFullPath(package);
-        var version = CheckReport.VersionNumber;
+        var version = Program.VersionNumber;
         Assert.Equal(MacGitHubUpdates.Package(version), Path.GetFileName(zip));
         var release = new UpdateRelease(version, "", new FileInfo(zip).Length, Digest(zip),
             new Uri($"https://github.com/XingHaiHuShen/StellaTide/releases/download/mac-v{version}/{Path.GetFileName(zip)}"));

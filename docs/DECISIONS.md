@@ -239,3 +239,18 @@ Windows log index uses filesystem-specific change times. Sharing these
 rules does not start Mac history collection. The three Mac-only probe
 files still compile in both Mac hosts. Keep version checks anchored to
 the host that is being updated, regardless of where shared code lives.
+
+## D15. Give Windows diagnostics an independent startup path
+
+The portable installer accepts exactly three known files. An extra
+diagnostic executable would require a package transition for existing
+updaters, including those that skip versions. An Explorer ZIP launch
+can also extract just one file. Dispatch `--diagnose` before normal startup
+and reuse the installed executable. The window can outlive the widget, so
+coordinate replacement with a named handle instead of waiting indefinitely
+or terminating a diagnostic session. No new background service is needed.
+
+Keep the Mac check independently runnable. It can distinguish CLI issues
+from a broken application bundle. A damaged Windows executable still
+requires a fresh copy. Revisit a separate rescue package if failures before
+the Windows entry point become frequent.

@@ -27,16 +27,7 @@ public sealed partial class CodexHookConfigurationManager
         _configPath = configPath ?? Path.Combine(codexHome, "config.toml");
     }
 
-    public CodexHookConfigurationPlan PlanInstall()
-    {
-        var featureError = GetDisabledFeatureError();
-        if (featureError is not null)
-        {
-            return ErrorPlan(featureError, CodexHookConfigurationErrorKind.HooksDisabled);
-        }
-
-        return PlanChange(install: true);
-    }
+    public CodexHookConfigurationPlan PlanInstall() => GetFeatureError() ?? PlanChange(install: true);
 
     public CodexHookConfigurationPlan PlanUninstall() => PlanChange(install: false);
 
@@ -195,7 +186,7 @@ public sealed partial class CodexHookConfigurationManager
         };
     }
 
-    private string? GetDisabledFeatureError()
+    private CodexHookConfigurationPlan? GetFeatureError()
     {
         try
         {
@@ -215,8 +206,9 @@ public sealed partial class CodexHookConfigurationManager
 
                 if (inFeaturesSection && DisabledHooksRegex().IsMatch(line))
                 {
-                    return "Codex hooks are explicitly disabled in [features]. " +
-                        "Set 'hooks = true' yourself before installing activity hooks.";
+                    return ErrorPlan("Codex hooks are explicitly disabled in [features]. " +
+                        "Set 'hooks = true' yourself before installing activity hooks.",
+                        CodexHookConfigurationErrorKind.HooksDisabled);
                 }
             }
 
@@ -224,7 +216,8 @@ public sealed partial class CodexHookConfigurationManager
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return $"Cannot verify whether Codex hooks are enabled in '{_configPath}': {ex.Message}";
+            return ErrorPlan($"Cannot verify whether Codex hooks are enabled in '{_configPath}': {ex.Message}",
+                CodexHookConfigurationErrorKind.InvalidConfiguration);
         }
     }
 

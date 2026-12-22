@@ -41,6 +41,7 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
             throw new NotSupportedException("In-place updates require the portable Windows x64 build.");
         }
 
+        using var update = WindowsUpdateGate.StartUpdate(Environment.ProcessPath!);
         var files = WindowsUpdateFiles.Create(Environment.ProcessPath!);
         try
         {
@@ -117,6 +118,9 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
         try
         {
             var files = WindowsUpdateFiles.FromHelper(Environment.ProcessPath!);
+            // Join before acknowledging the parent. Keep diagnostics out through
+            // replacement, startup verification and any rollback after it exits.
+            using var update = WindowsUpdateGate.JoinUpdate(files.Target);
             var hashes = new byte[WindowsUpdateFiles.HashBytes];
             using var parent = AcceptAsync(files, hashes).GetAwaiter().GetResult();
             if (!parent.WaitForExit(TimeSpan.FromMinutes(1)))

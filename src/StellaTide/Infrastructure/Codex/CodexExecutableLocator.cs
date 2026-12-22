@@ -4,7 +4,11 @@ namespace StellaTide.Infrastructure.Codex;
 
 internal static class CodexExecutableLocator
 {
-    private const string OverrideVariable = "STELLATIDE_CODEX_PATH";
+    internal const string OverrideVariable = "STELLATIDE_CODEX_PATH";
+    internal static string ManagedBin => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenAI", "Codex", "bin");
+    internal static string NpmCommand => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "codex.cmd");
 
     public static string Resolve() => Resolve(out _);
 
@@ -15,7 +19,7 @@ internal static class CodexExecutableLocator
         {
             autoDetected = false;
             var expandedPath = Environment.ExpandEnvironmentVariables(configuredPath.Trim().Trim('"'));
-            var managedBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenAI", "Codex", "bin");
+            var managedBin = ManagedBin;
             if (Path.GetFullPath(expandedPath).StartsWith(managedBin + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
                 var current = ResolveManagedInstallation(managedBin);
@@ -35,37 +39,38 @@ internal static class CodexExecutableLocator
         }
 
         autoDetected = true;
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        var npmCodex = Path.Combine(appData, "npm", "codex.cmd");
-        if (File.Exists(npmCodex))
-        {
-            return npmCodex;
-        }
+        return Candidates(NpmCommand, Environment.GetEnvironmentVariable("PATH")).FirstOrDefault(File.Exists)
+            ?? throw new FileNotFoundException(
+                "Codex CLI was not found. Install Codex and ensure codex.cmd is available on PATH.");
+    }
 
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        var directories = path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+    // Count distinct command paths, not versions. A launcher can target the
+    // same native installation as a second entry. Never start the alternatives.
+    internal static bool HasOtherCommand(string selected, string npm, string? path)
+    {
+        foreach (var candidate in Candidates(npm, path))
+        {
+            // Do not contact extra network shares just to look for alternatives.
+            if (!candidate.StartsWith(@"\\", StringComparison.Ordinal) &&
+                !candidate.StartsWith("//", StringComparison.Ordinal) && File.Exists(candidate) &&
+                !Path.GetFullPath(candidate).Equals(selected, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static IEnumerable<string> Candidates(string npm, string? path)
+    {
+        yield return npm;
+        var directories = (path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
         foreach (var candidate in new[] { "codex.cmd", "codex.exe", "codex.bat" })
         {
             foreach (var rawDirectory in directories)
             {
-                try
-                {
-                    var directory = rawDirectory.Trim().Trim('"');
-                    var fullPath = Path.Combine(directory, candidate);
-                    if (File.Exists(fullPath))
-                    {
-                        return fullPath;
-                    }
-                }
-                catch (ArgumentException)
-                {
-                    // Ignore malformed PATH entries and continue searching.
-                }
+                // File.Exists skips malformed and inaccessible paths.
+                yield return Path.Combine(rawDirectory.Trim().Trim('"'), candidate);
             }
         }
-
-        throw new FileNotFoundException(
-            "Codex CLI was not found. Install Codex and ensure codex.cmd is available on PATH.");
     }
 
     internal static string? ResolveManagedInstallation(string binDirectory) => Directory.Exists(binDirectory)

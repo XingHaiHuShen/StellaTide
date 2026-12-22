@@ -1,4 +1,5 @@
 using StellaTide.Application;
+using StellaTide.Diagnostics;
 using StellaTide.Domain;
 using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
@@ -22,7 +23,7 @@ public sealed class QuotaPanelTests
     }
 
     private static CheckReport Error(CheckResult result) => new(CheckReport.CurrentFormat,
-        CheckReport.VersionNumber, new Version(15, 0), CliSource.Homebrew, true, false, false, false,
+        Program.VersionNumber, new Version(15, 0), CliSource.Homebrew, true, false, false, false,
         Stage: CheckStage.Quota, Result: result, InitializeMs: 20, QuotaMs: 300);
 
     private static Control Button(PanelLayout layout, Command action) =>

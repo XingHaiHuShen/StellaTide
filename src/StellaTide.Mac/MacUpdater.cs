@@ -1,7 +1,6 @@
 using System.Net;
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure;
-using StellaTide.MacCheck;
 
 namespace StellaTide.Mac;
 
@@ -84,7 +83,7 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
             if (release is null)
             {
                 var latest = await source.CheckAsync(token).ConfigureAwait(false);
-                next = latest != null && latest.Version > CheckReport.VersionNumber
+                next = latest != null && latest.Version > Program.VersionNumber
                     ? new(UpdateStage.Available, latest) : new(UpdateStage.Current);
             }
             else if (package != null)

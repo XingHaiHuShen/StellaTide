@@ -8,4 +8,5 @@ TestResults/
 .idea/
 *.zip
 StellaTide-MacCheck-*.json
+StellaTide-WinCheck-*.json
 /scripts/__pycache__/

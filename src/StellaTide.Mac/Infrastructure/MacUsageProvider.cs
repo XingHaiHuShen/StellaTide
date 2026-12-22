@@ -76,7 +76,7 @@ internal sealed class MacUsageProvider(
         {
             location = new(path is null ? CliSource.Missing : CliSource.Override, null, false, false);
         }
-        var report = CheckReport.For(location);
+        var report = CheckReport.For(location, Program.VersionNumber);
         UsageRateLimits? limits = null;
         if (location.Executable is { } executable)
         {
@@ -89,7 +89,7 @@ internal sealed class MacUsageProvider(
             {
                 token.ThrowIfCancellationRequested();
                 var version = cached is null
-                    ? await CodexProbe.ReadVersionAsync(start(executable, "--version"), token).ConfigureAwait(false)
+                    ? await CodexCheck.ReadVersionAsync(start(executable, "--version"), token).ConfigureAwait(false)
                     : cached.CliVersion;
                 report = report with { CliVersion = version };
                 token.ThrowIfCancellationRequested();

@@ -7,6 +7,9 @@ namespace StellaTide.Mac;
 
 internal static class Program
 {
+    // The updater, handoff and diagnostic must identify this app, not a shared library.
+    internal static readonly Version VersionNumber = new(typeof(Program).Assembly.GetName().Version!.ToString(3));
+
     internal static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
     // AppKit owns the original process thread for the entire event loop.

@@ -1,14 +1,6 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using StellaTide.Diagnostics;
 
 namespace StellaTide.MacCheck;
-
-internal enum CheckStage { Locate, Start, Initialize, Quota }
-internal enum CheckResult
-{
-    Ready, Missing, InvalidOverride, LaunchFailed, TimedOut, Disconnected,
-    SignIn, Network, Throttled, Unsupported, Rejected, InvalidReply, NoGeneralQuota
-}
 
 // This is the entire export allowlist. Paths, error strings, raw RPC messages,
 // account fingerprints and actual quota values never enter the report.
@@ -17,26 +9,12 @@ internal sealed record CheckReport(
     bool CustomHome, bool ProxyEnvironment, Version? CliVersion = null,
     CheckStage Stage = CheckStage.Locate, CheckResult Result = CheckResult.Missing,
     int? InitializeMs = null, int? QuotaMs = null,
-    bool FiveHours = false, bool Weekly = false, bool Other = false, bool ResetTime = false)
+    bool FiveHours = false, bool Weekly = false, bool Other = false, bool ResetTime = false) : IDiagnosticReport
 {
     internal const string CurrentFormat = "StellaTide.MacCheck/arm64/1";
-    internal static readonly Version VersionNumber =
-        new(typeof(CheckReport).Assembly.GetName().Version!.ToString(3));
-    private const int Limit = 4096;
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        RespectNullableAnnotations = true,
-        RespectRequiredConstructorParameters = true,
-        AllowDuplicateProperties = false,
-        MaxDepth = 3,
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
-    };
 
-    internal static CheckReport For(CliLocation location) => new(
-        CurrentFormat, VersionNumber, Environment.OSVersion.Version,
+    internal static CheckReport For(CliLocation location, Version toolVersion) => new(
+        CurrentFormat, toolVersion, Environment.OSVersion.Version,
         location.Source, location.OnPath, location.Multiple, HasVariable("CODEX_HOME"),
         HasVariable("HTTPS_PROXY") || HasVariable("https_proxy") || HasVariable("ALL_PROXY") ||
         HasVariable("all_proxy") || HasVariable("HTTP_PROXY") || HasVariable("http_proxy"),
@@ -44,7 +22,7 @@ internal sealed record CheckReport(
 
     private static bool HasVariable(string name) => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name));
 
-    private void Validate()
+    void IDiagnosticReport.Validate()
     {
         bool hasQuota = FiveHours || Weekly || Other;
         bool valid = Stage switch
@@ -64,52 +42,21 @@ internal sealed record CheckReport(
             (Stage == CheckStage.Locate && CliVersion is not null) ||
             (Stage is CheckStage.Initialize or CheckStage.Quota) != InitializeMs.HasValue ||
             (Stage == CheckStage.Quota) != QuotaMs.HasValue ||
-            InitializeMs is < 0 or > 600_000 || QuotaMs is < 0 or > 600_000 ||
+            InitializeMs is < 0 or > CodexCheck.MaxElapsedMs || QuotaMs is < 0 or > CodexCheck.MaxElapsedMs ||
             hasQuota != (Result == CheckResult.Ready) || (ResetTime && !hasQuota))
         {
             throw new InvalidDataException();
         }
     }
 
-    internal string ToJson()
-    {
-        Validate();
-        return JsonSerializer.Serialize(this, Options);
-    }
+    internal string ToJson() => DiagnosticReportJson.Serialize(this);
 
     internal string Save(string directory)
     {
-        string json = ToJson();
         string name = $"StellaTide-MacCheck-{Path.GetRandomFileName()[..8]}.json";
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        }
-        using var file = new StreamWriter(Path.Combine(directory, name), options);
-        file.WriteLine(json);
+        DiagnosticReportJson.Save(Path.Combine(directory, name), this);
         return name;
     }
 
-    internal static CheckReport Read(string path)
-    {
-        using var file = File.OpenRead(path);
-        if (file.Length is <= 0 or > Limit)
-        {
-            throw new InvalidDataException();
-        }
-        var bytes = new byte[(int)file.Length];
-        file.ReadExactly(bytes);
-        var report = JsonSerializer.Deserialize<CheckReport>(bytes, Options) ?? throw new InvalidDataException();
-        report.Validate();
-        // Optional constructor arguments are for the probe only. A saved report
-        // must contain every field, even false and null, with canonical values.
-        using var json = JsonDocument.Parse(bytes);
-        var canonical = JsonSerializer.SerializeToElement(report, Options);
-        if (!JsonElement.DeepEquals(json.RootElement, canonical))
-        {
-            throw new InvalidDataException();
-        }
-        return report;
-    }
+    internal static CheckReport Read(string path) => DiagnosticReportJson.Read<CheckReport>(path);
 }

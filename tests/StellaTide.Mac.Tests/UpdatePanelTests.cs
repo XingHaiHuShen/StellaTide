@@ -1,7 +1,6 @@
 using System.Globalization;
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Views;
-using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Tests;
 
@@ -39,7 +38,8 @@ public sealed class UpdatePanelTests
             Assert.Empty(main.Parts.OfType<ReleaseNotes>());
             Assert.DoesNotContain(main.Parts.OfType<Control>(), b => b.Action == Command.Download);
             var settings = Build(update, startup: false);
-            Assert.Contains(settings.Parts.OfType<Caption>(), c => c.Value == $"{title} · {CheckReport.VersionNumber}");
+            var appVersion = typeof(MenuApplication).Assembly.GetName().Version!.ToString(3);
+            Assert.Contains(settings.Parts.OfType<Caption>(), c => c.Value == $"{title} · {appVersion}");
             Assert.Equal(check, Button(settings, Command.CheckUpdates).Name);
             Assert.True(Button(settings, Command.CheckUpdates).Enabled);
             Assert.False(Button(settings, Command.CheckOnLaunch).Checked);

@@ -1,0 +1,97 @@
+<Window x:Class="StellaTide.Views.DiagnosticsWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:StellaTide.Views.Localization"
+        xmlns:controls="clr-namespace:StellaTide.Views.Controls"
+        Title="{loc:Loc Diagnostics_Title}" Width="492" Height="486"
+        MinWidth="382" MinHeight="350" WindowStartupLocation="CenterScreen"
+        FontFamily="{StaticResource UiFont}" FontSize="13"
+        Background="{DynamicResource DialogSurfaceBrush}" Foreground="{DynamicResource TextPrimary}"
+        Loaded="Window_Loaded" Closing="Window_Closing">
+    <Grid Margin="20,16">
+        <Grid x:Name="Checks">
+            <Grid.RowDefinitions>
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Style="{StaticResource SlimScrollViewer}">
+                <StackPanel>
+                    <TextBlock x:Name="Headline" Style="{StaticResource DialogTitle}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="ErrorCode" Margin="0,3,0,0" FontFamily="Consolas"
+                               Foreground="{DynamicResource NoticeForegroundBrush}" Visibility="Collapsed" />
+                    <TextBlock x:Name="Help" Margin="0,5,0,0" TextWrapping="Wrap" LineHeight="19"
+                               Foreground="{DynamicResource TextSecondary}" Visibility="Collapsed" />
+                    <Border x:Name="ResultCard" Style="{StaticResource SectionCard}" Padding="12,5"
+                            Margin="0,13,0,10" Visibility="Collapsed">
+                        <ItemsControl x:Name="Rows">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="2*" />
+                                            <ColumnDefinition Width="3*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Margin="0,0,8,0" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" TextAlignment="Right">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding NeedsAttention}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource NoticeForegroundBrush}" />
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                    <TextBlock x:Name="Consent" Text="{loc:Loc Diagnostics_Consent}" TextWrapping="Wrap"
+                               LineHeight="18" FontSize="12" Foreground="{DynamicResource TextSecondary}" Visibility="Collapsed" />
+                    <TextBlock x:Name="Shortcut" Margin="0,8,0,0" FontSize="12" Visibility="Collapsed">
+                        <Hyperlink Click="CreateShortcut" Foreground="{DynamicResource AccentDataBrush}"><Run Text="{loc:Loc Diagnostics_Shortcut}" /></Hyperlink>
+                    </TextBlock>
+                    <TextBlock x:Name="ShortcutStatus" Margin="0,8,0,0" Style="{StaticResource SupportingText}"
+                               TextWrapping="Wrap" Visibility="Collapsed" />
+                </StackPanel>
+            </ScrollViewer>
+            <WrapPanel Grid.Row="1" HorizontalAlignment="Right" Margin="0,10,0,0">
+                <Button x:Name="PreviewButton" Content="{loc:Loc Diagnostics_Preview}" Style="{StaticResource DialogButton}"
+                        IsEnabled="False" Click="ShowPreview" Margin="0,0,8,0" />
+                <controls:AccentButton x:Name="CheckButton" Style="{StaticResource PrimaryDialogButton}" Click="CheckOrCancel"
+                                       Content="{loc:Loc Diagnostics_Check}" IsEnabled="False" />
+            </WrapPanel>
+        </Grid>
+        <Grid x:Name="ReportPreview" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel>
+                <TextBlock Style="{StaticResource DialogTitle}" Text="{loc:Loc Diagnostics_PreviewTitle}" />
+                <TextBlock Margin="0,6,0,12" TextWrapping="Wrap" LineHeight="18"
+                           Foreground="{DynamicResource TextSecondary}" Text="{loc:Loc Diagnostics_ReportNotice}" />
+            </StackPanel>
+            <Border Grid.Row="1" Style="{StaticResource SectionCard}" Background="{DynamicResource CodeSurfaceBrush}">
+                <TextBox x:Name="Json" Style="{StaticResource CodePreviewTextBox}"
+                         AutomationProperties.Name="{loc:Loc Diagnostics_JSON}" />
+            </Border>
+            <TextBlock x:Name="SaveStatus" Grid.Row="2" Margin="0,0,0,9" TextWrapping="Wrap"
+                       Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+            <WrapPanel Grid.Row="3" HorizontalAlignment="Right">
+                <Button x:Name="BackButton" Content="{loc:Loc Diagnostics_Back}" Style="{StaticResource DialogButton}"
+                        Margin="0,0,8,0" Click="ShowChecks" />
+                <controls:AccentButton Content="{loc:Loc Diagnostics_Save}" Style="{StaticResource PrimaryDialogButton}" Click="SaveReport" />
+            </WrapPanel>
+        </Grid>
+    </Grid>
+</Window>
