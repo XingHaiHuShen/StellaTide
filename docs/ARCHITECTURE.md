@@ -15,7 +15,7 @@ to find a regression suite.
   Choose the 5-hour window, weekly window or the available window with the least
   remaining allowance. Use this term consistently. “Taskbar limit” suggests a
   separate setting and “primary limit” can be confused with a Codex response field.
-  [DisplayedUsageSelector](../src/StellaTide/Application/DisplayedUsageSelector.cs)
+  [DisplayedUsageSelector](../src/StellaTide.Core/Application/DisplayedUsageSelector.cs)
   uses the returned windows independently of the subscription name.
 - **Session** identifies a Codex thread. A **turn** is one unit of work in that thread.
   A **reminder** is a confirmed outcome awaiting review. A **receipt** supplies
@@ -26,7 +26,14 @@ to find a regression suite.
 
 ## System overview
 
-The upper group shows the layers inside the widget. The bottom row shows
+The Windows widget, Mac menu bar app and standalone Mac check all reference
+[StellaTide.Core](../src/StellaTide.Core/). Each host publishes a self-contained
+executable with its own version. The library has no UI framework, platform
+launcher, credentials or release channel. Both apps use the same quota
+monitor, JSON-RPC transport, parsers, localized resources and download checks.
+Windows owns its long-running connections and Mac starts a CLI for each read.
+
+The upper group shows the layers inside the Windows widget. The bottom row shows
 which processes and files the Infrastructure layer connects to. Application
 defines the interfaces that Infrastructure implements.
 
@@ -55,11 +62,17 @@ handles Codex read status independently.
 ## Project layout
 
 ```text
-src/StellaTide/
+src/StellaTide.Core/         Platform-neutral .NET library
+├── Domain/                  Quota, credits, weekly pace and daily token totals
+├── Application/             Display selection, formatting, usage and token monitors
+├── Infrastructure/          JSON-RPC, endpoint parsing and verified downloads
+└── Localization/, Resources/ Shared strings and labels
+src/StellaTide.Mac/          AppKit, Mac preferences, quota adapter and installer
+tools/StellaTide.MacCheck/   Standalone checker and Mac CLI discovery
+src/StellaTide/              Windows host
 ├── Application/             Refresh scheduling, activity state and use cases
 │   ├── Plugins/             Typed sources, subscriptions and plugin selection
 │   └── Updates/             Release checks, download state and installer handoff
-├── Domain/                  Quota, credits, spend controls and daily token usage
 ├── Infrastructure/
 │   ├── Codex/               App-server integration plus lifecycle-hook parsing and local IPC
 │   ├── Logging/             Local file diagnostics
@@ -68,9 +81,24 @@ src/StellaTide/
 │   └── Windows/             Tray, taskbar integration and portable app replacement
 └── Views/                   WPF shell, presentation models and controllers
     └── Controls/            Built-in plugin catalog, section views and settings
-tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tests
+tests/StellaTide.Core.Tests/ Shared behavior on Windows and macOS
+tests/StellaTide.Tests/      Windows integration, presentation and persistence
+tests/StellaTide.Mac.Tests/  Menu bar behavior, native startup and updates
+tests/StellaTide.MacCheck.Tests/ Standalone diagnostic and simulated CLI
 integrations/obsidian/       Links to the standalone plugin and its guides
 ```
+
+Both views calculate a seven-day comparison with
+[WeeklyUsage](../src/StellaTide.Core/Domain/WeeklyUsage.cs). Compute the
+elapsed fraction using ticks, round the reference and actual percentages
+separately to the nearest integer (ties to even), then subtract actual from
+reference. Keep the full precision for drawing. A missing or expired
+deadline has no comparison. A weekly-only response is valid.
+
+The [token monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
+accepts an account reader, a local daily-count reader and a clock. Only
+Windows starts it today. Log discovery, NTFS change times, cache paths and
+WPF chart rendering stay with the Windows host.
 
 ## Apple silicon preview
 
@@ -100,8 +128,8 @@ ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
 invalid newest package fails the check. Only a higher version lights the
 gear. Settings displays the current language's plain-text change list.
 
-The two platforms share the release descriptor, [notes parser](../src/StellaTide/Infrastructure/Updates/GitHubReleaseNotes.cs)
-and [verified downloader](../src/StellaTide/Infrastructure/Updates/UpdatePackageDownloader.cs).
+The two platforms share the release descriptor, [notes parser](../src/StellaTide.Core/Infrastructure/Updates/GitHubReleaseNotes.cs)
+and [verified downloader](../src/StellaTide.Core/Infrastructure/Updates/UpdatePackageDownloader.cs).
 Mac downloads require a click and an exact tagged arm64 asset URL.
 [DownloadDestination](../src/StellaTide.Mac/Infrastructure/AppKit/DownloadDestination.cs)
 sets and reads back the macOS download quarantine on the verified temporary
@@ -485,10 +513,10 @@ without interrupting activity checks.
 
 | Change | Where to test it |
 | --- | --- |
-| Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
+| Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Core.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
 | Automatic resets | [Timer and consent](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [pending attempts](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
-| Token history and caching | [Worker scheduling](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
+| Token history and caching | [Worker scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
 | Windows activity and Bridge input | [Session transitions](../tests/StellaTide.Tests/CodexActivityMonitorTests.cs), [snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
 | Obsidian companion | [Node.js tests](https://github.com/XingHaiHuShen/StellaTide-Bridge/tree/main/tests) exercise the Claudian adapter, local receipts, connection status, title matching and transport with fixtures. |
 

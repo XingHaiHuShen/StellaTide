@@ -7,9 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="StellaTide.MacCheck.Tests" />
-    <!-- Exercise the actual transport and parser before extracting a shared library.
-         No dependency on WPF, the Windows launcher or any redemption code. -->
-    <Compile Include="../../src/StellaTide/Infrastructure/Codex/JsonRpcConnection.cs;../../src/StellaTide/Infrastructure/Codex/CodexRateLimitsParser.cs" LinkBase="Codex" />
-    <Compile Include="../../src/StellaTide/Domain/*.cs" LinkBase="Domain" />
+    <ProjectReference Include="../../src/StellaTide.Core/StellaTide.Core.csproj" />
   </ItemGroup>
 </Project>

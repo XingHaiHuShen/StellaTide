@@ -31,18 +31,14 @@ public sealed class UsageLimitViewModel
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(
                 UsageTextFormatter.ColorForRemaining(window.RemainingPercent)));
 
-        if (includeWeeklyReference && window.WindowDurationMinutes == 10_080 &&
-            window.ResetsAt is { } reset && reset >= currentTime &&
-            double.IsFinite(window.UsedPercent))
+        if (includeWeeklyReference && WeeklyUsage.From(window, currentTime) is { } weekly)
         {
-            var reference = Math.Clamp(
-                100d * (1d - (reset - currentTime).TotalMinutes / 10_080d), 0d, 100d);
+            var reference = weekly.ReferenceUsedPercent;
+            var used = weekly.UsedPercent;
             ReferencePercent = reference;
-            var used = Math.Clamp(window.UsedPercent, 0d, 100d);
-            var referenceLabel = Math.Round(reference);
-            var usedLabel = Math.Round(used);
-            WeeklyMarginText = Strings.Format("Usage_WeeklyMargin", referenceLabel - usedLabel);
-            WeeklyComparisonText = Strings.Format("Usage_WeeklyComparison", usedLabel, referenceLabel);
+            WeeklyMarginText = Strings.Format("Usage_WeeklyMargin", weekly.Margin);
+            WeeklyComparisonText = Strings.Format("Usage_WeeklyComparison",
+                weekly.RoundedUsedPercent, weekly.RoundedReferenceUsedPercent);
             GapLeading = new System.Windows.GridLength(
                 Math.Min(used, reference), System.Windows.GridUnitType.Star);
             GapWidth = new System.Windows.GridLength(

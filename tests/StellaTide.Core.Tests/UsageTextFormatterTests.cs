@@ -22,13 +22,14 @@ public sealed class UsageTextFormatterTests : IDisposable
     [Fact]
     public void FormatResetUsesCeilingForRemainingHours()
     {
-        Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"), CultureInfo.GetCultureInfo("en-US"));
+        var region = CultureInfo.GetCultureInfo("en-US");
+        Strings.Current.SetCulture(region, region);
         var now = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
         var reset = now.AddHours(2).AddMinutes(10);
 
         var result = UsageTextFormatter.FormatReset(reset, now);
 
-        Assert.Equal("Resets in 3h · 2:10 PM", result);
+        Assert.Equal($"Resets in 3h · {reset.ToString("t", region)}", result);
     }
 
     [Fact]

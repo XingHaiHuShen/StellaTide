@@ -35,6 +35,7 @@ Before changing code, read [README.md](README.md), [the architecture](docs/ARCHI
 
 ## Architecture boundaries
 
+- Put shared quota, token, protocol and download rules in `src/StellaTide.Core`. Keep it on `net10.0` without a desktop framework or a reference to an executable. Platform projects choose their CLI, storage, UI, version and installer. Test shared behavior in `tests/StellaTide.Core.Tests` on Windows and macOS.
 - `Domain/` contains models and domain rules. It must not depend on WPF, Windows Forms, process management, JSON transport details, or Win32 APIs.
 - `Application/` coordinates use cases and depends on domain types and ports such as `IUsageProvider`.
 - `Infrastructure/` owns Codex protocol integration, process lifetime, settings persistence, logging, and Windows/Win32 integration.

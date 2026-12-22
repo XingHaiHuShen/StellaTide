@@ -23,6 +23,7 @@
     <DefineConstants Condition="'$(EnableUsagePreview)' == 'true'">$(DefineConstants);USAGE_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../StellaTide.Core/StellaTide.Core.csproj" />
     <Resource Include="$(ApplicationIcon)" Link="Assets\StellaTide.ico" />
     <EmbeddedResource Include="..\..\assets\brand\tray\StellaTide-on-dark.ico" LogicalName="StellaTide.Tray.OnDark.ico" />
     <EmbeddedResource Include="..\..\assets\brand\tray\StellaTide-on-light.ico" LogicalName="StellaTide.Tray.OnLight.ico" />
