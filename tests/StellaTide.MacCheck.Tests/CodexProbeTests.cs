@@ -81,8 +81,16 @@ public sealed class CodexProbeTests
     [InlineData("read-timeout", "Quota.TimedOut")]
     public async Task DistinguishesFailureStagesWithoutEchoingErrors(string scenario, string expected)
     {
-        var result = await CodexProbe.QueryAsync(Initial, FakeCli.Launch(scenario), TimeSpan.FromSeconds(2))
-            .WaitAsync(TimeSpan.FromSeconds(10));
+        // Cold .NET launches on a busy Windows runner can exceed two seconds.
+        // Only shorten deadlines for the two deliberately stalled responses.
+        TimeSpan? timeout = scenario switch
+        {
+            "init-timeout" => TimeSpan.FromSeconds(2),
+            "read-timeout" => TimeSpan.FromSeconds(8),
+            _ => null
+        };
+        var result = await CodexProbe.QueryAsync(Initial, FakeCli.Launch(scenario), timeout)
+            .WaitAsync(TimeSpan.FromSeconds(40));
         Assert.Equal(expected, $"{result.Stage}.{result.Result}");
         Assert.DoesNotContain(FakeCli.Marker, result.ToJson());
     }
