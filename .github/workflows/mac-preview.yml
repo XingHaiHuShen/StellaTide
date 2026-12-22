@@ -27,6 +27,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           python3 -B -m unittest discover -s scripts -p 'test_mac_*.py' -v
+          dotnet test tests/StellaTide.Core.Tests -c Release
 
       - name: Test and package the standalone diagnostic
         run: python3 -B scripts/pack-mac-check.py

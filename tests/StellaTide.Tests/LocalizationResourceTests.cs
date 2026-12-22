@@ -18,7 +18,8 @@ public sealed partial class LocalizationResourceTests
     public void LocalizedIdentityMatchesTheExecutable(string language)
     {
         var culture = CultureInfo.GetCultureInfo(language);
-        Assert.Equal("StellaTide", typeof(Strings).Assembly.GetName().Name);
+        Assert.Equal("StellaTide", typeof(Program).Assembly.GetName().Name);
+        Assert.Equal("StellaTide.Core", typeof(Strings).Assembly.GetName().Name);
         Assert.Equal("StellaTide", Resources.GetString("App_MainTitle", culture));
         Assert.Contains("StellaTide", Resources.GetString("Settings_AboutName", culture));
     }

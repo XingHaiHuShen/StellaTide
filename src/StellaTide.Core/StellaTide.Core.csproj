@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>StellaTide</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="StellaTide" />
+    <InternalsVisibleTo Include="StellaTide.Mac" />
+    <InternalsVisibleTo Include="StellaTide.MacCheck" />
+    <InternalsVisibleTo Include="StellaTide.Core.Tests" />
+    <InternalsVisibleTo Include="StellaTide.Tests" />
+    <InternalsVisibleTo Include="StellaTide.Mac.Tests" />
+    <InternalsVisibleTo Include="StellaTide.MacCheck.Tests" />
+  </ItemGroup>
+</Project>

@@ -54,7 +54,7 @@ private examples with the shortest event sequence that reproduces the behavior.
 
 The [Mac Check kit](../tools/StellaTide.MacCheck/README.md)
 ([简体中文](../tools/StellaTide.MacCheck/README.zh-CN.md)) is a local test
-tool. It links the widget's JSON-RPC client and quota parser without WPF.
+tool. It references the same Core JSON-RPC client and quota parser as both apps.
 The Windows release still contains only the widget. From the repository root,
 use Python 3.10+ and the pinned .NET SDK to test and build the kit.
 
@@ -97,11 +97,12 @@ sharing it with the [English](../src/StellaTide.Mac/README.md) or
 For in-app discovery, follow [Mac prereleases](RELEASING.md#mac-prereleases).
 Merging code leaves both public releases unchanged.
 
-On Windows or macOS, run the two .NET test projects and the Python tests.
+On Windows or macOS, run the shared and Mac .NET test projects and the Python tests.
 Only Apple silicon macOS can produce the final bundle. Use the .NET SDK
 from `global.json`, Python 3.10+ and Apple command line tools.
 
 ```sh
+dotnet test tests/StellaTide.Core.Tests -c Release
 dotnet test tests/StellaTide.MacCheck.Tests -c Release
 dotnet test tests/StellaTide.Mac.Tests -c Release
 python3 -B -m unittest discover -s scripts -p 'test_mac_*.py'
@@ -185,7 +186,7 @@ See [cache recovery](#rebuilding-local-counts).
 | TD-001 · Overlapping resets | [Restart with pending and completed credits](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Preserve the original key and keep an independent window 60 seconds later. |
 | TD-002 · Revoking automatic use | [Stop without a clean exit](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [lock the preferences file](../tests/StellaTide.Tests/AutoResetPreferenceStoreTests.cs). Check the other account separately. |
 | TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Expect zero requests. |
-| TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
+| TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
 | TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
@@ -198,7 +199,7 @@ alone cannot establish compatibility.
 | Boundary | Why it exists and how to check it |
 | --- | --- |
 | Previous widget | [Import only missing display preferences](../tests/StellaTide.Tests/LegacyPreferenceMigrationTests.cs). Keep existing hooks and handle conflicting pending redemptions separately. A completed import says nothing about an outstanding credit. |
-| Codex CLI | [Legacy quota responses](../tests/StellaTide.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
+| Codex CLI | [Legacy quota responses](../tests/StellaTide.Core.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
 | Short-lived hooks | A client can disconnect before the server accepts a buffered message. [Pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs) must keep complete frames and reject partial ones. Replay a late stop after another turn starts. |
 | Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Claudian support covers its main chats. |
 | Claudian internals | Reproduce the affected action first. Use the feature and interface shown in Bridge settings to find the [adapter fixture](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js). Confirm [recovery](#obsidian-companion) as well as detection. |
@@ -211,7 +212,7 @@ File length alone is a poor reason to split either path.
 
 ## Usage refresh
 
-[`UsageMonitor`](../src/StellaTide/Application/UsageMonitor.cs) requests limits at
+[`UsageMonitor`](../src/StellaTide.Core/Application/UsageMonitor.cs) requests limits at
 startup, about every two minutes, on quota notifications and on manual refresh.
 Each general window also schedules checks at its reset time and, if still needed,
 5 and 20 seconds later. Coincident deadlines share a request. A successful
@@ -259,7 +260,7 @@ so the Windows startup entry points to the right path.
 
 ## Token history and cache
 
-[`TokenActivityMonitor`](../src/StellaTide/Application/TokenActivityMonitor.cs)
+[`TokenActivityMonitor`](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
 runs two workers while **Token Activity** is enabled. Hiding the panel leaves
 them running. Disabling the plugin stops both and preserves the local index.
 

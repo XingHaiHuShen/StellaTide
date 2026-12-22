@@ -10,17 +10,9 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="StellaTide.Mac.Tests" />
-    <!-- Keep the first native shell independent of the WPF build. Compile the same
-         source and resources on both platforms until the shared library is extracted. -->
-    <Compile Include="../StellaTide/Domain/*.cs" LinkBase="Domain" />
-    <Compile Include="../StellaTide/Application/Updates/UpdateRelease.cs" LinkBase="Application/Updates" />
-    <Compile Include="../StellaTide/Infrastructure/Updates/GitHubReleaseNotes.cs" LinkBase="Infrastructure/Updates" />
-    <Compile Include="../StellaTide/Infrastructure/Updates/UpdatePackageDownloader.cs" LinkBase="Infrastructure/Updates" />
-    <Compile Include="../StellaTide/Application/Displayed*.cs;../StellaTide/Application/IUsageProvider.cs;../StellaTide/Application/UsageMonitor.cs;../StellaTide/Application/UsageTextFormatter.cs;../StellaTide/Application/Time*Formatter.cs;../StellaTide/Application/TimeFormatPreference.cs" LinkBase="Application" />
-    <Compile Include="../StellaTide/Localization/Strings.cs;../StellaTide/Localization/UsageLabelLocalizer.cs" LinkBase="Localization" />
-    <Compile Include="../StellaTide/Infrastructure/Codex/JsonRpcConnection.cs;../StellaTide/Infrastructure/Codex/CodexRateLimitsParser.cs" LinkBase="Infrastructure/Codex" />
+    <ProjectReference Include="../StellaTide.Core/StellaTide.Core.csproj" />
+    <!-- CLI discovery and launch policy are specific to the two Mac hosts. -->
     <Compile Include="$(MacCheck)/CliLocator.cs;$(MacCheck)/CodexProbe.cs;$(MacCheck)/CheckReport.cs" LinkBase="Infrastructure/MacCheck" />
-    <EmbeddedResource Include="../StellaTide/Resources/Strings*.resx" LinkBase="Resources" />
     <EmbeddedResource Include="../../assets/brand/tray/StellaTide-on-light.ico" LogicalName="StellaTide.Template.ico" />
     <EmbeddedResource Include="../../assets/brand/StellaTide.ico" LogicalName="StellaTide.Icon.ico" />
   </ItemGroup>
