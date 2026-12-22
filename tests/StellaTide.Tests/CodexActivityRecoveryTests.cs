@@ -148,7 +148,8 @@ public sealed class CodexActivityRecoveryTests : IDisposable
         await using var source = CreateSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
-        var hook = Task.Run(() =>
+        // Keep the blocking, thread-affine hook off the pool that runs the recovery checks.
+        var hook = Task.Factory.StartNew(() =>
         {
             using var mutex = new Mutex(true, @"Local\StellaTide.ActivityState." + _start.SessionId);
             try
@@ -160,7 +161,7 @@ public sealed class CodexActivityRecoveryTests : IDisposable
             {
                 mutex.ReleaseMutex();
             }
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
