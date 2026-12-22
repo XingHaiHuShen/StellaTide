@@ -41,7 +41,7 @@ jobs:
           test "$(git rev-parse --verify "$tag^{commit}")" = "$commit"
           test "$(git rev-parse --verify "$GITHUB_SHA^{commit}")" = "$commit"
           [[ "$PUSH_AFTER" == "$tag" || "$PUSH_AFTER" == "$commit" ]]
-          git merge-base --is-ancestor "$commit" refs/remotes/origin/codex/mac-preview
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
           digest=$(python3 -B scripts/mac_release.py "$GITHUB_REF_NAME" "$commit" "$RUNNER_TEMP/mac-release")
           echo "tag-object=$tag" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"

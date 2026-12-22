@@ -197,6 +197,11 @@ notarization. See [the preview checks](MAINTENANCE.md#apple-silicon-menu-bar-pre
 
 ## D13. Ship Mac previews independently
 
+Keep both platforms on `main` so changes to shared code receive Windows
+and Apple silicon checks on the same pull request. Limit publication input
+to a verified build of the exact main-branch commit. A pull request build
+can exercise installation but cannot supply a release artifact.
+
 Mac trials iterate more frequently than Windows releases. Use a
 [separate tag and workflow](RELEASING.md#mac-prereleases) in this repository.
 Publish the exact tested ZIP as a prerelease with Latest disabled. This

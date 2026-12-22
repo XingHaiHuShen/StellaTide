@@ -1,7 +1,9 @@
 # Releasing StellaTide
 
-Windows stable releases use `vX.Y.Z`. [Mac prereleases](#mac-prereleases)
-use `mac-v0.Y.Z` with a separate version, branch and workflow.
+Windows and Mac share the `main` branch. Windows stable releases use
+`vX.Y.Z`. [Mac prereleases](#mac-prereleases) use `mac-v0.Y.Z` with a
+separate project version and release workflow. A merge alone publishes
+neither package.
 
 Set `<Version>` in [StellaTide.csproj](../src/StellaTide/StellaTide.csproj)
 to the next stable `X.Y.Z`. The [in-app updater](../src/StellaTide/Infrastructure/Updates/GitHubUpdateSource.cs) accepts tags of the form
@@ -144,15 +146,18 @@ Never move or reuse a release tag. Publish corrections as a new patch version.
 
 ## Mac prereleases
 
-1. On `codex/mac-preview`, set the version in [StellaTide.Mac.csproj](../src/StellaTide.Mac/StellaTide.Mac.csproj).
+1. In a pull request to `main`, set the version in [StellaTide.Mac.csproj](../src/StellaTide.Mac/StellaTide.Mac.csproj).
    Use three decimal components starting with `0.` and no leading zeros.
    Add `docs/releases/mac-v0.Y.Z.md` with the [same two headings](#write-the-release-notes)
    as the [Mac example](releases/mac-v0.2.0.md). The release script adds
    the download link and installation instructions.
 2. Run the [preview checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
-   With approval, push the branch. Require a **Mac preview** push run on
-   that exact commit with a successful `preview` job. Keep the tested ZIP
-   and its SHA-256. This is enough for a trial build.
+   The [Mac preview workflow](../.github/workflows/mac-preview.yml) runs on
+   pull requests and pushes to `main`. It builds and tests the standalone
+   diagnostic and the menu bar app on Apple silicon. After the checks pass
+   and the PR is merged, wait for the `preview` job on the exact **push**
+   commit on `main`. Only that push uploads the tested app ZIP. Keep the
+   ZIP and its SHA-256 for a trial build.
 3. For a public prerelease, obtain separate release approval. Verify the
    tag is unused and the tested artifact is still available (14 days).
    From the checked-out, tested commit, create and push an annotated tag.
@@ -165,8 +170,9 @@ Never move or reuse a release tag. Publish corrections as a new patch version.
    ```
 
 4. [Mac prerelease](../.github/workflows/mac-release.yml) checks the tag,
-   commit, successful push run, job attempt, ZIP size, digest and app
-   version. Only the publishing job can write. It rechecks the tag object
+   commit on `main`, successful push run, job attempt, ZIP size, digest and
+   app version. A PR run with the same commit cannot supply the package.
+   Only the publishing job can write. It rechecks the tag object
    and digest and publishes the original ZIP with `--prerelease --latest=false`.
 5. Confirm the prerelease has both languages and exactly one uploaded
    `StellaTide-Mac-Preview-0.Y.Z-arm64.zip`. Download it via the top link,

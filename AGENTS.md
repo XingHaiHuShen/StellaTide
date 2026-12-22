@@ -4,7 +4,7 @@
 
 StellaTide is a .NET 10 WPF utility for Windows. It displays Codex usage and session activity on the desktop and taskbar. The local Codex CLI owns account access. The optional Obsidian companion runs separately. The widget checks GitHub for updates.
 
-The [Apple silicon preview](src/StellaTide.Mac/README.md) is a separate AppKit menu bar app. Follow the [Mac validation steps](docs/MAINTENANCE.md#apple-silicon-menu-bar-preview) for that target. Run both platforms' tests for shared code.
+The [Apple silicon preview](src/StellaTide.Mac/README.md) is a separate AppKit menu bar app. Both apps use `main` and release independently. Follow the [Mac validation steps](docs/MAINTENANCE.md#apple-silicon-menu-bar-preview) for that target. Run both platforms' tests for shared code.
 
 Before changing code, read [README.md](README.md), [the architecture](docs/ARCHITECTURE.md) and the affected files and tests. Consult [decisions](docs/DECISIONS.md) for trade-offs and [maintenance](docs/MAINTENANCE.md) for known issues and verification. For release work, read [the release process](docs/RELEASING.md).
 

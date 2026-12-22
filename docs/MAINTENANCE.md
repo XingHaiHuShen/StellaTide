@@ -87,14 +87,15 @@ connectivity in that environment. Check the Finder launch separately.
 
 ### Apple silicon menu bar preview
 
-The [Mac preview workflow](../.github/workflows/mac-preview.yml) runs on
-pushes to `codex/mac-preview`. It uploads one versioned trial ZIP for
-14 days, independently of the Windows release. Download the artifact
+The [Mac preview workflow](../.github/workflows/mac-preview.yml) tests the
+menu bar app and standalone diagnostic on pull requests and pushes to
+`main`. Only a push to `main` uploads the verified app ZIP. GitHub retains
+it for 14 days, independently of the Windows release. Download the artifact
 while signed in to GitHub. Verify the SHA-256 in the run summary before
 sharing it with the [English](../src/StellaTide.Mac/README.md) or
 [Simplified Chinese](../src/StellaTide.Mac/README.zh-CN.md) instructions.
 For in-app discovery, follow [Mac prereleases](RELEASING.md#mac-prereleases).
-Pushing the trial branch alone never publishes a version.
+Merging code leaves both public releases unchanged.
 
 On Windows or macOS, run the two .NET test projects and the Python tests.
 Only Apple silicon macOS can produce the final bundle. Use the .NET SDK

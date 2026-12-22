@@ -1,4 +1,4 @@
-"""Prepare a Mac prerelease from the exact ZIP tested on the preview branch."""
+"""Prepare a Mac prerelease from the exact ZIP tested on a push to main."""
 
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "XingHaiHuShen/StellaTide"
-BRANCH = "codex/mac-preview"
+BRANCH = "main"
 WORKFLOW = ".github/workflows/mac-preview.yml"
 
 
@@ -63,13 +63,14 @@ def timestamp(value):
 def preview_artifact(commit, package, now):
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Expected the full tagged commit SHA")
-    # The preview workflow may exist only on its development branch.
-    runs = json.loads(fetch(f"runs?branch=codex%2Fmac-preview&event=push&head_sha={commit}&per_page=100"))
-    run = next((r for r in runs["workflow_runs"] if r["path"] == WORKFLOW), None)
-    if (not run or not passed(run) or run["event"] != "push" or run["head_sha"] != commit
+    # A PR can have the same commit as a later push. Only the main push can supply the ZIP.
+    runs = json.loads(fetch(f"workflows/{Path(WORKFLOW).name}/runs?branch={BRANCH}&event=push"
+                            f"&head_sha={commit}&per_page=1"))
+    run = next(iter(runs["workflow_runs"]), None)
+    if (not run or run["path"] != WORKFLOW or not passed(run) or run["event"] != "push" or run["head_sha"] != commit
             or run["head_branch"] != BRANCH or run["repository"]["full_name"] != REPO
             or run["head_repository"]["full_name"] != REPO):
-        raise ValueError("Expected a successful Mac preview push for this commit in this repository")
+        raise ValueError("Expected a successful Mac preview push on main for this commit in this repository")
 
     run_id, attempt = run["id"], run["run_attempt"]
     jobs = json.loads(fetch(f"runs/{run_id}/attempts/{attempt}/jobs"))["jobs"]

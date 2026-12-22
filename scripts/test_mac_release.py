@@ -38,7 +38,7 @@ class MacReleaseTests(unittest.TestCase):
         repo = {"full_name": release.REPO, "id": 1}
         success = {"head_sha": SHA, "status": "completed", "conclusion": "success", "run_attempt": 2}
         self.run = dict(success, id=42, repository=repo, head_repository=repo, path=release.WORKFLOW,
-                        event="push", head_branch=release.BRANCH)
+                        event="push", head_branch="main")
         self.job = dict(success, run_id=42, name="preview",
                         started_at=(created - timedelta(seconds=30)).isoformat(),
                         completed_at=(created + timedelta(seconds=2)).isoformat())
@@ -47,11 +47,11 @@ class MacReleaseTests(unittest.TestCase):
             "id": 7, "name": PACKAGE, "expired": False, "size_in_bytes": len(self.data),
             "created_at": created.isoformat(), "expires_at": (created + timedelta(days=14)).isoformat(),
             "digest": "sha256:" + hashlib.sha256(self.data).hexdigest(),
-            "workflow_run": {"id": 42, "head_branch": release.BRANCH, "head_sha": SHA,
+            "workflow_run": {"id": 42, "head_branch": "main", "head_sha": SHA,
                              "repository_id": 1, "head_repository_id": 1},
         }
         self.responses = {
-            f"runs?branch=codex%2Fmac-preview&event=push&head_sha={SHA}&per_page=100":
+            f"workflows/mac-preview.yml/runs?branch=main&event=push&head_sha={SHA}&per_page=1":
                 {"workflow_runs": [self.run]},
             "runs/42/attempts/2/jobs": {"jobs": [self.job]},
             "runs/42/artifacts": {"total_count": 1, "artifacts": [self.asset]},
@@ -75,9 +75,17 @@ class MacReleaseTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 release.release_notes(TAG, PACKAGE, changes)
 
+    def test_only_main_push_can_supply_an_artifact_even_for_the_same_commit(self):
+        for event, branch in (("pull_request", "main"), ("workflow_dispatch", "main"),
+                              ("push", "codex/mac-preview")):
+            with (self.subTest(event=event, branch=branch),
+                  patch.dict(self.run, event=event, head_branch=branch),
+                  self.assertRaises(ValueError)):
+                release.preview_artifact(SHA, PACKAGE, self.now)
+
     def test_rejects_other_runs_skipped_jobs_and_stale_artifacts(self):
         for obj, overrides in (
-            (self.run, {"event": "pull_request", "path": ".github/workflows/ci.yml", "head_branch": "main",
+            (self.run, {"path": ".github/workflows/ci.yml", "repository": {"full_name": "fork"},
                         "conclusion": "failure", "head_sha": "b" * 40, "head_repository": {"full_name": "fork"}}),
             (self.job, {"name": "other", "status": "queued", "conclusion": "skipped",
                         "head_sha": "b" * 40, "run_attempt": 1, "run_id": 41}),
@@ -85,7 +93,8 @@ class MacReleaseTests(unittest.TestCase):
             (self.asset, {"expired": True, "expires_at": self.now.isoformat(), "digest": None,
                           "name": "StellaTide-win-x64.zip", "size_in_bytes": 0,
                           "created_at": (self.now - timedelta(hours=3)).isoformat()}),
-            (self.asset["workflow_run"], {"id": 43, "head_repository_id": 2, "head_sha": "b" * 40}),
+            (self.asset["workflow_run"], {"id": 43, "repository_id": 2, "head_repository_id": 2,
+                                          "head_branch": "codex/mac-preview", "head_sha": "b" * 40}),
         ):
             for key, value in overrides.items():
                 with self.subTest(key=key, value=value), patch.dict(obj, {key: value}), self.assertRaises(ValueError):
