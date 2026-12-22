@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>0.1.0</Version>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="StellaTide.MacCheck.Tests" />
+    <!-- Exercise the actual transport and parser before extracting a shared library.
+         No dependency on WPF, the Windows launcher or any redemption code. -->
+    <Compile Include="../../src/StellaTide/Infrastructure/Codex/JsonRpcConnection.cs;../../src/StellaTide/Infrastructure/Codex/CodexRateLimitsParser.cs" LinkBase="Codex" />
+    <Compile Include="../../src/StellaTide/Domain/*.cs" LinkBase="Domain" />
+  </ItemGroup>
+</Project>

@@ -1,5 +1,10 @@
 # Releasing StellaTide
 
+Windows and Mac share the `main` branch. Windows stable releases use
+`vX.Y.Z`. [Mac prereleases](#mac-prereleases) use `mac-v0.Y.Z` with a
+separate project version and release workflow. A merge alone publishes
+neither package.
+
 Set `<Version>` in [StellaTide.csproj](../src/StellaTide/StellaTide.csproj)
 to the next stable `X.Y.Z`. The [in-app updater](../src/StellaTide/Infrastructure/Updates/GitHubUpdateSource.cs) accepts tags of the form
 `vX.Y.Z` with exactly three decimal integers. It rejects leading zeros,
@@ -138,3 +143,42 @@ Verify that the new version starts in place and the previous version remains
 under `backup\`. The Windows updater leaves Bridge untouched.
 
 Never move or reuse a release tag. Publish corrections as a new patch version.
+
+## Mac prereleases
+
+1. In a pull request to `main`, set the version in [StellaTide.Mac.csproj](../src/StellaTide.Mac/StellaTide.Mac.csproj).
+   Use three decimal components starting with `0.` and no leading zeros.
+   Add `docs/releases/mac-v0.Y.Z.md` with the [same two headings](#write-the-release-notes)
+   as the [Mac example](releases/mac-v0.2.0.md). The release script adds
+   the download link and installation instructions.
+2. Run the [preview checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+   The [Mac preview workflow](../.github/workflows/mac-preview.yml) runs on
+   pull requests and pushes to `main`. It builds and tests the standalone
+   diagnostic and the menu bar app on Apple silicon. After the checks pass
+   and the PR is merged, wait for the `preview` job on the exact **push**
+   commit on `main`. Only that push uploads the tested app ZIP. Keep the
+   ZIP and its SHA-256 for a trial build.
+3. For a public prerelease, obtain separate release approval. Verify the
+   tag is unused and the tested artifact is still available (14 days).
+   From the checked-out, tested commit, create and push an annotated tag.
+
+   ```powershell
+   [xml]$project = Get-Content -LiteralPath .\src\StellaTide.Mac\StellaTide.Mac.csproj -Raw
+   $tag = 'mac-v' + $project.Project.PropertyGroup.Version
+   git tag -a $tag -m "StellaTide Mac Preview $tag"
+   if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }
+   ```
+
+4. [Mac prerelease](../.github/workflows/mac-release.yml) checks the tag,
+   commit on `main`, successful push run, job attempt, ZIP size, digest and
+   app version. A PR run with the same commit cannot supply the package.
+   Only the publishing job can write. It rechecks the tag object
+   and digest and publishes the original ZIP with `--prerelease --latest=false`.
+5. Confirm the prerelease has both languages and exactly one uploaded
+   `StellaTide-Mac-Preview-0.Y.Z-arm64.zip`. Download it via the top link,
+   compare its SHA-256 with the tested ZIP and verify that
+   [Latest](https://github.com/XingHaiHuShen/StellaTide/releases/latest)
+   still resolves to the Windows release. Install 0.2.0 manually on 0.1.x.
+   For later releases, use **Restart & Update** from a prior updater-enabled
+   preview and check [launch and recovery](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+   Leave existing tags intact.

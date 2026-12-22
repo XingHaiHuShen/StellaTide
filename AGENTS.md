@@ -4,6 +4,8 @@
 
 StellaTide is a .NET 10 WPF utility for Windows. It displays Codex usage and session activity on the desktop and taskbar. The local Codex CLI owns account access. The optional Obsidian companion runs separately. The widget checks GitHub for updates.
 
+The [Apple silicon preview](src/StellaTide.Mac/README.md) is a separate AppKit menu bar app. Both apps use `main` and release independently. Follow the [Mac validation steps](docs/MAINTENANCE.md#apple-silicon-menu-bar-preview) for that target. Run both platforms' tests for shared code.
+
 Before changing code, read [README.md](README.md), [the architecture](docs/ARCHITECTURE.md) and the affected files and tests. Consult [decisions](docs/DECISIONS.md) for trade-offs and [maintenance](docs/MAINTENANCE.md) for known issues and verification. For release work, read [the release process](docs/RELEASING.md).
 
 ## Scope and decision discipline
@@ -76,7 +78,8 @@ dotnet test .\StellaTide.slnx -c Release --no-build
 
 ## Release discipline
 
-- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Publish only the Windows x64 ZIP here. Bridge has its own [manifest and release process](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md#release).
+- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Stable releases contain only the Windows x64 ZIP. Bridge has its own [manifest and release process](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md#release).
+- [Mac prereleases](docs/RELEASING.md#mac-prereleases) use the Mac project version, `mac-v0.Y.Z` tags and the tested arm64 ZIP. Keep Latest reserved for Windows. Approval to produce a trial build does not authorize a prerelease.
 - Follow `docs/RELEASING.md` and keep a single release path.
 - Create or publish a release only after the requested changes are approved and the required CI checks pass.
 - Never reuse or move an existing release tag.

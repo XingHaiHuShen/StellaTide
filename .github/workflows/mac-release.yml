@@ -1,0 +1,85 @@
+name: Mac prerelease
+
+on:
+  push:
+    tags: ["mac-v0.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: mac-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'XingHaiHuShen/StellaTide' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag-object: ${{ steps.source.outputs.tag-object }}
+      digest: ${{ steps.source.outputs.digest }}
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the Mac release checks offline
+        run: python3 -B -m unittest discover -s scripts -p test_mac_release.py -v
+      - name: Require an annotated tag and the exact tested Mac preview
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse --verify HEAD)
+          tag=$(git rev-parse --verify "$GITHUB_REF^{tag}")
+          test "$(git rev-parse --verify "$tag^{commit}")" = "$commit"
+          test "$(git rev-parse --verify "$GITHUB_SHA^{commit}")" = "$commit"
+          [[ "$PUSH_AFTER" == "$tag" || "$PUSH_AFTER" == "$commit" ]]
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          digest=$(python3 -B scripts/mac_release.py "$GITHUB_REF_NAME" "$commit" "$RUNNER_TEMP/mac-release")
+          echo "tag-object=$tag" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Stage the verified ZIP and the bilingual release body
+        id: bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-mac-prerelease-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-release/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          path: ${{ runner.temp }}/mac-release
+          digest-mismatch: error
+      - name: Publish the Mac preview without changing the latest Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_OBJECT: ${{ needs.verify.outputs.tag-object }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mac-release"
+          version=${GITHUB_REF_NAME#mac-v}
+          package="StellaTide-Mac-Preview-$version-arm64.zip"
+          test "$(sha256sum "$package" | cut -d ' ' -f1)" = "$DIGEST"
+          tag=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')
+          test -n "$TAG_OBJECT" && test "$tag" = "$TAG_OBJECT" || { echo "The annotated tag changed."; exit 1; }
+          gh release create "$GITHUB_REF_NAME" "$package" --verify-tag --prerelease --latest=false \
+            --title "StellaTide Mac Preview $version" --notes-file release-notes.md

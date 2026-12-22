@@ -1,0 +1,217 @@
+using StellaTide.Mac.Infrastructure.AppKit;
+using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
+
+namespace StellaTide.Mac.Views;
+
+internal sealed class NativePanel
+{
+    private readonly nint _target;
+    private readonly nint _logo;
+    private readonly nint _meterClass;
+    private readonly nint _host;
+    private readonly Dictionary<nint, Meter> _meters = [];
+    private nint _page;
+    private PanelLayout? _downloadPage;
+    private nint _progressLabel;
+
+    internal nint Popover { get; }
+    internal bool IsVisible => Flag(Popover, "isShown");
+
+    internal NativePanel(nint target)
+    {
+        _target = target;
+        _logo = BrandIcon.Load(template: false);
+        _meterClass = NativeClass.Create("STQuotaBar", "NSView", cls =>
+            NativeClass.Bind<NativeClass.DrawMethod>(cls, "drawRect:", DrawMeter, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"));
+
+        _host = View(Class("NSView"), new Rect(0, 0, PanelLayout.Width, 160));
+        nint controller = New("NSViewController");
+        Send(controller, "setView:", _host);
+        Popover = New("NSPopover");
+        Send(Popover, "setContentViewController:", controller);
+        Send(controller, "release");
+        Send(Popover, "setBehavior:", 1); // NSPopoverBehaviorTransient
+        Send(Popover, "setDelegate:", target);
+    }
+
+    internal void Close() => Send(Popover, "performClose:", 0);
+
+    internal void Display(PanelLayout layout)
+    {
+        // Keep scrolling and cancel-button tracking intact during network progress.
+        if (_downloadPage != null && layout.ProgressOnlyChange(_downloadPage) is { } progress)
+        {
+            Send(_progressLabel, "setStringValue:", Str(progress));
+            return;
+        }
+        _downloadPage = null;
+
+        // Swap only the page inside the controller. Replacing the whole popover
+        // closes it and makes refreshing steal focus from the status button.
+        nint page = View(Class("NSView"), new Rect(0, 0, PanelLayout.Width, layout.Height));
+        _meters.Clear();
+        foreach (var part in layout.Parts)
+        {
+            var frame = part.Bounds;
+            frame = frame with { Y = layout.Height - frame.Y - frame.Height };
+            var child = part switch
+            {
+                Caption caption => Label(caption),
+                Control control => Button(control),
+                ReleaseNotes notes => ScrollingNotes(notes),
+                Meter meter => Bar(meter, frame),
+                Rule => Separator(),
+                Logo => Get(Class("NSImageView"), "imageViewWithImage:", _logo),
+                _ => throw new InvalidOperationException()
+            };
+            Frame(child, frame);
+            Send(page, "addSubview:", child);
+            if (part is Control { Badge: true }) AddUpdateDot(child, frame.Width, frame.Height);
+            if (part is Caption { Style: LabelStyle.Progress })
+            {
+                _progressLabel = child;
+                _downloadPage = layout;
+            }
+        }
+        if (_page != 0)
+        {
+            // A settings button may still be dispatching its action from the old page.
+            Get(Get(_page, "retain"), "autorelease");
+            Send(_page, "removeFromSuperview");
+        }
+        // AppKit positions the controller's root view inside the popover.
+        // Only the page uses a local (0, 0) origin, including on a live refresh.
+        SetPair(Popover, "setContentSize:", PanelLayout.Width, layout.Height);
+        Send(_host, "addSubview:", page);
+        _page = page;
+    }
+
+    private static nint Separator()
+    {
+        nint rule = Get(New("NSBox"), "autorelease");
+        Send(rule, "setBoxType:", 2);
+        return rule;
+    }
+
+    private static nint Label(Caption text)
+    {
+        var label = Get(Class("NSTextField"), text.Style is LabelStyle.Warning or LabelStyle.Hint
+            ? "wrappingLabelWithString:" : "labelWithString:", Str(text.Value));
+        var (size, weight, color) = text.Style switch
+        {
+            LabelStyle.Heading => (16d, .23, "labelColor"),
+            LabelStyle.Limit => (14d, .23, "labelColor"),
+            LabelStyle.Value => (18d, .23, "labelColor"),
+            LabelStyle.Plan or LabelStyle.Progress => (12d, .23, "secondaryLabelColor"),
+            LabelStyle.Positive => (12d, .18, "systemGreenColor"),
+            LabelStyle.Negative or LabelStyle.Warning => (12d, .18, "systemOrangeColor"),
+            _ => (12d, 0d, "secondaryLabelColor")
+        };
+        Send(label, "setFont:", Font(size, weight));
+        Send(label, "setTextColor:", Get(Class("NSColor"), color));
+        // Apple silicon macOS uses the iOS ABI value for NSTextAlignmentRight.
+        if (text.Right) Send(label, "setAlignment:", 2);
+        if (text.Style == LabelStyle.Path)
+        {
+            Send(label, "setLineBreakMode:", 5);
+            Send(label, "setToolTip:", Str(text.Value));
+        }
+        return label;
+    }
+
+    private nint Button(Control item)
+    {
+        var symbol = item.Symbol == null ? 0 : Get(Class("NSImage"),
+            "imageWithSystemSymbolName:accessibilityDescription:", Str(item.Symbol), Str(item.Name));
+        string method = item.Action == Command.CheckOnLaunch ? "checkboxWithTitle:target:action:"
+            : item.Checked.HasValue ? "radioButtonWithTitle:target:action:"
+            : symbol != 0 ? "buttonWithImage:target:action:" : "buttonWithTitle:target:action:";
+        nint button = Get(Class("NSButton"), method, symbol != 0 ? symbol : Str(item.Name), _target, Sel("performAction:"));
+        Send(button, "setTag:", (nint)item.Action);
+        Set(button, "setEnabled:", item.Enabled);
+        if (item.Checked is { } selected) Send(button, "setState:", selected ? 1 : 0);
+        if (symbol != 0)
+        {
+            Set(button, "setBordered:", false);
+            Send(button, "setToolTip:", Str(item.Name));
+            Send(button, "setAccessibilityLabel:", Str(item.Name));
+        }
+        return button;
+    }
+
+    private static void AddUpdateDot(nint button, double width, double height)
+    {
+        // A layer has no AppKit hit target. The whole gear still works as one button.
+        Set(button, "setWantsLayer:", true);
+        var layer = Get(button, "layer");
+        var dot = Get(Class("CALayer"), "layer");
+        Send(dot, "setName:", Str("StellaTideUpdateDot"));
+        Frame(dot, new Rect(width - 10, Flag(layer, "isGeometryFlipped") ? 3 : height - 10, 7, 7));
+        Real(dot, "setCornerRadius:", 3.5);
+        Send(dot, "setBackgroundColor:", Get(Get(Class("NSColor"), "systemRedColor"), "CGColor"));
+        Send(layer, "addSublayer:", dot);
+    }
+
+    private static nint ScrollingNotes(ReleaseNotes notes)
+    {
+        var scroller = Get(Class("NSTextView"), "scrollableTextView");
+        var text = Get(scroller, "documentView");
+        Set(scroller, "setDrawsBackground:", false);
+        Set(scroller, "setAutohidesScrollers:", true);
+        Set(text, "setDrawsBackground:", false);
+        Set(text, "setEditable:", false);
+        Set(text, "setRichText:", false);
+        Real(Get(text, "textContainer"), "setLineFragmentPadding:", 0);
+        Send(text, "setString:", Str(notes.Text));
+        Send(text, "setFont:", Font(12, 0));
+        Send(text, "setTextColor:", Get(Class("NSColor"), "labelColor"));
+        return scroller;
+    }
+
+    private nint Bar(Meter meter, Rect frame)
+    {
+        var view = View(_meterClass, frame);
+        _meters.Add(view, meter);
+        return view;
+    }
+
+    private void DrawMeter(nint view, nint command, Rect dirty)
+    {
+        try
+        {
+            if (!_meters.TryGetValue(view, out var meter)) return;
+            var bounds = meter.Bounds with { X = 0, Y = 0 };
+            var color = Class("NSColor");
+            var outline = Rounded(bounds, bounds.Height / 2);
+            Send(Get(color, "separatorColor"), "setFill");
+            Send(outline, "fill");
+            Send(outline, "addClip");
+
+            var (solid, striped) = meter.Widths;
+            var tint = Get(color, meter.Row.Remaining switch
+            {
+                <= 10 => "systemRedColor",
+                <= 25 => "systemOrangeColor",
+                _ => "controlAccentColor"
+            });
+            Send(tint, "setFill");
+            if (solid > 0) Send(Rounded(bounds with { Width = solid }, 0), "fill");
+            if (striped == 0) return;
+            Send(Rounded(new Rect(solid, 0, striped, bounds.Height), 0), "addClip");
+            var stripes = Get(Class("NSBezierPath"), "bezierPath");
+            for (double x = solid - Meter.StripeSpacing; x < solid + striped; x += Meter.StripeSpacing)
+            {
+                SetPair(stripes, "moveToPoint:", x, 0);
+                SetPair(stripes, "lineToPoint:", x + 3.5, bounds.Height);
+            }
+            Send(tint, "setStroke");
+            Real(stripes, "setLineWidth:", 1.8);
+            Send(stripes, "stroke");
+        }
+        catch (Exception)
+        {
+            // Never unwind into an Objective-C callback. The percentage is still readable.
+            Console.Error.WriteLine("StellaTide · MAC_METER_FAILED");
+        }
+    }
+}

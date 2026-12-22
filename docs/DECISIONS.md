@@ -169,3 +169,60 @@ The plugin ID, installation directory, vault key, snapshot and title protocol
 stay stable. Maintain [the Windows reader contract](ARCHITECTURE.md#bridge-protocol)
 here and [check both peers](MAINTENANCE.md#obsidian-companion) when changing it.
 Each project must build and test without checking out the other.
+
+## D12. Validate the Mac shell independently
+
+The first Apple silicon preview needs a native menu bar and local tests
+on Windows. Use a separate .NET 10 executable with a small set of public
+AppKit selectors and explicit arm64 signatures. This leaves ABI, object
+lifetime and event delivery to us. Exercise them on hardware. Revisit
+official .NET macOS bindings when a Mac build host is available or the
+native surface grows beyond the menu and dialogs.
+
+Link existing quota rules, scheduling, resources and Codex transport by
+source while the Windows project targets WPF. Keep platform concerns out
+of shared files. Extract a shared library when another use case would
+duplicate the source lists or require different behavior. Each quota read
+starts a short-lived CLI. This trades startup time for a simple lifecycle
+and avoids keeping a second client resident between reads. Measure the
+cost on the target machine before changing that policy.
+
+The SDK signs the executable before the packer adds Finder metadata and the
+icon. In 0.1.0 the ZIP was intact but macOS rejected the app because it had
+no signed resource manifest. Keep cross-platform tests and the standalone
+diagnostic, but assemble and sign the completed preview on Apple silicon.
+Verify the extracted copy with Apple tools. An ad hoc signature protects
+bundle integrity. Gatekeeper also evaluates developer identity and
+notarization. See [the preview checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+
+## D13. Ship Mac previews independently
+
+Keep both platforms on `main` so changes to shared code receive Windows
+and Apple silicon checks on the same pull request. Limit publication input
+to a verified build of the exact main-branch commit. A pull request build
+can exercise installation but cannot supply a release artifact.
+
+Mac trials iterate more frequently than Windows releases. Use a
+[separate tag and workflow](RELEASING.md#mac-prereleases) in this repository.
+Publish the exact tested ZIP as a prerelease with Latest disabled. This
+keeps the Windows `/releases/latest` contract intact and avoids rebuilding
+a different binary for testers. Actions artifacts alone expire and require
+a GitHub sign-in.
+
+Keep checks anonymous and share the bilingual notes parser and verified
+download stream. Installation requires a separate click. Let the running
+app keep the previous bundle until its replacement responds. A successful
+launch request alone cannot detect a crash during startup. Limit in-place
+exchange to the known bundle layout and a writable local installation.
+Keep quarantine and [manual recovery](../src/StellaTide.Mac/README.md#if-an-update-fails)
+for OS policy, unsupported locations and interrupted updates.
+
+[Sparkle](https://sparkle-project.org/documentation/) supports ad hoc
+apps with dedicated EdDSA keys. It would add a framework, a separate
+appcast and a release signing key lifecycle. The [2.11.0 installer](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Autoupdate/AppInstaller.m#L838-L856)
+retires the old version without waiting for our menu bar readiness check.
+For the arm64 trial, keep the exchange in the existing process with
+no privileged helper. This relies on GitHub over HTTPS for the asset
+digest. Neither the ad hoc seal nor the local handoff authenticates the
+publisher. Reassess independent update signing and Sparkle before wider
+distribution, privileged installs or a more complex bundle layout.

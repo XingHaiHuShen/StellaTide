@@ -1,0 +1,158 @@
+using System.Globalization;
+using StellaTide.Application.Updates;
+using StellaTide.Mac.Views;
+using StellaTide.MacCheck;
+
+namespace StellaTide.Mac.Tests;
+
+public sealed class UpdatePanelTests
+{
+    private static readonly UpdateRelease Offer = new(new(0, 3, 1), "• First change\n• Second change",
+        30_000_000, new string('a', 64), new Uri("https://example.invalid/preview.zip"))
+    {
+        ChineseNotes = "• 第一项改进\n• 第二项改进"
+    };
+
+    private static PanelLayout Build(UpdateState state, bool settings = true, bool startup = true)
+    {
+        var panel = new QuotaPanel("50%", "", "Pro", "Updated", "", [], MenuMode.Weekly,
+            [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
+        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup);
+    }
+
+    private static Control Button(PanelLayout layout, Command action) =>
+        Assert.Single(layout.Parts.OfType<Control>(), c => c.Action == action);
+
+    [Theory]
+    [InlineData("zh-CN", "软件更新", "检查更新", "下载 ZIP")]
+    [InlineData("en-US", "Software update", "Check now", "Download ZIP")]
+    public void GearOpensLocalizedNotesInSettingsOnly(string language, string title, string check, string download)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var update = new UpdateState(UpdateStage.Available, Offer);
+            var main = Build(update, settings: false);
+            Assert.True(Button(main, Command.Settings).Badge);
+            Assert.False(Button(Build(new(), settings: false), Command.Settings).Badge);
+            Assert.Empty(main.Parts.OfType<ReleaseNotes>());
+            Assert.DoesNotContain(main.Parts.OfType<Control>(), b => b.Action == Command.Download);
+            var settings = Build(update, startup: false);
+            Assert.Contains(settings.Parts.OfType<Caption>(), c => c.Value == $"{title} · {CheckReport.VersionNumber}");
+            Assert.Equal(check, Button(settings, Command.CheckUpdates).Name);
+            Assert.True(Button(settings, Command.CheckUpdates).Enabled);
+            Assert.False(Button(settings, Command.CheckOnLaunch).Checked);
+            Assert.Equal(download, Button(settings, Command.Download).Name);
+            Assert.Equal(language == "zh-CN" ? Offer.ChineseNotes : Offer.EnglishNotes,
+                Assert.Single(settings.Parts.OfType<ReleaseNotes>()).Text);
+            var missing = language == "zh-CN" ? Offer with { ChineseNotes = "" } : Offer with { EnglishNotes = "" };
+            var withoutNotes = Build(update with { Release = missing });
+            Assert.Empty(withoutNotes.Parts.OfType<ReleaseNotes>());
+            Assert.True(Button(withoutNotes, Command.Download).Enabled);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Fact]
+    public void ManualChecksAndCancelStaySeparateFromQuotaAndFromStartupPreference()
+    {
+        var idle = Build(new());
+        Assert.True(Button(idle, Command.CheckOnLaunch).Checked);
+        Assert.False(Button(Build(new(UpdateStage.Checking)), Command.CheckUpdates).Enabled);
+        var current = Build(new(UpdateStage.Current), startup: false);
+        Assert.DoesNotContain(current.Parts.OfType<Control>(), b => b.Action == Command.Download);
+        Assert.True(Button(current, Command.CheckUpdates).Enabled);
+        var busy = Build(new(UpdateStage.Downloading, Offer, 41));
+        Assert.True(Button(busy, Command.CancelDownload).Enabled);
+        Assert.False(Button(busy, Command.CheckUpdates).Enabled);
+        Assert.Contains(busy.Parts.OfType<Caption>(), c => c.Value.Contains("41%", StringComparison.Ordinal));
+        var next = Build(new(UpdateStage.Downloading, Offer, 52));
+        Assert.Contains("52%", next.ProgressOnlyChange(busy));
+        Assert.Single(next.Parts.OfType<ReleaseNotes>());
+        Assert.Null(next.ProgressOnlyChange(Build(new(UpdateStage.Available, Offer))));
+        Assert.Null(next.ProgressOnlyChange(Build(new(UpdateStage.Downloading, Offer, 51), startup: false)));
+        var done = Build(new(UpdateStage.Downloaded, Offer));
+        Assert.Null(done.ProgressOnlyChange(next));
+        Assert.DoesNotContain(done.Parts.OfType<Control>(), b => b.Action is Command.CancelDownload or Command.Download);
+        Assert.Contains(done.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Hint && c.Value.Contains("ZIP", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OnlySettingsNavigationRemainsAvailableDuringTheHandoff()
+    {
+        foreach (var stage in new[] { UpdateStage.Installing, UpdateStage.Installed })
+        {
+            var state = new UpdateState(stage, Offer);
+            foreach (var layout in new[] { Build(state), Build(state, settings: false) })
+            {
+                Assert.Equal(Command.Settings, Assert.Single(layout.Parts.OfType<Control>(), c => c.Enabled).Action);
+                Assert.DoesNotContain(layout.Parts.OfType<Control>(), c => c.Action == Command.ShowInFinder);
+            }
+            Assert.False(Button(Build(state), Command.RestartUpdate).Enabled);
+        }
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "重启并更新", "在访达中显示", "已恢复原版", "备份目录")]
+    [InlineData("en-US", "Restart & Update", "Show in Finder", "previous version is back", "backup folder")]
+    public void RestartIsExplicitAndFinderIsOnlyForRecoverableFailures(string language, string restart,
+        string finder, string restored, string backup)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            static Control[] Actions(PanelLayout layout) => layout.Parts.OfType<Control>()
+                .Where(c => c.Action is Command.CheckUpdates or Command.Download or Command.CancelDownload
+                    or Command.RestartUpdate or Command.ShowInFinder).ToArray();
+
+            var ready = Assert.Single(Actions(Build(new(UpdateStage.Downloaded, Offer))));
+            Assert.Equal((Command.RestartUpdate, restart, true), (ready.Action, ready.Name, ready.Enabled));
+            foreach (var issue in new[] { InstallIssue.Location, InstallIssue.Preparation, InstallIssue.Launch })
+            {
+                var manual = Build(new(UpdateStage.ManualInstall, Offer, Issue: issue));
+                var action = Assert.Single(Actions(manual));
+                Assert.Equal((Command.ShowInFinder, finder, true), (action.Action, action.Name, action.Enabled));
+                var warning = Assert.Single(manual.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning);
+                Assert.Equal(issue == InstallIssue.Launch, warning.Value.Contains(restored, StringComparison.Ordinal));
+            }
+            var recovery = Build(new(UpdateStage.RecoveryRequired, Offer, Issue: InstallIssue.Launch));
+            Assert.Equal(Command.ShowInFinder, Assert.Single(Actions(recovery)).Action);
+            Assert.Contains(recovery.Parts.OfType<Caption>(), c => c.Value.Contains(backup, StringComparison.Ordinal));
+            Assert.Equal([Command.CheckUpdates, Command.Download],
+                Actions(Build(new(UpdateStage.VerificationFailed, Offer))).Select(c => c.Action));
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Fact]
+    public void AllStatesFitAndKeepControlsSeparateEvenWithLongReleaseNotes()
+    {
+        var longNotes = new string('x', 4096);
+        var release = Offer with { ChineseNotes = longNotes, EnglishNotes = longNotes };
+        foreach (var stage in Enum.GetValues<UpdateStage>())
+        {
+            bool hasOffer = stage is UpdateStage.Available or UpdateStage.Downloading or UpdateStage.Downloaded or
+                UpdateStage.VerificationFailed or UpdateStage.SaveFailed or UpdateStage.NetworkError or
+                UpdateStage.Installing or UpdateStage.Installed or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired;
+            var layout = Build(new(stage, hasOffer ? release : null));
+            Assert.InRange(layout.Height, 300, 600);
+            foreach (var part in layout.Parts)
+            {
+                var a = part.Bounds;
+                Assert.InRange(a.X, 0, PanelLayout.Width - a.Width);
+                Assert.InRange(a.Y, 0, layout.Height - a.Height);
+                Assert.DoesNotContain(layout.Parts, other => !ReferenceEquals(other, part) &&
+                    other.Bounds.X < a.X + a.Width && a.X < other.Bounds.X + other.Bounds.Width &&
+                    other.Bounds.Y < a.Y + a.Height && a.Y < other.Bounds.Y + other.Bounds.Height);
+            }
+        }
+    }
+}

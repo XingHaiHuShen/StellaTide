@@ -72,6 +72,67 @@ tests/StellaTide.Tests/      Source, lifecycle, presentation and persistence tes
 integrations/obsidian/       Links to the standalone plugin and its guides
 ```
 
+## Apple silicon preview
+
+[StellaTide.Mac](../src/StellaTide.Mac/) is a separate, read-only AppKit
+menu bar application. [MenuApplication](../src/StellaTide.Mac/MenuApplication.cs)
+owns the main thread, status item, popover, wake notifications and shutdown.
+The shared `UsageMonitor` serializes reads and schedules refreshes. Only an
+open popover needs a countdown timer. [PanelLayout](../src/StellaTide.Mac/Views/PanelLayout.cs)
+maps immutable readings to controls using the returned general windows.
+
+[MacUsageProvider](../src/StellaTide.Mac/Infrastructure/MacUsageProvider.cs)
+uses the same CLI locator, probe and diagnostic allowlist as
+[MacCheck](../tools/StellaTide.MacCheck/). Each read opens a short-lived
+app-server. Switching executable invalidates the previous reading and
+cancels outstanding work. User defaults persist the menu mode and the
+opt-out for checking previews at launch.
+Manual CLI selection, quota and the last diagnostic stay in memory. Export
+requires preview and a destination. The diagnostic excludes paths, raw
+messages, identities, balances and deadlines.
+
+[MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
+downloads and installation independently of quota refreshes. At launch (by
+default) or on request, [MacGitHubUpdates](../src/StellaTide.Mac/Infrastructure/MacGitHubUpdates.cs)
+reads the public GitHub releases list anonymously. It selects the highest
+numeric `mac-v0.Y.Z` prerelease, excluding drafts. The scan is limited to
+ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
+invalid newest package fails the check. Only a higher version lights the
+gear. Settings displays the current language's plain-text change list.
+
+The two platforms share the release descriptor, [notes parser](../src/StellaTide/Infrastructure/Updates/GitHubReleaseNotes.cs)
+and [verified downloader](../src/StellaTide/Infrastructure/Updates/UpdatePackageDownloader.cs).
+Mac downloads require a click and an exact tagged arm64 asset URL.
+[DownloadDestination](../src/StellaTide.Mac/Infrastructure/AppKit/DownloadDestination.cs)
+sets and reads back the macOS download quarantine on the verified temporary
+file, then renames it exclusively in Downloads. The path stays in memory.
+
+**Restart & Update** starts a separate, user-requested operation.
+[MacUpdateInstaller](../src/StellaTide.Mac/Infrastructure/MacUpdateInstaller.cs)
+checks for a newer release. It rechecks the ZIP digest over the same bytes
+it extracts and writes only the four approved files into a private sibling
+folder. Both apps must match the expected identity, version, arm64 format,
+permissions and resource seal. The new app also receives download quarantine.
+[BundleSwap](../src/StellaTide.Mac/Infrastructure/AppKit/BundleSwap.cs)
+checks file identities and atomically exchanges the directories on one volume.
+
+[MacRelaunch](../src/StellaTide.Mac/Infrastructure/MacRelaunch.cs) asks
+LaunchServices to open a new instance. The only app argument is a one-use
+ID for a same-user Unix socket. After the AppKit event loop responds, the
+candidate sends a digest of its executable path and version. The previous
+instance rechecks both bundle identities before accepting the handoff.
+Only then does the new instance show its item and start monitoring. The old
+app waits up to 90 seconds for launch and handoff, then retires the backup
+and quits on success. On refusal or timeout it attempts to exchange the
+directories back. A failed verification offers a fresh download. For
+unsupported locations or a restored installation, Finder can reveal the
+verified ZIP. Uncertain recovery retains the working folder for inspection.
+
+This preview has no session hooks, history, redemption or Bridge.
+See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
+[D13](DECISIONS.md#d13-ship-mac-previews-independently) and
+[hardware checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+
 ## Startup and data ownership
 
 `Program` handles activity hooks and the update helper before WPF startup. A launch from a temporary
@@ -223,6 +284,9 @@ The next read prunes confirmed guards a minute after the protected deadline,
 or a minute after a manual result with no known deadline.
 
 ## Software updates
+
+The following describes Windows. The [Mac preview](#apple-silicon-preview)
+has a separate release feed and handoff.
 
 [`UpdateService`](../src/StellaTide/Application/Updates/UpdateService.cs) owns the state shared
 by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.
