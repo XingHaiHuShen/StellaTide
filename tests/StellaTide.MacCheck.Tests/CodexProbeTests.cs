@@ -1,8 +1,10 @@
+using StellaTide.Diagnostics;
+
 namespace StellaTide.MacCheck.Tests;
 
 public sealed class CodexProbeTests
 {
-    internal static readonly CheckReport Initial = new(CheckReport.CurrentFormat, CheckReport.VersionNumber,
+    internal static readonly CheckReport Initial = new(CheckReport.CurrentFormat, Program.VersionNumber,
         new Version(15, 6), CliSource.Homebrew, false, false, false, false);
 
     [Fact]
@@ -37,7 +39,7 @@ public sealed class CodexProbeTests
     [InlineData("version-private", null)]
     public async Task RecordsOnlyRecognizedNumericVersions(string scenario, string? expected)
     {
-        var version = await CodexProbe.ReadVersionAsync(FakeCli.Launch(scenario));
+        var version = await CodexCheck.ReadVersionAsync(FakeCli.Launch(scenario));
         Assert.Equal(expected, version?.ToString());
     }
 

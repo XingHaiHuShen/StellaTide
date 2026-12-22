@@ -1,6 +1,5 @@
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure;
-using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Tests;
 
@@ -40,8 +39,8 @@ public sealed class MacUpdateInstallerTests
     {
         static UpdateRelease Preview(Version version) => new(version, "", 50, new string('0', 64),
             new Uri($"https://github.com/XingHaiHuShen/StellaTide/releases/download/mac-v{version}/{MacGitHubUpdates.Package(version)}"));
-        var newer = Preview(new Version(0, CheckReport.VersionNumber.Minor + 1, 0));
-        foreach (var offer in new[] { Preview(new(0, 0, 0)), Preview(CheckReport.VersionNumber),
+        var newer = Preview(new Version(0, Program.VersionNumber.Minor + 1, 0));
+        foreach (var offer in new[] { Preview(new(0, 0, 0)), Preview(Program.VersionNumber),
             newer with { DownloadUri = new Uri("https://example.invalid/wrong.zip") } })
         {
             await Assert.ThrowsAsync<InvalidDataException>(() =>

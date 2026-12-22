@@ -1,5 +1,4 @@
 using StellaTide.Mac.Infrastructure.AppKit;
-using StellaTide.MacCheck;
 using static StellaTide.Mac.Views.MacText;
 
 namespace StellaTide.Mac.Views;
@@ -166,7 +165,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     {
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, 170, 21),
-            Text("软件更新", "Software update") + $" · {CheckReport.VersionNumber}", LabelStyle.Limit));
+            Text("软件更新", "Software update") + $" · {Program.VersionNumber}", LabelStyle.Limit));
         var action = new Rect(190, y + 7, 148, 30);
         parts.Add(update.Stage switch
         {

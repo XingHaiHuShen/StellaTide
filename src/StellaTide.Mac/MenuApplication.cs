@@ -3,7 +3,6 @@ using StellaTide.Application;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
-using StellaTide.MacCheck;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 using static StellaTide.Mac.Views.MacText;
 
@@ -168,7 +167,7 @@ internal sealed class MenuApplication : IDisposable
     {
         try
         {
-            await MacRelaunch.ConfirmAsync(id, Environment.ProcessPath!, CheckReport.VersionNumber,
+            await MacRelaunch.ConfirmAsync(id, Environment.ProcessPath!, Program.VersionNumber,
                 CancellationToken.None).ConfigureAwait(false);
             if (!_stopping) OnMainThread(_target, "acceptRelaunch:");
         }

@@ -1,6 +1,5 @@
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure.AppKit;
-using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Infrastructure;
 
@@ -20,7 +19,7 @@ internal static class MacUpdateInstaller
     {
         cancellationToken.ThrowIfCancellationRequested();
         MacGitHubUpdates.ValidateSource(release);
-        if (release.Version <= CheckReport.VersionNumber) throw new InvalidDataException("Expected an upgrade.");
+        if (release.Version <= Program.VersionNumber) throw new InvalidDataException("Expected an upgrade.");
 
         string installed;
         BundleSwap exchange;
@@ -46,7 +45,7 @@ internal static class MacUpdateInstaller
         using (exchange)
         {
             // Capture the original inodes first. The swap checks them again after verification.
-            try { MacBundleVerifier.Verify(installed, CheckReport.VersionNumber, cancellationToken); }
+            try { MacBundleVerifier.Verify(installed, Program.VersionNumber, cancellationToken); }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 return Manual(InstallIssue.Location);

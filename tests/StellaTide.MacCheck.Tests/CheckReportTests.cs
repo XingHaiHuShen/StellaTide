@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using StellaTide.Diagnostics;
 
 namespace StellaTide.MacCheck.Tests;
 
@@ -55,6 +56,8 @@ public sealed class CheckReportTests : IDisposable
         var output = await RunAsync(FakeCli.Launch("session", _folder.FullName, mode), input, code);
         var file = Assert.Single(_folder.GetFiles("StellaTide-MacCheck-*.json"));
         var json = File.ReadAllText(file.FullName).TrimEnd();
+        var toolVersion = typeof(Program).Assembly.GetName().Version!.ToString(3);
+        Assert.Equal(toolVersion, CheckReport.Read(file.FullName).ToolVersion.ToString());
         Assert.Contains(json, output);
         Assert.DoesNotContain(FakeCli.Marker, json);
         var inspected = await RunAsync(FakeCli.Launch("--inspect", file.FullName), "", 0);
@@ -93,13 +96,54 @@ public sealed class CheckReportTests : IDisposable
         }
     }
 
+    [Fact]
+    public void StandaloneReaderAcceptsTheOriginalMenuBarFormatWithoutAddingFields()
+    {
+        const string exported = """
+            {
+              "format": "StellaTide.MacCheck/arm64/1", "toolVersion": "0.2.1", "macOS": "15.6",
+              "source": "Homebrew", "onPath": false, "multiple": false,
+              "customHome": false, "proxyEnvironment": false, "cliVersion": "0.100.1",
+              "stage": "Quota", "result": "Ready", "initializeMs": 20, "quotaMs": 303,
+              "fiveHours": false, "weekly": true, "other": false, "resetTime": true
+            }
+            """;
+        var path = Path.Combine(_folder.FullName, "menu.json");
+        File.WriteAllText(path, exported);
+        var report = CheckReport.Read(path);
+        Assert.Equal(Ready with { ToolVersion = new(0, 2, 1) }, report);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(exported), JsonNode.Parse(report.ToJson())));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(600_001)]
+    public void ExportRejectsOutOfRangeTimingsBeforeCreatingAFile(int duration)
+    {
+        var path = Path.Combine(_folder.FullName, "invalid.json");
+        var invalid = Ready with { QuotaMs = duration };
+        Assert.Throws<InvalidDataException>(() => DiagnosticReportJson.Serialize(invalid));
+        Assert.Throws<InvalidDataException>(() => DiagnosticReportJson.Save(path, invalid));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void ExportCreatesANewUtf8FileWithoutOverwritingAnEarlierReport()
+    {
+        var path = Path.Combine(_folder.FullName, "kept.json");
+        DiagnosticReportJson.Save(path, Ready);
+        Assert.Throws<IOException>(() => DiagnosticReportJson.Save(path, Ready with { Weekly = false, Other = true }));
+        Assert.Equal(Ready, CheckReport.Read(path));
+        Assert.Equal((byte)'{', File.ReadAllBytes(path)[0]);
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("override")]
     public void DiscoveryFailuresAreShareableWithoutAPath(string source)
     {
         var location = new CliLocation(source == "missing" ? CliSource.Missing : CliSource.Override, null, false, false);
-        var report = CheckReport.For(location);
+        var report = CheckReport.For(location, Program.VersionNumber);
         Assert.Equal(source == "missing" ? CheckResult.Missing : CheckResult.InvalidOverride, report.Result);
         Assert.Equal(report, CheckReport.Read(Path.Combine(_folder.FullName, report.Save(_folder.FullName))));
     }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using StellaTide.Application;
+using StellaTide.Diagnostics;
 using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.MacCheck;
@@ -50,6 +51,7 @@ public sealed class MacUsageProviderTests
                 Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_893_456_000), weekly.ResetsAt);
             });
         var report = Assert.IsType<CheckReport>(provider.LastReport);
+        Assert.Equal(typeof(MenuApplication).Assembly.GetName().Version!.ToString(3), report.ToolVersion.ToString());
         Assert.Equal(Locate(null), provider.LastLocation);
         Assert.True(report.FiveHours && report.Weekly && report.ResetTime);
         Assert.Equal(new Version(0, 123, 4), report.CliVersion);
