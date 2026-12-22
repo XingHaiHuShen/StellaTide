@@ -42,6 +42,17 @@ public sealed class UsageLimitViewModelTests
         Assert.Equal(comparison, model.WeeklyComparisonText);
     }
 
+    [Fact]
+    public void HalfPointUsesTheRoundedComparisonButKeepsTheExactBar()
+    {
+        var model = Create(3, Reset.AddMinutes(-9_828));
+
+        Assert.Equal(2.5, model.ReferencePercent);
+        Assert.Equal(0.5, model.GapWidth.Value);
+        Assert.Equal("Actual used 3% · Reference used 2%", model.WeeklyComparisonText);
+        Assert.Equal("Margin −1%", model.WeeklyMarginText);
+    }
+
     [Theory]
     [InlineData(25, 25, 25, 50)]
     [InlineData(75, 50, 25, 25)]

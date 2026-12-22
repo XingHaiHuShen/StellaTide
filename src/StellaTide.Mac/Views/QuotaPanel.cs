@@ -37,12 +37,14 @@ internal sealed record Reading(UsageSnapshot? Snapshot = null, CheckReport? Repo
     }
 }
 
-internal sealed record QuotaRow(string Name, double Remaining, string Reset, double? Pace)
+internal sealed record QuotaRow(string Name, double Remaining, string Reset, WeeklyUsage? Weekly)
 {
     internal string Percent => FormatPercent(Remaining);
 
-    internal string Margin => Pace is { } pace
-        ? Strings.Format("Usage_WeeklyMargin", Math.Round(Remaining) - Math.Round(pace))
+    internal double? Pace => Weekly?.ReferenceRemainingPercent;
+
+    internal string Margin => Weekly is { } weekly
+        ? Strings.Format("Usage_WeeklyMargin", weekly.Margin)
         : string.Empty;
 
     internal static string FormatPercent(double value) =>
@@ -59,9 +61,7 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, dou
         string reset = window.ResetsAt is { } whenReset
             ? UsageTextFormatter.FormatReset(whenReset.ToLocalTime(), now, preciseCountdown: true)
             : Strings.Get("Usage_ResetUnavailable");
-        double? pace = window.WindowDurationMinutes == 10_080 && window.ResetsAt is { } end && end >= now
-            ? Math.Clamp(100 * (end - now).TotalDays / 7, 0, 100) : null;
-        return new(name, window.RemainingPercent, reset, pace);
+        return new(name, window.RemainingPercent, reset, WeeklyUsage.From(window, now));
     }
 }
 

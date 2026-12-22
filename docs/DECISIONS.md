@@ -69,7 +69,7 @@ Reusing an account snapshot after a failed read is valid only for that same
 account. A sign-in change invalidates both the snapshot and outstanding reads.
 
 Revisit the merge rule if Codex distinguishes partial daily totals from final
-ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Tests/TokenActivityMonitorTests.cs).
+ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs).
 See `26f54ff` and `10465e2`.
 
 ## D06. Verify task outcomes and keep reminders until acknowledged
@@ -179,10 +179,8 @@ lifetime and event delivery to us. Exercise them on hardware. Revisit
 official .NET macOS bindings when a Mac build host is available or the
 native surface grows beyond the menu and dialogs.
 
-Link existing quota rules, scheduling, resources and Codex transport by
-source while the Windows project targets WPF. Keep platform concerns out
-of shared files. Extract a shared library when another use case would
-duplicate the source lists or require different behavior. Each quota read
+The first preview linked selected Windows files. [D14](#d14-share-rules-in-one-net-library)
+replaces those source lists. Each quota read
 starts a short-lived CLI. This trades startup time for a simple lifecycle
 and avoids keeping a second client resident between reads. Measure the
 cost on the target machine before changing that policy.
@@ -226,3 +224,18 @@ no privileged helper. This relies on GitHub over HTTPS for the asset
 digest. Neither the ad hoc seal nor the local handoff authenticates the
 publisher. Reassess independent update signing and Sparkle before wider
 distribution, privileged installs or a more complex bundle layout.
+
+## D14. Share rules in one .NET library
+
+Three executables needed the same Codex parser. Two different weekly
+pace formulas could put a half point on opposite sides of a rounding
+boundary. Use one `net10.0` library and run its tests on both platforms.
+Keep the existing namespaces and resource base name. The library ships
+inside the product executables and has no separate release.
+
+Select the CLI, choose storage and start background work in the host.
+For example, the 28-day merge and refresh rules are portable, while the
+Windows log index uses filesystem-specific change times. Sharing these
+rules does not start Mac history collection. The three Mac-only probe
+files still compile in both Mac hosts. Keep version checks anchored to
+the host that is being updated, regardless of where shared code lives.

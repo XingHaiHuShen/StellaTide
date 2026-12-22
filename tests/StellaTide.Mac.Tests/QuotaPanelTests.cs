@@ -197,20 +197,31 @@ public sealed class QuotaPanelTests
     }
 
     [Theory]
+    [InlineData(3, 9_828, 97.5)]
+    [InlineData(33, 6_804, 67.5)]
+    public void HalfPointKeepsTheExactRemainingPaceAndSignedMargin(double used, int minutesLeft, double pace)
+    {
+        var row = QuotaRow.From(Week with { UsedPercent = used, ResetsAt = Now.AddMinutes(minutesLeft) }, Now);
+        Assert.Equal(pace, row.Pace);
+        Assert.Equal(Strings.Format("Usage_WeeklyMargin", -1), row.Margin);
+    }
+
+    [Theory]
     [InlineData(35, 50d, 35, 15)]
     [InlineData(65, 50d, 50, 15)]
     [InlineData(73, null, 73, 0)]
     public void WideWeeklyGapsAndUnreferencedBarsKeepTheirGeometry(
         double remaining, double? pace, double solid, double striped)
     {
-        var meter = new Meter(new Rect(0, 0, 300, 7), new QuotaRow("Quota", remaining, "", pace));
+        WeeklyUsage? weekly = pace is { } reference ? new(100 - remaining, 100 - reference) : null;
+        var meter = new Meter(new Rect(0, 0, 300, 7), new QuotaRow("Quota", remaining, "", weekly));
         Assert.Equal((3 * solid, 3 * striped), meter.Widths);
     }
 
     [Fact]
     public void StripesRequireTwoIntervalsAtTheRenderedWidth()
     {
-        var row = new QuotaRow("Weekly", 55, "", 50);
+        var row = new QuotaRow("Weekly", 55, "", new WeeklyUsage(45, 50));
         var narrow = new Meter(new Rect(0, 0, 158, 7), row);
         var wide = new Meter(new Rect(0, 0, 160, 7), row);
         Assert.Equal((86.9, 0d), narrow.Widths);

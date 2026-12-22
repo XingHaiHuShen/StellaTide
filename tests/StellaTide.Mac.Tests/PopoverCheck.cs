@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using StellaTide.Application.Updates;
+using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck.Tests;
@@ -45,13 +46,13 @@ internal static class PopoverCheck
             var panel = new NativePanel(0);
             Set(panel.Popover, "setAnimates:", false);
             var host = Get(Get(panel.Popover, "contentViewController"), "view");
-            var row = new QuotaRow("Weekly", 75, "Reset", 77);
+            var row = new QuotaRow("Weekly", 75, "Reset", new WeeklyUsage(25, 23));
             var quota = new QuotaPanel("75%", "", "", "Updated", "", [row], MenuMode.Weekly,
                 [MenuMode.Weekly, MenuMode.Icon]);
             var reading = new Reading(Refreshing: false);
             var weekly = PanelLayout.Build(quota, reading, false, null, false);
             var settings = PanelLayout.Build(quota, reading, true, null, false);
-            var both = PanelLayout.Build(quota with { Rows = [row with { Name = "5-hour" }, row] },
+            var both = PanelLayout.Build(quota with { Rows = [row with { Name = "5-hour", Weekly = null }, row] },
                 reading, false, null, false);
             var release = new UpdateRelease(new(0, 3, 0), string.Concat(Enumerable.Repeat("• Example change\n", 12)),
                 25 * 1024 * 1024, new string('a', 64), new Uri("https://example.invalid/test.zip"))
