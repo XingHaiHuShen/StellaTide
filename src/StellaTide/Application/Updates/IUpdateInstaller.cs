@@ -1,5 +1,8 @@
 namespace StellaTide.Application.Updates;
 
+// No installation has started. The same verified download can be retried.
+internal sealed class DiagnosticInProgressException : System.IO.IOException;
+
 internal interface IUpdateInstaller
 {
     bool IsSupported { get; }

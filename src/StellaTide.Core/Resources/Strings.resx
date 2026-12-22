@@ -353,4 +353,84 @@
   <data name="Taskbar_UsageUnavailable" xml:space="preserve"><value>Codex usage is currently unavailable.</value></data>
   <data name="Taskbar_Remaining" xml:space="preserve"><value>{0}: {1}% remaining</value></data>
   <data name="Taskbar_RemainingWithReset" xml:space="preserve"><value>{0}: {1}% remaining · resets {2}</value></data>
+  <data name="Update_CloseDiagnostics" xml:space="preserve"><value>Close StellaTide Diagnostics, then retry. Your verified download is ready.</value></data>
+  <data name="Diagnostics_Title" xml:space="preserve"><value>StellaTide Diagnostics</value></data>
+  <data name="Diagnostics_Launch" xml:space="preserve"><value>Run diagnostics</value></data>
+  <data name="Diagnostics_LaunchFailed" xml:space="preserve"><value>Could not start diagnostics. Wait for any update to finish or run StellaTide.exe --diagnose from the extracted folder.</value></data>
+  <data name="Diagnostics_Shortcut" xml:space="preserve"><value>Create desktop shortcut</value></data>
+  <data name="Diagnostics_ShortcutCreated" xml:space="preserve"><value>Diagnostics shortcut created on the desktop.</value></data>
+  <data name="Diagnostics_ShortcutFailed" xml:space="preserve"><value>Could not create a shortcut. You can still run StellaTide.exe --diagnose.</value></data>
+  <data name="Diagnostics_CheckingLocal" xml:space="preserve"><value>Checking this PC…</value></data>
+  <data name="Diagnostics_CheckedLocal" xml:space="preserve"><value>Local checks complete</value></data>
+  <data name="Diagnostics_Consent" xml:space="preserve"><value>Check connection starts your local Codex CLI, reads quota once and checks hook trust. Codex may connect to the network.</value></data>
+  <data name="Diagnostics_Check" xml:space="preserve"><value>Check connection</value></data>
+  <data name="Diagnostics_Checking" xml:space="preserve"><value>Checking the Codex connection…</value></data>
+  <data name="Diagnostics_Cancelling" xml:space="preserve"><value>Cancelling…</value></data>
+  <data name="Diagnostics_Preview" xml:space="preserve"><value>Preview report</value></data>
+  <data name="Diagnostics_Save" xml:space="preserve"><value>Save report…</value></data>
+  <data name="Diagnostics_PreviewTitle" xml:space="preserve"><value>Report preview</value></data>
+  <data name="Diagnostics_Back" xml:space="preserve"><value>Back to checks</value></data>
+  <data name="Diagnostics_ReportNotice" xml:space="preserve"><value>Everything to be saved is shown below. Reports stay on this PC until you choose to share them.</value></data>
+  <data name="Diagnostics_Saved" xml:space="preserve"><value>Report saved to this PC.</value></data>
+  <data name="Diagnostics_SaveError" xml:space="preserve"><value>Could not save the report. Choose a new file name in a writable folder.</value></data>
+  <data name="Diagnostics_JSON" xml:space="preserve"><value>JSON report</value></data>
+  <data name="Diagnostics_Problem" xml:space="preserve"><value>Check needs attention</value></data>
+  <data name="Diagnostics_Error" xml:space="preserve"><value>Could not complete the checks. Close this window and try again.</value></data>
+  <data name="Diagnostics_Environment" xml:space="preserve"><value>Environment</value></data>
+  <data name="Diagnostics_Install" xml:space="preserve"><value>StellaTide</value></data>
+  <data name="Diagnostics_Preferences" xml:space="preserve"><value>Display settings</value></data>
+  <data name="Diagnostics_NoFiles" xml:space="preserve"><value>No saved files</value></data>
+  <data name="Diagnostics_Readable" xml:space="preserve"><value>Files readable</value></data>
+  <data name="Diagnostics_PreferencesHelp" xml:space="preserve"><value>Check read access to the display settings files in %LOCALAPPDATA%\StellaTide and close programs locking those files.</value></data>
+  <data name="Diagnostics_MultipleCli" xml:space="preserve"><value>Multiple paths</value></data>
+  <data name="Diagnostics_Portable" xml:space="preserve"><value>Extracted folder</value></data>
+  <data name="Diagnostics_Managed" xml:space="preserve"><value>Local app folder</value></data>
+  <data name="Diagnostics_Temporary" xml:space="preserve"><value>Temporary folder</value></data>
+  <data name="Diagnostics_Unavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Diagnostics_Missing" xml:space="preserve"><value>Not found</value></data>
+  <data name="Diagnostics_InvalidOverride" xml:space="preserve"><value>Invalid override</value></data>
+  <data name="Diagnostics_Override" xml:space="preserve"><value>Custom path</value></data>
+  <data name="Diagnostics_ManagedCli" xml:space="preserve"><value>Codex installation</value></data>
+  <data name="Diagnostics_Proxy" xml:space="preserve"><value>Proxy</value></data>
+  <data name="Diagnostics_None" xml:space="preserve"><value>None detected</value></data>
+  <data name="Diagnostics_EnvironmentProxy" xml:space="preserve"><value>Environment variable</value></data>
+  <data name="Diagnostics_SystemProxy" xml:space="preserve"><value>Windows settings</value></data>
+  <data name="Diagnostics_Connection" xml:space="preserve"><value>Codex connection</value></data>
+  <data name="Diagnostics_Quota" xml:space="preserve"><value>Quota</value></data>
+  <data name="Diagnostics_Hooks" xml:space="preserve"><value>Session hooks</value></data>
+  <data name="Diagnostics_Unchecked" xml:space="preserve"><value>Not checked</value></data>
+  <data name="Diagnostics_Skipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="Diagnostics_Ready" xml:space="preserve"><value>Connected</value></data>
+  <data name="Diagnostics_FiveHours" xml:space="preserve"><value>5-hour</value></data>
+  <data name="Diagnostics_Weekly" xml:space="preserve"><value>Weekly</value></data>
+  <data name="Diagnostics_Other" xml:space="preserve"><value>Other window</value></data>
+  <data name="Diagnostics_NoGeneralQuota" xml:space="preserve"><value>No general quota returned</value></data>
+  <data name="Diagnostics_CanRead" xml:space="preserve"><value>Quota read successfully</value></data>
+  <data name="Diagnostics_OnlyWeekly" xml:space="preserve"><value>Codex returned a weekly limit only. A 5-hour limit is optional.</value></data>
+  <data name="Diagnostics_NotInstalled" xml:space="preserve"><value>Not configured</value></data>
+  <data name="Diagnostics_Disabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="Diagnostics_UpdateRequired" xml:space="preserve"><value>Update needed</value></data>
+  <data name="Diagnostics_Configured" xml:space="preserve"><value>Configured · trust not checked</value></data>
+  <data name="Diagnostics_Trusted" xml:space="preserve"><value>Configured and trusted</value></data>
+  <data name="Diagnostics_Pending" xml:space="preserve"><value>Trust pending</value></data>
+  <data name="Diagnostics_Modified" xml:space="preserve"><value>Changed since approval</value></data>
+  <data name="Diagnostics_Delivery" xml:space="preserve"><value>Live delivery is untested. Start a new task to verify the dots.</value></data>
+  <data name="Diagnostics_LaunchFailedCli" xml:space="preserve"><value>Could not start Codex</value></data>
+  <data name="Diagnostics_TimedOut" xml:space="preserve"><value>Timed out</value></data>
+  <data name="Diagnostics_Disconnected" xml:space="preserve"><value>Disconnected</value></data>
+  <data name="Diagnostics_SignIn" xml:space="preserve"><value>Sign-in required</value></data>
+  <data name="Diagnostics_Network" xml:space="preserve"><value>Network error</value></data>
+  <data name="Diagnostics_Throttled" xml:space="preserve"><value>Rate limited</value></data>
+  <data name="Diagnostics_Unsupported" xml:space="preserve"><value>Unsupported</value></data>
+  <data name="Diagnostics_Rejected" xml:space="preserve"><value>Request rejected</value></data>
+  <data name="Diagnostics_InvalidReply" xml:space="preserve"><value>Invalid response</value></data>
+  <data name="Diagnostics_CliHelp" xml:space="preserve"><value>Run codex --version in a terminal. Check the CLI installation and PATH, then reopen diagnostics.</value></data>
+  <data name="Diagnostics_OverrideHelp" xml:space="preserve"><value>Check STELLATIDE_CODEX_PATH. It should point to the Codex executable.</value></data>
+  <data name="Diagnostics_SignInHelp" xml:space="preserve"><value>Check your account in Codex, sign in and try again.</value></data>
+  <data name="Diagnostics_NetworkHelp" xml:space="preserve"><value>Check your network and proxy, then try again.</value></data>
+  <data name="Diagnostics_ThrottledHelp" xml:space="preserve"><value>Codex is limiting requests. Wait before retrying.</value></data>
+  <data name="Diagnostics_CodexHelp" xml:space="preserve"><value>Check the Codex CLI version and retry. If this persists, review the report below.</value></data>
+  <data name="Diagnostics_QuotaHelp" xml:space="preserve"><value>Check quota availability for the current account in Codex.</value></data>
+  <data name="Diagnostics_TrustHelp" xml:space="preserve"><value>Review StellaTide’s hooks in Codex. Trust them only if the commands match your installation.</value></data>
+  <data name="Diagnostics_HooksHelp" xml:space="preserve"><value>Review session monitoring in Settings → Run → Integration.</value></data>
 </root>

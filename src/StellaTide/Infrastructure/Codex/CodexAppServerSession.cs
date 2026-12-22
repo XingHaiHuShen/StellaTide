@@ -99,8 +99,12 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
         }
     }
 
+    internal Task<JsonRpcConnection> StartConnectionAsync(
+        ProcessStartInfo startInfo, string? fallback, CancellationToken cancellationToken) =>
+        StartConnectionAsync(startInfo, fallback, diagnostic: false, cancellationToken);
+
     internal async Task<JsonRpcConnection> StartConnectionAsync(
-        ProcessStartInfo startInfo, string? fallback, CancellationToken cancellationToken)
+        ProcessStartInfo startInfo, string? fallback, bool diagnostic, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var connection = new JsonRpcConnection();
@@ -111,13 +115,20 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
             connection.Start(startInfo);
             using var startupTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             startupTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-            await InitializeAsync(connection, startupTimeout.Token).ConfigureAwait(false);
+            await InitializeAsync(connection, diagnostic, startupTimeout.Token).ConfigureAwait(false);
             return connection;
         }
         catch (Exception ex)
         {
             Unsubscribe(connection);
-            await connection.DisposeAsync().ConfigureAwait(false);
+            if (diagnostic)
+            {
+                await DisposeDiagnosticConnectionAsync(connection).ConfigureAwait(false);
+            }
+            else
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
             // An npm update can replace the native binary between discovery and startup.
             // Only retry the handshake, never a usage request or a reset operation.
             if (fallback is null || cancellationToken.IsCancellationRequested ||
@@ -127,23 +138,37 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
             }
 
             DiagnosticMessage?.Invoke(this, "Native Codex startup failed. Retrying with the npm launcher.");
-            return await StartConnectionAsync(CodexProcessStartInfoFactory.Create(fallback), null, cancellationToken)
+            return await StartConnectionAsync(CodexProcessStartInfoFactory.Create(fallback), null, diagnostic, cancellationToken)
                 .ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task DisposeDiagnosticConnectionAsync(JsonRpcConnection connection)
+    {
+        // A third-party launcher can leave a child holding a pipe even when
+        // initialize fails. Keep the diagnostic bounded and preserve its result.
+        try
+        {
+            await connection.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or Win32Exception or TimeoutException or InvalidOperationException)
+        {
         }
     }
 
     private static async Task InitializeAsync(
         JsonRpcConnection connection,
+        bool diagnostic,
         CancellationToken cancellationToken)
     {
-        await connection.RequestAsync(
+        var hello = await connection.RequestAsync(
                 "initialize",
                 new
                 {
                     clientInfo = new
                     {
-                        name = "stellatide",
-                        title = "StellaTide",
+                        name = diagnostic ? "stellatide_diagnostic" : "stellatide",
+                        title = diagnostic ? "StellaTide Diagnostics" : "StellaTide",
                         version = typeof(CodexAppServerSession).Assembly
                             .GetName()
                             .Version?
@@ -158,6 +183,10 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
                 cancellationToken)
             .ConfigureAwait(false);
 
+        if (diagnostic && hello.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException("Invalid Codex initialization result.");
+        }
         await connection.NotifyAsync("initialized", new { }, cancellationToken).ConfigureAwait(false);
     }
 

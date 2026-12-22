@@ -7,6 +7,7 @@ using StellaTide.Infrastructure.Codex.Hooks;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
+using StellaTide.Views;
 
 namespace StellaTide;
 
@@ -23,6 +24,11 @@ internal static class Program
         if (CodexActivityCommandLine.IsCommandMode(args))
         {
             return CodexActivityCommandLine.RunAsync(args).GetAwaiter().GetResult();
+        }
+
+        if (WindowsDiagnostics.TryRun(args, Environment.ProcessPath, DiagnosticsWindow.Run) is { } diagnosticResult)
+        {
+            return diagnosticResult;
         }
 
         try

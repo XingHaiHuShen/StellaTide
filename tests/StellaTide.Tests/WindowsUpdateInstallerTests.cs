@@ -45,6 +45,32 @@ public sealed class WindowsUpdateInstallerTests : IDisposable
         Assert.Throws<IOException>(() => helper.VerifyPrepared(hashes));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void HelperKeepsDiagnosticsOutUntilStartupOrRollbackFinishes(bool starts)
+    {
+        var files = Prepare(out var hashes);
+        var helper = WindowsUpdateFiles.FromHelper(files.Helper);
+        Assert.Throws<IOException>(() => WindowsUpdateGate.JoinUpdate(helper.Target));
+        using var parent = WindowsUpdateGate.StartUpdate(files.Target);
+        Assert.Null(WindowsUpdateGate.TryStartDiagnostic(files.Target));
+        using (WindowsUpdateGate.JoinUpdate(helper.Target))
+        {
+            parent.Dispose();
+            Assert.Null(WindowsUpdateGate.TryStartDiagnostic(files.Target));
+            Assert.Equal(starts, helper.Apply(hashes, target =>
+            {
+                Assert.Null(WindowsUpdateGate.TryStartDiagnostic(target));
+                return starts;
+            }));
+            Assert.Null(WindowsUpdateGate.TryStartDiagnostic(files.Target));
+            Assert.Equal(starts ? "new StellaTide.exe" : "old StellaTide.exe", File.ReadAllText(files.Target));
+        }
+        using var diagnostic = WindowsUpdateGate.TryStartDiagnostic(files.Target);
+        Assert.NotNull(diagnostic);
+    }
+
     [Fact]
     public void RejectsMismatchedOrNonNewerDownloadsBeforeExtraction()
     {

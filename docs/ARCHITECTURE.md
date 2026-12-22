@@ -65,11 +65,13 @@ handles Codex read status independently.
 src/StellaTide.Core/         Platform-neutral .NET library
 ├── Domain/                  Quota, credits, weekly pace and daily token totals
 ├── Application/             Display selection, formatting, usage and token monitors
+├── Diagnostics/             Check results, CLI version, quota checks and safe report I/O
 ├── Infrastructure/          JSON-RPC, endpoint parsing and verified downloads
 └── Localization/, Resources/ Shared strings and labels
 src/StellaTide.Mac/          AppKit, Mac preferences, quota adapter and installer
 tools/StellaTide.MacCheck/   Standalone checker and Mac CLI discovery
 src/StellaTide/              Windows host
+├── Diagnostics/             Windows discovery, one-shot checks and report schema
 ├── Application/             Refresh scheduling, activity state and use cases
 │   ├── Plugins/             Typed sources, subscriptions and plugin selection
 │   └── Updates/             Release checks, download state and installer handoff
@@ -163,12 +165,38 @@ See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 
 ## Startup and data ownership
 
-`Program` handles activity hooks and the update helper before WPF startup. A launch from a temporary
+`Program` handles activity hooks, the update helper and [diagnostics](#local-diagnostics)
+before normal WPF startup. A normal launch from a temporary
 ZIP location copies the executable and embedded license to
 `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
 `LegacyPreferenceMigration` fills missing preferences from the eight supported settings
 in `%LOCALAPPDATA%\CodexUsageWidget`. `App` acquires StellaTide's single-instance mutex
 and wires the following independent paths.
+
+## Local diagnostics
+
+`StellaTide.exe --diagnose` starts [one lightweight window](../src/StellaTide/Views/DiagnosticsWindow.xaml.cs).
+It can read the language and theme preferences. It skips relocation, migration,
+the widget mutex, normal logs, account monitors, reset workers and update
+acknowledgments. Settings launches the same command. Only an explicit request
+creates a desktop shortcut. A missing executable or runtime can prevent either
+entry point from starting.
+
+[WindowsDiagnosticService](../src/StellaTide/Diagnostics/WindowsDiagnosticService.cs)
+starts with local checks. A separate user action starts a short-lived CLI
+with the widget's discovery, proxy and npm fallback rules. It checks the CLI
+version, initializes the connection, requests quota once and queries trust for
+configured hooks. It never queries thread contents or starts a model task.
+Trust and actual delivery are distinct. Live delivery remains untested by
+this check. Cancellation and shutdown drain the diagnostic connection.
+
+[CodexCheck](../src/StellaTide.Core/Diagnostics/CodexCheck.cs) classifies failures
+and summarizes quota windows. The Mac menu may consume the full result in memory.
+Only typed, validated reports reach [DiagnosticReportJson](../src/StellaTide.Core/Diagnostics/DiagnosticReportJson.cs).
+Each host has its own field allowlist and supplies its own version. Reports are
+limited to 4 KiB, previewed locally and saved exclusively to a new file.
+The Windows report is `StellaTide.Check/1`. The Mac app and standalone tool
+continue to use `StellaTide.MacCheck/arm64/1`.
 
 ## Data flow
 
@@ -315,6 +343,13 @@ or a minute after a manual result with no known deadline.
 
 The following describes Windows. The [Mac preview](#apple-silicon-preview)
 has a separate release feed and handoff.
+
+The [update gate](../src/StellaTide/Infrastructure/Windows/WindowsUpdateGate.cs)
+is a per-user named event for one executable path. Multiple diagnostic windows
+can hold it together. An update requires exclusive creation, and its helper
+keeps a handle through launch confirmation or rollback. A conflict keeps the
+verified download and asks the user to close diagnostics and retry. The
+gate disappears when the last handle closes.
 
 [`UpdateService`](../src/StellaTide/Application/Updates/UpdateService.cs) owns the state shared
 by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.

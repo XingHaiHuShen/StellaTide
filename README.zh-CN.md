@@ -53,6 +53,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | 让任务栏显示会话状态点 | [安装并信任 Codex 钩子](docs/ACTIVITY_DOTS.zh-CN.md#首次启用) |
 | 在 Obsidian 里读完 Claudian 回复后清除提醒 | [安装可选的 StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) |
 | 检查并安装星汐新版 | [设置 → 运行 → 更新](docs/USAGE.zh-CN.md#软件更新) |
+| 排查额度读取或会话提醒问题 | [运行诊断](docs/USAGE.zh-CN.md#运行诊断)（源码构建版） |
 | 从旧版迁移、构建便携版或排查用量问题 | [星汐使用指南](docs/USAGE.zh-CN.md) |
 
 ## 数据与隐私

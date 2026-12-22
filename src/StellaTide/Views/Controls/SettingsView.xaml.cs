@@ -206,6 +206,16 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     private void License_OnClick(object sender, RoutedEventArgs e) =>
         CheckLinkOpened(GitHubReleaseLauncher.TryOpenLicense());
 
+    private void RunDiagnostics_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!WindowsDiagnostics.TryLaunch())
+        {
+            System.Windows.MessageBox.Show(Window.GetWindow(this),
+                Strings.Get("Diagnostics_LaunchFailed"), Strings.Get("App_Name"),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void CheckLinkOpened(bool opened)
     {
         if (!opened)

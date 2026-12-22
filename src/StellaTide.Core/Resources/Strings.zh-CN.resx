@@ -353,4 +353,84 @@
   <data name="Taskbar_UsageUnavailable" xml:space="preserve"><value>Codex 用量当前不可用。</value></data>
   <data name="Taskbar_Remaining" xml:space="preserve"><value>{0}：剩余 {1}%</value></data>
   <data name="Taskbar_RemainingWithReset" xml:space="preserve"><value>{0}：剩余 {1}% · {2} 重置</value></data>
+  <data name="Update_CloseDiagnostics" xml:space="preserve"><value>请关闭星汐诊断窗口后重试，已校验的更新包会保留。</value></data>
+  <data name="Diagnostics_Title" xml:space="preserve"><value>星汐诊断</value></data>
+  <data name="Diagnostics_Launch" xml:space="preserve"><value>运行诊断</value></data>
+  <data name="Diagnostics_LaunchFailed" xml:space="preserve"><value>无法打开诊断窗口。请等待更新完成，或在解压目录运行 StellaTide.exe --diagnose。</value></data>
+  <data name="Diagnostics_Shortcut" xml:space="preserve"><value>创建桌面快捷方式</value></data>
+  <data name="Diagnostics_ShortcutCreated" xml:space="preserve"><value>已在桌面创建诊断快捷方式。</value></data>
+  <data name="Diagnostics_ShortcutFailed" xml:space="preserve"><value>无法创建快捷方式，仍可运行 StellaTide.exe --diagnose。</value></data>
+  <data name="Diagnostics_CheckingLocal" xml:space="preserve"><value>正在检查本机…</value></data>
+  <data name="Diagnostics_CheckedLocal" xml:space="preserve"><value>本机检查完成</value></data>
+  <data name="Diagnostics_Consent" xml:space="preserve"><value>点击「检查连接」将启动本机 Codex，读取一次额度并检查 Hook 信任状态。Codex 可能联网。</value></data>
+  <data name="Diagnostics_Check" xml:space="preserve"><value>检查连接</value></data>
+  <data name="Diagnostics_Checking" xml:space="preserve"><value>正在检查 Codex 连接…</value></data>
+  <data name="Diagnostics_Cancelling" xml:space="preserve"><value>正在取消…</value></data>
+  <data name="Diagnostics_Preview" xml:space="preserve"><value>预览报告</value></data>
+  <data name="Diagnostics_Save" xml:space="preserve"><value>保存报告…</value></data>
+  <data name="Diagnostics_PreviewTitle" xml:space="preserve"><value>报告预览</value></data>
+  <data name="Diagnostics_Back" xml:space="preserve"><value>返回检查</value></data>
+  <data name="Diagnostics_ReportNotice" xml:space="preserve"><value>以下是将要保存的全部内容。报告仅保存在本机，由你决定是否分享。</value></data>
+  <data name="Diagnostics_Saved" xml:space="preserve"><value>报告已保存在本机。</value></data>
+  <data name="Diagnostics_SaveError" xml:space="preserve"><value>无法保存报告。请在可写入的文件夹中换个文件名重试。</value></data>
+  <data name="Diagnostics_JSON" xml:space="preserve"><value>JSON 报告</value></data>
+  <data name="Diagnostics_Problem" xml:space="preserve"><value>有检查项需要处理</value></data>
+  <data name="Diagnostics_Error" xml:space="preserve"><value>无法完成检查，请关闭诊断窗口后重试。</value></data>
+  <data name="Diagnostics_Environment" xml:space="preserve"><value>运行环境</value></data>
+  <data name="Diagnostics_Install" xml:space="preserve"><value>星汐</value></data>
+  <data name="Diagnostics_Preferences" xml:space="preserve"><value>显示设置</value></data>
+  <data name="Diagnostics_NoFiles" xml:space="preserve"><value>尚未保存</value></data>
+  <data name="Diagnostics_Readable" xml:space="preserve"><value>文件可读</value></data>
+  <data name="Diagnostics_PreferencesHelp" xml:space="preserve"><value>请检查 %LOCALAPPDATA%\StellaTide 中显示设置文件的读取权限，并关闭占用文件的程序。</value></data>
+  <data name="Diagnostics_MultipleCli" xml:space="preserve"><value>多个入口</value></data>
+  <data name="Diagnostics_Portable" xml:space="preserve"><value>解压目录</value></data>
+  <data name="Diagnostics_Managed" xml:space="preserve"><value>本机应用目录</value></data>
+  <data name="Diagnostics_Temporary" xml:space="preserve"><value>临时目录</value></data>
+  <data name="Diagnostics_Unavailable" xml:space="preserve"><value>无法确认</value></data>
+  <data name="Diagnostics_Missing" xml:space="preserve"><value>未找到</value></data>
+  <data name="Diagnostics_InvalidOverride" xml:space="preserve"><value>指定路径无效</value></data>
+  <data name="Diagnostics_Override" xml:space="preserve"><value>指定路径</value></data>
+  <data name="Diagnostics_ManagedCli" xml:space="preserve"><value>Codex 安装目录</value></data>
+  <data name="Diagnostics_Proxy" xml:space="preserve"><value>代理</value></data>
+  <data name="Diagnostics_None" xml:space="preserve"><value>未检测到</value></data>
+  <data name="Diagnostics_EnvironmentProxy" xml:space="preserve"><value>环境变量</value></data>
+  <data name="Diagnostics_SystemProxy" xml:space="preserve"><value>系统设置</value></data>
+  <data name="Diagnostics_Connection" xml:space="preserve"><value>Codex 连接</value></data>
+  <data name="Diagnostics_Quota" xml:space="preserve"><value>额度读取</value></data>
+  <data name="Diagnostics_Hooks" xml:space="preserve"><value>会话监测</value></data>
+  <data name="Diagnostics_Unchecked" xml:space="preserve"><value>尚未检查</value></data>
+  <data name="Diagnostics_Skipped" xml:space="preserve"><value>已跳过</value></data>
+  <data name="Diagnostics_Ready" xml:space="preserve"><value>握手成功</value></data>
+  <data name="Diagnostics_FiveHours" xml:space="preserve"><value>5 小时额度</value></data>
+  <data name="Diagnostics_Weekly" xml:space="preserve"><value>每周额度</value></data>
+  <data name="Diagnostics_Other" xml:space="preserve"><value>其他周期</value></data>
+  <data name="Diagnostics_NoGeneralQuota" xml:space="preserve"><value>未返回通用额度</value></data>
+  <data name="Diagnostics_CanRead" xml:space="preserve"><value>额度读取正常</value></data>
+  <data name="Diagnostics_OnlyWeekly" xml:space="preserve"><value>本次仅返回每周额度，缺少 5 小时额度也可以正常使用。</value></data>
+  <data name="Diagnostics_NotInstalled" xml:space="preserve"><value>尚未配置</value></data>
+  <data name="Diagnostics_Disabled" xml:space="preserve"><value>已禁用</value></data>
+  <data name="Diagnostics_UpdateRequired" xml:space="preserve"><value>需要更新</value></data>
+  <data name="Diagnostics_Configured" xml:space="preserve"><value>已配置 · 信任待查</value></data>
+  <data name="Diagnostics_Trusted" xml:space="preserve"><value>已配置且受信任</value></data>
+  <data name="Diagnostics_Pending" xml:space="preserve"><value>等待信任</value></data>
+  <data name="Diagnostics_Modified" xml:space="preserve"><value>信任后有改动</value></data>
+  <data name="Diagnostics_Delivery" xml:space="preserve"><value>尚未验证事件送达。可启动一次新任务确认会话提醒。</value></data>
+  <data name="Diagnostics_LaunchFailedCli" xml:space="preserve"><value>Codex 启动失败</value></data>
+  <data name="Diagnostics_TimedOut" xml:space="preserve"><value>请求超时</value></data>
+  <data name="Diagnostics_Disconnected" xml:space="preserve"><value>连接中断</value></data>
+  <data name="Diagnostics_SignIn" xml:space="preserve"><value>需要登录</value></data>
+  <data name="Diagnostics_Network" xml:space="preserve"><value>网络错误</value></data>
+  <data name="Diagnostics_Throttled" xml:space="preserve"><value>请求受限</value></data>
+  <data name="Diagnostics_Unsupported" xml:space="preserve"><value>不支持此接口</value></data>
+  <data name="Diagnostics_Rejected" xml:space="preserve"><value>请求被拒绝</value></data>
+  <data name="Diagnostics_InvalidReply" xml:space="preserve"><value>响应格式异常</value></data>
+  <data name="Diagnostics_CliHelp" xml:space="preserve"><value>请在终端运行 codex --version，检查 CLI 安装和 PATH 环境变量后重新打开诊断。</value></data>
+  <data name="Diagnostics_OverrideHelp" xml:space="preserve"><value>请检查 STELLATIDE_CODEX_PATH 是否指向可用的 Codex 程序。</value></data>
+  <data name="Diagnostics_SignInHelp" xml:space="preserve"><value>请在 Codex 中核对账号，登录后重试。</value></data>
+  <data name="Diagnostics_NetworkHelp" xml:space="preserve"><value>请检查网络和代理设置后重试。</value></data>
+  <data name="Diagnostics_ThrottledHelp" xml:space="preserve"><value>Codex 正在限制请求，请稍后再试。</value></data>
+  <data name="Diagnostics_CodexHelp" xml:space="preserve"><value>请核对 Codex CLI 版本后重试。若仍然失败，可预览报告进一步排查。</value></data>
+  <data name="Diagnostics_QuotaHelp" xml:space="preserve"><value>请在 Codex 中核对当前账号是否有可用的通用额度。</value></data>
+  <data name="Diagnostics_TrustHelp" xml:space="preserve"><value>请在 Codex 中核对星汐 Hook 的命令与安装位置，确认一致后再信任。</value></data>
+  <data name="Diagnostics_HooksHelp" xml:space="preserve"><value>请在「设置 → 运行 → 集成」中检查会话监测配置。</value></data>
 </root>

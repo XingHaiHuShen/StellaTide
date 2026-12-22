@@ -26,7 +26,11 @@ internal static class CodexProcessStartInfoFactory
         return (Create(command), null);
     }
 
-    internal static ProcessStartInfo Create(string executable)
+    internal static ProcessStartInfo Create(string executable) => Create(executable, "app-server");
+
+    internal static ProcessStartInfo CreateVersionCommand(string executable) => Create(executable, "--version");
+
+    private static ProcessStartInfo Create(string executable, string argument)
     {
         var isCommandScript = executable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
                               executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
@@ -35,11 +39,7 @@ internal static class CodexProcessStartInfoFactory
             ? CreateCommandScriptStartInfo(executable)
             : new ProcessStartInfo(executable);
 
-        if (!isCommandScript)
-        {
-            info.ArgumentList.Add("app-server");
-        }
-
+        info.ArgumentList.Add(argument);
         info.UseShellExecute = false;
         info.RedirectStandardInput = true;
         info.RedirectStandardOutput = true;
@@ -52,32 +52,37 @@ internal static class CodexProcessStartInfoFactory
         return info;
     }
 
+    internal static bool HasEnvironmentProxy =>
+        ProxyVariables.Any(name => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)));
+
+    internal static bool HasSystemProxy => ReadSystemProxy() is not null;
+
     private static void ApplySystemProxy(ProcessStartInfo info)
     {
         // The Rust CLI does not automatically inherit Windows Internet Settings.
         // Respect explicit proxy variables and apply the system proxy only to this child.
-        if (ProxyVariables
-            .Any(name => info.Environment.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)))
+        if (!HasEnvironmentProxy && ReadSystemProxy() is { } uri)
         {
-            return;
+            info.Environment["HTTPS_PROXY"] = uri.AbsoluteUri;
+            info.Environment["HTTP_PROXY"] = uri.AbsoluteUri;
         }
+    }
+
+    private static Uri? ReadSystemProxy()
+    {
         using var settings = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
         if (settings?.GetValue("ProxyEnable") is not int enabled || enabled != 1 ||
             settings.GetValue("ProxyServer") is not string proxy || string.IsNullOrWhiteSpace(proxy))
         {
-            return;
+            return null;
         }
         if (proxy.Contains('=', StringComparison.Ordinal))
         {
             proxy = proxy.Split(';').Select(part => part.Split('=', 2))
                 .FirstOrDefault(pair => pair.Length == 2 && pair[0].Equals("https", StringComparison.OrdinalIgnoreCase))?[1] ?? string.Empty;
         }
-        if (Uri.TryCreate(proxy.Contains("://", StringComparison.Ordinal) ? proxy : "http://" + proxy, UriKind.Absolute, out var uri) &&
-            uri.Scheme is "http" or "https" or "socks5")
-        {
-            info.Environment["HTTPS_PROXY"] = uri.AbsoluteUri;
-            info.Environment["HTTP_PROXY"] = uri.AbsoluteUri;
-        }
+        return Uri.TryCreate(proxy.Contains("://", StringComparison.Ordinal) ? proxy : "http://" + proxy, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "http" or "https" or "socks5" ? uri : null;
     }
 
     private static ProcessStartInfo CreateCommandScriptStartInfo(string executable)
@@ -88,7 +93,6 @@ internal static class CodexProcessStartInfoFactory
         info.ArgumentList.Add("/c");
         info.ArgumentList.Add("call");
         info.ArgumentList.Add(executable);
-        info.ArgumentList.Add("app-server");
         return info;
     }
 }

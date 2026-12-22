@@ -150,6 +150,7 @@ public sealed class TaskbarSettingsMenuTests
                 Assert.Equal(ThemePreference.Light, changedPreference);
                 VerifyPanelScrollBars(liveSettings);
                 VerifyUpdateAndAutoReset(liveSettings);
+                DiagnosticsWindowChecks.Verify(liveSettings);
 
                 var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
@@ -409,6 +410,11 @@ public sealed class TaskbarSettingsMenuTests
         Show(UpdatePhase.Ready);
         Assert.Equal(Visibility.Collapsed, progress.Visibility);
         Assert.Equal("Restart and update", button.Content);
+        var waiting = UpdateCardViewModel.Create(new UpdateState(UpdatePhase.Ready, package) { DiagnosticsOpen = true },
+            new Version(1, 1, 0), "GitHub", true);
+        Assert.Equal(Strings.Get("Update_CloseDiagnostics"), waiting.Detail);
+        Assert.Equal(UpdateAction.Restart, waiting.Action);
+        view.ShowUpdate(waiting);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Installing);
         Assert.Equal(Visibility.Collapsed, button.Visibility);

@@ -44,6 +44,8 @@ jobs:
           $temp = Join-Path ([IO.Path]::GetTempPath()) 'StellaTide.zip.tmp'
           New-Item -ItemType Directory -Path $temp | Out-Null
           Copy-Item -LiteralPath "$build\StellaTide.exe" -Destination $temp
+          .\tests\DiagnosticsStartup.Tests.ps1 -Directory $temp
+          if (Test-Path "$data\app") { throw 'Diagnostics must not relocate a temporary copy.' }
           $expectedStarts = 0
           foreach ($source in $build, $temp) {
             $expectedStarts++

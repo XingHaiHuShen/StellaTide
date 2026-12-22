@@ -634,6 +634,10 @@
                             <Border Style="{StaticResource PreferenceDivider}" />
                             <TextBlock x:Name="AboutPrivacy" Text="{localization:Loc Settings_AboutPrivacy}"
                                        TextWrapping="Wrap" Margin="0,8,0,9" Style="{StaticResource SupportingText}" />
+                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <Button x:Name="RunDiagnostics" Content="{localization:Loc Diagnostics_Launch}"
+                                    Style="{StaticResource DialogButton}" HorizontalAlignment="Left"
+                                    Margin="0,9" Click="RunDiagnostics_OnClick" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

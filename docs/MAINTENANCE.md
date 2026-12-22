@@ -21,6 +21,20 @@ See [decisions](DECISIONS.md) before removing a safeguard.
 
 ### Read-only diagnostics
 
+Start with [Run diagnostics](USAGE.md#run-diagnostics) on Windows. Try the
+standalone entry from a stable installation and from an isolated temporary
+copy. The latter must leave the normal installation untouched. The CI
+[startup test](../tests/DiagnosticsStartup.Tests.ps1) uses a synthetic CLI and a
+fresh directory. Check local discovery before consenting to a connection.
+Distinguish skipped checks, unavailable configuration, a trust failure and
+an untested delivery path. Close the window while a read is pending and
+verify the synthetic process exits. With diagnostics open, check that
+restarting an update preserves the download and permits a later retry.
+
+Use [synthetic responses](../tests/StellaTide.Tests/WindowsDiagnosticServiceTests.cs)
+for parser failures. Never attach real exports to public tests or issues.
+The following developer script has broader access than the built-in tool.
+
 Use PowerShell 7 from the repository root. Replace the placeholder with the full
 path to the native `codex.exe`. The diagnostic launches that binary directly, so
 an npm `codex.cmd` shim will not work here.
