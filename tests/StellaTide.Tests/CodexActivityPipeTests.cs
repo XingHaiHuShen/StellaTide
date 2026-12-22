@@ -25,8 +25,7 @@ public sealed class CodexActivityPipeTests
     public async Task PowerShellPermissionHookSendsOnlyIdsAndTimeAndNeverDecides()
     {
         var name = UniquePipeName();
-        await using var pipe = new NamedPipeServerStream(
-            name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await using var pipe = CreateServer(name);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var connection = pipe.WaitForConnectionAsync(timeout.Token);
         var command = CodexActivityHookBridge.BuildPermissionCommand(name);
@@ -34,16 +33,17 @@ public sealed class CodexActivityPipeTests
         Assert.DoesNotContain("WriteAllText", command, StringComparison.Ordinal);
         var run = RunPermissionHookAsync(command);
         await connection;
+        // The hook must be able to finish before the receiving thread gets to read.
+        var result = await run;
+        Assert.Equal(0, result.Exit);
+        Assert.Empty(result.Output);
+        Assert.Empty(result.Error);
         var prefix = new byte[sizeof(int)];
         await pipe.ReadExactlyAsync(prefix, timeout.Token);
         var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
         Assert.InRange(length, 1, 4096);
         var data = new byte[length];
         await pipe.ReadExactlyAsync(data, timeout.Token);
-        var result = await run;
-        Assert.Equal(0, result.Exit);
-        Assert.Empty(result.Output);
-        Assert.Empty(result.Error);
         using var payload = JsonDocument.Parse(data);
         var root = payload.RootElement;
         Assert.Equal(4, root.EnumerateObject().Count());
@@ -232,7 +232,7 @@ public sealed class CodexActivityPipeTests
         var name = UniquePipeName();
         var signal = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "short", "turn");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using (var server = OpenServer())
+        using (var server = CreateServer(name))
         {
             using (var early = CreateClient(name))
             {
@@ -251,15 +251,12 @@ public sealed class CodexActivityPipeTests
                 await CodexActivityPipeSignalSource.ReadClientAsync(server, timeout.Token));
         }
 
-        using var next = OpenServer();
+        using var next = CreateServer(name);
         var accepted = CodexActivityPipeSignalSource.WaitForClientAsync(next, timeout.Token);
         using var client = CreateClient(name);
         await client.ConnectAsync(timeout.Token);
         await accepted;
         Assert.True(next.IsConnected);
-
-        NamedPipeServerStream OpenServer() => new(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 4096);
     }
 
     [Fact]
@@ -286,6 +283,11 @@ public sealed class CodexActivityPipeTests
     }
 
     private static string UniquePipeName() => $"StellaTide.Tests.{Guid.NewGuid():N}";
+
+    // Match the widget's 4 KiB buffers so a short-lived writer can leave a complete frame.
+    private static NamedPipeServerStream CreateServer(string name) => new(
+        name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 4096);
 
     private static NamedPipeClientStream CreateClient(string pipeName) => new(
         ".",
