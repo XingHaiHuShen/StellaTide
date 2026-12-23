@@ -170,10 +170,9 @@ If Windows can't decrypt the saved token, GitHub rejects it as invalid or the re
 
 ### Run diagnostics
 
-Open **Settings → Run → About → Run diagnostics**. The window can also
-open on its own. From PowerShell in the extracted folder, run
-`.\StellaTide.exe --diagnose`. This entry is available in the source
-build and is absent from the v1.2.3 download.
+Starting with v1.3.0, open **Settings → Run → About → Run diagnostics**.
+If the widget won't open, run `.\StellaTide.exe --diagnose` in PowerShell
+from the extracted folder to start diagnostics on its own.
 
 1. Opening the window checks the installation, access to saved display
    settings, CLI source, proxy and hook configuration. **Multiple paths**
