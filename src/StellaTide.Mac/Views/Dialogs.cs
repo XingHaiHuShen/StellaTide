@@ -59,6 +59,16 @@ internal static class Dialogs
         }
     }
 
+    internal static void DownloadInBrowser(Uri download)
+    {
+        var url = Get(Class("NSURL"), "URLWithString:", Str(download.AbsoluteUri));
+        if (url == 0 || !Flag(Get(Class("NSWorkspace"), "sharedWorkspace"), "openURL:", url))
+        {
+            Alert("StellaTide", Text("无法打开浏览器。请稍后重试下载。",
+                "Could not open the browser. Retry the download later."), Text("好", "OK"));
+        }
+    }
+
     internal static void Reveal(string path)
     {
         var workspace = Get(Class("NSWorkspace"), "sharedWorkspace");

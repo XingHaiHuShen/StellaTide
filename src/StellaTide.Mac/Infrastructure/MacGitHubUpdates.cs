@@ -192,13 +192,13 @@ internal sealed class MacGitHubUpdates : IDisposable
     }
 
     internal Task DownloadAsync(UpdateRelease release, string destination, IProgress<long>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<long>? onRetry = null)
     {
         ValidateSource(release);
         return UpdatePackageDownloader.DownloadAsync(_client, release, destination, progress,
             static uri => uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com" &&
                 uri.AbsolutePath.StartsWith("/github-production-release-asset/", StringComparison.Ordinal),
-            cancellationToken, _commit);
+            cancellationToken, _commit, retryOnce: true, onRetry: onRetry);
     }
 
     public void Dispose() => _client.Dispose();

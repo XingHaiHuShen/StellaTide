@@ -58,6 +58,50 @@ public sealed class UpdatePanelTests
     }
 
     [Fact]
+    public void WaitingForTheFirstBytesLooksDifferentFromAnActiveSlowTransfer()
+    {
+        var waiting = Build(new(UpdateStage.Downloading, Offer));
+        var started = Build(new(UpdateStage.Downloading, Offer, 0));
+        var progress = started.ProgressOnlyChange(waiting);
+        Assert.Contains("<1%", progress);
+        Assert.DoesNotContain('%', Assert.Single(waiting.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
+        Assert.True(Button(waiting, Command.CancelDownload).Enabled);
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "用浏览器下载", "重试下载", "正在重连")]
+    [InlineData("en-US", "Use browser", "Retry download", "Reconnecting")]
+    public void BrowserDownloadIsOnlyOfferedForANetworkFailureWithAVerifiedSource(
+        string language, string browser, string retry, string reconnecting)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var active = Build(new(UpdateStage.Downloading, Offer, 30));
+            var reconnect = Build(new(UpdateStage.Downloading, Offer, 30, Reconnecting: true));
+            Assert.Contains(reconnecting, reconnect.ProgressOnlyChange(active));
+            Assert.Contains("30%", reconnect.ProgressOnlyChange(active));
+            Assert.True(Button(reconnect, Command.CancelDownload).Enabled);
+            var failed = Build(new(UpdateStage.NetworkError, Offer));
+            Assert.Equal(browser, Button(failed, Command.BrowserDownload).Name);
+            Assert.Equal(retry, Button(failed, Command.Download).Name);
+            Assert.True(Button(failed, Command.CheckUpdates).Enabled);
+            Assert.Contains(failed.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning &&
+                c.Value.Contains(Offer.Version.ToString(), StringComparison.Ordinal));
+            foreach (var stage in Enum.GetValues<UpdateStage>())
+            {
+                var state = new UpdateState(stage, stage == UpdateStage.NetworkError ? null : Offer);
+                Assert.DoesNotContain(Build(state).Parts.OfType<Control>(), c => c.Action == Command.BrowserDownload);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Fact]
     public void ManualChecksAndCancelStaySeparateFromQuotaAndFromStartupPreference()
     {
         var idle = Build(new());

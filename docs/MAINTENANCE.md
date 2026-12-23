@@ -171,6 +171,14 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   alone after verification. Leave the app running until clicked. From a
   writable folder, check the system prompt, new version, single status
   item, retained preferences, quota refresh and absence of a dot.
+- If a check succeeds but the ZIP stalls, record the two versions, last
+  progress and message. The check uses `api.github.com`. The ZIP uses
+  `github.com` and may redirect to `release-assets.githubusercontent.com`
+  or `objects.githubusercontent.com`. Keep signed URLs out of reports.
+  Verify one reconnect, cancellation during reconnect and the browser
+  option after a failed download. The [download tests](../tests/StellaTide.Core.Tests/UpdatePackageDownloaderTests.cs)
+  simulate interrupted streams, fresh redirects, range validation and
+  whole-file integrity. The Codex diagnostic does not test GitHub.
 - On a disposable copy, decline launch if prompted. Check the old app is
   back in place and still running. Verify **Show in Finder** reveals the
   ZIP after rollback or a read-only install. Alter a test ZIP before

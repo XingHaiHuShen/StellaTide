@@ -73,7 +73,9 @@ internal static class PopoverCheck
                 foreach (var locale in new[] { "en-US", "zh-CN" })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
-                    foreach (var stage in new[] { UpdateStage.Downloaded, UpdateStage.Installing, UpdateStage.ManualInstall,
+                    pages.Add(PanelLayout.Build(quota, reading, true, null, false,
+                        new UpdateState(UpdateStage.Downloading, release, 37, Reconnecting: true)));
+                    foreach (var stage in new[] { UpdateStage.NetworkError, UpdateStage.Downloaded, UpdateStage.Installing, UpdateStage.ManualInstall,
                         UpdateStage.RecoveryRequired, UpdateStage.VerificationFailed })
                         pages.Add(PanelLayout.Build(quota, reading, true, null, false,
                             new UpdateState(stage, release, Issue: InstallIssue.Launch)));
@@ -120,8 +122,9 @@ internal static class PopoverCheck
                             Assert.Equal(toggle.Checked == true, Get(child, "state") == 1);
                             Assert.Equal(toggle.Enabled, Flag(child, "isEnabled"));
                             break;
-                        case Control { Action: Command.RestartUpdate or Command.ShowInFinder } action:
+                        case Control { Action: Command.RestartUpdate or Command.ShowInFinder or Command.Download or Command.BrowserDownload } action:
                             Assert.Equal(action.Name, Managed(Get(child, "title")));
+                            Assert.Equal((int)action.Action, (int)Get(child, "tag"));
                             Assert.Equal(action.Enabled, Flag(child, "isEnabled"));
                             Assert.True(ReadSize(child, Sel("intrinsicContentSize")).X <= action.Bounds.Width,
                                 $"Button label does not fit: {action.Name}");
