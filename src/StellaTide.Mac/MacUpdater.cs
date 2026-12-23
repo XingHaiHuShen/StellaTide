@@ -13,8 +13,8 @@ internal enum UpdateStage
 
 internal enum InstallIssue { None, Location, Preparation, Launch }
 internal sealed record InstallResult(UpdateStage Stage, string? RecoveryFolder = null, InstallIssue Issue = InstallIssue.None);
-internal sealed record UpdateState(UpdateStage Stage = UpdateStage.Idle, UpdateRelease? Release = null, int Percent = 0,
-    InstallIssue Issue = InstallIssue.None)
+internal sealed record UpdateState(UpdateStage Stage = UpdateStage.Idle, UpdateRelease? Release = null, int? Percent = null,
+    InstallIssue Issue = InstallIssue.None, bool Reconnecting = false)
 {
     internal bool HandingOff => Stage is UpdateStage.Installing or UpdateStage.Installed;
 }
@@ -33,6 +33,9 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
     private string? _finderPath;
 
     internal UpdateState State => _state;
+    // CheckAsync creates this URI from the validated version. Never pass a signed redirect to the browser.
+    internal Uri? BrowserDownload => _state is { Stage: UpdateStage.NetworkError, Release: { } release }
+        ? release.DownloadUri : null;
     internal string? FinderPath { get { lock (_gate) return _finderPath; } }
     internal event Action? Changed;
 
@@ -107,7 +110,8 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
                 // Never trust or overwrite an earlier download, including a broken symlink.
                 if (Path.Exists(path))
                     path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)}-{Path.GetRandomFileName()[..8]}.zip");
-                await source.DownloadAsync(release, path, new TransferProgress(this, release.Size), token)
+                var progress = new TransferProgress(this, release.Size);
+                await source.DownloadAsync(release, path, progress, token, progress.Reconnect)
                     .ConfigureAwait(false);
                 verified = path;
                 next = new(UpdateStage.Downloaded, release);
@@ -146,13 +150,16 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
     // Process progress synchronously, so a late callback cannot replace a final result.
     private sealed class TransferProgress(MacUpdater owner, long size) : IProgress<long>
     {
-        public void Report(long value)
+        public void Report(long value) => Update(value, reconnecting: false);
+        internal void Reconnect(long offset) => Update(offset, reconnecting: true);
+
+        private void Update(long value, bool reconnecting)
         {
             lock (owner._gate)
             {
-                var percent = (int)(100 * value / size);
-                if (owner._stopping || percent == owner._state.Percent) return;
-                owner._state = owner._state with { Percent = percent };
+                int? percent = value > 0 ? (int)(100 * value / size) : null;
+                if (owner._stopping || (percent == owner._state.Percent && reconnecting == owner._state.Reconnecting)) return;
+                owner._state = owner._state with { Percent = percent, Reconnecting = reconnecting };
                 owner.Changed?.Invoke();
             }
         }

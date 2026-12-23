@@ -133,6 +133,16 @@ gear. Settings displays the current language's plain-text change list.
 The two platforms share the release descriptor, [notes parser](../src/StellaTide.Core/Infrastructure/Updates/GitHubReleaseNotes.cs)
 and [verified downloader](../src/StellaTide.Core/Infrastructure/Updates/UpdatePackageDownloader.cs).
 Mac downloads require a click and an exact tagged arm64 asset URL.
+Only Mac opts into one retry for transient failures within the same 15-minute
+download. A stalled body read times out after 45 seconds. The retry starts
+from the original URL and validates any new redirect. It requests the
+remaining bytes of the open temporary file. A 206 must cover exactly that
+range. A full 200 resets the file and hash. In both cases the complete size
+and SHA-256 must match the original release before publication. Cancellation
+and failure discard the partial file. After a network failure a separate
+click can open the original public ZIP URL in the browser for manual
+installation. The app never imports a browser download.
+
 [DownloadDestination](../src/StellaTide.Mac/Infrastructure/AppKit/DownloadDestination.cs)
 sets and reads back the macOS download quarantine on the verified temporary
 file, then renames it exclusively in Downloads. The path stays in memory.

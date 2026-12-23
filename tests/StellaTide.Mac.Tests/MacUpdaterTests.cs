@@ -60,6 +60,7 @@ public sealed class MacUpdaterTests : IDisposable
         await updater.CheckAsync();
         Assert.Equal(expected, updater.State.Stage.ToString());
         Assert.Null(updater.State.Release);
+        Assert.Null(updater.BrowserDownload);
         await updater.DownloadAsync();
         Assert.Equal(2, handler.Requests);
         await updater.CheckAsync();
@@ -139,6 +140,7 @@ public sealed class MacUpdaterTests : IDisposable
         {
             1 => Preview(Newer),
             2 => corrupt ? Download([4, 3, 2, 1]) : new(HttpStatusCode.ServiceUnavailable),
+            3 when !corrupt => new(HttpStatusCode.ServiceUnavailable),
             _ => Download(Payload)
         });
         await using var updater = Create(handler);
@@ -148,13 +150,146 @@ public sealed class MacUpdaterTests : IDisposable
         await updater.RestartAsync();
         Assert.Equal(new UpdateState(corrupt ? UpdateStage.VerificationFailed : UpdateStage.NetworkError, offer),
             updater.State);
+        Assert.Equal(corrupt ? null : offer!.DownloadUri, updater.BrowserDownload);
+        Assert.Equal(corrupt ? 2 : 3, handler.Requests);
         Assert.Null(updater.FinderPath);
         Assert.Empty(_folder.GetFileSystemInfos());
         await updater.DownloadAsync();
         Assert.Equal(UpdateStage.Downloaded, updater.State.Stage);
-        Assert.Equal(3, handler.Requests);
+        Assert.Equal(corrupt ? 3 : 4, handler.Requests);
+        Assert.Null(updater.BrowserDownload);
         Assert.Null(updater.FinderPath);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
+    }
+
+    [Fact]
+    public async Task BrokenResponseStreamIsADownloadErrorAndNotADiskFailure()
+    {
+        using var handler = new Handler(call => call == 1 ? Preview(Newer) :
+            new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedTransfer()) });
+        await using var updater = Create(handler);
+        await updater.CheckAsync();
+        var offer = updater.State.Release;
+        Assert.Null(updater.BrowserDownload);
+        await updater.DownloadAsync().WaitAsync(WaitLimit);
+        Assert.Equal(new UpdateState(UpdateStage.NetworkError, offer), updater.State);
+        Assert.Equal(3, handler.Requests);
+        Assert.Equal($"https://github.com/XingHaiHuShen/StellaTide/releases/download/mac-v{Newer}/{MacGitHubUpdates.Package(Newer)}",
+            updater.BrowserDownload?.OriginalString);
+        Assert.Null(updater.FinderPath);
+        Assert.Empty(_folder.GetFileSystemInfos());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetriesOnceFromTheFirstMissingByteEvenWithoutContentLength(bool reset)
+    {
+        using var handler = new Handler(call =>
+        {
+            if (call == 1) return Preview(Newer);
+            if (call == 2)
+            {
+                if (reset) return new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedTransfer()) };
+                var shortBody = Download(Payload[..2]);
+                shortBody.Content.Headers.ContentLength = null;
+                return shortBody;
+            }
+
+            var tail = Download(Payload[2..]);
+            tail.StatusCode = HttpStatusCode.PartialContent;
+            tail.Content.Headers.ContentRange = new(2, 3, 4);
+            return tail;
+        });
+        await using var updater = Create(handler);
+        var states = new List<UpdateState>();
+        updater.Changed += () => states.Add(updater.State);
+        await updater.CheckAsync();
+        await updater.DownloadAsync().WaitAsync(WaitLimit);
+        Assert.Equal(50, Assert.Single(states, s => s.Reconnecting).Percent);
+        Assert.Equal(UpdateStage.Downloaded, updater.State.Stage);
+        Assert.Null(updater.BrowserDownload);
+        Assert.Equal(3, handler.Requests);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
+    }
+
+    [Fact]
+    public async Task CancellingWhileReconnectingStopsTheSecondRequest()
+    {
+        using var handler = new Handler(call => call == 1 ? Preview(Newer) :
+            new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedTransfer()) });
+        await using var updater = Create(handler);
+        var cancelled = false;
+        updater.Changed += () =>
+        {
+            if (!updater.State.Reconnecting) return;
+            updater.CancelDownload();
+            cancelled = true;
+        };
+        await updater.CheckAsync();
+        await updater.DownloadAsync().WaitAsync(WaitLimit);
+        Assert.True(cancelled);
+        Assert.Equal(UpdateStage.Available, updater.State.Stage);
+        Assert.Equal(2, handler.Requests);
+        Assert.Null(updater.BrowserDownload);
+        Assert.Empty(_folder.GetFileSystemInfos());
+    }
+
+    [Fact]
+    public async Task TimeoutBeforeTheFirstByteRestartsTheDownloadOnce()
+    {
+        using var handler = new Handler(call => call switch
+        {
+            1 => Preview(Newer),
+            2 => throw new OperationCanceledException(),
+            _ => Download(Payload)
+        });
+        await using var updater = Create(handler);
+        var states = new List<UpdateState>();
+        updater.Changed += () => states.Add(updater.State);
+        await updater.CheckAsync();
+        await updater.DownloadAsync().WaitAsync(WaitLimit);
+        Assert.Null(Assert.Single(states, s => s.Reconnecting).Percent);
+        Assert.Equal(UpdateStage.Downloaded, updater.State.Stage);
+        Assert.Equal(3, handler.Requests);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task HonorsPermanentFailuresAndRetryAfter(HttpStatusCode code)
+    {
+        using var handler = new Handler(call =>
+        {
+            if (call == 1) return Preview(Newer);
+            var response = new HttpResponseMessage(code);
+            if (code == HttpStatusCode.ServiceUnavailable) response.Headers.RetryAfter = new(TimeSpan.FromMinutes(5));
+            return response;
+        });
+        await using var updater = Create(handler);
+        await updater.CheckAsync();
+        await updater.DownloadAsync().WaitAsync(WaitLimit);
+        Assert.Equal(UpdateStage.NetworkError, updater.State.Stage);
+        Assert.Equal(2, handler.Requests);
+        Assert.Equal(updater.State.Release!.DownloadUri, updater.BrowserDownload);
+        Assert.Empty(_folder.GetFileSystemInfos());
+    }
+
+    [Fact]
+    public async Task QuarantineFailureRemainsASaveError()
+    {
+        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        await using var updater = Create(handler, (_, _, _) => throw new IOException("synthetic private path"));
+        await updater.CheckAsync();
+        await updater.DownloadAsync();
+        Assert.Equal(UpdateStage.SaveFailed, updater.State.Stage);
+        Assert.Null(updater.BrowserDownload);
+        Assert.Equal(2, handler.Requests);
+        Assert.Null(updater.FinderPath);
+        Assert.Empty(_folder.GetFileSystemInfos());
     }
 
     [Fact]
@@ -226,11 +361,12 @@ public sealed class MacUpdaterTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CancelOrQuitCleansUpAnInProgressTransferWithoutRevealingIt(bool quit)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task CancelOrQuitCleansUpAnInProgressTransferWithoutRevealingIt(bool quit, bool resetOnCancel)
     {
-        using var stream = new PausedTransfer();
+        using var stream = new PausedTransfer(resetOnCancel);
         using var handler = new Handler(call => call switch
         {
             1 => Preview(Newer),
@@ -263,6 +399,7 @@ public sealed class MacUpdaterTests : IDisposable
             await download.WaitAsync(WaitLimit);
         }
         Assert.Null(updater.FinderPath);
+        Assert.Null(updater.BrowserDownload);
         Assert.Empty(_folder.GetFileSystemInfos());
         Assert.Equal(2, handler.Requests);
         if (quit)
@@ -487,7 +624,14 @@ public sealed class MacUpdaterTests : IDisposable
             respond(Interlocked.Increment(ref _requests), cancellationToken);
     }
 
-    private sealed class PausedTransfer() : MemoryStream(Payload, writable: false)
+    private sealed class InterruptedTransfer() : MemoryStream(Payload, writable: false)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Position == 0 ? base.ReadAsync(buffer[..(Payload.Length / 2)], cancellationToken) :
+                throw new IOException("synthetic connection reset");
+    }
+
+    private sealed class PausedTransfer(bool resetOnCancel) : MemoryStream(Payload, writable: false)
     {
         internal TaskCompletionSource Paused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -495,8 +639,15 @@ public sealed class MacUpdaterTests : IDisposable
         {
             if (Position == 0) return await base.ReadAsync(buffer[..(Payload.Length / 2)], cancellationToken);
             Paused.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            return 0;
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return 0;
+            }
+            catch (OperationCanceledException) when (resetOnCancel)
+            {
+                throw new IOException("Connection closed during cancellation.");
+            }
         }
     }
 }

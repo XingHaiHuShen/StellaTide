@@ -300,6 +300,9 @@ internal sealed class MenuApplication : IDisposable
             case Command.Download:
                 _ = _updates.DownloadAsync();
                 break;
+            case Command.BrowserDownload:
+                if (_updates.BrowserDownload is { } download) Dialogs.DownloadInBrowser(download);
+                break;
             case Command.CancelDownload:
                 _updates.CancelDownload();
                 break;

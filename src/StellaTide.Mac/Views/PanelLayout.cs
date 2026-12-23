@@ -7,7 +7,7 @@ internal enum Command
 {
     Refresh = 1, Settings, ChooseCli, Automatic, Export, Quit,
     FiveHours, Weekly, Lowest, Icon, CheckUpdates, CheckOnLaunch, Download, CancelDownload,
-    RestartUpdate, ShowInFinder
+    RestartUpdate, ShowInFinder, BrowserDownload
 }
 
 internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress }
@@ -186,6 +186,9 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         string status = update.Stage switch
         {
             UpdateStage.Current => Text("暂无更新的 Mac 试用版。", "No newer Mac preview available."),
+            UpdateStage.NetworkError when update.Release is { } failed =>
+                Text($"{failed.Version} 版 ZIP 下载失败。请重试或用浏览器从 GitHub 下载后手动安装。",
+                    $"Could not download {failed.Version}. Retry or use your browser to install manually."),
             UpdateStage.NetworkError => Text("连接 GitHub 失败，请检查网络后重试。", "Cannot reach GitHub. Check your connection and retry."),
             UpdateStage.RateLimited => Text("GitHub 暂时限制了访问，请稍后重试。", "GitHub limited access. Try again later."),
             UpdateStage.InvalidRelease => Text("无法核实 Mac 试用版信息，请稍后重试。", "Could not verify the Mac preview. Try again later."),
@@ -212,14 +215,22 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         if (update.Release is { } release && update.Stage is UpdateStage.Available or UpdateStage.Downloading
             or UpdateStage.VerificationFailed or UpdateStage.NetworkError or UpdateStage.SaveFailed)
         {
-            bool downloading = update.Stage == UpdateStage.Downloading;
-            string detail = downloading
-                ? update.Percent == 100 ? Text("正在校验…", "Verifying…") : $"{Text("正在下载", "Downloading")} {update.Percent}%"
-                : $"{Text("新版", "Preview")} {release.Version} · {release.Size / 1048576d:0.#} MiB";
-            parts.Add(new Caption(new(Inset, y + 6, 184, 19), detail, downloading ? LabelStyle.Progress : LabelStyle.Plan));
-            parts.Add(downloading
-                ? new Control(new(204, y, 134, 30), Text("取消下载", "Cancel"), Command.CancelDownload)
-                : new Control(new(204, y, 134, 30), Text("下载 ZIP", "Download ZIP"), Command.Download));
+            var button = new Rect(204, y, 134, 30);
+            if (update.Stage == UpdateStage.NetworkError)
+            {
+                parts.Add(new Control(new(Inset, y, 174, 30), Text("用浏览器下载", "Use browser"), Command.BrowserDownload));
+                parts.Add(new Control(button, Text("重试下载", "Retry download"), Command.Download));
+            }
+            else
+            {
+                bool downloading = update.Stage == UpdateStage.Downloading;
+                string detail = downloading ? DownloadProgress(update)
+                    : $"{Text("新版", "Preview")} {release.Version} · {release.Size / 1048576d:0.#} MiB";
+                parts.Add(new Caption(new(Inset, y + 6, 184, 19), detail, downloading ? LabelStyle.Progress : LabelStyle.Plan));
+                parts.Add(downloading
+                    ? new Control(button, Text("取消下载", "Cancel"), Command.CancelDownload)
+                    : new Control(button, Text("下载 ZIP", "Download ZIP"), Command.Download));
+            }
             y += 34;
         }
         if (update.Release is { } version && Text(version.ChineseNotes, version.EnglishNotes) is { Length: > 0 } notes)
@@ -228,5 +239,19 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             y += 81;
         }
         return new(y + 12, parts);
+    }
+
+    private static string DownloadProgress(UpdateState update)
+    {
+        if (update.Reconnecting) return update.Percent is > 0
+            ? Text($"正在重连… 已下载 {update.Percent}%", $"Reconnecting… {update.Percent}%")
+            : Text("正在重新连接…", "Reconnecting…");
+        return update.Percent switch
+        {
+            null => Text("正在连接下载服务器…", "Connecting…"),
+            0 => Text("正在下载 <1%", "Downloading <1%"),
+            100 => Text("正在校验…", "Verifying…"),
+            _ => $"{Text("正在下载", "Downloading")} {update.Percent}%"
+        };
     }
 }
