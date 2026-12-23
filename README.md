@@ -55,7 +55,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | Track sessions on the taskbar | [Install and trust the Codex hooks](docs/ACTIVITY_DOTS.md#first-time-setup) |
 | Clear reminders when you read Claudian replies in Obsidian | [Install the optional StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) |
 | Check for and install a new version | [Settings → Run → Updates](docs/USAGE.md#software-update) |
-| Troubleshoot a missing reading or session dot | [Run diagnostics](docs/USAGE.md#run-diagnostics) (source builds) |
+| Troubleshoot a missing reading or session dot | [Run diagnostics](docs/USAGE.md#run-diagnostics) |
 | Migrate from Codex Usage Widget, build a portable ZIP or troubleshoot missing usage | [User guide](docs/USAGE.md) |
 
 ## Data and privacy
