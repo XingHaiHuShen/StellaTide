@@ -1,4 +1,5 @@
 using StellaTide.Application;
+using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure.AppKit;
 using static StellaTide.Mac.Views.MacText;
 
@@ -14,8 +15,10 @@ internal enum Command
 }
 
 internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session }
+internal enum ChannelAction { Anonymous = 1, Personal, Replace, Remove }
 
 internal abstract record Part(Rect Bounds);
+internal sealed record ChannelPicker(Rect Box, bool Personal, bool HasToken, bool Enabled) : Part(Box);
 internal sealed record Caption(Rect Box, string Value, LabelStyle Style, bool Right = false) : Part(Box);
 internal sealed record Control(Rect Box, string Name, Command Action, string? Symbol = null,
     bool Enabled = true, bool? Checked = null, bool Badge = false) : Part(Box);
@@ -207,14 +210,26 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
                 new Control(action, Text("正在更新…", "Updating…"), Command.RestartUpdate, Enabled: false),
             UpdateStage.ManualInstall or UpdateStage.RecoveryRequired =>
                 new Control(action, Text("在访达中显示", "Show in Finder"), Command.ShowInFinder),
+            UpdateStage.VerifyingToken => new Control(action, Text("正在验证…", "Verifying…"), Command.CheckUpdates, Enabled: false),
+            UpdateStage.RemovingToken => new Control(action, Text("正在移除…", "Removing…"), Command.CheckUpdates, Enabled: false),
             _ => new Control(action,
                 update.Stage == UpdateStage.Checking ? Text("正在检查…", "Checking…") : Text("检查更新", "Check now"),
                 Command.CheckUpdates, Enabled: update.Stage is not (UpdateStage.Checking or UpdateStage.Downloading))
         });
-        parts.Add(new Control(new(Inset, y + 40, Inner, 24),
-            Text("启动时自动检查更新", "Check for updates at launch"), Command.CheckOnLaunch,
+        parts.Add(new Control(new(Inset, y + 40, 130, 24),
+            Text("启动时检查", "Check at launch"), Command.CheckOnLaunch,
             Enabled: !update.HandingOff, Checked: checkOnLaunch));
+        parts.Add(new ChannelPicker(new(154, y + 37, 183, 30),
+            update.Access.Preferred == UpdateChannel.GitHubPersonal, update.Access.HasToken, update.CanChangeChannel));
         y += 72;
+
+        var (message, warn) = ChannelMessage(update);
+        if (message.Length > 0)
+        {
+            var height = warn ? 35 : 18;
+            parts.Add(new Caption(new(Inset, y, Inner, height), message, warn ? LabelStyle.Warning : LabelStyle.Hint));
+            y += height + 5;
+        }
 
         string status = update.Stage switch
         {
@@ -223,7 +238,8 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
                 Text($"{failed.Version} 版 ZIP 下载失败。请重试或用浏览器从 GitHub 下载后手动安装。",
                     $"Could not download {failed.Version}. Retry or use your browser to install manually."),
             UpdateStage.NetworkError => Text("连接 GitHub 失败，请检查网络后重试。", "Cannot reach GitHub. Check your connection and retry."),
-            UpdateStage.RateLimited => Text("GitHub 暂时限制了访问，请稍后重试。", "GitHub limited access. Try again later."),
+            UpdateStage.RateLimited => RateLimit(update.RetryAt),
+            UpdateStage.Denied => Text("GitHub 拒绝了查询，请检查访问权限。", "GitHub denied the request. Check access permissions."),
             UpdateStage.InvalidRelease => Text("无法核实 Mac 试用版信息，请稍后重试。", "Could not verify the Mac preview. Try again later."),
             UpdateStage.VerificationFailed => Text("更新包校验失败。请重新下载或检查更新。", "Verification failed. Retry the download or check for updates."),
             UpdateStage.SaveFailed => Text("无法安全保存 ZIP。请检查下载文件夹权限和可用空间。", "Could not save the ZIP safely. Check Downloads access and free space."),
@@ -268,10 +284,50 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         }
         if (update.Release is { } version && Text(version.ChineseNotes, version.EnglishNotes) is { Length: > 0 } notes)
         {
-            parts.Add(new ScrollText(new(Inset, y + 3, Inner, 78), notes));
-            y += 81;
+            // Keep both the channel warning and download controls visible when
+            // all four menu modes are present. Only the notes need to scroll.
+            var height = Math.Min(78, 600 - y - 15);
+            parts.Add(new ScrollText(new(Inset, y + 3, Inner, height), notes));
+            y += height + 3;
         }
         return new(y + 12, parts);
+    }
+
+    private static string RateLimit(DateTimeOffset? retryAt) => retryAt?.ToLocalTime() is { } local
+        ? Text($"GitHub 已限流，请在 {local:HH:mm:ss} 后重试。", $"GitHub rate limit reached. Retry after {local:HH:mm:ss}.")
+        : Text("GitHub 暂时限制了访问，请稍后重试。", "GitHub limited access. Try again later.");
+
+    private static (string Message, bool Warn) ChannelMessage(UpdateState update)
+    {
+        if (update.Stage is UpdateStage.VerifyingToken or UpdateStage.RemovingToken) return ("", false);
+        if (update.ChannelProblem is { } problem)
+        {
+            var message = problem.Failure switch
+            {
+                UpdateQueryFailure.InvalidToken => Text("令牌无效，请核对后重试。", "Invalid token. Check it and try again."),
+                UpdateQueryFailure.Unverified => Text("无法确认个人配额，请检查代理。", "Could not verify personal access. Check your proxy."),
+                UpdateQueryFailure.Denied => Text("GitHub 拒绝访问，请检查令牌权限。", "Access denied. Check token permissions."),
+                UpdateQueryFailure.RateLimited => RateLimit(problem.RetryAt),
+                UpdateQueryFailure.SaveFailed => Text("更新钥匙串失败，请检查授权。", "Could not change the token. Check Keychain access."),
+                _ => Text("暂时无法验证令牌，请稍后重试。", "Could not verify the token. Try again later.")
+            };
+            return (message + (update.Access.HasToken ? Text("已保留原令牌。", " Previous token kept.") : ""), true);
+        }
+        return update.Access switch
+        {
+            { Fallback: UpdateQueryFailure.Unreadable } => (Text("钥匙串不可用，已尝试匿名查询。点「检查更新」可重新授权。",
+                "Keychain unavailable. Tried anonymous access. Use Check now to allow access."), true),
+            { Fallback: UpdateQueryFailure.InvalidToken } => (Text("令牌已失效，本次改用匿名查询。请更换令牌。",
+                "Token invalid. Tried anonymous access. Replace your token."), true),
+            { Fallback: UpdateQueryFailure.Unverified } => (Text("无法确认个人配额，本次改用匿名查询。请检查代理。",
+                "Personal access unconfirmed. Tried anonymous access. Check your proxy."), true),
+            { Verified: true } when update.Quota is { } q => (Text($"GitHub 个人配额剩余 {q.Remaining} / {q.Limit}",
+                $"GitHub API remaining: {q.Remaining} / {q.Limit}"), false),
+            { Verified: true } => (Text("已验证 GitHub 个人令牌。", "GitHub token verified."), false),
+            { HasToken: true, Preferred: UpdateChannel.GitHubAnonymous } =>
+                (Text("已切换为匿名查询，令牌仍保留在钥匙串中。", "Anonymous checks. Token kept in Keychain."), false),
+            _ => ("", false)
+        };
     }
 
     private static string DownloadProgress(UpdateState update)

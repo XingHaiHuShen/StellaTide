@@ -46,6 +46,8 @@ internal static class ObjC
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame);
     [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, Rect frame, byte pullsDown);
+    [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame, double rx, double ry);
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, double a);
@@ -96,6 +98,8 @@ internal static class ObjC
     internal static nint New(string name) => Get(Class(name), "new");
     internal static nint View(nint cls, Rect frame) =>
         Get(Read(Get(cls, "alloc"), Sel("initWithFrame:"), frame), "autorelease");
+    internal static nint PopUpButton(Rect frame) =>
+        Get(Read(Get(Class("NSPopUpButton"), "alloc"), Sel("initWithFrame:pullsDown:"), frame, 0), "autorelease");
     internal static nint Font(double size, double weight) =>
         Read(Class("NSFont"), Sel("systemFontOfSize:weight:"), size, weight);
     internal static nint Rounded(Rect rect, double radius) =>

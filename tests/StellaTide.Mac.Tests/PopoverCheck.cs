@@ -44,6 +44,7 @@ internal static class PopoverCheck
         {
             DownloadDestinationCheck.Run();
             BundleSwapCheck.Run();
+            CheckTokenInput();
             var button = Get(item, "button");
             MenuActivityIconCheck.Run(button);
             Send(button, "setTitle:", Str("ST"));
@@ -98,6 +99,9 @@ internal static class PopoverCheck
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
                     Strings.Current.SetCulture(CultureInfo.CurrentUICulture);
+                    CheckChannelControls(panel, host, quota, reading, locale == "zh-CN");
+                    CheckTokenPrompt(replacing: false);
+                    CheckTokenPrompt(replacing: true);
                     pages.Add(ActivitySetupPanel.Build(new(Status: new(ActivityHookSetupState.NotInstalled))));
                     pages.Add(ActivitySetupPanel.Build(new(true, new(ActivityHookSetupState.ApprovalRequired,
                         HasInstalledHandlers: true))));
@@ -172,6 +176,12 @@ internal static class PopoverCheck
                         case Control { Action: Command.CheckOnLaunch } toggle:
                             Assert.Equal(toggle.Checked == true, Get(child, "state") == 1);
                             Assert.Equal(toggle.Enabled, Flag(child, "isEnabled"));
+                            Assert.True(ReadSize(child, Sel("intrinsicContentSize")).X <= toggle.Bounds.Width,
+                                $"Checkbox label does not fit: {toggle.Name}");
+                            break;
+                        case ChannelPicker picker:
+                            Assert.Equal(picker.Enabled, Flag(child, "isEnabled"));
+                            Assert.Equal(picker.Personal ? 1 : 0, (int)Get(child, "indexOfSelectedItem"));
                             break;
                         case Control { Action: Command.RestartUpdate or Command.ShowInFinder or Command.Download or Command.BrowserDownload
                             or Command.ActivitySettings or Command.ActivityBack or Command.CheckActivity or Command.ToggleActivity
@@ -213,5 +223,95 @@ internal static class PopoverCheck
             Send(pool, "drain");
         }
         return Task.FromResult(0);
+    }
+
+    private static void CheckTokenInput()
+    {
+        Assert.Empty(Dialogs.GitHubTokenCandidate(Str("")));
+        Assert.Equal(4096, Dialogs.GitHubTokenCandidate(Str(new string('x', 4096))).Length);
+        Assert.Empty(Dialogs.GitHubTokenCandidate(Str(new string('x', 4097))));
+        // Str uses a C string and would discard the suffix before reaching the test.
+        const string pasted = "ghp_fixture\0suffix";
+        var chars = Marshal.StringToHGlobalUni(pasted);
+        try
+        {
+            var value = Get(Class("NSString"), "stringWithCharacters:length:", chars, pasted.Length);
+            Assert.Equal(pasted.Length, (int)Get(value, "length"));
+            Assert.Empty(Dialogs.GitHubTokenCandidate(value));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(chars);
+        }
+    }
+
+    private static void CheckChannelControls(NativePanel panel, nint host, QuotaPanel quota, Reading reading, bool chinese)
+    {
+        foreach (var access in new[] { new UpdateAccess(false, UpdateChannel.GitHubAnonymous),
+            new UpdateAccess(true, UpdateChannel.GitHubAnonymous),
+            new UpdateAccess(true, UpdateChannel.GitHubPersonal, Fallback: UpdateQueryFailure.InvalidToken) })
+        {
+            var state = new UpdateState { Access = access };
+            var layout = PanelLayout.Build(quota, reading, true, null, false, state);
+            var picker = Assert.Single(layout.Parts.OfType<ChannelPicker>());
+            bool personal = access.Preferred == UpdateChannel.GitHubPersonal;
+            var preferred = personal ? ChannelAction.Personal : ChannelAction.Anonymous;
+            panel.Display(layout);
+            var page = Get(Get(host, "subviews"), "lastObject");
+            var button = Get(Get(page, "subviews"), "objectAtIndex:", layout.Parts.IndexOf(picker));
+            Assert.True(Flag(button, "isKindOfClass:", Class("NSPopUpButton")));
+            Assert.Equal(Sel("selectChannel:"), Get(button, "action"));
+            Assert.Equal(chinese ? "更新渠道" : "Update channel", Managed(Get(button, "accessibilityLabel")));
+            var size = ReadSize(button, Sel("intrinsicContentSize"));
+            Assert.True(size.X <= picker.Bounds.Width && size.Y <= picker.Bounds.Height,
+                $"Channel picker does not fit: {size} in {picker.Bounds}");
+            Assert.Equal(access.HasToken ? 5 : 2, (int)Get(button, "numberOfItems"));
+            Assert.Equal(preferred, (ChannelAction)(int)Get(Get(button, "selectedItem"), "tag"));
+
+            void CheckItem(int position, ChannelAction action, string title)
+            {
+                var item = Get(button, "itemAtIndex:", position);
+                Assert.Equal(action, (ChannelAction)(int)Get(item, "tag"));
+                Assert.Equal(title, Managed(Get(item, "title")));
+                Send(button, "selectItemAtIndex:", position);
+                Assert.Equal(action, NativePanel.ReadChannelAction(button, personal));
+                Assert.Equal(preferred, (ChannelAction)(int)Get(Get(button, "selectedItem"), "tag"));
+            }
+
+            CheckItem(0, ChannelAction.Anonymous, chinese ? "GitHub 匿名" : "GitHub (anonymous)");
+            CheckItem(1, ChannelAction.Personal, chinese ? "GitHub 个人" : "GitHub (personal)");
+            if (access.HasToken)
+            {
+                Assert.True(Flag(Get(button, "itemAtIndex:", 2), "isSeparatorItem"));
+                CheckItem(3, ChannelAction.Replace, chinese ? "更换令牌…" : "Replace token…");
+                CheckItem(4, ChannelAction.Remove, chinese ? "移除令牌…" : "Remove token…");
+            }
+        }
+    }
+
+    // Inspect the prompt without showing a modal, dispatching Paste or accessing the keychain.
+    private static void CheckTokenPrompt(bool replacing)
+    {
+        var (alert, menu) = Dialogs.GitHubTokenPrompt(replacing);
+        var field = Get(alert, "accessoryView");
+        Assert.True(Flag(field, "isKindOfClass:", Class("NSSecureTextField")));
+        Assert.True(Flag(Get(field, "cell"), "echosBullets"));
+        Assert.True(Flag(field, "isEditable"));
+        Assert.Equal("", Managed(Get(field, "stringValue")));
+        Assert.Equal(field, Get(Get(alert, "window"), "initialFirstResponder"));
+        Send(field, "setStringValue:", Str("ghp_fixture"));
+        Assert.Equal("ghp_fixture", Dialogs.GitHubTokenCandidate(Get(field, "stringValue")));
+        Send(field, "setStringValue:", Str(""));
+        Assert.Equal(Strings.Get(replacing ? "Update_ReplaceTokenTitle" : "Update_TokenName"),
+            Managed(Get(alert, "messageText")));
+        var buttons = Get(alert, "buttons");
+        Assert.Equal("\r", Managed(Get(Get(buttons, "firstObject"), "keyEquivalent")));
+        Assert.Equal("\u001b", Managed(Get(Get(buttons, "lastObject"), "keyEquivalent")));
+        var edit = Get(Get(menu, "itemAtIndex:", 0), "submenu");
+        var paste = Get(edit, "itemAtIndex:", 0);
+        Assert.Equal(Sel("paste:"), Get(paste, "action"));
+        Assert.Equal(0, Get(paste, "target"));
+        Assert.Equal("v", Managed(Get(paste, "keyEquivalent")));
+        Assert.Equal(1 << 20, (int)Get(paste, "keyEquivalentModifierMask")); // NSEventModifierFlagCommand
     }
 }

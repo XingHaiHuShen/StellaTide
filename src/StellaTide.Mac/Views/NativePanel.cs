@@ -1,5 +1,7 @@
+using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
+using static StellaTide.Mac.Views.MacText;
 
 namespace StellaTide.Mac.Views;
 
@@ -76,6 +78,7 @@ internal sealed class NativePanel
             {
                 Caption caption => Label(caption),
                 Control control => Button(control),
+                ChannelPicker picker => UpdateChannel(picker, frame),
                 ScrollText notes => ScrollingNotes(notes),
                 SessionDot dot => Dot(dot, frame),
                 Meter meter => Bar(meter, frame),
@@ -158,6 +161,43 @@ internal sealed class NativePanel
         }
         return button;
     }
+
+    private nint UpdateChannel(ChannelPicker picker, Rect frame)
+    {
+        var button = PopUpButton(frame);
+        void Add(string title, ChannelAction action)
+        {
+            Send(button, "addItemWithTitle:", Str(title));
+            Send(Get(button, "lastItem"), "setTag:", (nint)action);
+        }
+
+        Add(Strings.Get("Update_Anonymous"), ChannelAction.Anonymous);
+        Add(Strings.Get("Update_Personal"), ChannelAction.Personal);
+        if (picker.HasToken)
+        {
+            Send(Get(button, "menu"), "addItem:", Get(Class("NSMenuItem"), "separatorItem"));
+            Add(Text("更换令牌…", "Replace token…"), ChannelAction.Replace);
+            Add(Text("移除令牌…", "Remove token…"), ChannelAction.Remove);
+        }
+        ShowPreferredChannel(button, picker.Personal);
+        Send(button, "setAccessibilityLabel:", Str(Strings.Get("Update_Channel")));
+        Send(button, "setTarget:", _target);
+        Send(button, "setAction:", Sel("selectChannel:"));
+        Set(button, "setEnabled:", picker.Enabled);
+        return button;
+    }
+
+    internal static ChannelAction ReadChannelAction(nint picker, bool personal)
+    {
+        // AppKit selects even the token commands before dispatch. Only a
+        // successful change of preference should update the visible channel.
+        var action = (ChannelAction)(int)Get(Get(picker, "selectedItem"), "tag");
+        ShowPreferredChannel(picker, personal);
+        return action;
+    }
+
+    private static void ShowPreferredChannel(nint picker, bool personal) =>
+        Flag(picker, "selectItemWithTag:", (nint)(personal ? ChannelAction.Personal : ChannelAction.Anonymous));
 
     private static void AddUpdateDot(nint button, double width, double height)
     {
