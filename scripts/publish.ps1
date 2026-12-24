@@ -27,7 +27,9 @@ foreach ($path in @($releaseRoot, $publishDirectory, $archivePath)) {
 
 Push-Location $repositoryRoot
 try {
-    dotnet test $solution -c Release
+    # Keep cold builds and CLI fixtures in other projects from competing with
+    # the pipe and socket deadlines. Tests within each project still run in parallel.
+    dotnet test $solution -c Release -maxcpucount:1
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
 
     dotnet publish $project `
