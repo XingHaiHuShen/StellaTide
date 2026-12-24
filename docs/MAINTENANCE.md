@@ -359,6 +359,14 @@ retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
 `PermissionRequest` only signals a live approval request. Review trusted
 commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
 
+For the Windows 1.3.2 upgrade, [review all five commands](ACTIVITY_DOTS.md#updating-existing-hooks)
+and recheck trust in Codex. Use the [pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs)
+to exercise both PowerShell hosts with redirected UTF-8 input on a legacy
+code page. The [reader tests](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs)
+append synthetic events to an old rollout while holding its write time
+constant. Check that the initial scan leaves old files unopened and that
+the next scan delivers each new turn once.
+
 | Recovery input | What it does |
 | --- | --- |
 | `activity-state\` | Keeps the latest event type, IDs and timestamp per session. The widget checks for changes every 500 ms and deduplicates pipe and file signals. |
