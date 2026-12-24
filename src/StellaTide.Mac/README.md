@@ -37,11 +37,21 @@ Click StellaTide to see up to six sessions per page. The app looks up existing n
 
 ## Software update
 
-If you have 0.1.x, install 0.2.0 or a newer preview manually once. StellaTide then checks GitHub anonymously for Mac previews at launch. Open the gear and find **Software update** to turn off **Check for updates at launch** or use **Check now** at any time. A failed update check leaves quota monitoring available.
+If you have 0.1.x, install 0.2.0 or a newer preview manually once. By default, StellaTide checks GitHub anonymously for Mac previews at launch. Open the gear and find **Software update** to turn off **Check at launch** or use **Check now**. A failed update check leaves quota monitoring available.
 
 1. When a dot appears on the gear, open Settings to read the changes in your language. Scroll for longer notes.
 2. Click **Download ZIP**. You can cancel while downloading. StellaTide checks the version, source, size and SHA-256 and saves a new ZIP in Downloads. Existing files are preserved. You can keep using the current version.
 3. Click **Restart & Update** when ready and watch for a macOS prompt. Only StellaTide restarts. The previous version quits once the new menu bar app confirms it is ready. Check the version in Settings. If you quit before installing, check and download again after reopening.
+
+### Update channel
+
+Starting with 0.3.1, the menu under **Software update** offers **GitHub (anonymous)** and **GitHub (personal)**. Anonymous checks share a quota by public IP address. If a shared network often hits that limit, use your GitHub account's API quota. Tokens for the same account share that quota. Changing channels only affects release checks. ZIP downloads use the same connection as before.
+
+1. [Create a fine-grained personal access token on GitHub](https://github.com/settings/personal-access-tokens/new?name=StellaTide). Set an expiration date. Under **Repository access**, select **Public repositories** only and keep the default read-only permissions.
+2. Choose **GitHub (personal)**, paste the token into StellaTide's secure field and click **Verify and save**. After verification, StellaTide saves the token in your local macOS keychain for future launches. The remaining API quota appears below the menu when GitHub provides it.
+3. Switching to anonymous keeps the token. Choose **Replace token…** to change it. If verification or saving fails, the previous token stays in place. Confirm **Remove token…** to delete the local copy and switch to anonymous checks. To revoke a token, delete it in [GitHub's token settings](https://github.com/settings/personal-access-tokens).
+
+After an upgrade, macOS may require fresh permission. Startup checks never prompt for keychain access. If the saved token is unreadable, invalid or cannot be verified, StellaTide explains why and tries once anonymously for that check. Use **Check now** to authorize access or replace the token. Rate limits, access denials and network errors require a later retry.
 
 ### If an update fails
 
@@ -60,8 +70,8 @@ If you have 0.1.x, install 0.2.0 or a newer preview manually once. StellaTide th
 
 ## Local data
 
-StellaTide reads quota through your local Codex CLI. Codex handles sign-in and quota requests. StellaTide saves the menu bar preference and the startup update setting. Update requests carry no Codex data or GitHub token. Readings, the latest diagnostic and the manually selected path stay in memory until quit. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
+StellaTide reads quota through your local Codex CLI. Codex handles sign-in and quota requests. StellaTide saves the menu bar preference, startup update setting and channel selection. The optional GitHub token is sent only to GitHub's releases list for the StellaTide repository. Downloads and redirects carry no token. Update requests carry no Codex data. Readings, the latest diagnostic and the manually selected path stay in memory until quit. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit tokens, paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
 
 StellaTide also remembers the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
 
-History charts, credit redemption and Bridge are outside this preview. To uninstall, remove StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.
+History charts, credit redemption and Bridge are outside this preview. To uninstall, remove any saved GitHub token and StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.

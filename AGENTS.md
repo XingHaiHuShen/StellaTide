@@ -74,7 +74,7 @@ dotnet test .\StellaTide.slnx -c Release --no-build
 ## Privacy and product boundaries
 
 - Use the official local Codex app-server flow. Never read, copy or log Codex sign-in secrets. Keep conversations, usage and diagnostics local. Do not add scraping, telemetry, analytics or a remote backend.
-- The optional GitHub token is for this repository's latest-release API request only. Preserve Windows current-user encryption and credential-free downloads and redirects. See [software updates](docs/ARCHITECTURE.md#software-updates).
+- Send the optional GitHub token only to this repository's fixed release metadata endpoints on `api.github.com`. Windows uses `releases/latest` and current-user DPAPI. The [Mac preview](docs/ARCHITECTURE.md#apple-silicon-preview) uses numbered `releases` pages and the current user's local keychain. Keep downloads and redirects credential-free.
 - Minimize diagnostics. Never log secrets or full sensitive payloads. Use synthetic fixtures and redact paths, IDs, titles and raw output before sharing evidence.
 
 ## Release discipline

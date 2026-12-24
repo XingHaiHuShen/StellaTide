@@ -140,7 +140,13 @@ session paging, title changes without replacing the focused page, clearing
 the page on close, hook review, the gear dot, scrollable notes, bilingual update
 buttons, [quarantine](../tests/StellaTide.Mac.Tests/DownloadDestinationCheck.cs)
 and [exchange safeguards](../tests/StellaTide.Mac.Tests/BundleSwapCheck.cs).
-HTTP tests use simulated GitHub responses. The [upgrade check](../tests/StellaTide.Mac.Tests/MacUpgradeCheck.cs)
+HTTP tests use simulated GitHub responses. The
+[channel tests](../tests/StellaTide.Mac.Tests/MacUpdaterChannelTests.cs)
+exercise saved and candidate tokens, failure on a later page, cancellation
+and anonymous fallback. On GitHub-hosted Apple silicon, the
+[keychain tests](../tests/StellaTide.Mac.Tests/MacUpdateKeychainTests.cs)
+use a disposable keychain with synthetic credentials and no prompts.
+The [upgrade check](../tests/StellaTide.Mac.Tests/MacUpgradeCheck.cs)
 uses two temporary copies of that build to test signatures, exchange and
 rollback with simulated launch decisions. The runner separately
 [starts the extracted app](../tests/mac_preview_startup.py) against a
@@ -185,6 +191,13 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 - Review and export a diagnostic in Settings and use the same offline
   inspector as above. A whole-request timeout reports `Request.TimedOut`
   without an export. Record the code if no fresh report exists.
+- Check the [update channel](../src/StellaTide.Mac/README.md#update-channel)
+  in both languages. Verify masked input, paste, Escape and cancellation.
+  With a test account, verify a replacement failure keeps the old token.
+  Relaunch in anonymous mode without a keychain prompt. After a build change,
+  a personal startup check may fall back silently at the system level but
+  must explain the fallback in Settings. Test manual authorization and
+  removal. Never include tokens or signed URLs in reports.
 - From an older preview with updates, disable startup checks and relaunch.
   Confirm a manual check shows the gear dot and the selected language's
   notes. Re-enable startup checks and relaunch. Cancel a download, retry

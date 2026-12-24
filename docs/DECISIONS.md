@@ -132,7 +132,9 @@ final minutes cannot trigger the next automatic credit. See `0a901b0`,
 
 Shared IP limits can block anonymous GitHub checks. Optional personal checks
 use the account's shared API quota. The current Windows user protects the saved
-token through DPAPI. Only the project's latest-release request may carry it.
+token through DPAPI. Only the project's latest-release request may carry it
+on Windows. The [Mac preview](#d13-ship-mac-previews-independently) needs
+the project's release list to find prereleases.
 Downloads and redirects stay credential-free. A new channel must preserve
 source identity, package verification and rollback.
 
@@ -207,8 +209,15 @@ keeps the Windows `/releases/latest` contract intact and avoids rebuilding
 a different binary for testers. Actions artifacts alone expire and require
 a GitHub sign-in.
 
-Keep checks anonymous and share the bilingual notes parser and verified
-download stream. Installation requires a separate click. Let the running
+Default to anonymous checks. Personal checks use the same verification rules
+as Windows on each release page. The ad hoc preview has no provisioned
+keychain access group. Use the current user's local file-based keychain with
+its default access controls ([Apple TN3137](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)).
+A new build can need fresh approval. Keep the legacy interaction switch
+scoped to a serialized synchronous startup read and restore it before making
+any request. Let the user authorize access during an explicit check.
+
+Share the bilingual notes parser and verified download stream. Installation requires a separate click. Let the running
 app keep the previous bundle until its replacement responds. A successful
 launch request alone cannot detect a crash during startup. Limit in-place
 exchange to the known bundle layout and a writable local installation.
