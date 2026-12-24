@@ -32,9 +32,14 @@ StellaTide's hook commands contain `StellaTide.Activity.v1`. If you used Codex U
 
 The next time you send a message, look for a blue dot on the panel. If you're already viewing the conversation when the reply arrives, Codex may mark it read immediately and the green dot may disappear right away.
 
-### Upgrading from four hooks to five
+### Updating existing hooks
 
-If you see **Update available** under **Codex activity**, select **Review update**, check the changes and select **Install hooks**. If the first four hooks are unchanged and trusted, you only need to review and trust `PermissionRequest` in `/hooks`. The other four keep working while approval is pending.
+**When upgrading from 1.3.1 to 1.3.2, update all five hooks.** The new commands read Codex events as UTF-8 so paths containing Chinese characters no longer disrupt prompts or permission requests. After upgrading StellaTide, complete these steps.
+
+1. Open **Settings → Run → Integration → View hook configuration**. Under **Update available**, select **Review update**, check the preview, then select **Install hooks**.
+2. In Codex CLI, open `/hooks`. Match the five StellaTide commands to the preview and trust each updated command. Return to StellaTide and check the status again.
+
+If only `PermissionRequest` changes and the other four hooks are current and trusted, review just the permission hook. The other four keep working while approval is pending.
 
 ## Session states
 
@@ -156,7 +161,7 @@ StellaTide keeps two kinds of recovery records under `%LOCALAPPDATA%\StellaTide`
 
 The reader looks for starts (`task_started` or `turn_started`), progress (`item_completed`) and endings (`task_complete`, `turn_complete` or `turn_aborted`).
 
-On startup, the reader looks back ten minutes in recently updated logs. It checks the first ID in the filename against the session ID in the log header. An optional second ID never creates a separate dot.
+On startup, the reader looks back ten minutes in recently updated logs. For older logs, it initially records only the filename, size and creation time in memory. Later growth triggers a check even if Windows has yet to update the modification time. The reader checks the first ID in the filename against the session ID in the log header. An optional second ID never creates a separate dot.
 
 The reader skips subagent copies and reads up to 1 MiB of events per file within an 8 MiB budget per pass. Very long lines or missing events can leave gaps. A newer historical end can retire an older reminder without replaying past notifications.
 

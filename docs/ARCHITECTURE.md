@@ -499,7 +499,11 @@ The menu bar tooltip contains counts and states only alongside quota.
 
 ### From a hook to a result
 
-1. **Receive.** On Windows, Codex invokes a small hook script without starting WPF. The
+1. **Receive.** On Windows, Codex invokes a small hook script without starting WPF.
+   Both PowerShell handlers read the redirected input stream as UTF-8. A
+   legacy console code page can consume a JSON escape after a multibyte
+   character. The previous commands are recognized for a reviewed upgrade
+   in their existing slots. Only the new definitions count toward trust. The
    current-user pipe `StellaTide.Activity.v1` accepts parallel clients, bounds
    each read and processes accepted events in order. The four lifecycle hooks
    also keep the last event per session in `activity-state`. On Mac, the
@@ -511,7 +515,12 @@ The menu bar tooltip contains counts and states only alongside quota.
    turn are ignored.
 2. **Recover.** With the lifecycle hooks trusted and enabled, `LocalActivityRecovery`
    checks bounded tails of local session logs for missed starts, progress and
-   stops. Windows pauses the reader with its cursor intact during a temporary
+   stops. The first scan records file names, lengths and creation times for
+   logs older than the ten-minute window without opening them. A growing
+   file with a stale write time still qualifies. After validating the header,
+   read from the observed boundary within the normal per-file and scan
+   budgets. A locked file or exhausted budget leaves the change pending.
+   Windows pauses the reader with its cursor intact during a temporary
    trust failure. Mac stops monitoring until it can confirm all five hooks.
    After explicit disablement recovery resumes from a new baseline.
    A newer historical end can retire an older reminder without

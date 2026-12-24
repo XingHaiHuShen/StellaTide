@@ -383,6 +383,108 @@ public sealed class LocalActivityEventReaderTests : IDisposable
         Assert.Empty(Read());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TrustedRecoveryDetectsGrowthWhileLastWriteTimeStillPredatesStartup(bool extraId)
+    {
+        File.WriteAllText(Path.Combine(_home.FullName, "hooks.json"), "{}");
+        var stale = _started.AddHours(-3);
+        var file = Create(extraId ? $"{_session}_{Guid.NewGuid():D}" : _session, metadataId: _session);
+        Append(file, Event("task_started", "old", -10_800));
+        File.SetLastWriteTimeUtc(file, stale);
+        var opened = 0;
+        var hooks = new FakeSetup { State = ActivityHookSetupState.Active };
+        var recovery = new LocalActivityRecovery(_home.FullName, hooks, openRead: path =>
+        {
+            opened++;
+            return File.OpenRead(path);
+        });
+        Task<IReadOnlyList<CodexActivitySignal>> Poll() => recovery.ReadAsync(_started, default);
+        Assert.Empty(await Poll());
+        Assert.Empty(await Poll());
+        Assert.Equal(0, opened);
+
+        Append(file, Event("task_started", "live", 1));
+        File.SetLastWriteTimeUtc(file, stale);
+        Assert.Equal(Signal("live", 1), Assert.Single(await Poll()));
+        Assert.Empty(await Poll());
+        Assert.Equal(1, opened);
+        Append(file, Event("task_complete", "live", 2));
+        File.SetLastWriteTimeUtc(file, stale);
+        Assert.Equal(Signal("live", 2, stopped: true), Assert.Single(await Poll()));
+        Assert.Empty(await Poll());
+        Assert.Equal(2, opened);
+    }
+
+    [Fact]
+    public void LockedOldRolloutResumesFromTheObservedLengthAcrossSeveralWindows()
+    {
+        var stale = _started.AddDays(-1);
+        var file = Create(_session);
+        Append(file, Event("task_started", "before", -1));
+        File.SetLastWriteTimeUtc(file, stale);
+        Assert.Empty(Read());
+
+        // The start is outside the final MiB. A failed open must not consume it.
+        var padding = new string('x', 550_000);
+        Append(file, Event("task_started", "live", 1), padding, padding, Event("task_complete", "live", 2));
+        File.SetLastWriteTimeUtc(file, stale);
+        using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Empty(Read());
+        Assert.Equal(Signal("live", 1), Assert.Single(Read()));
+        Assert.Equal(Signal("live", 2, stopped: true), Assert.Single(Read()));
+        Assert.Empty(Read());
+    }
+
+    [Fact]
+    public void DeferredGrowthRemainsPendingWhenTheScanBudgetRunsOut()
+    {
+        var stale = _started.AddDays(-1);
+        var files = Enumerable.Range(0, 8).Select(_ => Create(Guid.NewGuid().ToString())).ToArray();
+        foreach (var file in files) File.SetLastWriteTimeUtc(file, stale);
+        Assert.Empty(Read());
+        var padding = new string('x', 1_040_000);
+        foreach (var file in files)
+        {
+            Append(file, padding, Event("task_started", "now", 1));
+            File.SetLastWriteTimeUtc(file, stale);
+        }
+        var first = Read();
+        Assert.InRange(first.Count, 1, files.Length - 1);
+        var both = first.Concat(Read()).ToArray();
+        Assert.Equal(files.Length, both.Length);
+        Assert.Equal(files.Length, both.Select(signal => signal.SessionId).Distinct().Count());
+        Assert.Empty(Read());
+    }
+
+    [Fact]
+    public void ReappearingHistoryGetsAFreshBaselineAndGrowthStillChecksTheHeader()
+    {
+        var stale = _started.AddDays(-1);
+        var file = Create(_session);
+        File.SetLastWriteTimeUtc(file, stale);
+        var opens = 0;
+        var reader = new LocalActivityEventReader(_home.FullName, path =>
+        {
+            opens++;
+            return File.OpenRead(path);
+        });
+        void Poll() => Assert.Empty(reader.ReadChanges(_started, default));
+        Poll();
+        File.Move(file, file + ".archived");
+        Poll();
+        Create(_session, source: "subagent");
+        Append(file, Event("task_started", "copy", 1));
+        File.SetLastWriteTimeUtc(file, stale);
+        Poll();
+        Assert.Equal(0, opens);
+        Append(file, Event("item_completed", "copy", 2));
+        File.SetLastWriteTimeUtc(file, stale);
+        Poll();
+        Assert.Equal(1, opens);
+    }
+
     [Fact]
     public void DetectsAShortTurnBetweenPollsAndCanRecoverAMissingStart()
     {

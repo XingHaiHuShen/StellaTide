@@ -11,7 +11,8 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
     private const int ScanBytes = 8 * WindowBytes;
     private static readonly TimeSpan RecoveryWindow = TimeSpan.FromMinutes(10);
     private readonly DirectoryInfo _sessions = new(Path.Combine(codexHome, "sessions"));
-    private readonly Dictionary<string, Cursor> _cursors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Rollout> _rollouts = new(StringComparer.OrdinalIgnoreCase);
+    private long _scan;
     // The recovery loop reads serially but can resume on a different worker each time.
     // Keep a single window per reader instead of leaving a large pooled array on each worker.
     private byte[]? _window;
@@ -36,22 +37,12 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
             }
 
             var budget = ScanBytes;
-            foreach (var file in RecentFiles(startedAtUtc - RecoveryWindow).OrderByDescending(file => file.LastWriteTimeUtc))
+            foreach (var file in ChangedFiles(startedAtUtc - RecoveryWindow, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (budget < 2 * WindowBytes)
                 {
                     break;
-                }
-
-                if (!_cursors.TryGetValue(file.Name, out var cursor))
-                {
-                    cursor = new Cursor();
-                    _cursors.Add(file.Name, cursor);
-                }
-                if (cursor.CaughtUp(file))
-                {
-                    continue;
                 }
 
                 try
@@ -61,7 +52,11 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
                         ? new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
                             FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan)
                         : openRead(file.FullName);
-                    cursor.Read(file, stream, buffer, ref budget, startedAtUtc, changes, cancellationToken);
+                    var rollout = _rollouts[file.Name];
+                    var cursor = rollout.Cursor ??= new Cursor();
+                    cursor.Read(file, stream, buffer, ref budget, startedAtUtc, changes, rollout.Baseline,
+                        cancellationToken);
+                    rollout.Baseline = null;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -84,16 +79,52 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
         return changes;
     }
 
-    // Resumed chats can be anywhere in sessions. Filter out old entries before allocating
-    // a FileInfo and a path for each one on every poll.
-    private FileSystemEnumerable<FileInfo> RecentFiles(DateTime cutoff) =>
-        new(_sessions.FullName, static (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), _options)
+    private sealed class Rollout
+    {
+        public long Seen;
+        public (long Length, DateTime Created)? Baseline;
+        public Cursor? Cursor;
+    }
+
+    // Windows can defer last-write updates while Codex holds the rollout open.
+    // Remember only metadata for untouched history, with no path or FileInfo
+    // allocation on subsequent polls. Advance a baseline only after reading it.
+    private List<FileInfo> ChangedFiles(DateTime cutoff, CancellationToken cancellationToken)
+    {
+        var names = _rollouts.GetAlternateLookup<ReadOnlySpan<char>>();
+        var scan = ++_scan;
+        int seen = 0;
+        var changed = new FileSystemEnumerable<FileInfo>(_sessions.FullName,
+            static (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), _options)
         {
             ShouldIncludePredicate = (ref FileSystemEntry entry) =>
-                !entry.IsDirectory && entry.LastWriteTimeUtc.UtcDateTime >= cutoff &&
-                entry.FileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) &&
-                entry.FileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
-        };
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entry.IsDirectory || !entry.FileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) ||
+                    !entry.FileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) return false;
+
+                if (!names.TryGetValue(entry.FileName, out var rollout))
+                    names[entry.FileName] = rollout = new Rollout();
+                if (rollout.Seen != scan) seen++;
+                rollout.Seen = scan;
+                if (rollout.Cursor is { } cursor) return !cursor.CaughtUp(ref entry);
+                if (entry.LastWriteTimeUtc.UtcDateTime >= cutoff) return true;
+
+                var created = entry.CreationTimeUtc.UtcDateTime;
+                if (rollout.Baseline is { } prior && prior.Created == created && entry.Length > prior.Length)
+                    return true;
+                rollout.Baseline = (entry.Length, created);
+                return false;
+            }
+        }.ToList();
+        if (seen < _rollouts.Count)
+        {
+            foreach (var (name, rollout) in _rollouts)
+                if (rollout.Seen != scan) _rollouts.Remove(name);
+        }
+        changed.Sort(static (left, right) => right.LastWriteTimeUtc.CompareTo(left.LastWriteTimeUtc));
+        return changed;
+    }
 
     private sealed class Cursor
     {
@@ -108,11 +139,11 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
         private DateTime _modified;
         private bool _headerPending = true;
 
-        public bool CaughtUp(FileInfo file) =>
-            _length == file.Length && _created == file.CreationTimeUtc && _modified == file.LastWriteTimeUtc;
+        public bool CaughtUp(ref FileSystemEntry file) =>
+            _length == file.Length && _created == file.CreationTimeUtc.UtcDateTime && _modified == file.LastWriteTimeUtc.UtcDateTime;
 
         public void Read(FileInfo file, FileStream stream, Memory<byte> buffer, ref int budget, DateTime startedAtUtc,
-            List<CodexActivitySignal> changes, CancellationToken cancellationToken)
+            List<CodexActivitySignal> changes, (long Length, DateTime Created)? baseline, CancellationToken cancellationToken)
         {
             var length = stream.Length;
             var caughtUp = true;
@@ -134,8 +165,10 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
                 if (reset || length <= _length || _headerPending)
                 {
                     _batch = null;
-                    // On first contact inspect only the tail. Never parse a leading fragment as an event.
-                    _position = Math.Max(0, length - buffer.Length);
+                    // Resume a known old file at the observed boundary. A new or
+                    // replaced file still starts at its bounded tail.
+                    _position = baseline is { } prior && prior.Created == file.CreationTimeUtc && prior.Length < length
+                        ? prior.Length : Math.Max(0, length - buffer.Length);
                 }
                 _headerPending = header.IsEmpty && length < buffer.Length;
                 _session = session;
@@ -318,7 +351,7 @@ internal sealed class LocalActivityEventReader(string codexHome, Func<string, Fi
 
     private static bool MatchesSessionFile(string name, Guid session)
     {
-        // RecentFiles already checks the rollout prefix and .jsonl extension.
+        // ChangedFiles already checks the rollout prefix and .jsonl extension.
         // Only the first ID in <session>[_<extra>] identifies the session.
         var stem = Path.GetFileNameWithoutExtension(name.AsSpan());
         var separator = stem.IndexOf('_');

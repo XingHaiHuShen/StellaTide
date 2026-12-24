@@ -4,6 +4,11 @@ public static class CodexActivityHookBridge
 {
     public const int HookTimeoutSeconds = 3;
 
+    // Codex writes UTF-8 bytes. Console.In may inherit a legacy code page
+    // that consumes a JSON escape as part of a multibyte character.
+    internal const string ReadInput =
+        "$h=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8).ReadToEnd()|ConvertFrom-Json;";
+
     public static string Command => BuildCommand(CodexActivityPipeClient.DefaultPipeName);
 
     public static string PermissionCommand => BuildPermissionCommand(CodexActivityPipeClient.DefaultPipeName);
@@ -15,7 +20,7 @@ public static class CodexActivityHookBridge
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         var escapedPipeName = pipeName.Replace("'", "''", StringComparison.Ordinal);
         return "$ErrorActionPreference='Stop';try{" +
-               "$h=[Console]::In.ReadToEnd()|ConvertFrom-Json;" +
+               ReadInput +
                "$s=$h.session_id;$t=$h.turn_id;" +
                "if($h.hook_event_name-ceq'PermissionRequest'-and$s-is[string]-and$t-is[string]-and" +
                "$s-match'^[a-zA-Z0-9_-]{1,256}$'-and$t-match'^[a-zA-Z0-9_-]{1,256}$'){" +
@@ -44,7 +49,7 @@ public static class CodexActivityHookBridge
               "if(($null-eq$o-or$k-ne1-or$o.TurnId-eq$t)-and($null-eq$o-or$o.TimestampTicks-lt$n)){[IO.File]::WriteAllText($f,$m)}}finally{$x.ReleaseMutex()}}}finally{$x.Dispose()}}}catch{};"
             : string.Empty;
         return "$ErrorActionPreference='Stop';try{" +
-               "$h=[Console]::In.ReadToEnd()|ConvertFrom-Json;" +
+               ReadInput +
                "$k=@{'UserPromptSubmit'=0;'Stop'=1;'Interrupt'=1;'SessionEnd'=2}[[string]$h.hook_event_name];" +
                "$s=[string]$h.session_id;$t=[string]$h.turn_id;" +
                "if($null-ne$k-and-not[string]::IsNullOrWhiteSpace($s)-and" +

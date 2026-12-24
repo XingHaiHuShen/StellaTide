@@ -76,12 +76,61 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task TrustedLifecycleHooksContinueToWorkUntilPermissionUpdateIsInstalled()
+    public async Task Utf8UpgradeRequiresReviewAndTrustOfTheNewCommands()
+    {
+        var manager = CreateManager();
+        var current = manager.PlanInstall();
+        var previous = CodexActivityHookDefinition.BeforeUtf8;
+        var old = JsonNode.Parse(current.ProposedContent)!;
+        foreach (var (name, groups) in old["hooks"]!.AsObject())
+            groups![0]!["hooks"]![0] = previous.CreateHandler(name);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(HooksPath, old.ToJsonString());
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(previous.Command, "trusted", "trusted", "trusted",
+                permissionCommand: previous.PermissionCommand)
+        };
+        var service = CreateService(session);
+        var status = await service.GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.UpdateRequired, status.State);
+        Assert.False(status.LifecycleHooksActive);
+        Assert.Equal(0, session.RequestCount);
+        var preview = service.PrepareChange(ActivityHookChangeKind.Install);
+        Assert.Equal(current.ProposedContent, preview.ProposedContent);
+        Assert.Equal(old.ToJsonString(), File.ReadAllText(HooksPath));
+        service.ApplyChange(preview);
+        Assert.False(manager.PlanInstall().HasChanges);
+
+        // A stale hooks/list can still say that the previous scripts are trusted.
+        Assert.False((await service.GetStatusAsync()).LifecycleHooksActive);
+        session.Result = CreateHooksListResult(CodexActivityHookBridge.Command,
+            "modified", "trusted", "trusted", permissionStatus: "modified");
+        var modified = await service.GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.Modified, modified.State);
+        Assert.False(modified.LifecycleHooksActive);
+        session.Result = CreateHooksListResult(CodexActivityHookBridge.Command,
+            "trusted", "trusted", "trusted", permissionStatus: "untrusted");
+        var permission = await service.GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.ApprovalRequired, permission.State);
+        Assert.True(permission.LifecycleHooksActive);
+        session.Result = CreateHooksListResult(CodexActivityHookBridge.Command, "trusted", "trusted", "trusted");
+        Assert.Equal(ActivityHookSetupState.Active, (await service.GetStatusAsync()).State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TrustedLifecycleHooksContinueToWorkUntilPermissionUpdateIsInstalled(bool hasPreviousPermission)
     {
         var manager = CreateManager();
         manager.Apply(manager.PlanInstall());
         var configuration = JsonNode.Parse(File.ReadAllText(HooksPath))!;
-        configuration["hooks"]!.AsObject().Remove("PermissionRequest");
+        if (hasPreviousPermission)
+            configuration["hooks"]!["PermissionRequest"]![0]!["hooks"]![0] =
+                CodexActivityHookDefinition.BeforeUtf8.CreateHandler("PermissionRequest");
+        else
+            configuration["hooks"]!.AsObject().Remove("PermissionRequest");
         File.WriteAllText(HooksPath, configuration.ToJsonString());
         var session = new FakeAppServerSession
         {
