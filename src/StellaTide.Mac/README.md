@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · English
 
-For Apple silicon Macs running macOS 15 or later. The preview includes .NET and uses your signed-in local Codex CLI. It reads quota only and leaves Windows and Bridge installations alone.
+For Apple silicon Macs running macOS 15 or later. The preview includes .NET and uses your signed-in local Codex CLI. Quota is visible by default. Starting with 0.3.0, you can turn on [session activity](#session-activity) to see session status in the menu bar.
 
 ## First launch
 
@@ -12,6 +12,28 @@ For Apple silicon Macs running macOS 15 or later. The preview includes .NET and 
 4. Use the gear to select a quota or **Icon only**, then click **Done**. If the camera housing hides the item, double-click the app again to choose icon only or quit. The power button at the bottom of the panel quits StellaTide.
 
 **If macOS blocks launch**, report `OPEN_BLOCKED`, the preview version, macOS version and alert text. This test build has an ad hoc signature covering the whole app. It has no Developer ID signature or Apple notarization. If the only issue is an unidentified developer, verify the source and checksum, understand the risk and consult [Apple’s instructions for a single app](https://support.apple.com/en-us/102445). Stop if the checksum differs or macOS reports damage or malware. Leave system protections enabled.
+
+## Session activity
+
+Monitoring is off by default. Skip this section if you only want quota.
+
+1. Put the app in its permanent location. Open the gear and choose **Set up…** beside **Session activity**, then **Review installation…**. Check that the five proposed commands in `hooks.json` point to your copy of StellaTide.app before choosing **Install and enable**.
+2. In the same Codex CLI, enter `/hooks`. Review and trust StellaTide's `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` and `PermissionRequest` entries. The first four use `--activity-hook`. The last uses `--activity-permission` and leaves decisions to you.
+3. Choose **Check again** under **Session activity** or wait for the automatic check. **Monitoring** appears once all five hooks are enabled and trusted. If you already installed and trusted the hooks, choose **Turn on monitoring**.
+
+During activity the menu bar icon turns into the same pattern of dots as the Windows taskbar. Your quota display stays in place. Each session gets one dot. Above 25, the item shows the total. The StellaTide icon returns when idle. There are no system banners.
+
+| Menu bar | Meaning |
+| --- | --- |
+| Pulsing dot in the menu bar text color | Running. The list uses a blue dot. Reduce Motion keeps the dots still. |
+| Purple or cyan | Waiting for approval or an answer, respectively. Respond in Codex. |
+| Amber | Unconfirmed. StellaTide is checking the turn. |
+| Green or red | Completed or failed, respectively. Open the conversation to review the outcome. |
+
+Click StellaTide to see up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder.
+
+- **Stop monitoring.** Choose **Turn off and keep hooks** under **Session activity**. To remove the commands, choose **Review removal…** and confirm after checking the preview. If you move the app, review the hook update and check trust again.
+- **No dots.** Check the monitoring status first. Finder and Terminal may use different executables or `CODEX_HOME` directories. Check folder access, configuration and whether a second copy is listening. Changing CLI triggers a fresh check. Include the status, error code and versions in feedback. Keep previews, session names, paths and raw logs private.
 
 ## Software update
 
@@ -40,4 +62,6 @@ If you have 0.1.x, install 0.2.0 or a newer preview manually once. StellaTide th
 
 StellaTide reads quota through your local Codex CLI. Codex handles sign-in and quota requests. StellaTide saves the menu bar preference and the startup update setting. Update requests carry no Codex data or GitHub token. Readings, the latest diagnostic and the manually selected path stay in memory until quit. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
 
-Session tracking, history charts, credit redemption and Bridge are outside this preview. Quit and remove the app to uninstall it. Downloaded ZIPs, system preferences and the bundled runtime’s extraction cache may remain.
+StellaTide also remembers the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
+
+History charts, credit redemption and Bridge are outside this preview. To uninstall, remove StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.

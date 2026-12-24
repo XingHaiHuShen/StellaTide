@@ -15,6 +15,25 @@ internal static class Program
     // AppKit owns the original process thread for the entire event loop.
     public static int Main(string[] args)
     {
+        // A hook is a short-lived observer. It must never open AppKit, query
+        // an account or print an approval decision, including on bad input.
+        if (args.Length > 0 && args[0] is "--activity-hook" or "--activity-permission")
+        {
+            if (args.Length == 1 && OperatingSystem.IsMacOSVersionAtLeast(15) &&
+                RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+            {
+                try
+                {
+                    bool permission = args[0] == "--activity-permission";
+                    MacActivitySignals.RunHookAsync(MacActivityPaths.Current().Directory, permission,
+                        Console.OpenStandardInput(), permission ? Stream.Null : Console.OpenStandardOutput())
+                        .GetAwaiter().GetResult();
+                }
+                catch (Exception) { }
+            }
+            return 0;
+        }
+
         if (!OperatingSystem.IsMacOSVersionAtLeast(15) ||
             RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
         {

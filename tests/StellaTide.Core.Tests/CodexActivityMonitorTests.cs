@@ -1,5 +1,4 @@
 using StellaTide.Application;
-using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Tests;
 
@@ -340,13 +339,12 @@ public sealed class CodexActivityMonitorTests
     }
 
     [Theory]
-    [InlineData(CodexTurnStatus.Completed, CodexReadState.Unread, "Completed")]
-    [InlineData(CodexTurnStatus.Failed, CodexReadState.Unavailable, "Failed")]
+    [InlineData(CodexTurnStatus.Completed, CodexReadState.Unread)]
+    [InlineData(CodexTurnStatus.Failed, CodexReadState.Unavailable)]
     public async Task RestartKeepsOriginalResultAgeUntilTheMatchingBridgeReceiptArrives(
-        CodexTurnStatus status, CodexReadState readState, string label)
+        CodexTurnStatus status, CodexReadState readState)
     {
         var finished = new DateTimeOffset(2026, 1, 1, 23, 3, 15, TimeSpan.FromHours(8));
-        var restart = finished.AddHours(9).AddMinutes(21).AddSeconds(40);
         var store = new MemoryReminders();
         store.Save([new("s", "previous", status, finished.UtcTicks)]);
         var bridge = ActivityBridgeSnapshot.Empty;
@@ -359,9 +357,7 @@ public sealed class CodexActivityMonitorTests
         await monitor.StartAsync();
         await monitor.ReconcileAsync();
         Assert.False(monitor.IsActive);
-        var details = new SessionActivityDetails();
-        details.Update(monitor.Sessions, restart);
-        Assert.Equal($"{label} · 9h 22m ago", details.Describe("s", null, restart.AddSeconds(20)).Status);
+        Assert.Equal(new CodexSessionActivity("s", "previous", status, finished), Assert.Single(monitor.Sessions));
 
         bridge = BridgeReceipt("s", "previous", status);
         monitor.RefreshBridge();

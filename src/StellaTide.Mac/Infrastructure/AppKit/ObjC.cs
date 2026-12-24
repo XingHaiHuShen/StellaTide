@@ -115,9 +115,16 @@ internal static class ObjC
         Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("wake:"),
             Marshal.ReadIntPtr(NativeLibrary.GetExport(appKit, "NSWorkspaceDidWakeNotification")), 0);
 
-    internal static nint ScheduleTick(nint target) =>
+    internal static void ObserveAppearance(nint view, nint target) =>
+        Observe(view, Sel("addObserver:forKeyPath:options:context:"), target, Str("effectiveAppearance"), 0, 0);
+
+    internal static void ObserveDisplayOptions(nint center, nint target) =>
+        Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("displayOptions:"),
+            Str("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"), 0);
+
+    internal static nint ScheduleTick(nint target, string callback = "tick:", double seconds = 30) =>
         Schedule(Class("NSTimer"), Sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
-            30, target, Sel("tick:"), 0, 1);
+            seconds, target, Sel(callback), 0, 1);
 
     internal static void ScheduleRelaunchCheck(nint target) =>
         Schedule(Class("NSTimer"), Sel("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),

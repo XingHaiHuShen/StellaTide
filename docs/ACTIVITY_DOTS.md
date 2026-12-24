@@ -2,6 +2,8 @@
 
 [简体中文](ACTIVITY_DOTS.zh-CN.md) · English | [Home](../README.md) · [User guide](USAGE.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge)
 
+This guide covers Windows. For the menu bar, see [Mac session activity](../src/StellaTide.Mac/README.md#session-activity).
+
 The taskbar shows how many sessions StellaTide is tracking. To find a specific session, open the panel and hover over a dot or `+N` beside **StellaTide**. The separate dot beside **Codex** on the next line shows [quota sync status](USAGE.md#sync-status).
 
 You can skip hook setup if you only want to see quota and token usage. Already set up? Jump to [session states](#session-states) or [troubleshooting](#troubleshooting).

@@ -5,8 +5,9 @@ namespace StellaTide.Mac.Tests;
 internal static class MacBundleVerifierCheck
 {
     // Darwin may spell the temporary directory via /var or /tmp symlinks.
-    internal static string PhysicalPath(string path) => path.StartsWith("/var/", StringComparison.Ordinal) ||
-        path.StartsWith("/tmp/", StringComparison.Ordinal) ? "/private" + path : path;
+    internal static string PhysicalPath(string path) => OperatingSystem.IsMacOS() &&
+        (path.StartsWith("/var/", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal))
+        ? "/private" + path : path;
 
     // Use a separate disposable copy. Leave the system quarantine in place after the check.
     internal static void Run(string app, Version version)

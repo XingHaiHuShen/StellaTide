@@ -1,6 +1,6 @@
-using System.Windows;
 using StellaTide.Application;
 using StellaTide.Views.Controls;
+using Point = StellaTide.Views.Controls.TaskbarActivityLayout.Point;
 using Ring = StellaTide.Views.Controls.TaskbarActivityLayout.Ring;
 
 namespace StellaTide.Tests;
@@ -38,7 +38,7 @@ public sealed class TaskbarActivityLayoutTests
                 Assert.InRange(dot.Position.Y, radius, 16 - radius);
                 foreach (var other in dots.Take(i))
                 {
-                    var gap = (other.Position - dot.Position).Length - radius - other.Diameter / 2;
+                    var gap = other.Position.DistanceTo(dot.Position) - radius - other.Diameter / 2;
                     Assert.True(gap > 0.85, $"Count {count}, gap {gap}");
                 }
             }
@@ -79,10 +79,60 @@ public sealed class TaskbarActivityLayoutTests
             if (dots[i].Ring == dots[i - 1].Ring)
             {
                 var size = dots[i].Ring == Ring.Inner ? inner : outer;
-                var angle = Vector.AngleBetween(dots[i - 1].Position - center, dots[i].Position - center);
+                var angle = Angle(dots[i].Position) - Angle(dots[i - 1].Position);
                 Assert.Equal(360d / size, (angle + 360) % 360, 6);
             }
         }
+
+        double Angle(Point p) => Math.Atan2(p.Y - center.Y, p.X - center.X) * 180 / Math.PI;
+    }
+
+    [Fact]
+    public void ListAndDotsKeepTheSameIdentityOrderAndSkipInterruptedOrDuplicateSessions()
+    {
+        CodexSessionActivity[] sessions = [
+            new("r1", "1", CodexTurnStatus.Running),
+            new("gone", "1", CodexTurnStatus.Interrupted),
+            new("f", "1", CodexTurnStatus.Failed),
+            new("q1", "1", CodexTurnStatus.WaitingForAnswer),
+            new("a1", "1", CodexTurnStatus.WaitingForApproval),
+            new("q2", "1", CodexTurnStatus.WaitingForAnswer),
+            new("r2", "1", CodexTurnStatus.Running),
+            new("a2", "1", CodexTurnStatus.WaitingForApproval),
+            new("r1", "2", CodexTurnStatus.Completed)
+        ];
+        var ordered = TaskbarActivityLayout.OrderedSessions(sessions);
+        Assert.Equal(["a1", "q1", "f", "q2", "a2", "r1", "r2"], ordered.Select(s => s.SessionId));
+        Assert.Equal(ordered.Select(s => s.Status), TaskbarActivityLayout.Order(sessions));
+        Assert.Equal("r1", sessions[0].SessionId);
+    }
+
+    [Fact]
+    public void WaveIsStaggeredByRunningCountAndNeverPulsesANonRunningNumber()
+    {
+        Assert.False(TaskbarActivityLayout.HasWave(0, 0));
+        Assert.False(TaskbarActivityLayout.HasWave(25, 0));
+        Assert.True(TaskbarActivityLayout.HasWave(25, 1));
+        Assert.False(TaskbarActivityLayout.HasWave(26, 25));
+        Assert.True(TaskbarActivityLayout.HasWave(26, 26));
+        const long time = 4_200_000_000;
+        long phase = TaskbarActivityLayout.WavePhase(time, 0, 3);
+        Assert.Equal(phase, TaskbarActivityLayout.WavePhase(time + 2100, 0, 3));
+        Assert.Equal(phase - 700, TaskbarActivityLayout.WavePhase(time, 1, 3));
+        Assert.Equal(phase - 1400, TaskbarActivityLayout.WavePhase(time, 2, 3));
+    }
+
+    [Theory]
+    [InlineData(CodexTurnStatus.Running, 0x202124, 0xF2F2F2)]
+    [InlineData(CodexTurnStatus.WaitingForApproval, 0x783FCA, 0xC7A2FF)]
+    [InlineData(CodexTurnStatus.WaitingForAnswer, 0x007387, 0x42E5ED)]
+    [InlineData(CodexTurnStatus.Unknown, 0xBF6500, 0xFFAD3B)]
+    [InlineData(CodexTurnStatus.Completed, 0x168247, 0x59D98E)]
+    [InlineData(CodexTurnStatus.Failed, 0xD52E40, 0xFF737D)]
+    public void MenuAndTaskbarChooseTheSameColors(CodexTurnStatus status, int light, int dark)
+    {
+        Assert.Equal(light, TaskbarActivityLayout.Color(status, dark: false));
+        Assert.Equal(dark, TaskbarActivityLayout.Color(status, dark: true));
     }
 
     [Fact]

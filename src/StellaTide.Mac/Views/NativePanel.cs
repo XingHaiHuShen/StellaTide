@@ -11,8 +11,7 @@ internal sealed class NativePanel
     private readonly nint _host;
     private readonly Dictionary<nint, Meter> _meters = [];
     private nint _page;
-    private PanelLayout? _downloadPage;
-    private nint _progressLabel;
+    private PanelLayout? _layout;
 
     internal nint Popover { get; }
     internal bool IsVisible => Flag(Popover, "isShown");
@@ -36,20 +35,39 @@ internal sealed class NativePanel
 
     internal void Close() => Send(Popover, "performClose:", 0);
 
+    internal void Clear()
+    {
+        _layout = null;
+        _meters.Clear();
+        if (_page == 0) return;
+        // A control may still be dispatching its action from this page.
+        Get(Get(_page, "retain"), "autorelease");
+        Send(_page, "removeFromSuperview");
+        _page = 0;
+    }
+
     internal void Display(PanelLayout layout)
     {
-        // Keep scrolling and cancel-button tracking intact during network progress.
-        if (_downloadPage != null && layout.ProgressOnlyChange(_downloadPage) is { } progress)
+        // Preserve keyboard focus, tooltips and scrolling while session ages,
+        // optional names or download progress change.
+        if (_layout != null && layout.CanUpdateCaptions(_layout))
         {
-            Send(_progressLabel, "setStringValue:", Str(progress));
+            var children = Get(_page, "subviews");
+            for (int i = 0; i < layout.Parts.Count; ++i)
+            {
+                if (layout.Parts[i] is not Caption caption || caption == _layout.Parts[i]) continue;
+                var label = Get(children, "objectAtIndex:", i);
+                Send(label, "setStringValue:", Str(caption.Value));
+                if (caption.Style is LabelStyle.Path or LabelStyle.Session) Send(label, "setToolTip:", Str(caption.Value));
+            }
+            _layout = layout;
             return;
         }
-        _downloadPage = null;
 
         // Swap only the page inside the controller. Replacing the whole popover
         // closes it and makes refreshing steal focus from the status button.
+        Clear();
         nint page = View(Class("NSView"), new Rect(0, 0, PanelLayout.Width, layout.Height));
-        _meters.Clear();
         foreach (var part in layout.Parts)
         {
             var frame = part.Bounds;
@@ -58,7 +76,8 @@ internal sealed class NativePanel
             {
                 Caption caption => Label(caption),
                 Control control => Button(control),
-                ReleaseNotes notes => ScrollingNotes(notes),
+                ScrollText notes => ScrollingNotes(notes),
+                SessionDot dot => Dot(dot, frame),
                 Meter meter => Bar(meter, frame),
                 Rule => Separator(),
                 Logo => Get(Class("NSImageView"), "imageViewWithImage:", _logo),
@@ -67,23 +86,23 @@ internal sealed class NativePanel
             Frame(child, frame);
             Send(page, "addSubview:", child);
             if (part is Control { Badge: true }) AddUpdateDot(child, frame.Width, frame.Height);
-            if (part is Caption { Style: LabelStyle.Progress })
-            {
-                _progressLabel = child;
-                _downloadPage = layout;
-            }
-        }
-        if (_page != 0)
-        {
-            // A settings button may still be dispatching its action from the old page.
-            Get(Get(_page, "retain"), "autorelease");
-            Send(_page, "removeFromSuperview");
         }
         // AppKit positions the controller's root view inside the popover.
         // Only the page uses a local (0, 0) origin, including on a live refresh.
         SetPair(Popover, "setContentSize:", PanelLayout.Width, layout.Height);
         Send(_host, "addSubview:", page);
         _page = page;
+        _layout = layout;
+    }
+
+    private nint Dot(SessionDot dot, Rect frame)
+    {
+        var view = View(Class("NSView"), frame);
+        Set(view, "setWantsLayer:", true);
+        var layer = Get(view, "layer");
+        Real(layer, "setCornerRadius:", frame.Width / 2);
+        Send(layer, "setBackgroundColor:", Get(MenuActivityIcon.Color(_host, dot.Status), "CGColor"));
+        return view;
     }
 
     private static nint Separator()
@@ -101,6 +120,7 @@ internal sealed class NativePanel
         {
             LabelStyle.Heading => (16d, .23, "labelColor"),
             LabelStyle.Limit => (14d, .23, "labelColor"),
+            LabelStyle.Session => (13d, .16, "labelColor"),
             LabelStyle.Value => (18d, .23, "labelColor"),
             LabelStyle.Plan or LabelStyle.Progress => (12d, .23, "secondaryLabelColor"),
             LabelStyle.Positive => (12d, .18, "systemGreenColor"),
@@ -111,9 +131,9 @@ internal sealed class NativePanel
         Send(label, "setTextColor:", Get(Class("NSColor"), color));
         // Apple silicon macOS uses the iOS ABI value for NSTextAlignmentRight.
         if (text.Right) Send(label, "setAlignment:", 2);
-        if (text.Style == LabelStyle.Path)
+        if (text.Style is LabelStyle.Path or LabelStyle.Session)
         {
-            Send(label, "setLineBreakMode:", 5);
+            Send(label, "setLineBreakMode:", text.Style == LabelStyle.Path ? 5 : 4);
             Send(label, "setToolTip:", Str(text.Value));
         }
         return label;
@@ -152,7 +172,7 @@ internal sealed class NativePanel
         Send(layer, "addSublayer:", dot);
     }
 
-    private static nint ScrollingNotes(ReleaseNotes notes)
+    private static nint ScrollingNotes(ScrollText notes)
     {
         var scroller = Get(Class("NSTextView"), "scrollableTextView");
         var text = Get(scroller, "documentView");

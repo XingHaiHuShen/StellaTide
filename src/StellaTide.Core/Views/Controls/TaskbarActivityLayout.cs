@@ -1,42 +1,70 @@
 using StellaTide.Application;
-using Point = System.Windows.Point;
 
 namespace StellaTide.Views.Controls;
 
 internal static class TaskbarActivityLayout
 {
     internal const int MaximumDots = 25;
-    private const double Center = 8;
+    internal const int Size = 16;
+    internal const int MoveDurationMs = 260;
+    internal const int BreathingPeriodMs = 2100;
+    internal const int BreathingFramesPerSecond = 24;
+    internal const double MinimumOpacity = 0.5;
+    private const double Center = Size / 2d;
 
     internal enum Ring { Center, Inner, Outer }
 
+    // Both renderers use an origin at the upper left of the 16-point pattern.
+    internal readonly record struct Point(double X, double Y)
+    {
+        internal double DistanceTo(Point other) => double.Hypot(X - other.X, Y - other.Y);
+    }
+
     internal readonly record struct Dot(Point Position, double Diameter, Ring Ring);
+
+    internal static int Color(CodexTurnStatus status, bool dark) => status switch
+    {
+        CodexTurnStatus.Running => dark ? 0xF2F2F2 : 0x202124,
+        CodexTurnStatus.WaitingForApproval => dark ? 0xC7A2FF : 0x783FCA,
+        CodexTurnStatus.WaitingForAnswer => dark ? 0x42E5ED : 0x007387,
+        CodexTurnStatus.Completed => dark ? 0x59D98E : 0x168247,
+        CodexTurnStatus.Failed => dark ? 0xFF737D : 0xD52E40,
+        _ => dark ? 0xFFAD3B : 0xBF6500
+    };
+
+    internal static bool HasWave(int count, int running) =>
+        running > 0 && (count <= MaximumDots || running == count);
+
+    internal static long WavePhase(long elapsedMs, int index, int running) =>
+        elapsedMs % BreathingPeriodMs + BreathingPeriodMs - BreathingPeriodMs * index / running;
+
+    internal static CodexSessionActivity[] DisplaySessions(IReadOnlyList<CodexSessionActivity> sessions)
+    {
+        ArgumentNullException.ThrowIfNull(sessions);
+        return sessions.Where(s => s.Status != CodexTurnStatus.Interrupted)
+            .DistinctBy(s => s.SessionId, StringComparer.Ordinal).ToArray();
+    }
+
+    internal static CodexTurnStatus[] Order(IReadOnlyList<CodexSessionActivity> sessions) =>
+        Array.ConvertAll(OrderedSessions(sessions), s => s.Status);
 
     // Reserve the leading positions for one approval, then one question. Other non-running sessions
     // retain their order, then the running wave fills the rest of the pattern.
-    internal static CodexTurnStatus[] Order(IReadOnlyList<CodexSessionActivity> sessions)
+    internal static CodexSessionActivity[] OrderedSessions(IReadOnlyList<CodexSessionActivity> sessions)
     {
-        var statuses = new CodexTurnStatus[sessions.Count];
-        var index = 0;
-        foreach (var session in sessions)
-        {
-            if (session.Status != CodexTurnStatus.Running)
-            {
-                statuses[index++] = session.Status;
-            }
-        }
-        Array.Fill(statuses, CodexTurnStatus.Running, index, statuses.Length - index);
+        var ordered = DisplaySessions(sessions).OrderBy(s => s.Status == CodexTurnStatus.Running).ToArray();
         MoveFirstToFront(CodexTurnStatus.WaitingForAnswer);
         MoveFirstToFront(CodexTurnStatus.WaitingForApproval);
-        return statuses;
+        return ordered;
 
         void MoveFirstToFront(CodexTurnStatus status)
         {
-            var first = Array.IndexOf(statuses, status);
+            var first = Array.FindIndex(ordered, s => s.Status == status);
             if (first > 0)
             {
-                Array.Copy(statuses, 0, statuses, 1, first);
-                statuses[0] = status;
+                var session = ordered[first];
+                Array.Copy(ordered, 0, ordered, 1, first);
+                ordered[0] = session;
             }
         }
     }
@@ -114,7 +142,7 @@ internal static class TaskbarActivityLayout
         {
             for (var from = 0; from < previous.Length; from++)
             {
-                var distance = (current[to].Position - previous[from].Position).Length;
+                var distance = current[to].Position.DistanceTo(previous[from].Position);
                 var sameRing = current[to].Ring == previous[from].Ring;
                 if (distance < 3.4 && (sameRing || current[to].Ring == Ring.Center || previous[from].Ring == Ring.Center))
                 {

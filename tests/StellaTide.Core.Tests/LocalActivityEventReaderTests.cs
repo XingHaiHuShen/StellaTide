@@ -147,6 +147,25 @@ public sealed class LocalActivityEventReaderTests : IDisposable
     }
 
     [Fact]
+    public async Task TrustedRecoverySkipsRejectedFilesAndRetriesThemWithoutLosingOtherSessions()
+    {
+        File.WriteAllText(Path.Combine(_home.FullName, "hooks.json"), "{}");
+        var blocked = Create(_session);
+        Append(blocked, Event("task_started", "one", 1));
+        var other = Guid.NewGuid().ToString();
+        Append(Create(other), Event("task_started", "two", 2));
+
+        var deny = true;
+        var setup = new FakeSetup { State = ActivityHookSetupState.Active };
+        var recovery = new LocalActivityRecovery(_home.FullName, setup, openRead: path =>
+            deny && path == blocked ? throw new IOException() : File.OpenRead(path));
+        Assert.Equal(other, Assert.Single(await recovery.ReadAsync(_started, default)).SessionId);
+        deny = false;
+        Assert.Equal(Signal("one", 1), Assert.Single(await recovery.ReadAsync(_started, default)));
+        Assert.Empty(await recovery.ReadAsync(_started, default));
+    }
+
+    [Fact]
     public async Task RecoveryOnlyReadsWhenTrustedAndCatchesUpAfterATemporaryOutage()
     {
         var hooks = new FakeSetup();
@@ -334,6 +353,33 @@ public sealed class LocalActivityEventReaderTests : IDisposable
         Append(file, Event("item_completed", "pending", 3), Event("task_complete", "pending", 4),
             Event("task_complete", "pending", 5), Event("item_completed", "pending", 6));
         Assert.Equal([Signal("pending", 3), Signal("pending", 4, stopped: true)], Read());
+        Assert.Empty(Read());
+    }
+
+    [Fact]
+    public void AppendWithMirroredFileTimesKeepsTheCursorButRevalidatesTheOwner()
+    {
+        var file = Create(_session);
+        void Stamp(int seconds)
+        {
+            var stamp = _started.AddSeconds(seconds);
+            File.SetCreationTimeUtc(file, stamp);
+            File.SetLastWriteTimeUtc(file, stamp);
+        }
+
+        Append(file, Event("task_started", "live", 1), SyncAsk("question", 2));
+        Stamp(3);
+        Assert.Equal([null, true], Read().Select(signal => signal.QuestionsPending));
+        Append(file, Output("question", 4));
+        Stamp(5);
+        Assert.False(Assert.Single(Read()).QuestionsPending);
+        Stamp(6);
+        Assert.Empty(Read());
+
+        // A longer replacement that reuses the filename must still prove its identity.
+        Append(Create(_session, metadataId: Guid.NewGuid().ToString()), new string('x', 10_000),
+            Event("task_started", "other", 7));
+        Stamp(8);
         Assert.Empty(Read());
     }
 

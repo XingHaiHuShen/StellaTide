@@ -254,3 +254,27 @@ Keep the Mac check independently runnable. It can distinguish CLI issues
 from a broken application bundle. A damaged Windows executable still
 requires a fresh copy. Revisit a separate rescue package if failures before
 the Windows entry point become frequent.
+
+## D16. Keep one session indicator across both desktops
+
+The dot pattern identifies StellaTide even before the user opens a panel.
+Keep ordering, coordinates, colors, thresholds and animation timing in
+[Core](../src/StellaTide.Core/Views/Controls/TaskbarActivityLayout.cs).
+WPF and AppKit own drawing, native accessibility and their idle icons.
+The same monitor reconciles turns and receipts, so fixes for missed log
+events and side chats apply to both hosts.
+
+Mac hooks invoke the installed app in a short-lived mode. A private Unix
+socket avoids a shell dependency, a second binary and persistent event
+queues. A closed app can miss a transient approval request. Use trusted
+log recovery for lifecycle events and retain only pending results across
+launches. The Mac host starts the listener and reader together after all
+five hooks are trusted. Windows preserves its existing four-hook upgrade
+path. Activity uses frequent reads while a session runs, so its Mac client
+can stay warm. Keep the independent quota lifecycle in [D12](#d12-validate-the-mac-shell-independently).
+
+Codex keys hook preferences by file, event and group and handler indices.
+Moving an entry can transfer a disabled setting to another command. Update
+Mac commands in place. Leave an empty group when removing it would shift
+later handlers. [Regression tests](../tests/StellaTide.Mac.Tests/MacActivityHooksTests.cs)
+cover these cases and changes between review and confirmation.

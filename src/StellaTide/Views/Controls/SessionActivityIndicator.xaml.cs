@@ -14,7 +14,6 @@ namespace StellaTide.Views.Controls;
 
 public partial class SessionActivityIndicator : System.Windows.Controls.UserControl
 {
-    internal const int BreathingPeriodMs = 2100;
     private const int MaximumDots = 6;
     private readonly Dictionary<string, ContentControl> _dots = new(StringComparer.Ordinal);
     private CodexSessionActivity[] _sessions = [];
@@ -66,16 +65,9 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         };
     }
 
-    internal static CodexSessionActivity[] DisplaySessions(IReadOnlyList<CodexSessionActivity> sessions)
-    {
-        ArgumentNullException.ThrowIfNull(sessions);
-        return sessions.Where(s => s.Status != CodexTurnStatus.Interrupted)
-            .DistinctBy(s => s.SessionId, StringComparer.Ordinal).ToArray();
-    }
-
     public void Update(IReadOnlyList<CodexSessionActivity> sessions)
     {
-        _sessions = DisplaySessions(sessions);
+        _sessions = TaskbarActivityLayout.DisplaySessions(sessions);
         _details.Update(_sessions, DateTimeOffset.UtcNow);
         // Keep each reported state represented, even if an error occurs beyond the first six.
         var visible = _sessions.DistinctBy(s => s.Status).Concat(_sessions)
@@ -199,7 +191,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
 
     internal static DoubleAnimation CreateBreathingAnimation(long elapsedMs, double minimumOpacity)
     {
-        var wave = new DoubleAnimation(1, minimumOpacity, TimeSpan.FromMilliseconds(BreathingPeriodMs / 2))
+        var wave = new DoubleAnimation(1, minimumOpacity, TimeSpan.FromMilliseconds(TaskbarActivityLayout.BreathingPeriodMs / 2))
         {
             BeginTime = TimeSpan.FromMilliseconds(-elapsedMs),
             AutoReverse = true,
@@ -207,7 +199,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
         };
         // Limit the continuous effect only. Transitions and status updates keep their own timing.
-        Timeline.SetDesiredFrameRate(wave, 24);
+        Timeline.SetDesiredFrameRate(wave, TaskbarActivityLayout.BreathingFramesPerSecond);
         return wave;
     }
 

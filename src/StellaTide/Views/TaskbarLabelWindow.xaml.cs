@@ -7,6 +7,7 @@ using StellaTide.Application;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
+using StellaTide.Views.Controls;
 
 namespace StellaTide.Views;
 
@@ -135,18 +136,14 @@ public partial class TaskbarLabelWindow : Window
     public void SetSystemTheme(EffectiveTheme theme)
     {
         var light = theme == EffectiveTheme.Light;
-        var primaryBrush = new System.Windows.Media.SolidColorBrush(
-            light
-                ? System.Windows.Media.Color.FromRgb(32, 33, 36)
-                : System.Windows.Media.Color.FromRgb(242, 242, 242));
-        Resources["TaskbarTextPrimaryBrush"] = primaryBrush;
+        Resources["TaskbarTextPrimaryBrush"] = ActivityBrush(CodexTurnStatus.Running);
         // The taskbar always follows Windows, even with a different panel theme.
-        Resources["TaskbarActivityIdleBrush"] = ActivityBrush(0x737C88, 0xA6ACB5);
-        Resources["ActivityApprovalBrush"] = ActivityBrush(0x783FCA, 0xC7A2FF);
-        Resources["ActivityAnswerBrush"] = ActivityBrush(0x007387, 0x42E5ED);
-        Resources["ActivityUncertainBrush"] = ActivityBrush(0xBF6500, 0xFFAD3B);
-        Resources["ActivityCompletedBrush"] = ActivityBrush(0x168247, 0x59D98E);
-        Resources["ActivityFailedBrush"] = ActivityBrush(0xD52E40, 0xFF737D);
+        Resources["TaskbarActivityIdleBrush"] = Brush(light ? 0x737C88 : 0xA6ACB5);
+        Resources["ActivityApprovalBrush"] = ActivityBrush(CodexTurnStatus.WaitingForApproval);
+        Resources["ActivityAnswerBrush"] = ActivityBrush(CodexTurnStatus.WaitingForAnswer);
+        Resources["ActivityUncertainBrush"] = ActivityBrush(CodexTurnStatus.Unknown);
+        Resources["ActivityCompletedBrush"] = ActivityBrush(CodexTurnStatus.Completed);
+        Resources["ActivityFailedBrush"] = ActivityBrush(CodexTurnStatus.Failed);
         Resources["TaskbarTextSecondaryBrush"] = new System.Windows.Media.SolidColorBrush(
             light
                 ? System.Windows.Media.Color.FromRgb(72, 73, 78)
@@ -156,11 +153,11 @@ public partial class TaskbarLabelWindow : Window
                 ? System.Windows.Media.Color.FromArgb(18, 0, 0, 0)
                 : System.Windows.Media.Color.FromArgb(24, 255, 255, 255));
 
-        System.Windows.Media.SolidColorBrush ActivityBrush(int onLight, int onDark)
-        {
-            var rgb = light ? onLight : onDark;
-            return new(System.Windows.Media.Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
-        }
+        System.Windows.Media.SolidColorBrush ActivityBrush(CodexTurnStatus status) =>
+            Brush(TaskbarActivityLayout.Color(status, dark: !light));
+
+        static System.Windows.Media.SolidColorBrush Brush(int rgb) =>
+            new(System.Windows.Media.Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
     }
 
     public void SetTimeFormatPreference(TimeFormatPreference preference)

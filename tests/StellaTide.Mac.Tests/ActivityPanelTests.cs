@@ -1,0 +1,180 @@
+using System.Globalization;
+using StellaTide.Application;
+using StellaTide.Mac.Views;
+
+namespace StellaTide.Mac.Tests;
+
+public sealed class ActivityPanelTests
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1);
+    private static readonly QuotaPanel Quota = new("63%", "", "Plus", "Updated", "",
+        [new("5-hour", 63, "Reset", null), new("Weekly", 78, "Reset", null)], MenuMode.FiveHours,
+        [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
+    private static readonly CodexSessionActivity[] Sessions =
+    [
+        new("run", "t1", CodexTurnStatus.Running),
+        new("done", "t2", CodexTurnStatus.Completed, Now.AddMinutes(-5)),
+        new("failed", "t3", CodexTurnStatus.Failed),
+        new("ask", "t4", CodexTurnStatus.WaitingForAnswer),
+        new("unknown", "t5", CodexTurnStatus.Unknown),
+        new("approve", "t6", CodexTurnStatus.WaitingForApproval),
+        new("other", "t7", CodexTurnStatus.Running),
+        new("old", "t8", CodexTurnStatus.Interrupted),
+        new("approve", "t6", CodexTurnStatus.WaitingForApproval)
+    ];
+
+    private static PanelLayout Main(SessionPage? page) =>
+        PanelLayout.Build(Quota, new(), false, null, false, sessions: page);
+
+    [Fact]
+    public void OnlyTheVisiblePageRequestsNamesAndCloseDropsThem()
+    {
+        var reader = new Reader();
+        using var list = new MacSessionList(() => { });
+        list.Update(new() { Sessions = Sessions, Titles = reader }, Now);
+        var hidden = list.Page(Now, false)!;
+        Assert.Equal(7, hidden.Total);
+        Assert.Equal(2, hidden.Count);
+        Assert.Empty(reader.Calls);
+        Assert.Equal("Session 01", hidden.Rows[0].Details.Title);
+        var first = list.Page(Now, true)!;
+        Assert.Equal(["approve", "ask", "done", "failed", "unknown", "run"], Assert.Single(reader.Calls));
+        Assert.Equal("Title approve", first.Rows[0].Details.Title);
+        Assert.Equal("Session 02", first.Rows[1].Details.Title);
+        Assert.Equal("Completed · 5m ago", first.Rows[2].Details.Status);
+        Assert.Equal("Running for 3s", list.Page(Now.AddSeconds(3), true)!.Rows[^1].Details.Status);
+        Assert.Single(reader.Calls);
+        Assert.DoesNotContain("Title", list.Summary);
+        Assert.DoesNotContain("approve", list.Summary);
+        Assert.Equal(6, Main(first).Parts.OfType<SessionDot>().Count());
+        Assert.True(Main(first).CanUpdateCaptions(Main(hidden)));
+        Assert.True(Main(list.Page(Now.AddSeconds(1), true)).CanUpdateCaptions(Main(first)));
+        list.Move(1);
+        var second = list.Page(Now, true)!;
+        Assert.Equal(["other"], reader.Calls[1]);
+        Assert.Equal("Title other", Assert.Single(second.Rows).Details.Title);
+        Assert.False(Main(second).CanUpdateCaptions(Main(first)));
+        list.Hide();
+        var closed = list.Page(Now, false)!;
+        Assert.Equal(0, closed.Index);
+        Assert.Equal("Session 01", closed.Rows[0].Details.Title);
+        Assert.Equal(2, reader.Calls.Count);
+        reader.Prefix = "Renamed";
+        Assert.Equal("Renamed approve", list.Page(Now, true)!.Rows[0].Details.Title);
+        Assert.Equal(3, reader.Calls.Count);
+        list.Update(new(), Now);
+        Assert.Null(list.Page(Now, true));
+        Assert.Empty(list.Summary);
+        Assert.Empty(Main(null).Parts.OfType<SessionDot>());
+    }
+
+    [Fact]
+    public void ReorderingAndClosingDetachPendingTitleRepliesWithoutChangingTheLocalNumber()
+    {
+        var reader = new Reader { Delayed = new() };
+        int renders = 0;
+        using var list = new MacSessionList(() => renders++);
+        list.Update(new() { Sessions = Sessions, Titles = reader }, Now);
+        var page = list.Page(Now, true)!;
+        var token = reader.Token;
+        Assert.False(token.IsCancellationRequested);
+        list.Update(new() { Sessions = [Sessions[0]], Titles = reader }, Now.AddSeconds(1));
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal(page.Rows[^1].Details.Title, list.Page(Now, true)!.Rows[0].Details.Title);
+        list.Hide();
+        Assert.True(reader.Token.IsCancellationRequested);
+        reader.Delayed.SetResult(new Dictionary<string, CodexSessionMetadata> { ["run"] = new("Late reply", "Codex") });
+        Assert.Equal(0, renders);
+        Assert.Equal("Session 06", list.Page(Now, false)!.Rows[0].Details.Title);
+    }
+
+    [Fact]
+    public void AFailedLookupLeavesTheNumberAndDoesNotRetryOnEveryClockTick()
+    {
+        var reader = new Reader { Fail = true };
+        using var list = new MacSessionList(() => { });
+        list.Update(new() { Sessions = [Sessions[0]], Titles = reader }, Now);
+        _ = list.Page(Now, true);
+        var next = list.Page(Now.AddSeconds(1), true);
+        Assert.Single(reader.Calls);
+        Assert.Equal("Session 01", Assert.Single(next!.Rows).Details.Title);
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "会话监测", "确认安装并启用")]
+    [InlineData("en-US", "Session activity", "Install and enable")]
+    public void SetupAndAllSixStatusesFitInBothLanguages(string culture, string heading, string confirmation)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            foreach (var status in Enum.GetValues<ActivityHookSetupState>())
+            {
+                var activity = new MacActivityState(true, new(status, "private value", HasInstalledHandlers: true));
+                var page = ActivitySetupPanel.Build(activity);
+                CheckBounds(page);
+                Assert.Contains(page.Parts.OfType<Caption>(), x => x.Value == heading);
+                Assert.DoesNotContain(page.Parts.OfType<Caption>(), x => x.Value.Contains("private value", StringComparison.Ordinal));
+                Assert.Contains(page.Parts.OfType<Control>(), x => x.Action == Command.PreviewRemoval);
+                if (status == ActivityHookSetupState.ApprovalRequired)
+                    Assert.Contains(page.Parts.OfType<Caption>(), x => x.Value.Contains("/hooks", StringComparison.Ordinal));
+                if (status == ActivityHookSetupState.HooksDisabled)
+                    Assert.DoesNotContain(page.Parts.OfType<Control>(), x => x.Action == Command.PreviewHooks);
+                Assert.DoesNotContain(page.Parts.OfType<Control>(), x => x.Action == Command.ApplyHooks);
+                var busy = ActivitySetupPanel.Build(activity with { Busy = true });
+                Assert.Equal(Command.ActivityBack, Assert.Single(busy.Parts.OfType<Control>(), x => x.Enabled).Action);
+            }
+            var preview = new ActivityHookChangePreview(ActivityHookChangeKind.Install, true, new string('x', 4096));
+            var confirm = ActivitySetupPanel.Build(new(Preview: preview));
+            CheckBounds(confirm);
+            Assert.Equal(preview.ProposedContent, Assert.Single(confirm.Parts.OfType<ScrollText>()).Text);
+            Assert.Contains(confirm.Parts.OfType<Control>(), x => x.Action == Command.ApplyHooks && x.Name == confirmation);
+            using var list = new MacSessionList(() => { });
+            list.Update(new() { Sessions = Sessions }, Now);
+            var first = Main(list.Page(Now, true));
+            CheckBounds(first);
+            Assert.Equal(6, first.Parts.OfType<SessionDot>().Select(dot => dot.Status).Distinct().Count());
+            Assert.True(first.Parts.OfType<Control>().Single(x => x.Action == Command.NextSessions).Enabled);
+            list.Move(1);
+            var second = Main(list.Page(Now, true));
+            CheckBounds(second);
+            Assert.False(second.Parts.OfType<Control>().Single(x => x.Action == Command.NextSessions).Enabled);
+            list.Update(new() { Sessions = [Sessions[0]] }, Now);
+            Assert.Equal(0, list.Page(Now, true)!.Index);
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
+    }
+
+    private static void CheckBounds(PanelLayout page)
+    {
+        Assert.InRange(page.Height, 1, 600);
+        foreach (var part in page.Parts)
+        {
+            var box = part.Bounds;
+            Assert.InRange(box.X, 0, PanelLayout.Width - box.Width);
+            Assert.InRange(box.Y, 0, page.Height - box.Height);
+            Assert.DoesNotContain(page.Parts, other => !ReferenceEquals(part, other) &&
+                other.Bounds.X < box.X + box.Width && box.X < other.Bounds.X + other.Bounds.Width &&
+                other.Bounds.Y < box.Y + box.Height && box.Y < other.Bounds.Y + other.Bounds.Height);
+        }
+    }
+
+    private sealed class Reader : ICodexSessionMetadataReader
+    {
+        internal List<string[]> Calls { get; } = [];
+        internal string Prefix { get; set; } = "Title";
+        internal bool Fail { get; init; }
+        internal TaskCompletionSource<IReadOnlyDictionary<string, CodexSessionMetadata>>? Delayed { get; init; }
+        internal CancellationToken Token { get; private set; }
+        public Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadAsync(
+            IReadOnlyList<string> sessionIds, CancellationToken cancellationToken)
+        {
+            Calls.Add([.. sessionIds]);
+            Token = cancellationToken;
+            if (Fail) throw new IOException("Unavailable");
+            return Delayed?.Task ?? Task.FromResult<IReadOnlyDictionary<string, CodexSessionMetadata>>(
+                sessionIds.ToDictionary(id => id, id => new CodexSessionMetadata(id == "ask" ? null : $"{Prefix} {id}", "Codex CLI")));
+        }
+    }
+}

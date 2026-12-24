@@ -3,14 +3,11 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace StellaTide.Infrastructure.Codex.Hooks;
 
-public sealed partial class CodexHookConfigurationManager
+public sealed class CodexHookConfigurationManager
 {
-    private static readonly string[] ActivityEvents =
-        ["UserPromptSubmit", "Stop", "SessionEnd", "Interrupt", CodexActivityHookDefinition.PermissionEvent];
     private static readonly JsonSerializerOptions IndentedJson = new()
     {
         WriteIndented = true,
@@ -79,6 +76,7 @@ public sealed partial class CodexHookConfigurationManager
         var originalExisted = File.Exists(_hooksPath);
         string? originalContent = null;
         JsonObject root;
+        CodexHookEdit edit;
         try
         {
             if (originalExisted)
@@ -91,6 +89,7 @@ public sealed partial class CodexHookConfigurationManager
             {
                 root = new JsonObject();
             }
+            edit = CodexHookConfiguration.Edit(root, CodexActivityHookDefinition.Current, install, IsManagedGroup);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -101,75 +100,9 @@ public sealed partial class CodexHookConfigurationManager
                 originalContent);
         }
 
-        if (root["hooks"] is not null && root["hooks"] is not JsonObject)
+        if (!edit.HasChanges)
         {
-            return ErrorPlan(
-                $"Cannot safely modify '{_hooksPath}': 'hooks' is not a JSON object.",
-                CodexHookConfigurationErrorKind.InvalidConfiguration,
-                originalExisted,
-                originalContent);
-        }
-
-        var hooks = root["hooks"] as JsonObject;
-        if (install)
-        {
-            hooks ??= new JsonObject();
-            root["hooks"] = hooks;
-        }
-        else if (hooks is null)
-        {
-            return NoChangePlan(originalExisted, originalContent);
-        }
-
-        var changed = false;
-        var hasRecognizedHandlers = false;
-        var lifecycleChanged = false;
-        foreach (var eventName in ActivityEvents)
-        {
-            if (hooks[eventName] is not null && hooks[eventName] is not JsonArray)
-            {
-                return ErrorPlan(
-                    $"Cannot safely modify '{_hooksPath}': hooks.{eventName} is not a JSON array.",
-                    CodexHookConfigurationErrorKind.InvalidConfiguration,
-                    originalExisted,
-                    originalContent);
-            }
-
-            var groups = hooks[eventName] as JsonArray;
-            var recognizedCount = groups is null ? 0 : CountRecognizedHandlers(eventName, groups);
-            hasRecognizedHandlers |= recognizedCount > 0;
-            if (install)
-            {
-                groups ??= new JsonArray();
-                hooks[eventName] = groups;
-                if (recognizedCount != 1)
-                {
-                    RemoveRecognizedHandlers(eventName, groups);
-                    groups.Add(new JsonObject
-                    {
-                        ["hooks"] = new JsonArray(
-                            CodexActivityHookDefinition.CreateCurrentHandler(eventName))
-                    });
-                    changed = true;
-                    lifecycleChanged |= eventName != CodexActivityHookDefinition.PermissionEvent;
-                }
-            }
-            else if (groups is not null && RemoveRecognizedHandlers(eventName, groups))
-            {
-                changed = true;
-                if (groups.Count == 0)
-                {
-                    hooks.Remove(eventName);
-                }
-            }
-        }
-
-        if (!changed)
-        {
-            return NoChangePlan(
-                originalExisted,
-                originalContent,
-                hasRecognizedHandlers);
+            return NoChangePlan(originalExisted, originalContent, edit.HasRecognizedHandlers);
         }
 
         var proposedContent = root.ToJsonString(IndentedJson) + Environment.NewLine;
@@ -180,9 +113,9 @@ public sealed partial class CodexHookConfigurationManager
             originalExisted,
             originalContent,
             CodexHookConfigurationErrorKind.None,
-            hasRecognizedHandlers)
+            edit.HasRecognizedHandlers)
         {
-            PermissionOnlyUpdate = install && !lifecycleChanged
+            PermissionOnlyUpdate = install && edit.PermissionOnlyUpdate
         };
     }
 
@@ -195,21 +128,11 @@ public sealed partial class CodexHookConfigurationManager
                 return null;
             }
 
-            var inFeaturesSection = false;
-            foreach (var line in File.ReadLines(_configPath))
+            if (CodexHookConfiguration.Disabled(File.ReadLines(_configPath)))
             {
-                if (TomlSectionRegex().IsMatch(line))
-                {
-                    inFeaturesSection = FeaturesSectionRegex().IsMatch(line);
-                    continue;
-                }
-
-                if (inFeaturesSection && DisabledHooksRegex().IsMatch(line))
-                {
-                    return ErrorPlan("Codex hooks are explicitly disabled in [features]. " +
-                        "Set 'hooks = true' yourself before installing activity hooks.",
-                        CodexHookConfigurationErrorKind.HooksDisabled);
-                }
+                return ErrorPlan("Codex hooks are explicitly disabled in [features]. " +
+                    "Set 'hooks = true' yourself before installing activity hooks.",
+                    CodexHookConfigurationErrorKind.HooksDisabled);
             }
 
             return null;
@@ -224,47 +147,6 @@ public sealed partial class CodexHookConfigurationManager
     private static bool IsManagedGroup(string eventName, JsonObject group) =>
         eventName != CodexActivityHookDefinition.PermissionEvent ||
         group.Count == 1 && group.ContainsKey("hooks");
-
-    private static int CountRecognizedHandlers(string eventName, JsonArray groups) =>
-        groups
-            .OfType<JsonObject>()
-            .Where(group => IsManagedGroup(eventName, group))
-            .Select(group => group["hooks"])
-            .OfType<JsonArray>()
-            .SelectMany(handlers => handlers)
-            .Count(handler => CodexActivityHookDefinition.IsRecognized(eventName, handler));
-
-    private static bool RemoveRecognizedHandlers(string eventName, JsonArray groups)
-    {
-        var changed = false;
-        for (var groupIndex = groups.Count - 1; groupIndex >= 0; groupIndex--)
-        {
-            if (groups[groupIndex] is not JsonObject group ||
-                !IsManagedGroup(eventName, group) ||
-                group["hooks"] is not JsonArray handlers)
-            {
-                continue;
-            }
-
-            var removedFromGroup = false;
-            for (var index = handlers.Count - 1; index >= 0; index--)
-            {
-                if (CodexActivityHookDefinition.IsRecognized(eventName, handlers[index]))
-                {
-                    handlers.RemoveAt(index);
-                    changed = true;
-                    removedFromGroup = true;
-                }
-            }
-
-            if (removedFromGroup && handlers.Count == 0 && group.Count == 1)
-            {
-                groups.RemoveAt(groupIndex);
-            }
-        }
-
-        return changed;
-    }
 
     private static CodexHookConfigurationPlan NoChangePlan(
         bool originalExisted,
@@ -292,15 +174,6 @@ public sealed partial class CodexHookConfigurationManager
             originalContent,
             errorKind,
             hasRecognizedHandlers: false);
-
-    [GeneratedRegex(@"^\s*\[[^\]]+\]\s*(?:#.*)?$")]
-    private static partial Regex TomlSectionRegex();
-
-    [GeneratedRegex(@"^\s*\[\s*features\s*\]\s*(?:#.*)?$")]
-    private static partial Regex FeaturesSectionRegex();
-
-    [GeneratedRegex("^\\s*(?:hooks|\"hooks\")\\s*=\\s*false\\s*(?:#.*)?$")]
-    private static partial Regex DisabledHooksRegex();
 }
 
 public enum CodexHookConfigurationErrorKind

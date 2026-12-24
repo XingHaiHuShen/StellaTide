@@ -135,7 +135,9 @@ The result is `artifacts/mac-preview/StellaTide-Mac-Preview-<version>-arm64.zip`
 The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
-The same check exercises the gear dot, scrollable notes, bilingual update
+It also checks the [menu image](../tests/StellaTide.Mac.Tests/MenuActivityIconTests.cs),
+session paging, title changes without replacing the focused page, clearing
+the page on close, hook review, the gear dot, scrollable notes, bilingual update
 buttons, [quarantine](../tests/StellaTide.Mac.Tests/DownloadDestinationCheck.cs)
 and [exchange safeguards](../tests/StellaTide.Mac.Tests/BundleSwapCheck.cs).
 HTTP tests use simulated GitHub responses. The [upgrade check](../tests/StellaTide.Mac.Tests/MacUpgradeCheck.cs)
@@ -144,8 +146,13 @@ rollback with simulated launch decisions. The runner separately
 [starts the extracted app](../tests/mac_preview_startup.py) against a
 synthetic CLI with startup update checks disabled. It tests normal launch,
 acceptance, rejection and timeout. Only normal or accepted launches may
-query quota. A final runner-only check uses LaunchServices on the local
-build and declines handoff after the app responds with its identity.
+query quota. The same script invokes all five hook events with a disposable
+home. Check that only four metadata fields cross the socket, a permission
+request produces no output and hook mode opens no CLI. With all five hooks
+trusted in the synthetic CLI, follow one running turn through `Stop`, verify
+the private unread reminder, then confirm a matching read clears it while
+quota queries still work. A final runner-only check uses LaunchServices on
+the local build and declines handoff after the app responds with its identity.
 Verify cross-version launch of an Internet download and Gatekeeper separately.
 The trial has an ad hoc signature without Developer ID or notarization.
 
@@ -161,6 +168,20 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 - Refresh offline and reconnect. Verify the warning and last success time,
   wake refresh, reset timing and idle impact with the popover closed.
   Quit during a read and check that the spawned CLI exits.
+- Use a disposable Codex profile for [session setup](../src/StellaTide.Mac/README.md#session-activity).
+  Verify default off, cancel a preview and compare the unchanged file.
+  Confirm installation, then check that monitoring waits for the fifth
+  trusted command. Revoke trust, switch CLI and turn monitoring off before
+  quitting. Confirm that reopening respects the switch. Review removal and
+  compare the indices of unrelated handlers. Keep all real configurations private.
+- Check a mixed group with one approval, one question and running turns.
+  Try both appearances, Reduce Motion, quota and icon-only modes, and pages
+  with a long title and an unnamed session. Verify that a manual interrupt
+  leaves no reminder. Restart with an unread result, open the list, then
+  read the matching conversation in Codex. Only the last action should clear it.
+  For a failure record the app, macOS and CLI versions, step and status code.
+  The existing quota diagnostic excludes activity. Keep previews, titles,
+  thread IDs, local paths and logs out of reports.
 - Review and export a diagnostic in Settings and use the same offline
   inspector as above. A whole-request timeout reports `Request.TimedOut`
   without an export. Record the code if no fresh report exists.
@@ -211,7 +232,7 @@ See [cache recovery](#rebuilding-local-counts).
 | TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
-| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
+| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
 
 ## Compatibility and regression checks
 
@@ -221,9 +242,9 @@ alone cannot establish compatibility.
 | Boundary | Why it exists and how to check it |
 | --- | --- |
 | Previous widget | [Import only missing display preferences](../tests/StellaTide.Tests/LegacyPreferenceMigrationTests.cs). Keep existing hooks and handle conflicting pending redemptions separately. A completed import says nothing about an outstanding credit. |
-| Codex CLI | [Legacy quota responses](../tests/StellaTide.Core.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
+| Codex CLI | [Legacy quota responses](../tests/StellaTide.Core.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Core.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
 | Short-lived hooks | A client can disconnect before the server accepts a buffered message. [Pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs) must keep complete frames and reject partial ones. Replay a late stop after another turn starts. |
-| Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Claudian support covers its main chats. |
+| Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Core.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Claudian support covers its main chats. |
 | Claudian internals | Reproduce the affected action first. Use the feature and interface shown in Bridge settings to find the [adapter fixture](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js). Confirm [recovery](#obsidian-companion) as well as detection. |
 | Desktop UI | Check the idle dot and single-session center, a mixed group with an approval, six versus seven panel sessions, and 25 versus 26 taskbar sessions. Retain keyboard focus, taskbar interaction and the selected scale. |
 

@@ -14,8 +14,11 @@ internal sealed class MenuApplication : IDisposable
 {
     private const string ModeKey = "MenuDisplayMode";
     private const string DisableUpdateCheckKey = "DisableUpdateCheckOnLaunch";
+    private const string ActivityKey = "MonitorCodexSessions";
     private readonly MacUsageProvider _provider = new();
     private readonly UsageMonitor _monitor;
+    private readonly MacActivityController _activity = new(saveEnabled: SaveActivityPreference);
+    private readonly MacSessionList _sessions;
     private readonly MacUpdater _updates = new(new MacGitHubUpdates(), DownloadDestination.DownloadsFolder,
         MacUpdateInstaller.InstallAsync);
     private readonly nint _framework = NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit");
@@ -29,8 +32,12 @@ internal sealed class MenuApplication : IDisposable
     private nint _button;
     private nint _tick;
     private NativePanel? _panel;
+    private MenuActivityIcon? _activityIcon;
     private MenuMode _mode;
     private volatile bool _settings;
+    private bool _activitySettings;
+    private bool _showing;
+    private bool _sessionClock;
     private bool _manual;
     private bool _checkOnLaunch;
     private Guid? _relaunch;
@@ -38,6 +45,8 @@ internal sealed class MenuApplication : IDisposable
     internal MenuApplication(Guid? relaunch = null)
     {
         _relaunch = relaunch;
+        _sessions = new MacSessionList(QueueRender);
+        _activity.Changed += QueueRender;
         // Allow the probe's individual version, handshake and quota deadlines to
         // produce a useful diagnostic before the monitor's outer cancellation.
         _monitor = new UsageMonitor(_provider, requestTimeout: TimeSpan.FromSeconds(40));
@@ -93,7 +102,12 @@ internal sealed class MenuApplication : IDisposable
         Bind("applicationWillTerminate:", _ => Dispose());
         Bind("togglePanel:", _ => Toggle());
         Bind("performAction:", sender => Perform((Command)(int)Get(sender, "tag")));
-        Bind("wake:", sender => { if (_relaunch == null) _ = _monitor.RefreshAsync(); });
+        Bind("wake:", sender =>
+        {
+            if (_relaunch != null) return;
+            _ = _monitor.RefreshAsync();
+            if (_activity.State is { Enabled: true, Busy: false, Preview: null }) _ = _activity.RefreshAsync();
+        });
         Bind("confirmRelaunch:", sender =>
         {
             if (_relaunch is { } id) _ = ConfirmLaunchAsync(id);
@@ -112,14 +126,23 @@ internal sealed class MenuApplication : IDisposable
         });
         // A status item behind the camera housing may have a window even
         // though AppKit declines to show a popover. Don't run a hidden clock.
-        Bind("popoverDidShow:", _ =>
+        Bind("popoverDidShow:", sender =>
         {
             StopTick();
-            if (_panel?.IsVisible == true) _tick = ScheduleTick(_target);
+            if (_panel?.IsVisible == true)
+            {
+                _showing = true;
+                Render();
+            }
         });
         Bind("popoverDidClose:", _ =>
         {
+            _showing = false;
             _settings = false;
+            _activitySettings = false;
+            _activity.CancelPreview();
+            _sessions.Hide();
+            _panel?.Clear();
             StopTick();
         });
         NativeClass.Bind<NativeClass.ReopenMethod>(cls, "applicationShouldHandleReopen:hasVisibleWindows:",
@@ -145,9 +168,7 @@ internal sealed class MenuApplication : IDisposable
         if (_relaunch != null) Set(_item, "setVisible:", false);
         _button = Get(_item, "button");
         if (_button == 0) throw new InvalidOperationException("Status button unavailable.");
-        var icon = BrandIcon.Load(template: true);
-        Send(_button, "setImage:", icon);
-        Send(icon, "release");
+        _activityIcon = new MenuActivityIcon(_button);
         Send(_button, "setTarget:", _target);
         Send(_button, "setAction:", Sel("togglePanel:"));
         var saved = (int)Get(Defaults, "integerForKey:", Str(ModeKey));
@@ -182,10 +203,21 @@ internal sealed class MenuApplication : IDisposable
         if (_relaunch != null) Set(_item, "setVisible:", true);
         _relaunch = null;
         _ = _monitor.StartAsync();
+        if (Get(Defaults, "integerForKey:", Str(ActivityKey)) == 1)
+            _ = _activity.SetEnabledAsync(true, remember: false);
         if (_checkOnLaunch) _ = _updates.CheckAsync();
     }
 
     private static nint Defaults => Get(Class("NSUserDefaults"), "standardUserDefaults");
+
+    private static void SaveActivityPreference(bool enabled)
+    {
+        // NSUserDefaults is thread-safe. A confirmed hook edit can finish on
+        // a worker thread with no AppKit run-loop autorelease pool.
+        var pool = New("NSAutoreleasePool");
+        try { Send(Defaults, "setInteger:forKey:", enabled ? 1 : 0, Str(ActivityKey)); }
+        finally { Send(pool, "drain"); }
+    }
 
     private void Publish(Reading reading)
     {
@@ -202,15 +234,29 @@ internal sealed class MenuApplication : IDisposable
     {
         if (_panel == null) return;
         var reading = _reading;
-        var view = QuotaPanel.From(reading, _mode, DateTimeOffset.Now);
+        var now = DateTimeOffset.Now;
+        var view = QuotaPanel.From(reading, _mode, now);
+        var activity = _activity.State;
+        _sessions.Update(activity, now);
         Send(_button, "setTitle:", Str(view.Title));
         Send(_button, "setImagePosition:", view.Title.Length == 0 ? 1 : 2);
-        Send(_button, "setToolTip:", Str(view.Tooltip));
-        Send(_button, "setAccessibilityLabel:", Str(view.Tooltip));
+        _activityIcon?.Update(_sessions.Sessions);
+        var summary = Str(view.Tooltip + _sessions.Summary);
+        Send(_button, "setToolTip:", summary);
+        Send(_button, "setAccessibilityLabel:", summary);
         if (opening || _panel.IsVisible)
         {
-            _panel.Display(PanelLayout.Build(view, reading, _settings, _provider.LastLocation?.Executable, _manual,
-                _updates.State, _checkOnLaunch));
+            bool sessionClock = !_settings && _sessions.Sessions.Count > 0;
+            if (_showing && (_tick == 0 || _sessionClock != sessionClock))
+            {
+                StopTick();
+                _sessionClock = sessionClock;
+                _tick = ScheduleTick(_target, seconds: sessionClock ? 1 : 30);
+            }
+            _panel.Display(_activitySettings ? ActivitySetupPanel.Build(activity)
+                : PanelLayout.Build(view, reading, _settings, _provider.LastLocation?.Executable, _manual,
+                    _updates.State, _checkOnLaunch, activity,
+                    _settings ? null : _sessions.Page(now, visible: _showing && !opening)));
         }
     }
 
@@ -244,7 +290,7 @@ internal sealed class MenuApplication : IDisposable
         // Finder can relaunch a running agent whose menu item is hidden by a notch.
         _panel?.Close();
         Send(_application, "activate");
-        var summary = QuotaPanel.From(_reading, _mode, DateTimeOffset.Now).Tooltip;
+        var summary = QuotaPanel.From(_reading, _mode, DateTimeOffset.Now).Tooltip + _sessions.Summary;
         bool anchored = Get(_button, "window") != 0;
         if (!anchored) summary += Text("\n菜单栏空间不足，可尝试切换为仅图标。", "\nTry icon only to save menu bar space.");
         int choice = Dialogs.Alert("StellaTide", summary, anchored ? Text("打开面板", "Open panel") : Text("取消", "Cancel"),
@@ -271,6 +317,44 @@ internal sealed class MenuApplication : IDisposable
                 break;
             case Command.Settings:
                 _settings = !_settings;
+                _sessions.Hide();
+                Render();
+                break;
+            case Command.ActivitySettings:
+                _activitySettings = true;
+                _ = _activity.RefreshAsync();
+                Render();
+                break;
+            case Command.ActivityBack:
+                _activity.CancelPreview();
+                _activitySettings = false;
+                Render();
+                break;
+            case Command.CheckActivity:
+                _ = _activity.RefreshAsync();
+                Render();
+                break;
+            case Command.ToggleActivity:
+                _ = _activity.SetEnabledAsync(!_activity.State.Enabled);
+                Render();
+                break;
+            case Command.PreviewHooks:
+            case Command.PreviewRemoval:
+                _ = _activity.PreviewAsync(command == Command.PreviewHooks
+                    ? ActivityHookChangeKind.Install : ActivityHookChangeKind.Uninstall);
+                Render();
+                break;
+            case Command.CancelHooks:
+                _activity.CancelPreview();
+                Render();
+                break;
+            case Command.ApplyHooks:
+                if (_activity.State.Preview is { } preview) _ = _activity.ApplyAsync(preview);
+                Render();
+                break;
+            case Command.PreviousSessions:
+            case Command.NextSessions:
+                _sessions.Move(command == Command.NextSessions ? 1 : -1);
                 Render();
                 break;
             case Command.FiveHours: SetMode(MenuMode.FiveHours); break;
@@ -282,11 +366,13 @@ internal sealed class MenuApplication : IDisposable
                 if (Dialogs.ChooseCli() is { } path)
                 {
                     _manual = true;
+                    _ = _activity.SelectExecutableAsync(path);
                     _provider.SelectExecutable(path);
                 }
                 break;
             case Command.Automatic:
                 _manual = false;
+                _ = _activity.SelectExecutableAsync(null);
                 _provider.SelectExecutable(null);
                 break;
             case Command.CheckOnLaunch:
@@ -345,6 +431,8 @@ internal sealed class MenuApplication : IDisposable
         if (_stopping) return;
         _stopping = true;
         StopTick();
+        _sessions.Dispose();
+        _activityIcon?.Dispose();
         if (_workspaceEvents != 0) Send(_workspaceEvents, "removeObserver:", _target);
         if (_item != 0)
         {
@@ -355,7 +443,7 @@ internal sealed class MenuApplication : IDisposable
         // CLI and any pending .part cleanup without waiting for a UI callback.
         try
         {
-            Task.WhenAll(_monitor.DisposeAsync().AsTask(), _updates.DisposeAsync().AsTask())
+            Task.WhenAll(_monitor.DisposeAsync().AsTask(), _updates.DisposeAsync().AsTask(), _activity.DisposeAsync().AsTask())
                 .WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
         }
         catch (Exception)

@@ -5,7 +5,7 @@ using StellaTide.Application;
 
 namespace StellaTide.Infrastructure.Codex;
 
-internal sealed class LocalActivityEventReader(string codexHome)
+internal sealed class LocalActivityEventReader(string codexHome, Func<string, FileStream>? openRead = null)
 {
     private const int WindowBytes = 1024 * 1024;
     private const int ScanBytes = 8 * WindowBytes;
@@ -57,7 +57,11 @@ internal sealed class LocalActivityEventReader(string codexHome)
                 try
                 {
                     buffer = _window ??= new byte[WindowBytes];
-                    cursor.Read(file, buffer, ref budget, startedAtUtc, changes, cancellationToken);
+                    using var stream = openRead is null
+                        ? new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                            FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan)
+                        : openRead(file.FullName);
+                    cursor.Read(file, stream, buffer, ref budget, startedAtUtc, changes, cancellationToken);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -107,27 +111,34 @@ internal sealed class LocalActivityEventReader(string codexHome)
         public bool CaughtUp(FileInfo file) =>
             _length == file.Length && _created == file.CreationTimeUtc && _modified == file.LastWriteTimeUtc;
 
-        public void Read(FileInfo file, Memory<byte> buffer, ref int budget, DateTime startedAtUtc,
+        public void Read(FileInfo file, FileStream stream, Memory<byte> buffer, ref int budget, DateTime startedAtUtc,
             List<CodexActivitySignal> changes, CancellationToken cancellationToken)
         {
-            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan);
             var length = stream.Length;
             var caughtUp = true;
             if (_created != file.CreationTimeUtc || length <= _length || _headerPending)
             {
-                _batch = null;
-                if (_created != file.CreationTimeUtc || length < _length)
+                var header = ReadHeader(stream, buffer, ref budget);
+                var session = header.IsEmpty ? null : ReadSessionId(file.Name, header);
+                // A filesystem without a stable birth time can report the last
+                // write as creation on every append. Recheck the header without
+                // replaying the turn or losing an unanswered question.
+                bool mirrored = _created == _modified && file.CreationTimeUtc == file.LastWriteTimeUtc;
+                bool reset = _session != session || length < _length || !mirrored && _created != file.CreationTimeUtc;
+                if (reset)
                 {
                     _previousTurns.Clear();
                     _last = null;
                     _questions = null;
                 }
-                var header = ReadHeader(stream, buffer, ref budget);
+                if (reset || length <= _length || _headerPending)
+                {
+                    _batch = null;
+                    // On first contact inspect only the tail. Never parse a leading fragment as an event.
+                    _position = Math.Max(0, length - buffer.Length);
+                }
                 _headerPending = header.IsEmpty && length < buffer.Length;
-                _session = header.IsEmpty ? null : ReadSessionId(file.Name, header);
-                // On first contact inspect only the tail. Never parse a leading fragment as an event.
-                _position = Math.Max(0, length - buffer.Length);
+                _session = session;
             }
 
             if (_session is not null)

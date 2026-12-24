@@ -5,7 +5,8 @@ namespace StellaTide.Infrastructure.Codex;
 
 // Only supplement an enabled, trusted integration. Turning off the hooks also
 // stops local recovery, independently of the Token Activity plugin.
-internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetupService hooks)
+internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetupService hooks,
+    Action<ActivityHookSetupStatus>? accessLost = null, Func<string, FileStream>? openRead = null)
 {
     private readonly string _hooksPath = Path.Combine(codexHome, "hooks.json");
     private readonly string _configPath = Path.Combine(codexHome, "config.toml");
@@ -24,6 +25,7 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
         {
             Disable();
             _version = null;
+            accessLost?.Invoke(new(ActivityHookSetupState.NotInstalled));
             return [];
         }
 
@@ -32,9 +34,21 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var status = await hooks.GetStatusAsync(timeout.Token).ConfigureAwait(false);
+            ActivityHookSetupStatus status;
+            try
+            {
+                status = await hooks.GetStatusAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception) when (accessLost != null && !cancellationToken.IsCancellationRequested)
+            {
+                // The Mac listener also uses this trust check. An unverifiable
+                // configuration cannot keep receiving live events.
+                status = new(ActivityHookSetupState.InstalledStatusUnavailable, HasInstalledHandlers: true);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             _version = version;
             _trusted = status.LifecycleHooksActive;
+            if (!_trusted) accessLost?.Invoke(status);
             if (!_trusted && status.State == ActivityHookSetupState.InstalledStatusUnavailable)
             {
                 // Pause while trust cannot be verified, then catch up from the same cursor.
@@ -50,7 +64,7 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
             if (_reader is null)
             {
                 _since = _wasDisabled ? DateTime.UtcNow : startedAtUtc;
-                _reader = new LocalActivityEventReader(codexHome);
+                _reader = new LocalActivityEventReader(codexHome, openRead);
             }
         }
         return _trusted && _reader is not null ? _reader.ReadChanges(_since, cancellationToken) : [];
