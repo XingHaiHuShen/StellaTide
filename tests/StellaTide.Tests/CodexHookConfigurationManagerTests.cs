@@ -24,7 +24,8 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         var info = new ProcessStartInfo("powershell.exe")
         {
             UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new System.Text.UTF8Encoding(false)
         };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", CodexActivityHookBridge.BuildCommand(pipeName, _directory) })
         {
@@ -33,7 +34,9 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         using var process = Process.Start(info)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync("""{"hook_event_name":"UserPromptSubmit","session_id":"session","turn_id":"turn","prompt":"private content"}""");
+        await process.StandardInput.WriteAsync("""
+            {"hook_event_name":"UserPromptSubmit","session_id":"session","turn_id":"turn","prompt":"private content E:\\中\\资料"}
+            """);
         process.StandardInput.Close();
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Contains("\"continue\":true", await stdout, StringComparison.Ordinal);
@@ -41,6 +44,7 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         var path = Path.Combine(_directory, "session.json");
         var saved = File.ReadAllText(path);
         Assert.DoesNotContain("private content", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("资料", saved, StringComparison.Ordinal);
         var signal = JsonSerializer.Deserialize<CodexActivitySignal>(saved)!;
 
         var source = new CodexActivityPipeSignalSource(pipeName, stateDirectory: _directory);
@@ -136,6 +140,57 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         manager.Apply(manager.PlanUninstall());
         var remaining = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!;
         Assert.True(JsonNode.DeepEquals(original["hooks"]!["PermissionRequest"], remaining["PermissionRequest"]));
+    }
+
+    [Fact]
+    public void PreviousCommandsExactlyMatchWindows131()
+    {
+        // Captured from the generated v1.3.1 commands. Future edits to the
+        // shared script must not silently change which old hooks we recognize.
+        static string Digest(string command) => Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(command)));
+        var previous = CodexActivityHookDefinition.BeforeUtf8;
+        Assert.Equal("C69A4AA967877ED1BA0F335C8EBD55BBEC36DB16F79270F52C96F4BBA76FB1AC", Digest(previous.Command));
+        Assert.Equal("450BE79DF282AF97C09DBF4CA66D5577FB9302B55CF3E909EBBFEF3D2E89E318", Digest(previous.PermissionCommand));
+        Assert.Equal(3, previous.TimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData("Stop")]
+    [InlineData("PermissionRequest")]
+    public void OnlyExactPreviousHooksAreReplacedInPlaceOrRemoved(string name)
+    {
+        var previous = CodexActivityHookDefinition.BeforeUtf8;
+        var custom = previous.CreateHandler(name);
+        custom["timeout"] = 9;
+        var extended = previous.CreateHandler(name);
+        extended["command"] = previous.CommandFor(name) + ";exit 0";
+        var extraField = previous.CreateHandler(name);
+        extraField["async"] = true;
+        var groups = new JsonArray(
+            new JsonObject { ["hooks"] = new JsonArray(previous.CreateHandler(name)) },
+            new JsonObject { ["hooks"] = new JsonArray(custom, extended, extraField) },
+            new JsonObject { ["matcher"] = "custom", ["hooks"] = new JsonArray(previous.CreateHandler(name)) },
+            new JsonObject { ["hooks"] = new JsonArray(previous.CreateHandler(name == "Stop" ? "PermissionRequest" : "Stop")) });
+        var root = new JsonObject { ["hooks"] = new JsonObject { [name] = groups } };
+        Directory.CreateDirectory(_directory);
+        var original = root.ToJsonString();
+        File.WriteAllText(HooksPath, original);
+        var manager = CreateManager();
+        var upgrade = manager.PlanInstall();
+        var removal = manager.PlanUninstall();
+        Assert.True(upgrade.HasRecognizedHandlers);
+        Assert.True(removal.HasChanges);
+        Assert.Equal(original, File.ReadAllText(HooksPath));
+
+        groups[0]!["hooks"]![0] = CodexActivityHookDefinition.CreateCurrentHandler(name);
+        Assert.True(JsonNode.DeepEquals(groups, JsonNode.Parse(upgrade.ProposedContent)!["hooks"]![name]));
+        groups[0]!["hooks"]!.AsArray().Clear();
+        Assert.True(JsonNode.DeepEquals(root, JsonNode.Parse(removal.ProposedContent)));
+        manager.Apply(upgrade);
+        Assert.False(manager.PlanInstall().HasChanges);
+        manager.Apply(manager.PlanUninstall());
+        Assert.True(JsonNode.DeepEquals(root, JsonNode.Parse(File.ReadAllText(HooksPath))));
     }
 
     [Fact]
@@ -273,8 +328,10 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         var hooks = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!.AsObject();
         foreach (var (_, groups) in hooks)
         {
-            var group = Assert.Single(groups!.AsArray());
-            var custom = Assert.Single(group!["hooks"]!.AsArray());
+            // Keep the custom command at its original Codex trust index.
+            Assert.Equal(2, groups!.AsArray().Count);
+            Assert.Empty(groups[0]!["hooks"]!.AsArray());
+            var custom = Assert.Single(groups[1]!["hooks"]!.AsArray());
             Assert.Equal(command, custom!["command"]!.GetValue<string>());
             Assert.Equal(19, custom["timeout"]!.GetValue<int>());
         }

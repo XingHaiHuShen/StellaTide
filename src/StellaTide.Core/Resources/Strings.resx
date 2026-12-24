@@ -292,7 +292,7 @@
   <data name="Activity_Description" xml:space="preserve"><value>Show one dot per local session</value></data>
   <data name="Activity_WaitingForApproval" xml:space="preserve"><value>Waiting for approval</value></data>
   <data name="Activity_WaitingForAnswer" xml:space="preserve"><value>Waiting for an answer</value></data>
-  <data name="Activity_AddPermission" xml:space="preserve"><value>Your four activity hooks are working. Add PermissionRequest for a purple dot when Codex requests approval.</value></data>
+  <data name="Activity_AddPermission" xml:space="preserve"><value>Your four activity hooks are working. Set up PermissionRequest for a purple dot when Codex requests approval.</value></data>
   <data name="Activity_TrustPermission" xml:space="preserve"><value>Your four activity hooks are working. Review and trust StellaTide’s PermissionRequest in /hooks to enable approval reminders.</value></data>
   <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>Activity monitoring is active. The trust status of PermissionRequest is unavailable.</value></data>
   <data name="Activity_Privacy" xml:space="preserve"><value>StellaTide checks task events and read status locally and matches question IDs in memory. It saves only session and turn IDs, states and times. It never saves or uploads conversations or makes approval decisions.</value></data>
@@ -305,7 +305,7 @@
   <data name="Activity_SetupRequired" xml:space="preserve"><value>Setup required</value></data>
   <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>Install five local StellaTide hooks to show activity and approval requests. Review the changes to hooks.json before installing.</value></data>
   <data name="Activity_UpdateAvailable" xml:space="preserve"><value>Update available</value></data>
-  <data name="Activity_UpdateDescription" xml:space="preserve"><value>Activity handlers from an older widget version are installed. Update them to the faster, path-independent bridge after reviewing the exact change.</value></data>
+  <data name="Activity_UpdateDescription" xml:space="preserve"><value>Review and install the updated hooks. In Codex, open /hooks to review and trust each changed command.</value></data>
   <data name="Activity_ReviewUpdate" xml:space="preserve"><value>Review update</value></data>
   <data name="Activity_OneStepLeft" xml:space="preserve"><value>One step left</value></data>
   <data name="Activity_ApprovalDescription" xml:space="preserve"><value>Hooks are installed. Approve their exact definitions once in Codex before they can run.</value></data>

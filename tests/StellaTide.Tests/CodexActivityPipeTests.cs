@@ -21,8 +21,10 @@ public sealed class CodexActivityPipeTests
         Assert.DoesNotContain("CodexUsageWidget", command, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task PowerShellPermissionHookSendsOnlyIdsAndTimeAndNeverDecides()
+    [Theory]
+    [InlineData("powershell.exe")]
+    [InlineData("pwsh.exe")]
+    public async Task PowerShellPermissionHookSendsOnlyIdsAndTimeAndNeverDecides(string shell)
     {
         var name = UniquePipeName();
         await using var pipe = CreateServer(name);
@@ -31,13 +33,13 @@ public sealed class CodexActivityPipeTests
         var command = CodexActivityHookBridge.BuildPermissionCommand(name);
         Assert.DoesNotContain("activity-state", command, StringComparison.Ordinal);
         Assert.DoesNotContain("WriteAllText", command, StringComparison.Ordinal);
-        var run = RunPermissionHookAsync(command);
-        await connection;
+        var run = RunHookAsync(shell, command, PermissionPayload);
         // The hook must be able to finish before the receiving thread gets to read.
         var result = await run;
         Assert.Equal(0, result.Exit);
         Assert.Empty(result.Output);
         Assert.Empty(result.Error);
+        await connection.WaitAsync(TimeSpan.FromSeconds(2));
         var prefix = new byte[sizeof(int)];
         await pipe.ReadExactlyAsync(prefix, timeout.Token);
         var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
@@ -57,37 +59,47 @@ public sealed class CodexActivityPipeTests
     public async Task UnreachableWidgetDoesNotChangePermissionPromptOrProduceErrors()
     {
         var command = CodexActivityHookBridge.BuildPermissionCommand(UniquePipeName());
-        var result = await RunPermissionHookAsync(command);
+        var result = await RunHookAsync("powershell.exe", command, PermissionPayload);
         Assert.Equal(0, result.Exit);
         Assert.Empty(result.Output);
         Assert.Empty(result.Error);
     }
 
-    private static async Task<(int Exit, string Output, string Error)> RunPermissionHookAsync(string command)
+    private const string PermissionPayload = """
+        {"hook_event_name":"PermissionRequest","session_id":"session","turn_id":"turn",
+         "tool_name":"Bash","tool_input":{"command":"E:\\中\\资料","description":"private reason"}}
+        """;
+
+    private static async Task<(int Exit, string Output, string Error)> RunHookAsync(
+        string shell, string command, string payload)
     {
-        var startInfo = new ProcessStartInfo("powershell.exe")
+        // Reproduce a redirected console with code page 936 even on English CI.
+        // Interpreting the UTF-8 bytes for 中 as GBK swallows a JSON escape.
+        const string ConsoleReader = "[Console]::SetIn([IO.StreamReader]::new(" +
+            "[Console]::OpenStandardInput(),[Text.Encoding]::GetEncoding(936)));";
+        var startInfo = new ProcessStartInfo(shell)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command }
+            StandardInputEncoding = new System.Text.UTF8Encoding(false),
+            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", ConsoleReader + command }
         };
         using var process = Process.Start(startInfo)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteAsync("""
-            {"hook_event_name":"PermissionRequest","session_id":"session","turn_id":"turn",
-             "tool_name":"Bash","tool_input":{"command":"private command","description":"private reason"}}
-            """);
+        await process.StandardInput.WriteAsync(payload);
         process.StandardInput.Close();
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         return (process.ExitCode, await stdout, await stderr);
     }
 
-    [Fact]
-    public async Task PowerShellBridgeDeliversLifecycleSignalWithoutWidgetExecutable()
+    [Theory]
+    [InlineData("powershell.exe")]
+    [InlineData("pwsh.exe")]
+    public async Task PowerShellBridgeDeliversLifecycleSignalWithoutWidgetExecutable(string shell)
     {
         var pipeName = UniquePipeName();
         await using var source = new CodexActivityPipeSignalSource(pipeName);
@@ -95,38 +107,14 @@ public sealed class CodexActivityPipeTests
             TaskCreationOptions.RunContinuationsAsynchronously);
         source.SignalReceived += signal => received.TrySetResult(signal);
         await source.StartAsync();
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "powershell.exe",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        startInfo.ArgumentList.Add("-NoLogo");
-        startInfo.ArgumentList.Add("-NoProfile");
-        startInfo.ArgumentList.Add("-NonInteractive");
-        startInfo.ArgumentList.Add("-Command");
-        startInfo.ArgumentList.Add(CodexActivityHookBridge.BuildCommand(pipeName));
-        using var process = Process.Start(startInfo)!;
-        var payload = JsonSerializer.Serialize(new
-        {
-            hook_event_name = "UserPromptSubmit",
-            session_id = "session",
-            turn_id = "turn"
-        });
-
-        await process.StandardInput.WriteAsync(payload);
-        process.StandardInput.Close();
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        // This checks signal delivery, not the hook's runtime deadline. Allow for
-        // Windows PowerShell cold startup on shared CI runners.
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        var result = await RunHookAsync(shell, CodexActivityHookBridge.BuildCommand(pipeName), """
+            {"hook_event_name":"UserPromptSubmit","session_id":"session","turn_id":"turn","prompt":"E:\\中\\资料"}
+            """);
+        Assert.Equal(0, result.Exit);
+        Assert.Equal("""{"continue":true}""", result.Output.Trim());
+        Assert.Empty(result.Error);
         var signal = await received.Task.WaitAsync(TimeSpan.FromSeconds(1));
 
-        Assert.Equal(0, process.ExitCode);
-        Assert.Contains("\"continue\":true", await outputTask, StringComparison.Ordinal);
         Assert.Equal(CodexActivitySignalKind.TurnStarted, signal.Kind);
         Assert.Equal("session", signal.SessionId);
         Assert.Equal("turn", signal.TurnId);

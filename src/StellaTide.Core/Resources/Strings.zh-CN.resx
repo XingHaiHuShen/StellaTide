@@ -292,7 +292,7 @@
   <data name="Activity_Description" xml:space="preserve"><value>每个本机会话显示一个状态点</value></data>
   <data name="Activity_WaitingForApproval" xml:space="preserve"><value>等待授权</value></data>
   <data name="Activity_WaitingForAnswer" xml:space="preserve"><value>等待回答</value></data>
-  <data name="Activity_AddPermission" xml:space="preserve"><value>现有四项钩子运行正常。新增 PermissionRequest 后，紫点会提示你回到 Codex 处理授权。</value></data>
+  <data name="Activity_AddPermission" xml:space="preserve"><value>现有四项钩子运行正常。设置好 PermissionRequest 后，紫点会提示你回到 Codex 处理授权。</value></data>
   <data name="Activity_TrustPermission" xml:space="preserve"><value>现有四项钩子运行正常。请在 Codex 的 /hooks 中检查并信任星汐的 PermissionRequest，启用紫色等待授权提示。</value></data>
   <data name="Activity_PermissionUnavailable" xml:space="preserve"><value>会话监测已启用。暂时无法确认 PermissionRequest 的信任状态。</value></data>
   <data name="Activity_Privacy" xml:space="preserve"><value>星汐在本机核对任务事件和已读标记，仅在内存中按编号匹配问答。只保存会话和轮次 ID、状态及时间，不保存或上传对话正文，也不代你授权。</value></data>
@@ -305,7 +305,7 @@
   <data name="Activity_SetupRequired" xml:space="preserve"><value>需要设置</value></data>
   <data name="Activity_SetupRequiredDescription" xml:space="preserve"><value>安装星汐的五项本地钩子，显示会话状态和授权请求。安装前可检查 hooks.json 的改动。</value></data>
   <data name="Activity_UpdateAvailable" xml:space="preserve"><value>有可用更新</value></data>
-  <data name="Activity_UpdateDescription" xml:space="preserve"><value>已安装旧版小组件的活动处理程序。检查确切改动后，可将其更新为更快且不依赖路径的桥接程序。</value></data>
+  <data name="Activity_UpdateDescription" xml:space="preserve"><value>核对并安装钩子更新后，请在 Codex 中打开 /hooks，逐项检查并重新信任已更改的命令。</value></data>
   <data name="Activity_ReviewUpdate" xml:space="preserve"><value>检查更新</value></data>
   <data name="Activity_OneStepLeft" xml:space="preserve"><value>还差一步</value></data>
   <data name="Activity_ApprovalDescription" xml:space="preserve"><value>钩子已安装。需要在 Codex 中批准一次确切定义，钩子才能运行。</value></data>

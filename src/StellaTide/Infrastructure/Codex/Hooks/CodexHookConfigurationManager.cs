@@ -89,7 +89,9 @@ public sealed class CodexHookConfigurationManager
             {
                 root = new JsonObject();
             }
-            edit = CodexHookConfiguration.Edit(root, CodexActivityHookDefinition.Current, install, IsManagedGroup);
+            edit = CodexHookConfiguration.Edit(root, CodexActivityHookDefinition.Current, install,
+                IsManagedGroup, (name, command) => command == CodexActivityHookDefinition.BeforeUtf8.CommandFor(name),
+                preservePositions: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -144,8 +146,7 @@ public sealed class CodexHookConfigurationManager
         }
     }
 
-    private static bool IsManagedGroup(string eventName, JsonObject group) =>
-        eventName != CodexActivityHookDefinition.PermissionEvent ||
+    private static bool IsManagedGroup(string _, JsonObject group) =>
         group.Count == 1 && group.ContainsKey("hooks");
 
     private static CodexHookConfigurationPlan NoChangePlan(
