@@ -2,6 +2,8 @@
 
 简体中文 · [English](ACTIVITY_DOTS.md)　｜　[星汐首页](../README.zh-CN.md) · [星汐使用指南](USAGE.zh-CN.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)
 
+本页介绍 Windows 版。Mac 菜单栏的设置步骤见 [Mac 会话监测](../src/StellaTide.Mac/README.zh-CN.md#会话监测)。
+
 任务栏点阵显示有多少个会话，主面板能告诉你具体是哪些。把鼠标移到 **StellaTide** 旁的圆点或 `+N` 上，就能看到会话标题和状态。下一行 **Codex** 旁的圆点表示[额度同步状态](USAGE.zh-CN.md#额度同步状态)。
 
 只查看额度和 Token 用量时，可以跳过钩子设置。已经启用的用户可以直接查看[颜色含义](#看懂会话状态)或[常见问题](#常见问题)。

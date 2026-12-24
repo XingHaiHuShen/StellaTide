@@ -30,8 +30,10 @@ The Windows widget, Mac menu bar app and standalone Mac check all reference
 [StellaTide.Core](../src/StellaTide.Core/). Each host publishes a self-contained
 executable with its own version. The library has no UI framework, platform
 launcher, credentials or release channel. Both apps use the same quota
-monitor, JSON-RPC transport, parsers, localized resources and download checks.
-Windows owns its long-running connections and Mac starts a CLI for each read.
+monitor, session state machine, dot layout, JSON-RPC transport, parsers,
+localized resources and download checks. Each host owns its connections.
+The Mac quota reader starts a CLI for each read. Its optional session
+monitor reuses a separate client while work is pending.
 
 The upper group shows the layers inside the Windows widget. The bottom row shows
 which processes and files the Infrastructure layer connects to. Application
@@ -64,21 +66,22 @@ handles Codex read status independently.
 ```text
 src/StellaTide.Core/         Platform-neutral .NET library
 ├── Domain/                  Quota, credits, weekly pace and daily token totals
-├── Application/             Display selection, formatting, usage and token monitors
+├── Application/             Display selection, formatting, quota, session and token monitors
 ├── Diagnostics/             Check results, CLI version, quota checks and safe report I/O
-├── Infrastructure/          JSON-RPC, endpoint parsing and verified downloads
+├── Infrastructure/          JSON-RPC, hook rules, log recovery, reminder storage and downloads
+├── Views/                   Framework-free dot geometry, status order and session details
 └── Localization/, Resources/ Shared strings and labels
-src/StellaTide.Mac/          AppKit, Mac preferences, quota adapter and installer
+src/StellaTide.Mac/          AppKit, preferences, CLI lifetime, Unix sockets and installer
 tools/StellaTide.MacCheck/   Standalone checker and Mac CLI discovery
 src/StellaTide/              Windows host
 ├── Diagnostics/             Windows discovery, one-shot checks and report schema
-├── Application/             Refresh scheduling, activity state and use cases
+├── Application/             Windows scheduling, integration and use cases
 │   ├── Plugins/             Typed sources, subscriptions and plugin selection
 │   └── Updates/             Release checks, download state and installer handoff
 ├── Infrastructure/
-│   ├── Codex/               App-server integration plus lifecycle-hook parsing and local IPC
+│   ├── Codex/               App-server processes, PowerShell hooks and named pipes
 │   ├── Logging/             Local file diagnostics
-│   ├── Settings/            Preferences, pending resets, reminders and Bridge readers
+│   ├── Settings/            Preferences, pending resets and Bridge readers
 │   ├── Updates/             GitHub release metadata and verified downloads
 │   └── Windows/             Tray, taskbar integration and portable app replacement
 └── Views/                   WPF shell, presentation models and controllers
@@ -104,7 +107,7 @@ WPF chart rendering stay with the Windows host.
 
 ## Apple silicon preview
 
-[StellaTide.Mac](../src/StellaTide.Mac/) is a separate, read-only AppKit
+[StellaTide.Mac](../src/StellaTide.Mac/) is a separate AppKit
 menu bar application. [MenuApplication](../src/StellaTide.Mac/MenuApplication.cs)
 owns the main thread, status item, popover, wake notifications and shutdown.
 The shared `UsageMonitor` serializes reads and schedules refreshes. Only an
@@ -116,10 +119,32 @@ uses the same CLI locator, probe and diagnostic allowlist as
 [MacCheck](../tools/StellaTide.MacCheck/). Each read opens a short-lived
 app-server. Switching executable invalidates the previous reading and
 cancels outstanding work. User defaults persist the menu mode and the
-opt-out for checking previews at launch.
+opt-out for checking previews at launch, plus the local session monitoring switch.
 Manual CLI selection, quota and the last diagnostic stay in memory. Export
 requires preview and a destination. The diagnostic excludes paths, raw
 messages, identities, balances and deadlines.
+
+[MacActivityController](../src/StellaTide.Mac/MacActivityController.cs)
+serializes preview, installation, trust checks and listener ownership. The
+default is off. A review identifies only StellaTide's commands. Confirmation
+rechecks both configuration fingerprints before changing `hooks.json`.
+`config.toml` stays read-only. Moving the app requires another review.
+The user grants trust through Codex `/hooks`. All five user commands must
+match the selected configuration file, enabled state, timeout and trusted
+status. A CLI change, withdrawn trust or unverifiable status stops the
+listener, the log reader and the current display. Pending approval is
+rechecked automatically. Users can turn monitoring off and keep the commands.
+
+[MacActivityRuntime](../src/StellaTide.Mac/Infrastructure/MacActivityRuntime.cs)
+connects the [shared monitor](#session-activity-and-unread-results) to
+a private directory under `~/.stellatide/` keyed by the absolute Codex home.
+The directory mode is `0700` and the reminder file mode is `0600`. The
+listener and hook check peer user IDs. Darwin file reads reject links,
+non-regular files and unsafe permissions before consuming any data.
+[MacActivityConnection](../src/StellaTide.Mac/Infrastructure/MacActivityConnection.cs)
+allows only `hooks/list`, `thread/turns/list`, `thread/list` and `thread/read`.
+It closes the activity client after a minute of inactivity. Quota and
+update requests run independently.
 
 [MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
 downloads and installation independently of quota refreshes. At launch (by
@@ -168,7 +193,7 @@ directories back. A failed verification offers a fresh download. For
 unsupported locations or a restored installation, Finder can reveal the
 verified ZIP. Uncertain recovery retains the working folder for inspection.
 
-This preview has no session hooks, history, redemption or Bridge.
+This preview leaves token history, redemption and Bridge to Windows.
 See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 [D13](DECISIONS.md#d13-ship-mac-previews-independently) and
 [hardware checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
@@ -431,7 +456,7 @@ The update path uses no Codex session or credentials.
 
 ## Session activity and unread results
 
-[`CodexActivityMonitor`](../src/StellaTide/Application/CodexActivityMonitor.cs)
+[`CodexActivityMonitor`](../src/StellaTide.Core/Application/CodexActivityMonitor.cs)
 tracks one current turn per session. `Sessions` drives the dots. `IsActive` is true
 when at least one visible session is running, waiting or uncertain.
 
@@ -443,24 +468,36 @@ when at least one visible session is running, waiting or uncertain.
 | Stop, interrupt or current session end | Hidden during confirmation | Check the exact turn for up to eight seconds. An interruption or expired check leaves no reminder. |
 | Observed, verified completion or failure awaiting review | Completed or failed | A matching read or newer turn clears the reminder. The result alone leaves `IsActive` false. |
 
-The panel reserves space for distinct states before filling the six slots in
-session order. Hovering over `+N` reveals the rest. The taskbar puts one approval
-and one question first when present, followed by other non-running states and
-then running sessions. Above 25 it shows the total, including unread results.
+The taskbar and menu bar share [one pattern](../src/StellaTide.Core/Views/Controls/TaskbarActivityLayout.cs).
+One approval and one question come first when present, followed by other
+non-running states and then running sessions. Above 25 the total includes
+unread results. The Windows panel reserves space for distinct states before
+filling its six slots. Hovering over `+N` reveals the rest. On Mac, the
+[status image](../src/StellaTide.Mac/Views/MenuActivityIcon.cs) takes the
+place of the brand icon only while sessions are visible. It respects Reduce
+Motion. The [list](../src/StellaTide.Mac/Views/MacSessionList.cs) follows
+the pattern order in pages of six and requests existing names only after
+the popover opens. Leaving the page cancels pending reads and drops names.
+The menu bar tooltip contains counts and states only alongside quota.
 
 ### From a hook to a result
 
-1. **Receive.** Codex invokes a small hook script without starting WPF. The
+1. **Receive.** On Windows, Codex invokes a small hook script without starting WPF. The
    current-user pipe `StellaTide.Activity.v1` accepts parallel clients, bounds
    each read and processes accepted events in order. The four lifecycle hooks
-   also keep the last event per session in `activity-state`. Duplicate events
+   also keep the last event per session in `activity-state`. On Mac, the
+   installed executable handles `--activity-hook` and `--activity-permission`
+   before AppKit. A short-lived [Unix socket](../src/StellaTide.Mac/Infrastructure/MacActivitySignals.cs)
+   carries event type, thread ID, optional turn ID and time. A permission
+   request writes nothing to stdout. There is no Mac hook event file. Duplicate events
    are safe. A new turn replaces the previous one and late replies for the old
    turn are ignored.
 2. **Recover.** With the lifecycle hooks trusted and enabled, `LocalActivityRecovery`
    checks bounded tails of local session logs for missed starts, progress and
-   stops. Trust gates this log reader. An unavailable trust check pauses it
-   with its cursor intact. After explicit disablement it resumes from a new
-   baseline. A newer historical end can retire an older reminder without
+   stops. Windows pauses the reader with its cursor intact during a temporary
+   trust failure. Mac stops monitoring until it can confirm all five hooks.
+   After explicit disablement recovery resumes from a new baseline.
+   A newer historical end can retire an older reminder without
    replaying past notifications.
 3. **Show waits.** `PermissionRequest` is a live signal only. The hook never
    approves a command. It carries no tool ID, so a single parallel tool
@@ -485,15 +522,15 @@ opening the panel and hovering over the dot all leave a pending reminder intact.
 `activity-reminders.json`. Restart preserves the result time. The monitor
 rechecks saved outcomes before displaying them and retains unresolved results.
 
-[`CodexReadStateReader`](../src/StellaTide/Infrastructure/Codex/CodexReadStateReader.cs)
+[`CodexReadStateReader`](../src/StellaTide.Core/Infrastructure/Codex/CodexReadStateReader.cs)
 requires a `thread/list` response with a `readStates` object. A listed thread
 without a receipt stays unresolved. Only an ID absent from both the receipts
 and the thread list qualifies for the attached-chat fallback. All extra
 `thread/read` calls share a one-second budget and set `includeTurns: false`.
 The widget verifies the attachment and exact ID, uses the side chat's own
-`readState` and looks up its own title on hover. In either path Codex must
+`readState` and looks up its own title on demand. In either path Codex must
 return a revision and `firstUnread: null` to clear the reminder.
-A matching Bridge receipt also clears it. If neither is available, a newer turn
+On Windows a matching Bridge receipt also clears it. If neither is available, a newer turn
 in the same session supersedes it. A delayed reply cannot dismiss a newer result.
 
 See [activity recovery](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) for
@@ -562,7 +599,9 @@ without interrupting activity checks.
 | Automatic resets | [Timer and consent](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [pending attempts](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Worker scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
-| Windows activity and Bridge input | [Session transitions](../tests/StellaTide.Tests/CodexActivityMonitorTests.cs), [snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
+| Shared activity | [Session transitions](../tests/StellaTide.Core.Tests/CodexActivityMonitorTests.cs), [dot patterns](../tests/StellaTide.Core.Tests/TaskbarActivityLayoutTests.cs) and [receipts](../tests/StellaTide.Core.Tests/CodexReadStateReaderTests.cs) |
+| Mac activity | [Hook setup and lifetime](../tests/StellaTide.Mac.Tests/MacActivityControllerTests.cs), [Unix sockets](../tests/StellaTide.Mac.Tests/MacActivitySignalsTests.cs) and [visible titles](../tests/StellaTide.Mac.Tests/ActivityPanelTests.cs) |
+| Windows Bridge input | [Snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
 | Obsidian companion | [Node.js tests](https://github.com/XingHaiHuShen/StellaTide-Bridge/tree/main/tests) exercise the Claudian adapter, local receipts, connection status, title matching and transport with fixtures. |
 
 For a change to the shared file format or title protocol, run both suites.
