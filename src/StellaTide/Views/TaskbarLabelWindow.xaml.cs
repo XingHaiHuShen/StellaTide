@@ -19,6 +19,7 @@ public partial class TaskbarLabelWindow : Window
 {
     private readonly System.Windows.Threading.DispatcherTimer _positionTimer;
     private readonly WindowChangeWatcher _windowChangeWatcher;
+    private readonly System.Windows.Size _designSize;
     private ExternalMouseDownWatcher? _contextMenuDismissWatcher;
     private IntPtr _windowHandle;
     private string? _limitLabel;
@@ -33,6 +34,9 @@ public partial class TaskbarLabelWindow : Window
     public TaskbarLabelWindow()
     {
         InitializeComponent();
+        // WM_SIZE writes native resizes back to Width and Height. Reusing them
+        // on each tick can shrink the label to a single DIP after a display change.
+        _designSize = new System.Windows.Size(Width, Height);
         Strings.Current.PropertyChanged += StringsOnPropertyChanged;
 
 #if DEBUG || ACTIVITY_PREVIEW
@@ -43,7 +47,7 @@ public partial class TaskbarLabelWindow : Window
         {
             _windowHandle = new WindowInteropHelper(this).Handle;
             TaskbarWindowInterop.ConfigureAsTaskbarOverlay(_windowHandle);
-            Reposition();
+            Reposition(TaskbarWindowInterop.PrimaryTaskbar);
         };
 
         _positionTimer = new System.Windows.Threading.DispatcherTimer
@@ -206,11 +210,11 @@ public partial class TaskbarLabelWindow : Window
         }
     }
 
-    private void Reposition()
+    internal void Reposition(IntPtr taskbar)
     {
         if (_windowHandle != IntPtr.Zero)
         {
-            TaskbarWindowInterop.PositionNextToNotificationArea(_windowHandle, Width, Height);
+            TaskbarWindowInterop.PositionNextToNotificationArea(_windowHandle, taskbar, _designSize.Width, _designSize.Height);
         }
     }
 
@@ -221,7 +225,10 @@ public partial class TaskbarLabelWindow : Window
             return;
         }
 
-        if (FullscreenWindowDetector.IsForegroundWindowFullscreenOnMonitor(_windowHandle))
+        // A display change can leave the hidden label on the previous primary monitor.
+        var taskbar = TaskbarWindowInterop.PrimaryTaskbar;
+        var reference = taskbar != IntPtr.Zero ? taskbar : _windowHandle;
+        if (FullscreenWindowDetector.IsForegroundWindowFullscreenOnMonitor(reference))
         {
             if (IsVisible)
             {
@@ -231,14 +238,11 @@ public partial class TaskbarLabelWindow : Window
             return;
         }
 
+        Reposition(taskbar);
         if (!IsVisible)
         {
-            Reposition();
             Show();
-            return;
         }
-
-        Reposition();
     }
 
     private void QueueVisibilityUpdate()
