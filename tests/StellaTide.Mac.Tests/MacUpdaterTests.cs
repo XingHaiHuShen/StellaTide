@@ -5,7 +5,7 @@ using StellaTide.Mac.Infrastructure;
 
 namespace StellaTide.Mac.Tests;
 
-public sealed class MacUpdaterTests : IDisposable
+public sealed partial class MacUpdaterTests : IDisposable
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(5);
     private static readonly Version HostVersion = new(typeof(MacUpdater).Assembly.GetName().Version!.ToString(3));
@@ -46,7 +46,7 @@ public sealed class MacUpdaterTests : IDisposable
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Forbidden, nameof(UpdateStage.RateLimited))]
+    [InlineData(HttpStatusCode.Forbidden, nameof(UpdateStage.Denied))]
     [InlineData(HttpStatusCode.TooManyRequests, nameof(UpdateStage.RateLimited))]
     [InlineData(HttpStatusCode.ServiceUnavailable, nameof(UpdateStage.NetworkError))]
     [InlineData(HttpStatusCode.OK, nameof(UpdateStage.InvalidRelease))]
