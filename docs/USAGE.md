@@ -221,6 +221,8 @@ Switch to **Detailed** and check that **Token Activity** is on under **Settings 
 
 Only one instance of StellaTide runs at a time. Look for the StellaTide tray icon in the notification area, including the hidden icons. Right-click it and choose **Open**. To keep the panel on your desktop, choose **Display mode → Desktop widget** from the same menu.
 
+The **Codex** taskbar label hides while a game or video is full screen on the primary display. It should return next to the notification area when you leave full screen. If the label shrinks to a dot on an older version, choose **Check for updates** from the tray menu and update to v1.3.1 or later.
+
 ## Local data and privacy
 
 StellaTide checks usage and submits reset requests through the locally installed Codex CLI. Codex handles sign-in and online account requests. StellaTide extracts token counts and task events from local session logs and requests conversation titles only on hover. It doesn't read Codex sign-in credentials or upload conversations, usage records or diagnostic logs.

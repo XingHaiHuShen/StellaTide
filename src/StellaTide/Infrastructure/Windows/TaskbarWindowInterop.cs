@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.InteropServices;
 
 namespace StellaTide.Infrastructure.Windows;
@@ -24,12 +25,14 @@ public static class TaskbarWindowInterop
             new IntPtr(extendedStyle | WsExToolWindow | WsExNoActivate));
     }
 
-    public static void PositionNextToNotificationArea(
+    internal static IntPtr PrimaryTaskbar => FindWindow("Shell_TrayWnd", null);
+
+    internal static void PositionNextToNotificationArea(
         IntPtr windowHandle,
+        IntPtr taskbar,
         double logicalWidth,
         double logicalHeight)
     {
-        var taskbar = FindWindow("Shell_TrayWnd", null);
         if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out var taskbarRect))
         {
             return;
@@ -40,16 +43,18 @@ public static class TaskbarWindowInterop
             ? trayRect.Left
             : taskbarRect.Right - 240;
 
-        var dpi = GetDpiForWindow(taskbar);
-        var scale = dpi > 0 ? dpi / 96d : 1d;
-        var width = (int)Math.Round(logicalWidth * scale);
-        var height = (int)Math.Round(logicalHeight * scale);
-        var left = trayLeft - width;
-        var top = taskbarRect.Top + Math.Max(0, (taskbarRect.Bottom - taskbarRect.Top - height) / 2);
+        // GetWindowRect and SetWindowPos use the caller's coordinates. Explorer
+        // can have a different DPI from the WPF window that owns this thread.
+        var bounds = LabelBounds(logicalWidth, logicalHeight, GetDpiForWindow(windowHandle),
+            trayLeft, taskbarRect.Top, taskbarRect.Bottom);
 
         var insertAfter = IntPtr.Zero;
         var flags = SwpNoActivate | SwpNoOwnerZOrder | SwpNoZOrder;
-        var hit = WindowFromPoint(new NativePoint { X = left + width / 2, Y = top + height / 2 });
+        var hit = WindowFromPoint(new NativePoint
+        {
+            X = bounds.Left + bounds.Width / 2,
+            Y = bounds.Top + bounds.Height / 2
+        });
         if (GetAncestor(hit, GaRoot) == taskbar &&
             (GetWindowLongPtr(taskbar, GwlExStyle).ToInt64() & WsExTopmost) != 0)
         {
@@ -65,11 +70,21 @@ public static class TaskbarWindowInterop
         SetWindowPos(
             windowHandle,
             insertAfter,
-            left,
-            top,
-            width,
-            height,
+            bounds.Left,
+            bounds.Top,
+            bounds.Width,
+            bounds.Height,
             flags);
+    }
+
+    internal static Rectangle LabelBounds(
+        double logicalWidth, double logicalHeight, uint windowDpi, int trayLeft, int taskbarTop, int taskbarBottom)
+    {
+        var scale = windowDpi > 0 ? windowDpi / 96d : 1d;
+        var width = (int)Math.Round(logicalWidth * scale);
+        var height = (int)Math.Round(logicalHeight * scale);
+        var top = taskbarTop + Math.Max(0, (taskbarBottom - taskbarTop - height) / 2);
+        return new Rectangle(trayLeft - width, top, width, height);
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

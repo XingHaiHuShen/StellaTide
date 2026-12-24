@@ -305,6 +305,7 @@ public sealed class TaskbarSettingsMenuTests
                                 System.Windows.FrameworkElement.UnloadedEvent));
                     }
 
+                TaskbarWindowInteropTests.VerifyNativeResizeRecovery(window);
                 window.Close();
                 application.Shutdown();
                 }

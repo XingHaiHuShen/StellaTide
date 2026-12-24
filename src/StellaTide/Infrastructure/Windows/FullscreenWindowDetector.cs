@@ -8,6 +8,7 @@ public static class FullscreenWindowDetector
     private const uint MonitorDefaultToNearest = 0x00000002;
     private const uint DwmExtendedFrameBounds = 9;
     private const int EdgeTolerance = 1;
+    private static readonly IntPtr PerMonitorAwareV2 = new(-4);
 
     public static bool IsForegroundWindowFullscreenOnMonitor(IntPtr referenceWindowHandle)
     {
@@ -40,17 +41,23 @@ public static class FullscreenWindowDetector
             return false;
         }
 
-        var monitorInfo = new MonitorInfo
+        // DWM always reports physical pixels. Read the monitor (and Win32
+        // fallback bounds) in the same units, even on a system-DPI WPF thread.
+        var previous = SetThreadDpiAwarenessContext(PerMonitorAwareV2);
+        try
         {
-            Size = Marshal.SizeOf<MonitorInfo>()
-        };
-        if (!GetMonitorInfo(referenceMonitor, ref monitorInfo) ||
-            !TryGetWindowBounds(foregroundWindow, out var windowBounds))
-        {
-            return false;
+            var monitorInfo = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            return GetMonitorInfo(referenceMonitor, ref monitorInfo) &&
+                   TryGetWindowBounds(foregroundWindow, previous != IntPtr.Zero, out var windowBounds) &&
+                   CoversMonitor(windowBounds.ToRectangle(), monitorInfo.Monitor.ToRectangle());
         }
-
-        return CoversMonitor(windowBounds.ToRectangle(), monitorInfo.Monitor.ToRectangle());
+        finally
+        {
+            if (previous != IntPtr.Zero)
+            {
+                SetThreadDpiAwarenessContext(previous);
+            }
+        }
     }
 
     public static bool CoversMonitor(
@@ -63,8 +70,13 @@ public static class FullscreenWindowDetector
                windowBounds.Bottom >= monitorBounds.Bottom - EdgeTolerance;
     }
 
-    private static bool TryGetWindowBounds(IntPtr windowHandle, out NativeRect bounds)
+    private static bool TryGetWindowBounds(IntPtr windowHandle, bool physicalPixels, out NativeRect bounds)
     {
+        if (!physicalPixels)
+        {
+            return GetWindowRect(windowHandle, out bounds);
+        }
+
         var result = DwmGetWindowAttribute(
             windowHandle,
             DwmExtendedFrameBounds,
@@ -89,6 +101,9 @@ public static class FullscreenWindowDetector
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();

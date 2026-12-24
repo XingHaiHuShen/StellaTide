@@ -377,6 +377,14 @@ a clean runner, and uploads the portable build as a workflow artifact.
 For visual changes, run the app on Windows and check the affected layout, DPI,
 taskbar position and auto-hide behavior.
 
+For the taskbar label, leave the widget running while switching between a
+full-screen app and a maximized window at different scales. Verify that only
+full screen hides the label, then wait for two positioning ticks. The label
+should stay 102 × 40 DIPs beside the notification area, without taking focus
+or covering an open menu. Check both a lower and a higher scale. A native
+resize can overwrite WPF's measured size, so each tick uses the original XAML
+dimensions. See [placement checks](../tests/StellaTide.Tests/TaskbarWindowInteropTests.cs).
+
 The [usage preview](USAGE.md#build-and-test) simulates credits and skips token
 workers, Bridge input and saved reminders. `EnableActivityPreview` exposes a
 separate animation control in the taskbar menu. Display settings can still be
