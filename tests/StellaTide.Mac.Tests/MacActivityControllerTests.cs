@@ -70,7 +70,9 @@ public sealed class MacActivityControllerTests : IDisposable
         }));
         using var output = new MemoryStream();
         bool permission = name == "PermissionRequest";
-        Assert.Equal(0, await MacActivitySignals.RunHookAsync(Paths.Directory, permission, input, output));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await MacActivitySignals.ReportAsync(Paths.Directory, permission, input, output, deadline.Token);
+        deadline.Token.ThrowIfCancellationRequested();
         Assert.Equal(permission ? "" : "{\"continue\":true}\n", Encoding.UTF8.GetString(output.ToArray()));
     }
 

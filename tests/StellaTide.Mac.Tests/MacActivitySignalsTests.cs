@@ -22,7 +22,8 @@ public sealed class MacActivitySignalsTests : IDisposable
         return source;
     }
 
-    private async Task ReportAsync(string name, bool permission = false, string turn = "turn-1")
+    private async Task ReportAsync(string name, bool permission = false, string turn = "turn-1",
+        CancellationToken token = default)
     {
         var payload = $$"""
             {"hook_event_name":"{{name}}","session_id":"thread_1","turn_id":"{{turn}}",
@@ -31,7 +32,12 @@ public sealed class MacActivitySignalsTests : IDisposable
             """;
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(payload));
         using var output = new MemoryStream();
-        Assert.Equal(0, await MacActivitySignals.RunHookAsync(_directory, permission, input, output));
+        // Each real hook gets its own process. Test delivery independently of
+        // time spent queued on the test runner's shared thread pool.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        await MacActivitySignals.ReportAsync(_directory, permission, input, output, deadline.Token);
+        deadline.Token.ThrowIfCancellationRequested();
         Assert.Equal(permission ? "" : "{\"continue\":true}\n", Encoding.UTF8.GetString(output.ToArray()));
     }
 
@@ -137,12 +143,21 @@ public sealed class MacActivitySignalsTests : IDisposable
     {
         await using var source = Source();
         await source.StartAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var token = deadline.Token;
         using var unfinished = NewSocket();
-        await unfinished.ConnectAsync(Endpoint);
+        await unfinished.ConnectAsync(Endpoint, token);
         var turns = Enumerable.Range(1, 18).Select(i => $"t-{i}").ToArray();
-        await Task.WhenAll(turns.Select(turn => ReportAsync("PermissionRequest", true, turn)));
+        await Task.WhenAll(turns.Select(turn =>
+            Task.Run(() => ReportAsync("PermissionRequest", true, turn, token), token)));
         var received = new List<string>();
-        foreach (var _ in turns) received.Add((await NextAsync()).TurnId!);
+        foreach (var _ in turns)
+        {
+            var signal = await _signals.Reader.ReadAsync(token);
+            Assert.Equal(CodexActivitySignalKind.PermissionRequested, signal.Kind);
+            Assert.Equal("thread_1", signal.SessionId);
+            received.Add(signal.TurnId!);
+        }
         Assert.Equal(turns.Order(StringComparer.Ordinal), received.Order(StringComparer.Ordinal));
     }
 

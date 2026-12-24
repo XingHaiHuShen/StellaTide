@@ -195,7 +195,7 @@ internal sealed class MacActivitySignals(string directory) : ICodexActivitySigna
         return 0;
     }
 
-    private static async Task ReportAsync(string directory, bool permission, Stream input, Stream output, CancellationToken token)
+    internal static async Task ReportAsync(string directory, bool permission, Stream input, Stream output, CancellationToken token)
     {
         try
         {
