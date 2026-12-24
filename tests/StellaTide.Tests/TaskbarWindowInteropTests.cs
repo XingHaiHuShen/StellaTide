@@ -21,10 +21,14 @@ public sealed class TaskbarWindowInteropTests
         {
             var target = new WindowInteropHelper(anchor).EnsureHandle();
             var hwnd = new WindowInteropHelper(label).EnsureHandle();
-            foreach (var size in new[] { 1, 240 })
+            // 1 DIP can be smaller than the minimum native window on a 96 DPI runner.
+            var scale = System.Windows.Media.VisualTreeHelper.GetDpi(label).DpiScaleX;
+            foreach (var pixels in new[] { 2, 480 })
             {
+                var size = pixels / scale;
                 TaskbarWindowInterop.PositionNextToNotificationArea(hwnd, target, size, size);
-                Assert.InRange(label.Width, size - tolerance, size + tolerance);
+                Assert.Equal(pixels, Math.Round(label.Width * scale));
+                Assert.Equal(pixels, Math.Round(label.Height * scale));
                 for (var tick = 0; tick < 2; tick++)
                 {
                     label.Reposition(target);

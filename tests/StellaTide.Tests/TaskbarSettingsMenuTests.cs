@@ -56,9 +56,9 @@ public sealed class TaskbarSettingsMenuTests
                     application,
                     new ThemePreferenceMonitor(themeStore, new WindowsThemeMonitor()),
                     accentStore);
+                var window = new TaskbarLabelWindow();
                 try
                 {
-                var window = new TaskbarLabelWindow();
                 var usageText = Assert.IsType<Run>(window.FindName("UsageText"));
                 Assert.Equal(uiFont, usageText.FontFamily);
                 var menu = Assert.IsType<ContextMenu>(window.FindName("TaskbarMenu"));
@@ -306,11 +306,11 @@ public sealed class TaskbarSettingsMenuTests
                     }
 
                 TaskbarWindowInteropTests.VerifyNativeResizeRecovery(window);
-                window.Close();
-                application.Shutdown();
                 }
                 finally
                 {
+                    window.Close();
+                    application.Shutdown();
                     if (Directory.Exists(themeTestDirectory))
                     {
                         Directory.Delete(themeTestDirectory, recursive: true);
