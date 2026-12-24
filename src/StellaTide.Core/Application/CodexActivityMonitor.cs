@@ -503,7 +503,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     }
 
     // The visible list can change independently of _turns, including when a
-    // bridge-only wait ends. Compare with the snapshot actually sent to WPF.
+    // bridge-only wait ends. Compare with the snapshot actually sent to subscribers.
     private void PublishChanges()
     {
         var current = Sessions;

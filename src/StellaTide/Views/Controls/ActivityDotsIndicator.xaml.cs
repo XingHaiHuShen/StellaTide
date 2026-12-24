@@ -13,8 +13,7 @@ namespace StellaTide.Views.Controls;
 
 public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
 {
-    private const int PeriodMs = SessionActivityIndicator.BreathingPeriodMs;
-    private static readonly Duration MoveDuration = new(TimeSpan.FromMilliseconds(260));
+    private static readonly Duration MoveDuration = new(TimeSpan.FromMilliseconds(TaskbarActivityLayout.MoveDurationMs));
     private CodexSessionActivity[] _sessions = [];
     private CodexTurnStatus[] _states = [];
     private Dot[] _layout = [];
@@ -42,7 +41,7 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
     internal void Update(IReadOnlyList<CodexSessionActivity> sessions)
     {
         var previousCount = _sessions.Length;
-        _sessions = SessionActivityIndicator.DisplaySessions(sessions);
+        _sessions = TaskbarActivityLayout.DisplaySessions(sessions);
         _states = TaskbarActivityLayout.Order(_sessions);
         RefreshLabels();
         if (_states.Length > TaskbarActivityLayout.MaximumDots)
@@ -110,17 +109,18 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
         {
             var target = layout[i];
             var radius = target.Diameter / 2;
-            var geometry = new EllipseGeometry(target.Position, radius, radius);
+            var position = new System.Windows.Point(target.Position.X, target.Position.Y);
+            var geometry = new EllipseGeometry(position, radius, radius);
             if (animate)
             {
                 // Read the current geometry so rapid changes can interrupt a move smoothly.
                 var prior = matches[i] >= 0
                     ? (EllipseGeometry)((Path)DotHost.Children[matches[i]]).Data
                     : null;
-                if (prior is not null && prior.Center != target.Position)
+                if (prior is not null && prior.Center != position)
                 {
                     geometry.BeginAnimation(EllipseGeometry.CenterProperty,
-                        new PointAnimation(prior.Center, target.Position, MoveDuration)
+                        new PointAnimation(prior.Center, position, MoveDuration)
                         {
                             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                             FillBehavior = FillBehavior.Stop
@@ -157,21 +157,21 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
 
     private void RefreshBreathing()
     {
-        var animate = CanAnimate;
         var numeric = _states.Length > TaskbarActivityLayout.MaximumDots;
         var running = _states.Count(state => state == CodexTurnStatus.Running);
-        var phase = Environment.TickCount64 % PeriodMs;
+        var animate = CanAnimate && TaskbarActivityLayout.HasWave(_states.Length, running);
+        var now = Environment.TickCount64;
         var index = 0;
-        CountLabel.BeginAnimation(OpacityProperty, animate && numeric && running == _states.Length
-            ? Wave(phase) : null);
+        CountLabel.BeginAnimation(OpacityProperty, animate && numeric ? Wave(now, 0, running) : null);
         for (var i = 0; i < DotHost.Children.Count; i++)
         {
-            var breathe = animate && running > 0 && _states[i] == CodexTurnStatus.Running;
+            var breathe = animate && _states[i] == CodexTurnStatus.Running;
             DotHost.Children[i].BeginAnimation(OpacityProperty, breathe
-                ? Wave(phase + PeriodMs - PeriodMs * index++ / running) : null);
+                ? Wave(now, index++, running) : null);
         }
     }
 
-    private static DoubleAnimation Wave(long elapsedMs) =>
-        SessionActivityIndicator.CreateBreathingAnimation(elapsedMs, 0.5);
+    private static DoubleAnimation Wave(long now, int index, int running) =>
+        SessionActivityIndicator.CreateBreathingAnimation(
+            TaskbarActivityLayout.WavePhase(now, index, running), TaskbarActivityLayout.MinimumOpacity);
 }

@@ -9,6 +9,8 @@ public sealed class CodexTurnCompletionReaderTests
     [Theory]
     [InlineData("Codex app-server error -32600: thread not loaded: session", true)]
     [InlineData("Codex app-server error -32600: thread not loaded: other", false)]
+    [InlineData("Codex app-server error -32600: thread not loaded: session ", false)]
+    [InlineData("Codex app-server error -32600: thread not loaded: SESSION", false)]
     [InlineData("Codex app-server error -32603: thread not loaded: session", false)]
     [InlineData("Request failed", false)]
     public async Task OnlyExplicitNotLoadedForRequestedSessionCanBackOff(string message, bool notLoaded)
@@ -24,6 +26,22 @@ public sealed class CodexTurnCompletionReaderTests
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => result);
         }
+    }
+
+    [Theory]
+    [InlineData("session", true)]
+    [InlineData("other", false)]
+    public async Task RedactionPreservesTheExactThreadCheckWithoutExposingItsIdentifier(string thread, bool matches)
+    {
+        var error = new CodexThreadNotLoadedException(thread);
+        Assert.DoesNotContain(thread, error.Message);
+        Assert.Null(error.InnerException);
+        await using var session = new FakeSession { Failure = error };
+        var read = new CodexTurnCompletionReader(session).ReadStatusAsync("session", "target-turn", CancellationToken.None);
+        if (matches)
+            Assert.Equal(new CodexTurnObservation(CodexTurnStatus.NotLoaded), await read);
+        else
+            await Assert.ThrowsAsync<CodexThreadNotLoadedException>(() => read);
     }
 
     [Theory]

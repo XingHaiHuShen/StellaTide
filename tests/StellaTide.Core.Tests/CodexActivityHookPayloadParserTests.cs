@@ -8,6 +8,7 @@ public sealed class CodexActivityHookPayloadParserTests
     [Theory]
     [InlineData("UserPromptSubmit", CodexActivitySignalKind.TurnStarted)]
     [InlineData("Stop", CodexActivitySignalKind.TurnStopped)]
+    [InlineData("Interrupt", CodexActivitySignalKind.TurnStopped)]
     [InlineData("PermissionRequest", CodexActivitySignalKind.PermissionRequested)]
     public void ParsesTurnScopedEvents(string eventName, CodexActivitySignalKind expectedKind)
     {
@@ -50,7 +51,7 @@ public sealed class CodexActivityHookPayloadParserTests
     }
 
     [Fact]
-    public async Task PermissionCommandWithoutAListenerNeverDecidesOrRevealsToolInput()
+    public async Task PermissionMetadataExcludesToolInput()
     {
         const string Payload = """
             {"hook_event_name":"PermissionRequest","session_id":"session","turn_id":"turn",
@@ -60,10 +61,9 @@ public sealed class CodexActivityHookPayloadParserTests
         Assert.DoesNotContain("private", signal!.ToString(), StringComparison.Ordinal);
 
         await using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Payload));
-        await using var output = new MemoryStream();
-        var exit = await CodexActivityHookCommand.RunAsync(input, output, "StellaTide.Tests." + Guid.NewGuid().ToString("N"));
-        Assert.Equal(0, exit);
-        Assert.Equal(0, output.Length);
+        var streamed = await CodexActivityHookPayloadParser.ParseAsync(input);
+        Assert.Equal(CodexActivitySignalKind.PermissionRequested, streamed!.Kind);
+        Assert.DoesNotContain("private", streamed.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

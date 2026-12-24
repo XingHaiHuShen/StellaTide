@@ -23,8 +23,8 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
                     new { threadId = sessionId, cursor, limit = 100, sortDirection = "desc", itemsView = "notLoaded" },
                     cancellationToken).ConfigureAwait(false);
             }
-            catch (InvalidOperationException ex) when (ex.Message.Equals(
-                $"Codex app-server error -32600: thread not loaded: {sessionId}", StringComparison.Ordinal))
+            catch (InvalidOperationException ex) when (CodexThreadNotLoadedException.Identify(ex) is { } thread &&
+                thread == sessionId)
             {
                 return new(CodexTurnStatus.NotLoaded);
             }
@@ -81,4 +81,16 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
             _ => new(CodexTurnStatus.Unknown)
         };
     }
+}
+
+// A host that redacts app-server errors can keep the one recovery signal we
+// need without carrying the original message or loosening the exact ID check.
+internal sealed class CodexThreadNotLoadedException(string threadId) : InvalidOperationException("Thread not loaded.")
+{
+    private const string Prefix = "Codex app-server error -32600: thread not loaded: ";
+    private string ThreadId => threadId;
+
+    internal static string? Identify(InvalidOperationException error) =>
+        error is CodexThreadNotLoadedException known ? known.ThreadId :
+        error.Message.StartsWith(Prefix, StringComparison.Ordinal) ? error.Message[Prefix.Length..] : null;
 }

@@ -54,8 +54,40 @@ public sealed class ActivityReminderStoreTests : IDisposable
     }
 
     [Fact]
-    public void CorruptOversizedAndLockedFilesAreSafeAndFailedReplacementKeepsThePreviousSnapshot()
+    public void HostCanRejectReadingAndReplacingAnExistingReminder()
     {
+        var deny = true;
+        var store = new ActivityReminderStore(StatePath, path =>
+            deny ? throw new IOException() : File.OpenRead(path));
+        store.Save([_result]);
+        Assert.True(File.Exists(StatePath));
+        Assert.Empty(store.Load());
+        store.Save([]);
+        Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(StatePath)!, "*.tmp"));
+
+        deny = false;
+        Assert.Equal(_result, Assert.Single(store.Load()));
+        store.Save([]);
+        Assert.Empty(store.Load());
+    }
+
+    [Fact]
+    public void CorruptAndOversizedSnapshotsAreIgnored()
+    {
+        var store = new ActivityReminderStore(StatePath);
+        store.Save([_result]);
+        var oversized = new string(' ', 1024 * 1024) + JsonSerializer.Serialize(new[] { _result });
+        foreach (var invalid in new[] { "{", "null", "[{}]", oversized })
+        {
+            File.WriteAllText(StatePath, invalid);
+            Assert.Empty(store.Load());
+        }
+    }
+
+    [Fact]
+    public void WindowsSharingViolationKeepsThePreviousSnapshotAndRemovesTemporaryFiles()
+    {
+        if (!OperatingSystem.IsWindows()) return; // Unix permits replacing a file while another handle is open.
         var store = new ActivityReminderStore(StatePath);
         store.Save([_result]);
         using (File.Open(StatePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -66,12 +98,31 @@ public sealed class ActivityReminderStoreTests : IDisposable
 
         Assert.Equal(_result, Assert.Single(store.Load()));
         Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(StatePath)!, "*.tmp"));
-        var oversized = new string(' ', 1024 * 1024) + JsonSerializer.Serialize(new[] { _result });
-        foreach (var invalid in new[] { "{", "null", "[{}]", oversized })
-        {
-            File.WriteAllText(StatePath, invalid);
-            Assert.Empty(store.Load());
-        }
+    }
+
+    [Fact]
+    public void UnixSnapshotsStayPrivateAndExistingPublicPathsAreLeftUntouched()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const UnixFileMode file = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        const UnixFileMode directory = file | UnixFileMode.UserExecute;
+        var parent = Path.GetDirectoryName(StatePath)!;
+        var store = new ActivityReminderStore(StatePath);
+        store.Save([_result]);
+        Assert.Equal(directory, File.GetUnixFileMode(parent));
+        Assert.Equal(file, File.GetUnixFileMode(StatePath));
+
+        File.SetUnixFileMode(StatePath, file | UnixFileMode.GroupRead);
+        Assert.Empty(store.Load());
+        store.Save([]);
+        Assert.Equal(file | UnixFileMode.GroupRead, File.GetUnixFileMode(StatePath));
+        File.SetUnixFileMode(StatePath, file);
+        File.SetUnixFileMode(parent, directory | UnixFileMode.OtherExecute);
+        Assert.Empty(store.Load());
+        store.Save([]);
+        Assert.Equal(directory | UnixFileMode.OtherExecute, File.GetUnixFileMode(parent));
+        File.SetUnixFileMode(parent, directory);
+        Assert.Equal(_result, Assert.Single(store.Load()));
     }
 
     [Fact]
@@ -79,10 +130,12 @@ public sealed class ActivityReminderStoreTests : IDisposable
     {
         new ActivityReminderStore(StatePath).Save([_result]);
         var link = Path.Combine(_root.FullName, "linked.json");
+        var dangling = Path.Combine(Path.GetDirectoryName(StatePath)!, "dangling.json");
         var linkedDirectory = Path.Combine(_root.FullName, "linked");
         try
         {
             File.CreateSymbolicLink(link, StatePath);
+            File.CreateSymbolicLink(dangling, StatePath + ".missing");
             Directory.CreateSymbolicLink(linkedDirectory, Path.GetDirectoryName(StatePath)!);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException || (ex.HResult & 0xffff) == 1314)
@@ -91,13 +144,14 @@ public sealed class ActivityReminderStoreTests : IDisposable
             return;
         }
 
-        foreach (var path in new[] { link, Path.Combine(linkedDirectory, Path.GetFileName(StatePath)) })
+        foreach (var path in new[] { link, dangling, Path.Combine(linkedDirectory, Path.GetFileName(StatePath)) })
         {
             var store = new ActivityReminderStore(path);
             Assert.Empty(store.Load());
             store.Save([]);
         }
         Assert.NotNull(new FileInfo(link).LinkTarget);
+        Assert.NotNull(new FileInfo(dangling).LinkTarget);
         Assert.Equal(_result, Assert.Single(new ActivityReminderStore(StatePath).Load()));
     }
 
