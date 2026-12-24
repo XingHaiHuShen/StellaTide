@@ -1,3 +1,5 @@
+using StellaTide.Localization;
+using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.MacCheck;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 using static StellaTide.Mac.Views.MacText;
@@ -13,6 +15,68 @@ internal static class Dialogs
         Send(alert, "setInformativeText:", Str(message));
         foreach (var choice in choices) Get(alert, "addButtonWithTitle:", Str(choice));
         return (int)Get(alert, "runModal") - 1000;
+    }
+
+    internal static string? RequestGitHubToken(bool replacing)
+    {
+        var (alert, menu) = GitHubTokenPrompt(replacing);
+        var field = Get(alert, "accessoryView");
+        var app = Get(Class("NSApplication"), "sharedApplication");
+        var previousMenu = Get(Get(app, "mainMenu"), "retain");
+        try
+        {
+            Send(app, "setMainMenu:", menu);
+            if (Get(alert, "runModal") != 1000) return null;
+            Send(field, "validateEditing");
+            return GitHubTokenCandidate(Get(field, "stringValue"));
+        }
+        finally
+        {
+            Flag(field, "abortEditing");
+            Send(field, "setStringValue:", Str(""));
+            Send(app, "setMainMenu:", previousMenu);
+            Send(previousMenu, "release");
+        }
+    }
+
+    internal static string GitHubTokenCandidate(nint value)
+    {
+        // Bound the native paste before conversion. UTF8String is NUL-terminated,
+        // so also reject any prefix shorter than the original UTF-16 string.
+        var length = Get(value, "length");
+        if (length is <= 0 or > 4096) return string.Empty;
+        var token = Managed(value);
+        return token != null && token.Length == length ? token : string.Empty;
+    }
+
+    internal static (nint Alert, nint Menu) GitHubTokenPrompt(bool replacing)
+    {
+        var alert = Get(New("NSAlert"), "autorelease");
+        var name = Str(Strings.Get("Update_TokenName"));
+        Send(alert, "setMessageText:", replacing ? Str(Strings.Get("Update_ReplaceTokenTitle")) : name);
+        Send(alert, "setInformativeText:", Str(Text(
+            "请粘贴细粒度个人访问令牌，只需公开仓库的只读权限。星汐仅用它查询本仓库的 Mac 预发布版，验证通过后才保存到当前用户的本机钥匙串。",
+            "Paste a fine-grained token with read-only access to public repositories. " +
+            "StellaTide uses it only to check this repository for Mac previews. " +
+            "After verification, StellaTide saves it in your local keychain on this Mac.")));
+        var field = View(Class("NSSecureTextField"), new Rect(0, 0, 300, 24));
+        Send(field, "setAccessibilityLabel:", name);
+        Send(alert, "setAccessoryView:", field);
+        var verify = Get(alert, "addButtonWithTitle:", Str(Strings.Get("Update_VerifyToken")));
+        var cancel = Get(alert, "addButtonWithTitle:", Str(Strings.Get("Common_Cancel")));
+        Send(verify, "setKeyEquivalent:", Str("\r"));
+        Send(cancel, "setKeyEquivalent:", Str("\u001b"));
+        Send(Get(alert, "window"), "setInitialFirstResponder:", field);
+
+        // The accessory app has no Edit menu. Route ⌘V and ⌘A to the active
+        // field editor through AppKit's responder chain for this dialog only.
+        var menu = Get(New("NSMenu"), "autorelease");
+        var edit = Get(New("NSMenu"), "autorelease");
+        var item = Get(menu, "addItemWithTitle:action:keyEquivalent:", Str(Text("编辑", "Edit")), 0, Str(""));
+        Send(item, "setSubmenu:", edit);
+        Get(edit, "addItemWithTitle:action:keyEquivalent:", Str(Text("粘贴", "Paste")), Sel("paste:"), Str("v"));
+        Get(edit, "addItemWithTitle:action:keyEquivalent:", Str(Text("全选", "Select All")), Sel("selectAll:"), Str("a"));
+        return (alert, menu);
     }
 
     private static string? Select(bool directory)

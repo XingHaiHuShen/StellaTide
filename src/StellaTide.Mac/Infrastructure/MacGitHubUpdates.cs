@@ -1,10 +1,11 @@
-using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using StellaTide.Application.Updates;
 using StellaTide.Infrastructure.Updates;
 
 namespace StellaTide.Mac.Infrastructure;
+
+internal sealed record MacUpdateQuery(UpdateRelease? Release, UpdateQuota? Quota);
 
 internal sealed class MacGitHubUpdates : IDisposable
 {
@@ -32,11 +33,15 @@ internal sealed class MacGitHubUpdates : IDisposable
         _client.DefaultRequestHeaders.UserAgent.ParseAdd("StellaTide");
     }
 
-    internal async Task<UpdateRelease?> CheckAsync(CancellationToken cancellationToken)
+    internal async Task<UpdateRelease?> CheckAsync(CancellationToken cancellationToken) =>
+        (await QueryAsync(null, cancellationToken).ConfigureAwait(false)).Release;
+
+    internal async Task<MacUpdateQuery> QueryAsync(string? token, CancellationToken cancellationToken)
     {
         // /releases/latest belongs to Windows. The releases list has no tag filter
         // or guaranteed version order, so never claim success with a partial scan.
         cancellationToken.ThrowIfCancellationRequested();
+        var authorization = token is null ? null : GitHubReleaseAccess.PersonalAuthorization(token);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
@@ -49,9 +54,11 @@ internal sealed class MacGitHubUpdates : IDisposable
                 using var request = new HttpRequestMessage(HttpMethod.Get, $"{ListUrl}?per_page={PageSize}&page={page}");
                 request.Headers.Accept.ParseAdd("application/vnd.github+json");
                 request.Headers.Add("X-GitHub-Api-Version", "2026-03-10");
+                request.Headers.Authorization = authorization;
                 using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                     .ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
+                // Each page must prove personal access, including pages without a Mac preview.
+                var quota = GitHubReleaseAccess.ValidateResponse(response, authorization is not null, MaximumPageBytes);
                 using var json = await ReadPageAsync(response, buffer, timeout.Token).ConfigureAwait(false);
                 foreach (var item in json.RootElement.EnumerateArray())
                 {
@@ -67,7 +74,7 @@ internal sealed class MacGitHubUpdates : IDisposable
                 if (!HasNextPage(response.Headers, page + 1))
                 {
                     // Validate only the newest preview, even if an old asset was removed.
-                    return latest is null ? null : ParseRelease(selected, latest);
+                    return new MacUpdateQuery(latest is null ? null : ParseRelease(selected, latest), quota);
                 }
             }
             throw new InvalidDataException("Too many GitHub release pages.");
@@ -93,9 +100,6 @@ internal sealed class MacGitHubUpdates : IDisposable
 
     private static async Task<JsonDocument> ReadPageAsync(HttpResponseMessage response, byte[] buffer, CancellationToken token)
     {
-        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaximumPageBytes)
-            throw new InvalidDataException("Invalid GitHub release response.");
-
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, token)
             .ConfigureAwait(false);

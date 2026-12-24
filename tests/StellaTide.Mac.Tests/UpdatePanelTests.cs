@@ -24,6 +24,69 @@ public sealed class UpdatePanelTests
         Assert.Single(layout.Parts.OfType<Control>(), c => c.Action == action);
 
     [Theory]
+    [InlineData("zh-CN", "启动时检查", "钥匙串", "匿名", "已保留原令牌")]
+    [InlineData("en-US", "Check at launch", "Keychain", "anonymous", "Previous token kept")]
+    public void ChannelMessagesDistinguishThePreferenceFromTheLastCheck(
+        string language, string startup, string keychain, string anonymous, string kept)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var current = new UpdateState(UpdateStage.Current)
+            {
+                Access = new(true, UpdateChannel.GitHubPersonal, Verified: true),
+                Quota = new(4980, 5000)
+            };
+            var settings = Build(current);
+            Assert.Equal(startup, Button(settings, Command.CheckOnLaunch).Name);
+            Assert.Contains(settings.Parts.OfType<Caption>(), c => c.Value.Contains("4980 / 5000", StringComparison.Ordinal));
+            var main = Build(current, settings: false);
+            Assert.Empty(main.Parts.OfType<ChannelPicker>());
+            Assert.False(Button(main, Command.Settings).Badge);
+            foreach (var failure in new[] { UpdateQueryFailure.Unreadable, UpdateQueryFailure.InvalidToken, UpdateQueryFailure.Unverified })
+            {
+                var fallback = Build(new(UpdateStage.Current)
+                {
+                    Access = new(true, UpdateChannel.GitHubPersonal, Fallback: failure)
+                });
+                var picker = Assert.Single(fallback.Parts.OfType<ChannelPicker>());
+                Assert.True(picker.Personal && picker.HasToken && picker.Enabled);
+                var message = Assert.Single(fallback.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning);
+                Assert.Contains(anonymous, message.Value, StringComparison.Ordinal);
+                Assert.Equal(failure == UpdateQueryFailure.Unreadable, message.Value.Contains(keychain, StringComparison.Ordinal));
+            }
+            var failed = Build(current with { ChannelProblem = new(UpdateQueryFailure.InvalidToken) });
+            Assert.Contains(failed.Parts.OfType<Caption>(), c => c.Value.Contains(kept, StringComparison.Ordinal));
+            var retained = Build(new() { Access = new(true, UpdateChannel.GitHubAnonymous) });
+            var selection = Assert.Single(retained.Parts.OfType<ChannelPicker>());
+            Assert.True(selection.HasToken && !selection.Personal);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Fact]
+    public void EditingAndVerificationCannotDisruptTransfersOrInstallation()
+    {
+        foreach (var stage in Enum.GetValues<UpdateStage>())
+        {
+            var layout = Build(new(stage, Offer));
+            var disabled = stage is UpdateStage.Checking or UpdateStage.VerifyingToken or UpdateStage.RemovingToken
+                or UpdateStage.Downloading or UpdateStage.Downloaded or UpdateStage.Installing or UpdateStage.Installed
+                or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired;
+            Assert.Equal(!disabled, Assert.Single(layout.Parts.OfType<ChannelPicker>()).Enabled);
+            if (stage is UpdateStage.VerifyingToken or UpdateStage.RemovingToken)
+            {
+                Assert.False(Button(layout, Command.CheckUpdates).Enabled);
+                Assert.DoesNotContain(layout.Parts.OfType<Control>(), b => b.Action == Command.Download);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData("zh-CN", "软件更新", "检查更新", "下载 ZIP")]
     [InlineData("en-US", "Software update", "Check now", "Download ZIP")]
     public void GearOpensLocalizedNotesInSettingsOnly(string language, string title, string check, string download)
@@ -188,12 +251,15 @@ public sealed class UpdatePanelTests
         var longNotes = new string('x', 4096);
         var release = Offer with { ChineseNotes = longNotes, EnglishNotes = longNotes };
         foreach (var stage in Enum.GetValues<UpdateStage>())
+        foreach (var access in new UpdateAccess[] { new(false, UpdateChannel.GitHubAnonymous),
+                     new(true, UpdateChannel.GitHubPersonal, Fallback: UpdateQueryFailure.Unreadable) })
         {
             bool hasOffer = stage is UpdateStage.Available or UpdateStage.Downloading or UpdateStage.Downloaded or
                 UpdateStage.VerificationFailed or UpdateStage.SaveFailed or UpdateStage.NetworkError or
                 UpdateStage.Installing or UpdateStage.Installed or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired;
-            var layout = Build(new(stage, hasOffer ? release : null));
+            var layout = Build(new(stage, hasOffer ? release : null) { Access = access });
             Assert.InRange(layout.Height, 300, 600);
+            if (hasOffer) Assert.True(Assert.Single(layout.Parts.OfType<ScrollText>()).Bounds.Height >= 40);
             foreach (var part in layout.Parts)
             {
                 var a = part.Bounds;

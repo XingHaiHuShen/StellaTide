@@ -149,11 +149,28 @@ update requests run independently.
 [MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
 downloads and installation independently of quota refreshes. At launch (by
 default) or on request, [MacGitHubUpdates](../src/StellaTide.Mac/Infrastructure/MacGitHubUpdates.cs)
-reads the public GitHub releases list anonymously. It selects the highest
+reads the GitHub releases list anonymously by default. It selects the highest
 numeric `mac-v0.Y.Z` prerelease, excluding drafts. The scan is limited to
 ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
 invalid newest package fails the check. Only a higher version lights the
 gear. Settings displays the current language's plain-text change list.
+
+For personal checks, [MacUpdateKeychain](../src/StellaTide.Mac/Infrastructure/MacUpdateKeychain.cs)
+stores one generic password in the current user's default file-based keychain.
+User defaults hold just the channel selection and whether a token was saved.
+Anonymous checks skip the keychain. Startup reads suppress interaction. Only
+explicit actions may prompt. New tokens must pass the entire check before
+replacing the saved item. A failed edit leaves the previous offer available.
+
+Both hosts use [GitHubReleaseAccess](../src/StellaTide.Core/Infrastructure/Updates/GitHubReleaseAccess.cs)
+to validate token syntax, check for a personal rate limit on every authenticated
+response and distinguish denial from rate limiting. Mac attaches credentials
+only to numbered pages of `/repos/XingHaiHuShen/StellaTide/releases` on
+`api.github.com`. Pagination links are validated and the URL is rebuilt
+locally. Metadata requests never follow redirects. An unreadable, invalid or
+unverified saved credential triggers one anonymous scan from page one with a
+visible reason. The preference stays personal. Other failures never retry as
+anonymous. No credential is attached to the HTTP client or ZIP requests.
 
 The two platforms share the release descriptor, [notes parser](../src/StellaTide.Core/Infrastructure/Updates/GitHubReleaseNotes.cs)
 and [verified downloader](../src/StellaTide.Core/Infrastructure/Updates/UpdatePackageDownloader.cs).

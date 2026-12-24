@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using StellaTide.Application;
+using StellaTide.Application.Updates;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
@@ -14,13 +15,13 @@ internal sealed class MenuApplication : IDisposable
 {
     private const string ModeKey = "MenuDisplayMode";
     private const string DisableUpdateCheckKey = "DisableUpdateCheckOnLaunch";
+    private const string UpdateChannelKey = "GitHubUpdateChannel";
     private const string ActivityKey = "MonitorCodexSessions";
     private readonly MacUsageProvider _provider = new();
     private readonly UsageMonitor _monitor;
     private readonly MacActivityController _activity = new(saveEnabled: SaveActivityPreference);
     private readonly MacSessionList _sessions;
-    private readonly MacUpdater _updates = new(new MacGitHubUpdates(), DownloadDestination.DownloadsFolder,
-        MacUpdateInstaller.InstallAsync);
+    private readonly MacUpdater _updates;
     private readonly nint _framework = NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit");
     private volatile Reading _reading = new();
     private volatile bool _stopping;
@@ -40,11 +41,20 @@ internal sealed class MenuApplication : IDisposable
     private bool _sessionClock;
     private bool _manual;
     private bool _checkOnLaunch;
+    private ChannelAction? _tokenDialog;
     private Guid? _relaunch;
 
     internal MenuApplication(Guid? relaunch = null)
     {
         _relaunch = relaunch;
+        var pool = New("NSAutoreleasePool");
+        try
+        {
+            var choice = (int)Get(Defaults, "integerForKey:", Str(UpdateChannelKey));
+            _updates = new(new MacGitHubUpdates(), DownloadDestination.DownloadsFolder, MacUpdateInstaller.InstallAsync,
+                new MacUpdatePreferences(new MacUpdateKeychain(), choice, value => SavePreference(UpdateChannelKey, value)));
+        }
+        finally { Send(pool, "drain"); }
         _sessions = new MacSessionList(QueueRender);
         _activity.Changed += QueueRender;
         // Allow the probe's individual version, handshake and quota deadlines to
@@ -102,6 +112,8 @@ internal sealed class MenuApplication : IDisposable
         Bind("applicationWillTerminate:", _ => Dispose());
         Bind("togglePanel:", _ => Toggle());
         Bind("performAction:", sender => Perform((Command)(int)Get(sender, "tag")));
+        Bind("selectChannel:", SelectChannel);
+        Bind("editToken:", _ => EditToken());
         Bind("wake:", sender =>
         {
             if (_relaunch != null) return;
@@ -144,6 +156,7 @@ internal sealed class MenuApplication : IDisposable
             _sessions.Hide();
             _panel?.Clear();
             StopTick();
+            if (_tokenDialog != null) OnMainThread(_target, "editToken:");
         });
         NativeClass.Bind<NativeClass.ReopenMethod>(cls, "applicationShouldHandleReopen:hasVisibleWindows:",
             (_, _, _, _) =>
@@ -205,17 +218,19 @@ internal sealed class MenuApplication : IDisposable
         _ = _monitor.StartAsync();
         if (Get(Defaults, "integerForKey:", Str(ActivityKey)) == 1)
             _ = _activity.SetEnabledAsync(true, remember: false);
-        if (_checkOnLaunch) _ = _updates.CheckAsync();
+        if (_checkOnLaunch) _ = _updates.CheckAsync(atLaunch: true);
     }
 
     private static nint Defaults => Get(Class("NSUserDefaults"), "standardUserDefaults");
 
-    private static void SaveActivityPreference(bool enabled)
+    private static void SaveActivityPreference(bool enabled) => SavePreference(ActivityKey, enabled ? 1 : 0);
+
+    private static void SavePreference(string key, int value)
     {
-        // NSUserDefaults is thread-safe. A confirmed hook edit can finish on
-        // a worker thread with no AppKit run-loop autorelease pool.
+        // Confirmed hook and keychain edits finish on worker threads with no
+        // AppKit run-loop autorelease pool. NSUserDefaults is thread-safe.
         var pool = New("NSAutoreleasePool");
-        try { Send(Defaults, "setInteger:forKey:", enabled ? 1 : 0, Str(ActivityKey)); }
+        try { Send(Defaults, "setInteger:forKey:", value, Str(key)); }
         finally { Send(pool, "drain"); }
     }
 
@@ -305,6 +320,52 @@ internal sealed class MenuApplication : IDisposable
         _mode = mode;
         Send(Defaults, "setInteger:forKey:", (nint)mode, Str(ModeKey));
         Render();
+    }
+
+    private void SelectChannel(nint picker)
+    {
+        var state = _updates.State;
+        var action = NativePanel.ReadChannelAction(picker, state.Access.Preferred == UpdateChannel.GitHubPersonal);
+        if (_relaunch != null || !state.CanChangeChannel || _tokenDialog != null) return;
+        if (action == ChannelAction.Anonymous || action == ChannelAction.Personal && state.Access.HasToken)
+        {
+            _updates.SelectChannel(action == ChannelAction.Personal
+                ? UpdateChannel.GitHubPersonal : UpdateChannel.GitHubAnonymous);
+            return;
+        }
+        if (action != ChannelAction.Personal &&
+            (!state.Access.HasToken || action is not (ChannelAction.Replace or ChannelAction.Remove))) return;
+
+        // Finish menu tracking and closing the transient popover before opening
+        // the modal editor. Otherwise the popover can take back keyboard focus.
+        _tokenDialog = action;
+        if (_panel?.IsVisible == true) _panel.Close();
+        else OnMainThread(_target, "editToken:");
+    }
+
+    private void EditToken()
+    {
+        if (_tokenDialog is not { } action) return;
+        _tokenDialog = null;
+        if (_relaunch != null || !_updates.State.CanChangeChannel) return;
+        Send(_application, "activate");
+        if (action == ChannelAction.Remove)
+        {
+            if (Dialogs.Alert(Text("从钥匙串移除 GitHub 令牌？", "Remove GitHub token from Keychain?"),
+                Text("星汐将改用匿名查询。GitHub 上的令牌仍然有效。",
+                    "StellaTide will use anonymous checks. The token will remain valid on GitHub."),
+                Text("取消", "Cancel"), Text("移除", "Remove")) == 1)
+                _ = _updates.RemoveTokenAsync();
+        }
+        else if (Dialogs.RequestGitHubToken(action == ChannelAction.Replace) is { } candidate)
+        {
+            _ = _updates.VerifyAndSaveAsync(candidate);
+        }
+        if (!_stopping && _panel?.IsVisible == false && Get(_button, "window") != 0)
+        {
+            _settings = true;
+            Toggle();
+        }
     }
 
     private void Perform(Command command)
