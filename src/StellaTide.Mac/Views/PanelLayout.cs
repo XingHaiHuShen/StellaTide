@@ -1,3 +1,4 @@
+using StellaTide.Application;
 using StellaTide.Mac.Infrastructure.AppKit;
 using static StellaTide.Mac.Views.MacText;
 
@@ -7,16 +8,19 @@ internal enum Command
 {
     Refresh = 1, Settings, ChooseCli, Automatic, Export, Quit,
     FiveHours, Weekly, Lowest, Icon, CheckUpdates, CheckOnLaunch, Download, CancelDownload,
-    RestartUpdate, ShowInFinder, BrowserDownload
+    RestartUpdate, ShowInFinder, BrowserDownload,
+    ActivitySettings, ActivityBack, CheckActivity, ToggleActivity, PreviewHooks, PreviewRemoval,
+    ApplyHooks, CancelHooks, PreviousSessions, NextSessions
 }
 
-internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress }
+internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session }
 
 internal abstract record Part(Rect Bounds);
 internal sealed record Caption(Rect Box, string Value, LabelStyle Style, bool Right = false) : Part(Box);
 internal sealed record Control(Rect Box, string Name, Command Action, string? Symbol = null,
     bool Enabled = true, bool? Checked = null, bool Badge = false) : Part(Box);
-internal sealed record ReleaseNotes(Rect Box, string Text) : Part(Box);
+internal sealed record ScrollText(Rect Box, string Text) : Part(Box);
+internal sealed record SessionDot(Rect Box, CodexTurnStatus Status) : Part(Box);
 internal sealed record Rule(Rect Box) : Part(Box);
 internal sealed record Logo(Rect Box) : Part(Box);
 
@@ -47,22 +51,22 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     private const int Inset = 18;
     private const int Inner = Width - Inset * 2;
 
-    internal string? ProgressOnlyChange(PanelLayout previous)
+    internal bool CanUpdateCaptions(PanelLayout previous)
     {
-        if (Height != previous.Height || Parts.Count != previous.Parts.Count) return null;
-        string? progress = null;
+        if (Height != previous.Height || Parts.Count != previous.Parts.Count) return false;
         for (int i = 0; i < Parts.Count; i++)
         {
-            if (Parts[i] is Caption { Style: LabelStyle.Progress } label &&
-                previous.Parts[i] is Caption { Style: LabelStyle.Progress } old && label.Bounds == old.Bounds)
-                progress = label.Value;
-            else if (Parts[i] != previous.Parts[i]) return null;
+            if (Parts[i] == previous.Parts[i]) continue;
+            if (Parts[i] is not Caption label || previous.Parts[i] is not Caption old ||
+                label.Bounds != old.Bounds || label.Style != old.Style || label.Right != old.Right)
+                return false;
         }
-        return progress;
+        return true;
     }
 
     internal static PanelLayout Build(QuotaPanel panel, Reading reading, bool settings,
-        string? executable, bool manual, UpdateState? update = null, bool checkOnLaunch = true)
+        string? executable, bool manual, UpdateState? update = null, bool checkOnLaunch = true,
+        MacActivityState? activity = null, SessionPage? sessions = null)
     {
         var parts = new List<Part>
         {
@@ -73,7 +77,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         if (settings)
         {
             parts.Add(new Control(new(261, 12, 76, 30), Text("完成", "Done"), Command.Settings));
-            return Settings(parts, panel, reading, executable, manual, update ?? new(), checkOnLaunch);
+            return Settings(parts, panel, reading, executable, manual, update ?? new(), checkOnLaunch, activity ?? new());
         }
 
         if (panel.Plan.Length != 0)
@@ -114,6 +118,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             y += 76;
         }
 
+        if (sessions != null) y = SessionRows(parts, y, sessions, update?.HandingOff != true);
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, 180, 18), panel.Sync, LabelStyle.Note));
         parts.Add(new Caption(new(212, y + 13, 80, 18), "Codex", LabelStyle.Note, true));
@@ -122,10 +127,34 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         return new(y + 43, parts);
     }
 
-    private static PanelLayout Settings(List<Part> parts, QuotaPanel panel, Reading reading, string? executable, bool manual,
-        UpdateState update, bool checkOnLaunch)
+    private static int SessionRows(List<Part> parts, int y, SessionPage page, bool enabled)
     {
-        int y = 54;
+        parts.Add(new Rule(new(Inset, y, Inner, 1)));
+        parts.Add(new Caption(new(Inset, y + 9, 178, 21),
+            Text($"会话 · {page.Total}", $"Sessions · {page.Total}"), LabelStyle.Limit));
+        if (page.Count > 1)
+        {
+            parts.Add(new Caption(new(197, y + 11, 67, 18), $"{page.Index + 1} / {page.Count}", LabelStyle.Note, true));
+            parts.Add(new Control(new(272, y + 4, 30, 30), Text("上一页", "Previous page"),
+                Command.PreviousSessions, "chevron.left", enabled && page.Index > 0));
+            parts.Add(new Control(new(305, y + 4, 30, 30), Text("下一页", "Next page"),
+                Command.NextSessions, "chevron.right", enabled && page.Index + 1 < page.Count));
+        }
+        y += 37;
+        foreach (var row in page.Rows)
+        {
+            parts.Add(new SessionDot(new(Inset + 1, y + 6, 8, 8), row.Status));
+            parts.Add(new Caption(new(36, y, 298, 19), row.Details.Title, LabelStyle.Session));
+            parts.Add(new Caption(new(36, y + 19, 298, 18), $"{row.Details.Source} · {row.Details.Status}", LabelStyle.Note));
+            y += 43;
+        }
+        return y + 3;
+    }
+
+    private static PanelLayout Settings(List<Part> parts, QuotaPanel panel, Reading reading, string? executable, bool manual,
+        UpdateState update, bool checkOnLaunch, MacActivityState activity)
+    {
+        int y = 50;
         foreach (var mode in panel.Options)
         {
             var (title, command) = mode switch
@@ -138,9 +167,9 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             };
             parts.Add(new Control(new(Inset, y, Inner, 26), title, command, Enabled: !update.HandingOff,
                 Checked: mode == panel.Selected));
-            y += 29;
+            y += 27;
         }
-        y += 9;
+        y += 6;
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, Inner, 21),
             ("Codex CLI " + reading.Report?.CliVersion).TrimEnd(), LabelStyle.Limit));
@@ -158,7 +187,11 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         parts.Add(new Caption(new(Inset, y + 123, 170, 18), status, LabelStyle.Note));
         parts.Add(new Control(new(190, y + 117, 148, 30), Text("导出诊断…", "Export report…"), Command.Export,
             Enabled: reading.Report != null && !reading.Refreshing && !update.HandingOff));
-        return SoftwareUpdate(parts, y + 158, update, checkOnLaunch);
+        parts.Add(new Caption(new(Inset, y + 158, 170, 19), Text("会话监测", "Session activity"), LabelStyle.Limit));
+        var manage = !activity.Enabled ? Text("设置…", "Set up…")
+            : activity.Titles != null ? Text("已开启 · 管理", "On · Manage") : Text("查看状态", "View status");
+        parts.Add(new Control(new(190, y + 152, 148, 30), manage, Command.ActivitySettings, Enabled: !update.HandingOff));
+        return SoftwareUpdate(parts, y + 192, update, checkOnLaunch);
     }
 
     private static PanelLayout SoftwareUpdate(List<Part> parts, int y, UpdateState update, bool checkOnLaunch)
@@ -235,7 +268,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         }
         if (update.Release is { } version && Text(version.ChineseNotes, version.EnglishNotes) is { Length: > 0 } notes)
         {
-            parts.Add(new ReleaseNotes(new(Inset, y + 3, Inner, 78), notes));
+            parts.Add(new ScrollText(new(Inset, y + 3, Inner, 78), notes));
             y += 81;
         }
         return new(y + 12, parts);

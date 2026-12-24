@@ -1,4 +1,4 @@
-"""Exercise startup and the new app's side of the update handoff on a macOS runner."""
+"""Exercise the signed app's startup, activity hook and update handoff on a macOS runner."""
 
 from contextlib import contextmanager, suppress
 import hashlib
@@ -16,46 +16,193 @@ import unicodedata
 import uuid
 
 
+SESSION, TURN = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
+EVENTS = {"UserPromptSubmit": 0, "PermissionRequest": 3, "Stop": 1, "Interrupt": 1, "SessionEnd": 2}
+
+
+def activity_reply(work, request):
+    method, params = request["method"], request["params"]
+    hooks = work / ".codex" / "hooks.json"
+    if method == "hooks/list" and params["cwds"] == [str(hooks.parent)]:
+        entries = json.loads(hooks.read_text())["hooks"]
+        return {"data": [{"hooks": [
+            {"eventName": name[0].lower() + name[1:], "command": groups[0]["hooks"][0]["command"],
+             "handlerType": "command", "enabled": True, "timeoutSec": 3, "trustStatus": "trusted",
+             "source": "user", "sourcePath": str(hooks)} for name, groups in entries.items()
+        ]}]}
+    if method == "thread/turns/list" and params["threadId"] == SESSION and params["itemsView"] == "notLoaded":
+        if (work / "complete").exists():
+            return {"data": [{"id": TURN, "status": "completed", "completedAt": int(time.time())}]}
+        (work / "running").touch()
+        return {"data": [{"id": TURN, "status": "inProgress"}]}
+    if method == "thread/list" and params["includedThreadIds"] == [SESSION]:
+        read = (work / "read").exists()
+        if not read:
+            (work / "unread-checked").touch()
+        receipt = {"revision": "2" if read else "1",
+                   "firstUnread": None if read else {"type": "turn", "turnId": TURN}}
+        return {"data": [{"id": SESSION}], "readStates": {SESSION: receipt}}
+    raise SystemExit(1)
+
+
 def fake_cli():
     # Even a version probe is premature while the previous process owns the app.
-    Path(__file__).with_name("cli-started").touch()
+    work = Path(__file__).parent
+    (work / "cli-started").touch()
     if sys.argv[1:] == ["--version"]:
         print("codex-cli 0.123.4")
         return
     if sys.argv[1:] != ["app-server"]:
         raise SystemExit(1)
-    for method, request_id in (("initialize", 1), ("initialized", None), ("account/rateLimits/read", 2)):
+    for method, request_id in (("initialize", 1), ("initialized", None)):
         message = json.loads(input())
         if (message.get("method"), message.get("id")) != (method, request_id):
             raise SystemExit(1)
         if method == "initialize":
+            activity = message["params"].get("capabilities", {}).get("experimentalApi", False)
             print('{"id":1,"result":{}}', flush=True)
+    # Only activity uses an experimental, reusable connection. Quota is a separate one-shot CLI.
+    if activity:
+        for line in sys.stdin:
+            request = json.loads(line)
+            print(json.dumps({"id": request["id"], "result": activity_reply(work, request)}), flush=True)
+        return
+    message = json.loads(input())
+    if (message.get("method"), message.get("id")) != ("account/rateLimits/read", 2):
+        raise SystemExit(1)
     # The app can dispose its CLI as soon as it receives the reply.
-    Path(__file__).with_name("quota-requested").touch()
+    (work / "quota-requested").touch()
     print('{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":2,"windowDurationMins":300}}}}',
           flush=True)
     sys.stdin.readline()  # EOF also stops this child if the app exits early.
 
 
-@contextmanager
-def launch(executable, work, *arguments):
+def app_environment(work):
     cli = work / "codex"
     cli.write_bytes(f"#!{sys.executable} -I\n".encode() + Path(__file__).read_bytes())
     cli.chmod(0o700)
-    env = {
+    return {
         "HOME": str(work), "TMPDIR": str(work), "PATH": "/usr/bin:/bin",
         "CODEX_HOME": str(work / ".codex"), "STELLATIDE_CODEX_PATH": str(cli),
         "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(work / "runtime"),
     }
+
+
+@contextmanager
+def launch(executable, work, *arguments, monitor=False):
+    env = app_environment(work)
     # Override NSUserDefaults in this process only. GitHub responses are simulated in unit tests.
-    with subprocess.Popen([executable, "-DisableUpdateCheckOnLaunch", "1", *arguments],
+    with subprocess.Popen([executable, "-DisableUpdateCheckOnLaunch", "1",
+                           "-MonitorCodexSessions", "1" if monitor else "0", *arguments],
                           cwd=work, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as app:
         try:
-            yield app
+            yield app, env
         finally:
             if app.poll() is None:
                 app.kill()
+
+
+def activity_directory(work, codex):
+    key = hashlib.sha256(str(codex).encode()).hexdigest()[:16].upper()
+    return work / ".stellatide" / key
+
+
+def invoke_hook(executable, env, event):
+    permission = event == "PermissionRequest"
+    argument = "--activity-permission" if permission else "--activity-hook"
+    payload = {"hook_event_name": event, "session_id": SESSION, "turn_id": TURN,
+               "prompt": "private prompt", "tool_input": {"command": "private command"}}
+    try:
+        result = subprocess.run([executable, argument], cwd=env["HOME"], env=env,
+                                input=json.dumps(payload).encode(), capture_output=True, timeout=3)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{event} did not exit within the Codex hook deadline.") from None
+    # Permission requests must leave all approval decisions to Codex.
+    expected = b"" if permission else b'{"continue":true}\n'
+    if result.returncode or result.stderr or result.stdout != expected:
+        raise SystemExit(f"Unexpected {event} output or exit status.")
+
+
+def check_activity_hooks(executable, work):
+    env = app_environment(work)
+    codex = work / "separate profile"
+    codex.mkdir(mode=0o700)
+    env["CODEX_HOME"] = str(codex) + "/"
+    directory = activity_directory(work, codex)
+    invoke_hook(executable, env, "UserPromptSubmit")
+    invoke_hook(executable, env, "PermissionRequest")
+    if directory.parent.exists() or any(codex.iterdir()):
+        raise SystemExit("Activity hooks wrote local state with the menu app closed.")
+
+    directory.parent.mkdir(mode=0o700)
+    directory.mkdir(mode=0o700)
+    path = directory / "a.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        path.chmod(0o600)
+        listener.listen(1)
+        listener.settimeout(2)
+        for event, kind in EVENTS.items():
+            invoke_hook(executable, env, event)
+            try:
+                peer, _ = listener.accept()
+                with peer:
+                    peer.settimeout(2)
+                    with peer.makefile("rb") as stream:
+                        data = stream.read(1025)
+                frame = json.loads(data)
+            except TimeoutError:
+                raise SystemExit(f"Missing or incomplete {event} activity frame.") from None
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                raise SystemExit(f"Invalid {event} activity frame.") from None
+            ticks = frame.pop("TimestampTicks", None) if isinstance(frame, dict) else None
+            expected = {"Kind": kind, "SessionId": SESSION, "TurnId": None if kind == 2 else TURN}
+            if len(data) > 1024 or type(ticks) is not int or ticks <= 0 or frame != expected:
+                raise SystemExit(f"Unexpected or excessive {event} activity metadata.")
+    if (work / "cli-started").exists():
+        raise SystemExit("Running a hook launched a CLI.")
+
+
+def check_activity_monitor(executable, work):
+    codex = work / ".codex"
+    codex.mkdir(mode=0o700)
+    hooks = codex / "hooks.json"
+    quoted = "'" + str(executable).replace("'", "'\\''") + "'"
+    entries = {}
+    for name in EVENTS:
+        command = quoted + (" --activity-permission" if name == "PermissionRequest" else " --activity-hook")
+        entries[name] = [{"hooks": [{"type": "command", "command": command, "timeout": 3}]}]
+    hooks.write_text(json.dumps({"hooks": entries}))
+    hooks.chmod(0o600)
+    directory = activity_directory(work, codex)
+    reminders = directory / "activity-reminders.json"
+    with launch(executable, work, monitor=True) as (app, env):
+        def wait_for(stage, ready):
+            deadline = time.monotonic() + 15
+            while not ready():
+                if app.poll() is not None or time.monotonic() >= deadline:
+                    raise SystemExit(f"Mac activity check failed at {stage}.")
+                time.sleep(0.1)
+
+        wait_for("trusted listener", (directory / "a.sock").is_socket)
+        invoke_hook(executable, env, "UserPromptSubmit")
+        wait_for("running turn", (work / "running").exists)
+        invoke_hook(executable, env, "Stop")
+        (work / "complete").touch()
+        wait_for("unread result", lambda: reminders.exists() and (work / "unread-checked").exists())
+        if stat.S_IMODE(directory.stat().st_mode) != 0o700 or stat.S_IMODE(reminders.stat().st_mode) != 0o600:
+            raise SystemExit("The activity reminder is not private.")
+        saved = json.loads(reminders.read_text())
+        # A single confirmed completion, with no prompt, command or title.
+        if not isinstance(saved, list) or len(saved) != 1 or not isinstance(saved[0], dict):
+            raise SystemExit("Expected one activity reminder.")
+        ticks = saved[0].pop("TimestampTicks", None)
+        if type(ticks) is not int or ticks <= 0 or saved != [{"SessionId": SESSION, "TurnId": TURN, "Status": 2}]:
+            raise SystemExit("Unexpected data in the saved activity reminder.")
+        (work / "read").touch()
+        wait_for("read receipt", lambda: json.loads(reminders.read_text()) == [])
+        check_quota(app, work)
 
 
 def check_quota(app, work):
@@ -103,7 +250,7 @@ def check_handoff(executable, work, decision):
     version = info["CFBundleShortVersionString"]
     name = unicodedata.normalize("NFC", str(executable))
     expected = hashlib.sha256(f"StellaTide/1\n{version}\n{name}".encode()).digest()
-    with handoff_server() as (server, argument), launch(executable, work, argument) as app:
+    with handoff_server() as (server, argument), launch(executable, work, argument) as (app, _):
         try:
             peer, _ = server.accept()
         except TimeoutError:
@@ -158,9 +305,16 @@ def main():
             executable.resolve(strict=True) != executable):
         raise SystemExit("Expected an unpacked StellaTide.app under RUNNER_TEMP.")
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
-        with launch(executable, Path(work)) as app:
+        with launch(executable, Path(work)) as (app, _):
             check_quota(app, Path(work))
     print("Mac preview requested synthetic quota and stayed running for two seconds.", flush=True)
+    # Darwin's Unix socket path limit is 103 UTF-8 bytes. /tmp itself is a symlink.
+    with TemporaryDirectory(dir="/private/tmp", prefix="st-hooks-", ignore_cleanup_errors=True) as work:
+        check_activity_hooks(executable, Path(work))
+    print("Mac preview hooks exited cleanly and sent only session activity metadata.", flush=True)
+    with TemporaryDirectory(dir="/private/tmp", prefix="st-monitor-", ignore_cleanup_errors=True) as work:
+        check_activity_monitor(executable, Path(work))
+    print("Mac preview recorded a synthetic completion and cleared it on read.", flush=True)
     for decision in ("accept", "reject", "timeout"):
         with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
             check_handoff(executable, Path(work), decision)

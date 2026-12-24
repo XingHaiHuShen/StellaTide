@@ -12,11 +12,12 @@ public sealed class UpdatePanelTests
         ChineseNotes = "• 第一项改进\n• 第二项改进"
     };
 
-    private static PanelLayout Build(UpdateState state, bool settings = true, bool startup = true)
+    private static PanelLayout Build(UpdateState state, bool settings = true, bool startup = true,
+        SessionPage? sessions = null)
     {
         var panel = new QuotaPanel("50%", "", "Pro", "Updated", "", [], MenuMode.Weekly,
             [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
-        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup);
+        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup, sessions: sessions);
     }
 
     private static Control Button(PanelLayout layout, Command action) =>
@@ -35,7 +36,7 @@ public sealed class UpdatePanelTests
             var main = Build(update, settings: false);
             Assert.True(Button(main, Command.Settings).Badge);
             Assert.False(Button(Build(new(), settings: false), Command.Settings).Badge);
-            Assert.Empty(main.Parts.OfType<ReleaseNotes>());
+            Assert.Empty(main.Parts.OfType<ScrollText>());
             Assert.DoesNotContain(main.Parts.OfType<Control>(), b => b.Action == Command.Download);
             var settings = Build(update, startup: false);
             var appVersion = typeof(MenuApplication).Assembly.GetName().Version!.ToString(3);
@@ -45,10 +46,10 @@ public sealed class UpdatePanelTests
             Assert.False(Button(settings, Command.CheckOnLaunch).Checked);
             Assert.Equal(download, Button(settings, Command.Download).Name);
             Assert.Equal(language == "zh-CN" ? Offer.ChineseNotes : Offer.EnglishNotes,
-                Assert.Single(settings.Parts.OfType<ReleaseNotes>()).Text);
+                Assert.Single(settings.Parts.OfType<ScrollText>()).Text);
             var missing = language == "zh-CN" ? Offer with { ChineseNotes = "" } : Offer with { EnglishNotes = "" };
             var withoutNotes = Build(update with { Release = missing });
-            Assert.Empty(withoutNotes.Parts.OfType<ReleaseNotes>());
+            Assert.Empty(withoutNotes.Parts.OfType<ScrollText>());
             Assert.True(Button(withoutNotes, Command.Download).Enabled);
         }
         finally
@@ -62,8 +63,8 @@ public sealed class UpdatePanelTests
     {
         var waiting = Build(new(UpdateStage.Downloading, Offer));
         var started = Build(new(UpdateStage.Downloading, Offer, 0));
-        var progress = started.ProgressOnlyChange(waiting);
-        Assert.Contains("<1%", progress);
+        Assert.True(started.CanUpdateCaptions(waiting));
+        Assert.Contains("<1%", Assert.Single(started.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
         Assert.DoesNotContain('%', Assert.Single(waiting.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
         Assert.True(Button(waiting, Command.CancelDownload).Enabled);
     }
@@ -80,8 +81,10 @@ public sealed class UpdatePanelTests
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
             var active = Build(new(UpdateStage.Downloading, Offer, 30));
             var reconnect = Build(new(UpdateStage.Downloading, Offer, 30, Reconnecting: true));
-            Assert.Contains(reconnecting, reconnect.ProgressOnlyChange(active));
-            Assert.Contains("30%", reconnect.ProgressOnlyChange(active));
+            Assert.True(reconnect.CanUpdateCaptions(active));
+            var progress = Assert.Single(reconnect.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress);
+            Assert.Contains(reconnecting, progress.Value);
+            Assert.Contains("30%", progress.Value);
             Assert.True(Button(reconnect, Command.CancelDownload).Enabled);
             var failed = Build(new(UpdateStage.NetworkError, Offer));
             Assert.Equal(browser, Button(failed, Command.BrowserDownload).Name);
@@ -115,12 +118,13 @@ public sealed class UpdatePanelTests
         Assert.False(Button(busy, Command.CheckUpdates).Enabled);
         Assert.Contains(busy.Parts.OfType<Caption>(), c => c.Value.Contains("41%", StringComparison.Ordinal));
         var next = Build(new(UpdateStage.Downloading, Offer, 52));
-        Assert.Contains("52%", next.ProgressOnlyChange(busy));
-        Assert.Single(next.Parts.OfType<ReleaseNotes>());
-        Assert.Null(next.ProgressOnlyChange(Build(new(UpdateStage.Available, Offer))));
-        Assert.Null(next.ProgressOnlyChange(Build(new(UpdateStage.Downloading, Offer, 51), startup: false)));
+        Assert.True(next.CanUpdateCaptions(busy));
+        Assert.Contains("52%", Assert.Single(next.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
+        Assert.Single(next.Parts.OfType<ScrollText>());
+        Assert.False(next.CanUpdateCaptions(Build(new(UpdateStage.Available, Offer))));
+        Assert.False(next.CanUpdateCaptions(Build(new(UpdateStage.Downloading, Offer, 51), startup: false)));
         var done = Build(new(UpdateStage.Downloaded, Offer));
-        Assert.Null(done.ProgressOnlyChange(next));
+        Assert.False(done.CanUpdateCaptions(next));
         Assert.DoesNotContain(done.Parts.OfType<Control>(), b => b.Action is Command.CancelDownload or Command.Download);
         Assert.Contains(done.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Hint && c.Value.Contains("ZIP", StringComparison.Ordinal));
     }
@@ -131,7 +135,9 @@ public sealed class UpdatePanelTests
         foreach (var stage in new[] { UpdateStage.Installing, UpdateStage.Installed })
         {
             var state = new UpdateState(stage, Offer);
-            foreach (var layout in new[] { Build(state), Build(state, settings: false) })
+            foreach (var layout in new[] { Build(state), Build(state, settings: false),
+                         Build(state, settings: false, sessions: new(7, 0, 2, [])),
+                         Build(state, settings: false, sessions: new(7, 1, 2, [])) })
             {
                 Assert.Equal(Command.Settings, Assert.Single(layout.Parts.OfType<Control>(), c => c.Enabled).Action);
                 Assert.DoesNotContain(layout.Parts.OfType<Control>(), c => c.Action == Command.ShowInFinder);
