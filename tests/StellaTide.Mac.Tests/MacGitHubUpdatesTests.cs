@@ -11,6 +11,8 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     private const string Api = "https://api.github.com/repos/XingHaiHuShen/StellaTide/releases";
     private const string Releases = "https://github.com/XingHaiHuShen/StellaTide/releases";
     private const string First = $"{Api}?per_page=50&page=1";
+    private const string Second = $"{Api}?per_page=50&page=2";
+    private const string TestToken = "github_pat_example";
     private const string Download = $"{Releases}/download/mac-v0.1.2/StellaTide-Mac-Preview-0.1.2-arm64.zip";
     private static readonly byte[] Payload = new byte[123_456];
     private static readonly string Hash = Convert.ToHexStringLower(SHA256.HashData(Payload));
@@ -57,6 +59,115 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         Assert.Equal(Hash, latest.Sha256);
         Assert.Equal($"{Releases}/download/mac-v0.10.1/StellaTide-Mac-Preview-0.10.1-arm64.zip",
             latest.DownloadUri.OriginalString);
+    }
+
+    [Fact]
+    public async Task PersonalAccessIsLimitedToRebuiltMetadataPagesAndUsesTheFinalQuota()
+    {
+        const string cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sig=test";
+        var calls = 0;
+        using var source = Source(request =>
+        {
+            var url = request.RequestUri!.OriginalString;
+            if (++calls <= 2)
+            {
+                Assert.Equal(calls == 1 ? First : Second, url);
+                Assert.Equal($"Bearer {TestToken}", request.Headers.Authorization?.ToString());
+                return calls == 1
+                    ? WithLinks(Personal(List(Preview()), "4999"),
+                        "<https://api.github.com/repositories/1494087089/releases?page=2&per_page=50>; rel=\"next\"")
+                    : Personal(List(), "4998");
+            }
+            Assert.False(request.Headers.Contains("Authorization"));
+            return (calls, url) switch
+            {
+                (3, Download) or (5, Download) => Redirect(cdn),
+                (4, cdn) => new(HttpStatusCode.ServiceUnavailable),
+                (6, cdn) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) },
+                (7, First) => List(),
+                _ => throw new InvalidOperationException("Unexpected network request.")
+            };
+        }, allowPersonal: true);
+
+        var result = await source.QueryAsync(TestToken, CancellationToken.None);
+        var release = Assert.IsType<UpdateRelease>(result.Release);
+        Assert.Equal(Download, release.DownloadUri.OriginalString);
+        Assert.Equal(new UpdateQuota(4998, 5000), result.Quota);
+        Assert.DoesNotContain(TestToken, result.ToString(), StringComparison.Ordinal);
+        await source.DownloadAsync(release, Target, null, CancellationToken.None);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
+        Assert.Null(await source.CheckAsync(CancellationToken.None));
+        Assert.Equal(7, calls);
+    }
+
+    [Fact]
+    public async Task PersonalQuotaDoesNotRequireAMacRelease()
+    {
+        using var source = Source(_ => Personal(List(), "0"), allowPersonal: true);
+        var result = await source.QueryAsync(TestToken, CancellationToken.None);
+        Assert.Null(result.Release);
+        Assert.Equal(new UpdateQuota(0, 5000), result.Quota);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("github_pat_")]
+    [InlineData("other_service")]
+    [InlineData("ghp_example\r\nOther: header")]
+    public async Task InvalidPersonalInputNeverBecomesAnAnonymousRequest(string token)
+    {
+        using var source = Source(_ => throw new InvalidOperationException("Unexpected network request."));
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() => source.QueryAsync(token, CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.InvalidToken, error.Failure);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, nameof(UpdateQueryFailure.Unverified))]
+    [InlineData(HttpStatusCode.Unauthorized, nameof(UpdateQueryFailure.InvalidToken))]
+    [InlineData(HttpStatusCode.Forbidden, nameof(UpdateQueryFailure.Denied))]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(UpdateQueryFailure.RateLimited))]
+    public async Task AFailedPersonalPageDiscardsEarlierResultsWithoutRetry(HttpStatusCode status, string failure)
+    {
+        var calls = 0;
+        using var source = Source(request =>
+        {
+            Assert.Equal($"Bearer {TestToken}", request.Headers.Authorization?.ToString());
+            Assert.Equal(++calls == 1 ? First : Second, request.RequestUri!.OriginalString);
+            if (calls == 1) return WithLinks(Personal(List(Preview()), "4999"), $"<{Second}>; rel=\"next\"");
+            var response = new HttpResponseMessage(status) { ReasonPhrase = TestToken, Content = new StringContent("[]") };
+            response.Headers.Add("X-RateLimit-Limit", "60");
+            return response;
+        }, allowPersonal: true);
+
+        var error = await Assert.ThrowsAsync<UpdateQueryException>(() =>
+            source.QueryAsync(TestToken, CancellationToken.None));
+        Assert.Equal(failure, error.Failure.ToString());
+        Assert.DoesNotContain(TestToken, error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task PersonalChecksNeverFollowExternalLinksOrExposeTransportDetails()
+    {
+        var calls = 0;
+        using var source = Source(request =>
+        {
+            Assert.Equal(First, request.RequestUri!.OriginalString);
+            Assert.Equal($"Bearer {TestToken}", request.Headers.Authorization?.ToString());
+            return ++calls switch
+            {
+                1 => WithLinks(Personal(List(), "42"), "<https://example.invalid/>; rel=\"next\""),
+                2 => Redirect("https://example.invalid/"),
+                _ => throw new HttpRequestException(TestToken)
+            };
+        }, allowPersonal: true);
+        Task<MacUpdateQuery> Query() => source.QueryAsync(TestToken, CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidDataException>(Query);
+        var redirect = await Assert.ThrowsAsync<HttpRequestException>(Query);
+        Assert.Equal(HttpStatusCode.Found, redirect.StatusCode);
+        var transport = await Assert.ThrowsAsync<HttpRequestException>(Query);
+        Assert.DoesNotContain(TestToken, transport.ToString(), StringComparison.Ordinal);
+        Assert.Equal(3, calls);
     }
 
     [Fact]
@@ -171,8 +282,8 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         using var limited = Source(request => request.RequestUri!.OriginalString == First
             ? WithLinks(List(Preview()), $"<{Api}?page=2&per_page=50>; rel=\"next\"")
             : new HttpResponseMessage(HttpStatusCode.TooManyRequests));
-        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => limited.CheckAsync(CancellationToken.None));
-        Assert.Equal(HttpStatusCode.TooManyRequests, failure.StatusCode);
+        var failure = await Assert.ThrowsAsync<UpdateQueryException>(() => limited.CheckAsync(CancellationToken.None));
+        Assert.Equal(UpdateQueryFailure.RateLimited, failure.Failure);
     }
 
     [Fact]
@@ -355,6 +466,13 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     private static HttpResponseMessage List(params JsonNode[] items) =>
         new(HttpStatusCode.OK) { Content = new StringContent(new JsonArray(items).ToJsonString()) };
 
+    private static HttpResponseMessage Personal(HttpResponseMessage response, string remaining)
+    {
+        response.Headers.Add("X-RateLimit-Limit", "5000");
+        response.Headers.Add("X-RateLimit-Remaining", remaining);
+        return response;
+    }
+
     private static HttpResponseMessage WithLinks(HttpResponseMessage response, string header)
     {
         response.Headers.Add("Link", header);
@@ -364,8 +482,8 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     private static HttpResponseMessage Redirect(string url) =>
         new(HttpStatusCode.Found) { Headers = { Location = new Uri(url) } };
 
-    private static MacGitHubUpdates Source(Func<HttpRequestMessage, HttpResponseMessage> respond) =>
-        new(new Handler(respond));
+    private static MacGitHubUpdates Source(Func<HttpRequestMessage, HttpResponseMessage> respond, bool allowPersonal = false) =>
+        new(new Handler(respond, allowPersonal));
 
     private sealed class ProgressProbe(Action? onReport = null) : IProgress<long>
     {
@@ -377,13 +495,15 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         }
     }
 
-    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond, bool allowPersonal = false)
+        : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("StellaTide", request.Headers.UserAgent.ToString());
-            Assert.False(request.Headers.Contains("Authorization"));
+            if (!allowPersonal || request.RequestUri!.OriginalString is not (First or Second))
+                Assert.False(request.Headers.Contains("Authorization"));
             Assert.False(request.Headers.Contains("Cookie"));
             return Task.FromResult(respond(request));
         }
