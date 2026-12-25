@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StellaTide.Application;
+using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Codex.Hooks;
 
 namespace StellaTide.Tests;
@@ -127,6 +128,36 @@ public sealed class CodexActivityRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task RestartRetiresAnInterruptedStartWithNewerHistoryWithoutReplayingResults()
+    {
+        var old = _start with { TimestampTicks = DateTimeOffset.FromUnixTimeSeconds(1700000000).UtcTicks };
+        Save(old);
+        var history = new TurnHistory();
+        await using (var monitor = new CodexActivityMonitor(CreateSource(), new CodexTurnCompletionReader(history)))
+        {
+            var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var shown = new List<CodexSessionActivity>();
+            monitor.SessionsChanged += sessions =>
+            {
+                shown.AddRange(sessions);
+                if (sessions.Count > 0) restored.TrySetResult();
+            };
+            await monitor.StartAsync();
+            await restored.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await monitor.ReconcileAsync();
+            Assert.Equal(old.SessionId, history.Request.GetProperty("threadId").GetString());
+            Assert.Equal("notLoaded", history.Request.GetProperty("itemsView").GetString());
+            Assert.Empty(monitor.Sessions);
+            Assert.Equal(new CodexSessionActivity(old.SessionId, old.TurnId!, CodexTurnStatus.Unknown),
+                Assert.Single(shown));
+        }
+
+        await using var restarted = CreateSource();
+        Assert.Equal(old with { Kind = CodexActivitySignalKind.TurnStopped, Recovered = true },
+            await ReadFirstSignalAsync(restarted));
+    }
+
+    [Fact]
     public async Task OversizedStateDoesNotMaskACorrectedFileWithTheSameWriteTime()
     {
         var previous = _start with { TurnId = "oversized" };
@@ -218,6 +249,32 @@ public sealed class CodexActivityRecoveryTests : IDisposable
 
         Assert.Equal(_start, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
         Assert.Empty(_directory.EnumerateFiles("*.tmp"));
+    }
+
+    private sealed class TurnHistory : ICodexAppServerSession
+    {
+        public JsonElement Request { get; private set; }
+        public event EventHandler<string>? NotificationReceived;
+        public event EventHandler<string>? DiagnosticMessage;
+
+        public Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken)
+        {
+            Assert.Equal("thread/turns/list", method);
+            Request = JsonSerializer.SerializeToElement(parameters);
+            return Task.FromResult(JsonElement.Parse("""
+                {"data":[
+                  {"id":"later","status":"completed","startedAt":1700000300,"completedAt":1700000310},
+                  {"id":"turn","status":"interrupted","startedAt":1700000000,"completedAt":null}
+                ]}
+                """));
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            GC.KeepAlive(NotificationReceived);
+            GC.KeepAlive(DiagnosticMessage);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private CodexActivityPipeSignalSource CreateSource() =>

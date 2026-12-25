@@ -99,7 +99,9 @@ Some temporary sessions have no receipts. In that case the next turn in the same
 
 ### Does an amber dot after a restart mean the task failed?
 
-StellaTide recovered a start event and is checking the turn with Codex. A new progress event or confirmation that the turn is still running restores the running dot. Only a confirmed failure turns it red.
+StellaTide is checking a turn it recovered after restarting. The tooltip shows how long the dot has been amber. The dot turns blue when Codex reports progress or confirms the turn is running. Only a confirmed failure turns it red.
+
+If Codex marks the turn as interrupted but gives no end time, StellaTide checks whether another turn started later in the same conversation. If so, it clears the old amber dot. It keeps tasks confirmed to be running or waiting for approval or an answer.
 
 ### Why didn't a dot appear when I sent a message?
 

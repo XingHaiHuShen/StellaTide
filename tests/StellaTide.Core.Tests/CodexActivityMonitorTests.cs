@@ -55,6 +55,119 @@ public sealed class CodexActivityMonitorTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SupersededHistoryCannotRetireLivePipeOrFileStarts(bool recovered)
+    {
+        var clock = new ManualClock();
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Unknown), superseded: true);
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), clock: clock);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", clock.GetUtcNow().UtcTicks, recovered));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        Assert.Empty(source.Confirmed);
+    }
+
+    [Fact]
+    public async Task LogRecoveryAloneDoesNotQualifyAsASavedHookStart()
+    {
+        var fromLog = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "s", "one", 20, true);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Unknown), superseded: true);
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readLocalEvents: (_, _) => Task.FromResult<IReadOnlyList<CodexActivitySignal>>([fromLog]));
+        monitor.SessionsChanged += sessions =>
+        {
+            if (sessions.Count > 0) restored.TrySetResult();
+        };
+        await monitor.StartAsync();
+        await restored.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await monitor.ReconcileAsync();
+        Assert.True(monitor.IsUncertain);
+        Assert.Empty(source.Confirmed);
+
+        var saved = fromLog with { TimestampTicks = 10 };
+        source.Publish(saved);
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.Equal(saved, Assert.Single(source.Confirmed));
+    }
+
+    [Fact]
+    public async Task SupersededHistoryCannotClearAConfirmedRunningTurnAfterATimeout()
+    {
+        await using var source = new FakeSignalSource();
+        var result = Task.FromResult(CodexTurnStatus.Running);
+        var reader = new FakeCompletionReader((_, _, _) => result, superseded: true);
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1));
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10, true));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        result = Task.FromException<CodexTurnStatus>(new TimeoutException());
+        await monitor.ReconcileAsync();
+        result = Task.FromResult(CodexTurnStatus.Unknown);
+        await monitor.ReconcileAsync();
+        Assert.True(monitor.IsUncertain);
+        Assert.Empty(source.Confirmed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BridgeWaitArrivingDuringHistoryLookupProtectsOnlyItsOwnTurn(bool approval)
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = new TaskCompletionSource<CodexTurnStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, token) =>
+        {
+            entered.TrySetResult();
+            return result.Task.WaitAsync(token);
+        }, superseded: true);
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1), readBridge: () => bridge);
+        await monitor.StartAsync();
+        var start = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "s", "one", 10, true);
+        source.Publish(start);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        bridge = BridgeQuestion(approval);
+        monitor.RefreshBridge();
+        result.SetResult(CodexTurnStatus.Unknown);
+        await monitor.ReconcileAsync();
+        Assert.Equal(approval ? CodexTurnStatus.WaitingForApproval : CodexTurnStatus.WaitingForAnswer,
+            Assert.Single(monitor.Sessions).Status);
+        Assert.Empty(source.Confirmed);
+
+        bridge = new([new("s", "two", Approval: true, Question: false)], (_, _, _) => false);
+        monitor.RefreshBridge();
+        await monitor.ReconcileAsync();
+        Assert.Equal(start, Assert.Single(source.Confirmed));
+        source.Publish(start);
+        Assert.Equal(new CodexSessionActivity("s", "two", CodexTurnStatus.WaitingForApproval),
+            Assert.Single(monitor.Sessions));
+    }
+
+    [Fact]
+    public async Task SupersededHistoryCannotClearARecoveredQuestionOrLiveApproval()
+    {
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Unknown), superseded: true);
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1));
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10, true) { QuestionsPending = true });
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "s", "one", 20));
+        await monitor.ReconcileAsync();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        Assert.Empty(source.Confirmed);
+    }
+
+    [Theory]
     [InlineData(CodexTurnStatus.Completed)]
     [InlineData(CodexTurnStatus.Failed)]
     [InlineData(CodexTurnStatus.Interrupted)]
@@ -1356,11 +1469,14 @@ public sealed class CodexActivityMonitorTests
 
     private sealed class FakeCompletionReader(
         Func<string, string, CancellationToken, Task<CodexTurnStatus>> read,
-        DateTimeOffset? completedAt = null) : ICodexTurnCompletionReader
+        DateTimeOffset? completedAt = null, bool superseded = false) : ICodexTurnCompletionReader
     {
         public async Task<CodexTurnObservation> ReadStatusAsync(
-            string sessionId, string turnId, CancellationToken cancellationToken) =>
-            new(await read(sessionId, turnId, cancellationToken), completedAt);
+            string sessionId, string turnId, CancellationToken cancellationToken)
+        {
+            var status = await read(sessionId, turnId, cancellationToken);
+            return new(status, completedAt) { Superseded = superseded && status == CodexTurnStatus.Unknown };
+        }
     }
 
     private sealed class MemoryReminders : IActivityReminderStore

@@ -64,7 +64,10 @@ public sealed class CodexTurnCompletionReaderTests
     [Fact]
     public async Task ExplicitInProgressCanRestoreActivityWithoutCompletedAt()
     {
-        await using var session = new FakeSession("""{"data":[{"id":"target-turn","status":"inProgress"}]}""");
+        await using var session = new FakeSession("""
+            {"data":[{"id":"other","status":"completed","startedAt":110,"completedAt":120},
+                     {"id":"target-turn","status":"inProgress","startedAt":100}]}
+            """);
         var reader = new CodexTurnCompletionReader(session);
         Assert.Equal(new CodexTurnObservation(CodexTurnStatus.Running),
             await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
@@ -80,6 +83,74 @@ public sealed class CodexTurnCompletionReaderTests
         Assert.Equal(new CodexTurnObservation(CodexTurnStatus.Completed, DateTimeOffset.FromUnixTimeSeconds(1789463298)),
             await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None));
         Assert.Equal("older", session.LastParameters.GetProperty("cursor").GetString());
+    }
+
+    [Fact]
+    public async Task LaterStartOnAnEarlierPageCanSupersedeOnlyTheExactInterruptedTurn()
+    {
+        const string target = """
+            {"data":[{"id":"target-turn","status":"interrupted","startedAt":100,"completedAt":null}]}
+            """;
+        await using var session = new FakeSession(
+            """
+            {"data":[{"id":"newer","status":"inProgress","startedAt":101},
+                     {"id":"same-second","status":"completed","startedAt":100,"completedAt":101}],
+             "nextCursor":"older"}
+            """, target, target);
+        var reader = new CodexTurnCompletionReader(session);
+
+        var result = await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None);
+        Assert.Equal(CodexTurnStatus.Unknown, result.Status);
+        Assert.True(result.Superseded);
+        Assert.Null(result.CompletedAt);
+        Assert.Equal("older", session.LastParameters.GetProperty("cursor").GetString());
+
+        // A new query must establish its own evidence.
+        var nextCheck = await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None);
+        Assert.False(nextCheck.Superseded);
+        Assert.Equal(CodexTurnStatus.Unknown, nextCheck.Status);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"other","status":"completed","startedAt":100,"completedAt":150}""")]
+    [InlineData("""{"id":"other","status":"inProgress","startedAt":99}""")]
+    [InlineData("""{"id":"other","status":"inProgress","startedAt":null}""")]
+    [InlineData("""{"id":"other","status":"inProgress","startedAt":"101"}""")]
+    [InlineData("""{"id":"other","status":"inProgress","startedAt":101.5}""")]
+    [InlineData("""{"id":"other","status":"inProgress","startedAt":253402300800}""")]
+    [InlineData("""{"id":" ","status":"inProgress","startedAt":101}""")]
+    [InlineData("""{"id":"other","startedAt":101}""")]
+    [InlineData("""{"id":"other","status":"invalid","startedAt":101}""")]
+    [InlineData("""{"status":"inProgress","startedAt":101}""")]
+    [InlineData("""{"id":"target-turn","status":"interrupted","startedAt":101}""")]
+    public async Task ListPositionAloneCannotSupersedeAStart(string other)
+    {
+        await using var session = new FakeSession($$"""
+            {"data":[{{other}},{"id":"target-turn","status":"interrupted","startedAt":100},
+                     {"id":"older","status":"completed","startedAt":110,"completedAt":125}]}
+            """);
+        var reader = new CodexTurnCompletionReader(session);
+        var result = await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None);
+        Assert.False(result.Superseded);
+        Assert.Equal(CodexTurnStatus.Unknown, result.Status);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"TARGET-TURN","status":"interrupted","startedAt":100}""")]
+    [InlineData("""{"id":"target-turn","status":"interrupted"}""")]
+    [InlineData("""{"id":"target-turn","status":"interrupted","startedAt":0}""")]
+    [InlineData("""{"id":"target-turn","status":"interrupted","startedAt":100,"completedAt":-1}""")]
+    [InlineData("""{"id":"target-turn","status":"completed","startedAt":100}""")]
+    [InlineData("""{"id":"target-turn","status":"failed","startedAt":100}""")]
+    public async Task LaterTurnCannotReplaceMissingOrInvalidTargetEvidence(string target)
+    {
+        await using var session = new FakeSession($$"""
+            {"data":[{"id":"newer","status":"completed","startedAt":110,"completedAt":120},{{target}}]}
+            """);
+        var reader = new CodexTurnCompletionReader(session);
+        var result = await reader.ReadStatusAsync("session", "target-turn", CancellationToken.None);
+        Assert.False(result.Superseded);
+        Assert.Equal(CodexTurnStatus.Unknown, result.Status);
     }
 
     [Fact]
