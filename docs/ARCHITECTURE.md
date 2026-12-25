@@ -534,9 +534,16 @@ The menu bar tooltip contains counts and states only alongside quota.
 4. **Verify the end.** A matching stop, interrupt or current session end hides
    the running dot. The monitor checks `thread/turns/list` with items omitted,
    requiring an exact turn ID, terminal status and positive completion timestamp.
-   A recent stop can also trigger verification after a missed start. On confirmation, the
-   pipe source acknowledges a saved start only if its original identity and
-   timestamp still match.
+   A recent stop can also trigger verification after a missed start. A separate
+   app-server can report a running turn as `interrupted` without a `completedAt`.
+   For that case the reader checks the descending pages up to the exact turn.
+   A different turn listed before it in the same session must have a strictly
+   later `startedAt` in Unix seconds. The outcome stays unknown. This evidence
+   can retire a saved Windows hook start without a reminder only while it has
+   no live confirmation, pending stop, approval or unanswered question.
+   Recovery from the log alone keeps the usual checks.
+   For both verified endings and superseded starts, the Windows pipe source
+   acknowledges the saved start only if its identity and timestamp still match.
 
 ### Clearing a reminder
 

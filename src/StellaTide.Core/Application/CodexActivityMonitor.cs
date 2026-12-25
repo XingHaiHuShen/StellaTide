@@ -121,14 +121,16 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             !Ended(w.SessionId, w.TurnId)).DistinctBy(w => w.SessionId)
             .Select(w => new CodexSessionActivity(w.SessionId, w.TurnId, w.Wait!.Value));
 
+    private CodexTurnStatus? BridgeWait(CodexActivitySignal origin) =>
+        _bridge.Interactions.FirstOrDefault(w => w.SessionId == origin.SessionId && w.TurnId == origin.TurnId)?.Wait;
+
     private CodexSessionActivity? DisplayWithBridge(TrackedTurn turn)
     {
         if (turn.Result || turn.Pending)
         {
             return turn.Display;
         }
-        var wait = _bridge.Interactions.FirstOrDefault(w =>
-            w.SessionId == turn.Origin.SessionId && w.TurnId == turn.Origin.TurnId)?.Wait;
+        var wait = BridgeWait(turn.Origin);
         if (turn.QuestionsPending && wait is null)
         {
             wait = CodexTurnStatus.WaitingForAnswer;
@@ -754,7 +756,12 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 return null;
             }
 
-            if (status is CodexTurnStatus.Running or CodexTurnStatus.Unknown)
+            // Replayed hooks can also carry live events. Only retire an unobserved start,
+            // rechecking Bridge here because a wait can change without replacing the turn.
+            var superseded = observation.Superseded && turn.FromHook && !turn.Observed && !turn.Pending &&
+                start is { Recovered: true, Kind: CodexActivitySignalKind.TurnStarted } &&
+                !turn.QuestionsPending && BridgeWait(start) is null;
+            if (status == CodexTurnStatus.Running || status == CodexTurnStatus.Unknown && !superseded)
             {
                 // Missing history is inconclusive. A positive live result repairs an
                 // uncertain start, but cannot undo a later explicit Stop.

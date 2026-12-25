@@ -12,6 +12,7 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
     {
         string? cursor = null;
         var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        long latestStart = 0;
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -36,11 +37,23 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
 
             foreach (var turn in turns.EnumerateArray())
             {
-                if (turn.ValueKind == JsonValueKind.Object &&
-                    turn.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String &&
-                    string.Equals(id.GetString(), turnId, StringComparison.Ordinal))
+                if (turn.ValueKind != JsonValueKind.Object ||
+                    !turn.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String)
                 {
-                    return ReadStatus(turn);
+                    continue;
+                }
+                if (id.ValueEquals(turnId))
+                {
+                    return ReadStatus(turn, latestStart);
+                }
+
+                // Descending history can span pages. Position alone is not proof of a later start.
+                if (StartedAt(turn) is { } startedAt && startedAt > latestStart &&
+                    !string.IsNullOrWhiteSpace(id.GetString()) &&
+                    turn.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String &&
+                    status.GetString() is "inProgress" or "completed" or "interrupted" or "failed")
+                {
+                    latestStart = startedAt;
                 }
             }
 
@@ -53,7 +66,14 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
         return new(CodexTurnStatus.Unknown);
     }
 
-    private static CodexTurnObservation ReadStatus(JsonElement turn)
+    private static long? StartedAt(JsonElement turn) =>
+        turn.TryGetProperty("startedAt", out var start) ? UnixSeconds(start) : null;
+
+    private static long? UnixSeconds(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var seconds) &&
+        seconds > 0 && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds() ? seconds : null;
+
+    private static CodexTurnObservation ReadStatus(JsonElement turn, long latestStart)
     {
         if (!turn.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String)
         {
@@ -63,11 +83,17 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
         // A separate app-server can reconstruct a running turn as interrupted without an end time.
         if (!turn.TryGetProperty("completedAt", out var end) || end.ValueKind == JsonValueKind.Null)
         {
-            return new(status.ValueEquals("inProgress") ? CodexTurnStatus.Running : CodexTurnStatus.Unknown);
+            if (status.ValueEquals("inProgress"))
+            {
+                return new(CodexTurnStatus.Running);
+            }
+            return new(CodexTurnStatus.Unknown)
+            {
+                Superseded = status.ValueEquals("interrupted") && StartedAt(turn) < latestStart
+            };
         }
 
-        if (end.ValueKind != JsonValueKind.Number || !end.TryGetInt64(out var timestamp) ||
-            timestamp <= 0 || timestamp > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        if (UnixSeconds(end) is not { } timestamp)
         {
             return new(CodexTurnStatus.Unknown);
         }
