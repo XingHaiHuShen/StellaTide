@@ -6,7 +6,7 @@ namespace StellaTide.Tests;
 public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
-    private readonly UsageResetRefreshTests.Clock _clock = new();
+    private readonly ResetTestClock _clock = new();
     private readonly Preferences _preferences = new();
     private readonly Source _source;
     private readonly UsageMonitor _monitor;
@@ -81,7 +81,7 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
         Assert.True(_preferences.IsEnabled("other"));
 
         // A replacement process after a crash has only the saved preferences.
-        var afterCrash = new UsageResetRefreshTests.Clock();
+        var afterCrash = new ResetTestClock();
         await using (var replacement = new AutoResetService(_monitor, _reset, _preferences, afterCrash))
         {
             await _monitor.RefreshAsync();
@@ -216,6 +216,25 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
         Assert.Empty(_source.Used);
     }
 
+    [Fact]
+    public async Task SigningBackIntoTheSameAccountAfterPreflightInvalidatesManualSubmission()
+    {
+        await _monitor.StartAsync();
+        var original = _monitor.AccountGeneration;
+        _source.BeforeWrite = _ =>
+        {
+            _source.ChangeAccount();
+            return Task.CompletedTask;
+        };
+
+        var result = await _reset.UseAsync(null);
+
+        Assert.Equal("first", _monitor.AccountKey);
+        Assert.NotSame(original, _monitor.AccountGeneration);
+        Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result.Status);
+        Assert.Empty(_source.Used);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("other")]
@@ -343,6 +362,46 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
             Assert.False(result.Enabled);
             Assert.Null(result.LastResult);
         }
+    }
+
+    [Theory]
+    [InlineData(59, true)]
+    [InlineData(60, false)]
+    public async Task AutomaticWriteRechecksTheExclusiveDeadlineAfterPreflight(int delay, bool allowed)
+    {
+        await EnableAsync();
+        _source.BeforeWrite = _ =>
+        {
+            _clock.JumpWithoutFiring(delay);
+            return Task.CompletedTask;
+        };
+
+        await TriggerAsync(60);
+
+        Assert.Equal(At(60 + delay), _clock.GetUtcNow());
+        if (allowed) Assert.Equal("one", Assert.Single(_source.Used));
+        else Assert.Empty(_source.Used);
+        Assert.Null(_clock.Due);
+    }
+
+    [Fact]
+    public async Task NewerSnapshotWithNoCreditInvalidatesAutomaticSubmissionOnTheSameAccount()
+    {
+        await EnableAsync();
+        var original = _monitor.AccountGeneration;
+        _source.BeforeWrite = token =>
+        {
+            _source.Credits = [];
+            _source.Available = 0;
+            return _monitor.RefreshAsync(token);
+        };
+
+        await TriggerAsync(60);
+
+        Assert.Same(original, _monitor.AccountGeneration);
+        Assert.Equal(3, _source.Reads); // initial, preflight and the newer snapshot
+        Assert.Empty(_source.Used);
+        Assert.Null(_clock.Due);
     }
 
     [Fact]
@@ -579,6 +638,28 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task ClockMovingBackWhileWaitingForTheWriterCannotScheduleAnEarlyRetry()
+    {
+        await EnableAsync();
+        _source.BeforeWrite = _ =>
+        {
+            _clock.JumpWithoutFiring(-30);
+            return Task.CompletedTask;
+        };
+
+        await TriggerAsync(60);
+
+        // A five-second retry at t=35 would spend the card 85 seconds before expiry.
+        Assert.Equal(At(30), _clock.GetUtcNow());
+        Assert.Equal(At(60), _clock.Due);
+        _source.BeforeWrite = null;
+        _clock.Advance(29);
+        Assert.Empty(_source.Used);
+        await TriggerAsync(1);
+        Assert.Equal("one", Assert.Single(_source.Used));
+    }
+
+    [Fact]
     public async Task TimeoutLateInTheFinalMinuteCannotRetryAfterExpiry()
     {
         await EnableAsync();
@@ -738,6 +819,7 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
         public bool FailConsumption { get; set; }
         public bool TimeoutConsumption { get; set; }
         public Action? OnRead { get; set; }
+        public Func<CancellationToken, Task>? BeforeWrite { get; set; }
         public Func<CancellationToken, Task>? BeforeResponse { get; set; }
 
         public async Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
@@ -750,6 +832,15 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
             var bucket = new UsageLimitBucket("codex", "Codex", General, [window], null, null, null, null);
             var limits = new UsageRateLimits([bucket], null, new ResetCreditSummary(Available, Credits)) { AccountKey = Account };
             return new UsageSnapshot(limits, clock.GetUtcNow());
+        }
+
+        async Task<RateLimitResetOutcome> IRateLimitResetConsumer.ConsumeAsync(
+            string? creditId, ResetContext context, CancellationToken cancellationToken)
+        {
+            // Match the transport's final check after waiting for the writer.
+            if (BeforeWrite is { } beforeWrite) await beforeWrite(cancellationToken);
+            context.BeforeSend?.Invoke();
+            return await ConsumeAsync(creditId, cancellationToken);
         }
 
         public async Task<RateLimitResetOutcome> ConsumeAsync(string? creditId, CancellationToken cancellationToken = default)

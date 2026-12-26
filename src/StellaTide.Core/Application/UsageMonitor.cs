@@ -73,13 +73,15 @@ public sealed class UsageMonitor : IAsyncDisposable
     public Task RefreshAfterCurrentAsync(CancellationToken cancellationToken = default) =>
         RefreshCoreAsync(waitForCurrent: true, cancellationToken);
 
+    internal IResetSession? CreateResetSession() => (_provider as IResetSessionProvider)?.CreateResetSession();
+
     // A reset must use the result of this specific read, never a cached snapshot on failure.
-    internal Task<UsageSnapshot?> ReadForResetAsync(CancellationToken cancellationToken) =>
-        RefreshCoreAsync(waitForCurrent: true, cancellationToken, preflight: true);
+    internal Task<UsageSnapshot?> ReadForResetAsync(IResetSession? session, CancellationToken cancellationToken) =>
+        RefreshCoreAsync(waitForCurrent: true, cancellationToken, preflight: true, session: session);
 
     private async Task<UsageSnapshot?> RefreshCoreAsync(
         bool waitForCurrent, CancellationToken cancellationToken, bool resetOnly = false, bool preflight = false,
-        AccountState? pendingAccount = null)
+        AccountState? pendingAccount = null, IResetSession? session = null)
     {
         // Include queued post-redemption reads as well as the current gate owner.
         lock (_lifetimeLock)
@@ -112,7 +114,7 @@ public sealed class UsageMonitor : IAsyncDisposable
                     return null;
                 }
                 _resetChecks.RemoveWhere(check => check <= now);
-                return await RefreshWithGateHeldAsync(account, preflight, request.Token).ConfigureAwait(false);
+                return await RefreshWithGateHeldAsync(account, preflight, session, request.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -175,7 +177,7 @@ public sealed class UsageMonitor : IAsyncDisposable
     }
 
     private async Task<UsageSnapshot?> RefreshWithGateHeldAsync(
-        AccountState? account, bool preflight, CancellationToken cancellationToken)
+        AccountState? account, bool preflight, IResetSession? session, CancellationToken cancellationToken)
     {
         try
         {
@@ -197,7 +199,8 @@ public sealed class UsageMonitor : IAsyncDisposable
                 try
                 {
                     requestedAt = _clock.GetUtcNow();
-                    snapshot = await _provider.ReadUsageAsync(timeout.Token).ConfigureAwait(false);
+                    snapshot = await (session?.ReadUsageAsync(timeout.Token) ?? _provider.ReadUsageAsync(timeout.Token))
+                        .ConfigureAwait(false);
                     if (attempt > 0 && !_lifetime.IsCancellationRequested && ReferenceEquals(account, _account))
                     {
                         DiagnosticMessage?.Invoke(this, $"Usage refresh recovered on attempt {attempt + 1}.");
@@ -205,7 +208,7 @@ public sealed class UsageMonitor : IAsyncDisposable
 
                     break;
                 }
-                catch (Exception ex) when (ReferenceEquals(account, _account) && !cancellationToken.IsCancellationRequested &&
+                catch (Exception ex) when (session is null && ReferenceEquals(account, _account) && !cancellationToken.IsCancellationRequested &&
                     (attempt == 0 && IsTransient(ex) ||
                      attempt == 1 && UsageTextFormatter.IsRateLimitConnectionError(ex.Message)))
                 {
@@ -249,9 +252,12 @@ public sealed class UsageMonitor : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            var error = ex is OperationCanceledException
-                ? new UsageRefreshError("Error_ResponseTimeout")
-                : UsageTextFormatter.DescribeError(ex.Message);
+            var error = ex switch
+            {
+                OperationCanceledException => new UsageRefreshError("Error_ResponseTimeout"),
+                UsageSignInRequiredException => new UsageRefreshError("Error_LoginRequired"),
+                _ => UsageTextFormatter.DescribeError(ex.Message)
+            };
             DiagnosticMessage?.Invoke(this, ex is OperationCanceledException
                 ? "Usage refresh timed out; retaining the last successful reading."
                 : $"Usage refresh failed ({error.ResourceKey}, {ex.GetType().Name}).");
@@ -259,6 +265,13 @@ public sealed class UsageMonitor : IAsyncDisposable
             {
                 if (ReferenceEquals(account, _account))
                 {
+                    if (ex is UsageSignInRequiredException && account?.Key != null)
+                    {
+                        // Wait for the next normal read. Retrying a known
+                        // sign-out as a notification would create a read loop.
+                        _account = new AccountState(null, Pending: true);
+                        AccountChanged?.Invoke();
+                    }
                     RefreshFailed?.Invoke(error);
                 }
             });

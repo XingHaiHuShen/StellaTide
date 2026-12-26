@@ -84,7 +84,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     public async Task ConfirmedRedemptionBlocksItsOverlapAfterRestart(string outcome)
     {
         var path = Path.Combine(_directory, "pending-rate-limit-reset.json");
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var account = new string('A', 64);
         var expiry = clock.GetUtcNow().AddSeconds(60);
         await using var session = new RecordingSession(outcome);
@@ -119,7 +119,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     public async Task ADefinitiveNonRedemptionLeavesNoSuccessGuard(string outcome)
     {
         var path = Path.Combine(_directory, "attempts.json");
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var account = new string('A', 64);
         var expiry = clock.GetUtcNow().AddSeconds(30);
         await using var session = new RecordingSession(outcome);
@@ -138,7 +138,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [InlineData("count-only")]
     public async Task CleanRestartRestoresConsentAndSkipsOnlyTheOverlappingCard(string mode)
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var preferences = Path.Combine(_directory, "accounts.txt");
         var attempts = Path.Combine(_directory, "attempts.json");
         await using var session = new RecordingSession("reset");
@@ -190,7 +190,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [Fact]
     public async Task CountOnlyReceiptProtectsDetailsFirstSeenAfterRestart()
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var path = Path.Combine(_directory, "attempts.json");
         await using var session = new RecordingSession("reset");
         var source = new ExpiringCards(clock) { Details = false };
@@ -212,7 +212,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [Fact]
     public async Task ManualReplyEnteringTheLastMinuteClosesThatWindowAcrossRestart()
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         clock.JumpWithoutFiring(-5);
         var path = Path.Combine(_directory, "attempts.json");
         await using var session = new RecordingSession("reset") { BeforeResponse = () => clock.JumpWithoutFiring(10) };
@@ -236,7 +236,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [InlineData(true)]
     public async Task LostManualResultAllowsOnlyTheOriginalKeyAndIndependentWindow(bool lockReceipt)
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var path = Path.Combine(_directory, "attempts.json");
         FileStream? locked = null;
         await using var session = lockReceipt
@@ -268,7 +268,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [Fact]
     public async Task RestoredManualRetryKeepsTheSelectedCreditWhenANeighborExpiresLater()
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         clock.Advance(30);
         var path = Path.Combine(_directory, "attempts.json");
         await using var monitor = new UsageMonitor(new ExpiringCards(clock));
@@ -293,7 +293,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [Fact]
     public async Task ManualRetryOfAutomaticKeyPreservesTheLaterActiveWindow()
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var path = Path.Combine(_directory, "attempts.json");
         var store = new RateLimitResetAttemptStore(path, null, clock);
         var account = new string('A', 64);
@@ -317,7 +317,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [InlineData(null)]
     public async Task AccountChangeAfterKeyPersistenceStopsManualSubmission(string? id)
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var path = Path.Combine(_directory, "attempts.json");
         var source = new ExpiringCards(clock);
         await using var monitor = new UsageMonitor(source);
@@ -335,7 +335,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [InlineData(false)]
     public async Task RevocationAfterPersistenceStopsAutomaticSubmission(bool switchAccount)
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var path = Path.Combine(_directory, "attempts.json");
         var source = new ExpiringCards(clock);
         await using var monitor = new UsageMonitor(source);
@@ -362,7 +362,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [Fact]
     public async Task AutomaticRetryPinsAManualKeyBeforeTheResponseAndRecoversItsCard()
     {
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var path = Path.Combine(_directory, "attempts.json");
         var account = new string('A', 64);
         var expiry = clock.GetUtcNow().AddMinutes(1);
@@ -385,7 +385,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         Assert.Equal(key, session.IdempotencyKey);
     }
 
-    private static async Task FireAsync(AutoResetService service, UsageResetRefreshTests.Clock clock, int seconds)
+    private static async Task FireAsync(AutoResetService service, ResetTestClock clock, int seconds)
     {
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.Changed += state =>
@@ -415,7 +415,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     public async Task LostAutoResponsePinsTheCardAcrossRestartOnlyForThatAccountsExpiryWindow()
     {
         var path = Path.Combine(_directory, "pending-rate-limit-reset.json");
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var account = new string('A', 64);
         var first = new ResetContext(account, clock.GetUtcNow().AddSeconds(58));
         var sibling = new ResetContext(account, clock.GetUtcNow().AddSeconds(59));

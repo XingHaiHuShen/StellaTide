@@ -72,7 +72,10 @@ public static class CodexRateLimitsParser
             ParseCredits(bucket),
             ParseSpendLimit(bucket),
             ReadString(bucket, "rateLimitReachedType"),
-            ReadBoolean(bucket, "spendControlReached"));
+            ReadBoolean(bucket, "spendControlReached"))
+        {
+            UsesFallbackLabel = string.IsNullOrWhiteSpace(limitName)
+        };
     }
 
     private static void AddWindow(
@@ -90,11 +93,19 @@ public static class CodexRateLimitsParser
         }
 
         var duration = ReadInt64(window, "windowDurationMins");
+        var resetsAt = ReadUnixTime(window, "resetsAt");
+        // Keep the existing normalized values. A malformed timestamp must not
+        // be mistaken for a window with no deadline during reset preflight.
         destination.Add(new UsageWindow(
             BuildWindowLabel(duration, windowKey),
             Math.Clamp(used, 0d, 100d),
             duration,
-            ReadUnixTime(window, "resetsAt")));
+            resetsAt)
+        {
+            WasClamped = used is < 0 or > 100,
+            HasMalformedResetTime = resetsAt is null && window.TryGetProperty("resetsAt", out var time) &&
+                time.ValueKind != JsonValueKind.Null
+        });
     }
 
     private static CreditBalance? ParseCredits(JsonElement bucket)
@@ -122,7 +133,10 @@ public static class CodexRateLimitsParser
             return null;
         }
 
-        return new SpendLimit(used, maximum, Math.Clamp(remaining, 0d, 100d), resetsAt);
+        return new SpendLimit(used, maximum, Math.Clamp(remaining, 0d, 100d), resetsAt)
+        {
+            WasClamped = remaining is < 0 or > 100
+        };
     }
 
     private static ResetCreditSummary? ParseResetCredits(JsonElement result)
@@ -134,7 +148,7 @@ public static class CodexRateLimitsParser
             return null;
         }
 
-        IReadOnlyList<RateLimitResetCredit>? details = null;
+        RateLimitResetCredit[]? details = null;
         if (summary.TryGetProperty("credits", out var credits) && credits.ValueKind == JsonValueKind.Array)
         {
             details = credits.EnumerateArray()
@@ -143,7 +157,16 @@ public static class CodexRateLimitsParser
                 .ToArray();
         }
 
-        return new ResetCreditSummary(Math.Max(0, count), details);
+        return new ResetCreditSummary(Math.Max(0, count), details)
+        {
+            CountWasClamped = count < 0,
+            HasMalformedDetails = credits.ValueKind switch
+            {
+                JsonValueKind.Undefined or JsonValueKind.Null => false,
+                JsonValueKind.Array => details!.Length != credits.GetArrayLength(),
+                _ => true
+            }
+        };
     }
 
     private static RateLimitResetCredit? ParseResetCredit(JsonElement credit)
@@ -164,7 +187,8 @@ public static class CodexRateLimitsParser
             ReadString(credit, "title"),
             ReadString(credit, "description"))
         {
-            IsCodexRateLimitReset = ReadString(credit, "resetType") == "codexRateLimits"
+            IsCodexRateLimitReset = ReadString(credit, "resetType") == "codexRateLimits",
+            HasNoExpiry = credit.TryGetProperty("expiresAt", out var expiry) && expiry.ValueKind == JsonValueKind.Null
         };
     }
 

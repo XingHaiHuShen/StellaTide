@@ -10,6 +10,10 @@ internal readonly record struct ResetContext(string? AccountKey, DateTimeOffset?
     internal DateTimeOffset? ManualAt { get; init; }
     internal IReadOnlyList<RateLimitResetCredit>? ManualCredits { get; init; }
     internal Action? BeforeSend { get; init; }
+    internal IResetSession? Session { get; init; }
+    internal object? AccountGeneration { get; init; }
+    internal RateLimitResetCredit? SelectedCredit { get; init; }
+    internal bool RetryPending { get; init; }
 
     // All active windows intersect at this instant. The latest endpoint
     // protects their final overlap even if the next response omits a card.
@@ -26,13 +30,15 @@ internal readonly record struct ResetContext(string? AccountKey, DateTimeOffset?
 
 // A retry carries the original card ID. A completed window has no retry target.
 internal readonly record struct ResetWindow(string Account, DateTimeOffset? Expiry,
-    string? RetryCreditId = null, DateTimeOffset? ManualAt = null);
+    string? RetryCreditId = null, DateTimeOffset? ManualAt = null, int AutomaticAttempts = 0,
+    DateTimeOffset? RetryAt = null);
 
 internal sealed class ResetAccountChangedException : Exception;
 
 public interface IRateLimitResetConsumer
 {
     internal IReadOnlyList<ResetWindow> RestoreWindows() => [];
+    internal bool CanSchedule(string account, string creditId, DateTimeOffset expiry) => true;
 
     Task<RateLimitResetOutcome> ConsumeAsync(
         string? creditId,

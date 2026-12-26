@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 
@@ -38,7 +39,8 @@ internal static class FakeCli
                 };
             });
         }
-        string scenario = args.Single();
+        string scenario = args is [var reset, _] && reset.StartsWith("reset-", StringComparison.Ordinal)
+            ? reset : args.Single();
         if (scenario.StartsWith("version", StringComparison.Ordinal))
         {
             Console.WriteLine(scenario switch
@@ -72,6 +74,8 @@ internal static class FakeCli
         Console.WriteLine("""{"id":1,"result":{"userAgent":"synthetic-private-value"}}""");
         Require("initialized", null);
         Require("account/rateLimits/read", 2);
+        if (scenario.StartsWith("reset-", StringComparison.Ordinal))
+            return Reset(scenario, args.ElementAtOrDefault(1));
         if (scenario == "read-timeout")
         {
             for (int i = 0; i < 500; i++)
@@ -83,6 +87,7 @@ internal static class FakeCli
         }
         string response = scenario switch
         {
+            "read-only-details" => CreditResponse(),
             "weekly" => """{"result":{"rateLimits":{"primary":null,"secondary":{"usedPercent":0,"windowDurationMins":10080}}}}""",
             "both" => """{"result":{"rateLimitsByLimitId":{"codex":{"planType":"plus","primary":{"usedPercent":2,"windowDurationMins":300},"secondary":{"usedPercent":6,"windowDurationMins":10080,"resetsAt":1893456000}}}}}""",
             "model" => """{"result":{"rateLimitsByLimitId":{"model":{"primary":{"usedPercent":30}}}}}""",
@@ -107,6 +112,123 @@ internal static class FakeCli
         Console.ReadLine();
         return 0;
     }
+
+    // A reset must follow its own preflight on this process. A regular refresh
+    // closes stdin after the same quota response without sending a third request.
+    private static int Reset(string scenario, string? trace)
+    {
+        const string card = "card-" + Marker;
+        const string changed = """{"method":"account/updated","params":{}}""";
+        if (scenario == "reset-switch") Console.WriteLine(changed);
+        bool countOnly = scenario is "reset-count" or "reset-count-lost";
+        long? expires = scenario switch
+        {
+            "reset-permanent" => null,
+            "reset-shifted" => 4070908810L,
+            _ => 4070908800L
+        };
+        string[] ids = scenario switch
+        {
+            "reset-pair" or "reset-adjacent" => [card + "-2", card],
+            "reset-removed" => [card + "-2"],
+            _ => [card]
+        };
+        object credits = countOnly ? new { availableCount = 1 } : new
+        {
+            availableCount = ids.Length,
+            credits = ids.Select(id => new
+            {
+                id, status = "available", resetType = "codexRateLimits", grantedAt = 10,
+                expiresAt = scenario == "reset-adjacent" && id != card ? expires + 60 : expires
+            })
+        };
+        var result = new
+        {
+            accountId = scenario switch { "reset-no-account" => null, "reset-other-account" => "other", _ => Marker },
+            rateLimits = new { primary = new { usedPercent = 20, windowDurationMins = 300 } },
+            rateLimitResetCredits = credits
+        };
+        Console.WriteLine(JsonSerializer.Serialize(new { id = 2, result }));
+        if (scenario == "reset-watch")
+        {
+            // The test controls the instant of a disconnect or an account round-trip.
+            using var pipe = new NamedPipeClientStream(".", trace!, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+            pipe.Connect(10_000);
+            pipe.Write(BitConverter.GetBytes(Environment.ProcessId));
+            pipe.Flush();
+            if (pipe.ReadByte() != 1) return 0;
+            Console.WriteLine(changed);
+            Console.WriteLine(changed);
+            trace = null;
+        }
+        if (Console.ReadLine() is not { } line) return 0;
+        var request = JsonSerializer.Deserialize<JsonElement>(line);
+        if (request.GetProperty("method").GetString() != "account/rateLimitResetCredit/consume" ||
+            request.GetProperty("id").GetInt32() != 3) return 1;
+        var fields = request.GetProperty("params");
+        if (trace is not null) File.AppendAllText(trace, fields.GetRawText() + Environment.NewLine);
+        bool next = countOnly || scenario == "reset-count-retry";
+        if (fields.EnumerateObject().Count() != (next ? 1 : 2) ||
+            string.IsNullOrWhiteSpace(fields.GetProperty("idempotencyKey").GetString()) ||
+            (!next && !ids.Contains(fields.GetProperty("creditId").GetString()))) return 1;
+        if (scenario is "reset-disconnect" or "reset-count-lost" ||
+            scenario == "reset-adjacent" && fields.GetProperty("creditId").GetString() == card) return 0;
+        if (scenario == "reset-inflight")
+        {
+            // Leave the request unacknowledged until the old host cancels it.
+            Console.ReadLine();
+            return 0;
+        }
+        if (scenario == "reset-error")
+            Console.WriteLine(JsonSerializer.Serialize(new { id = 3, error = new { code = -1, message = Marker } }));
+        else
+        {
+            string outcome = scenario switch
+            {
+                "reset-no-credit" => "noCredit",
+                "reset-already" => "alreadyRedeemed",
+                "reset-nothing" => "nothingToReset",
+                "reset-unknown" => Marker,
+                _ => "reset"
+            };
+            Console.WriteLine(JsonSerializer.Serialize(new { id = 3, result = new { outcome } }));
+        }
+        Console.ReadLine();
+        return 0;
+    }
+
+    private static string CreditResponse() => JsonSerializer.Serialize(new
+    {
+        result = new
+        {
+            accountId = Marker,
+            rateLimitsByLimitId = new
+            {
+                codex = new
+                {
+                    primary = new { usedPercent = 20, windowDurationMins = 300 },
+                    credits = new { hasCredits = true, unlimited = false, balance = "13579.24" },
+                    individualLimit = new { used = "864.25", limit = "5000", remainingPercent = 83, resetsAt = 4070908800L },
+                    rateLimitReachedType = Marker, spendControlReached = true
+                },
+                named = new
+                {
+                    limitId = "named-" + Marker, limitName = "Preview 42",
+                    primary = new { usedPercent = 7, windowDurationMins = 10080 }
+                },
+                unnamed = new { limitId = "unnamed_" + Marker, primary = new { usedPercent = 63 } }
+            },
+            rateLimitResetCredits = new
+            {
+                availableCount = 2,
+                credits = new[]
+                {
+                    new { id = "card-" + Marker, status = "available", resetType = "codexRateLimits",
+                        grantedAt = 10, expiresAt = 4070908800L, title = Marker, description = Marker }
+                }
+            }
+        }
+    });
 
     private static void Require(string method, int? expectedId)
     {

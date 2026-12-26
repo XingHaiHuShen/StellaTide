@@ -8,7 +8,7 @@ public sealed class UsageResetRefreshTests
     [Fact]
     public async Task CoincidentDeadlinesReadOnceAndStaleWindowsHaveBoundedFollowUps()
     {
-        var clock = new Clock();
+        var clock = new ResetTestClock();
         var reset = clock.GetUtcNow().AddSeconds(30);
         var source = new Source(clock) { Deadlines = [reset, reset, null] };
         await using var monitor = new UsageMonitor(source, clock: clock);
@@ -31,7 +31,7 @@ public sealed class UsageResetRefreshTests
     [Fact]
     public async Task UpdatedWindowCancelsOldRetriesAndKeepsTheNextDistinctDeadline()
     {
-        var clock = new Clock();
+        var clock = new ResetTestClock();
         var first = clock.GetUtcNow().AddSeconds(30);
         var second = first.AddSeconds(11);
         var source = new Source(clock) { Deadlines = [second, first] };
@@ -56,7 +56,7 @@ public sealed class UsageResetRefreshTests
     [Fact]
     public async Task FailedReadPreservesPendingChecksAndShutdownCancelsTheTimer()
     {
-        var clock = new Clock();
+        var clock = new ResetTestClock();
         var reset = clock.GetUtcNow().AddSeconds(3);
         var source = new Source(clock) { Deadlines = [reset] };
         await using var monitor = new UsageMonitor(source, clock: clock);
@@ -76,7 +76,7 @@ public sealed class UsageResetRefreshTests
     [Fact]
     public async Task AReadThatStraddlesResetRechecksImmediatelyWithoutOverlapping()
     {
-        var clock = new Clock();
+        var clock = new ResetTestClock();
         var reset = clock.GetUtcNow().AddSeconds(10);
         var source = new Source(clock) { Deadlines = [reset] };
         await using var monitor = new UsageMonitor(source, clock: clock);
@@ -95,7 +95,7 @@ public sealed class UsageResetRefreshTests
         Assert.Equal(reset.AddHours(5), clock.Due);
     }
 
-    private sealed class Source(Clock clock) : IUsageProvider
+    private sealed class Source(ResetTestClock clock) : IUsageProvider
     {
         public DateTimeOffset?[] Deadlines { get; set; } = [];
         public int Reads { get; private set; }
@@ -115,41 +115,5 @@ public sealed class UsageResetRefreshTests
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    internal sealed class Clock : TimeProvider, ITimer
-    {
-        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
-        private TimerCallback? _callback;
-        public DateTimeOffset? Due { get; private set; }
-        public override DateTimeOffset GetUtcNow() => _now;
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            _callback = callback;
-            Change(dueTime, period);
-            return this;
-        }
-
-        public bool Change(TimeSpan dueTime, TimeSpan period)
-        {
-            Due = dueTime == Timeout.InfiniteTimeSpan ? null : _now + dueTime;
-            return true;
-        }
-
-        public void Advance(int seconds)
-        {
-            JumpWithoutFiring(seconds);
-            if (Due <= _now)
-            {
-                Due = null;
-                FireQueuedCallback();
-            }
-        }
-
-        public void JumpWithoutFiring(int seconds) => _now = _now.AddSeconds(seconds);
-
-        public void FireQueuedCallback() => _callback!(null);
-        public void Dispose() => Due = null;
-        public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
     }
 }

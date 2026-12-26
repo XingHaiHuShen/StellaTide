@@ -65,12 +65,14 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
             Assert.Collection(layout.Parts.OfType<PluginSwitch>(),
                 toggle => Assert.Equal((PluginOption.Overview.Id, module, true, true),
                     (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)),
+                toggle => Assert.Equal((PluginOption.CreditsAndLimits.Id, language == "zh-CN" ? "额度与限制" : "CREDITS & LIMITS", true, true),
+                    (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)),
                 toggle => Assert.Equal((PluginOption.TokenActivity.Id, language == "zh-CN" ? "TOKEN 活动" : "TOKEN ACTIVITY", true, true),
                     (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)));
             _plugins.SetEnabled(PluginOption.Overview.Id, false);
             var changed = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: false);
             Assert.True(changed.CanUpdateInPlace(layout));
-            Assert.Equal([false, true], changed.Parts.OfType<PluginSwitch>().Select(toggle => toggle.Checked));
+            Assert.Equal([false, true, true], changed.Parts.OfType<PluginSwitch>().Select(toggle => toggle.Checked));
             var locked = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: true);
             Assert.All(locked.Parts.OfType<PluginSwitch>(), toggle => Assert.False(toggle.Enabled));
             Assert.False(locked.CanUpdateInPlace(changed));
@@ -95,7 +97,7 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         var saves = new List<PluginSelection>();
         await using (var first = new MacPanelPlugins(14, saves.Add, _ => Assert.Fail()))
         {
-            first.SetEnabled(PluginOption.CreditsAndLimits.Id, true);
+            first.SetEnabled(8, true);
             first.SetEnabled(3, false);
             Assert.Empty(saves);
             first.SetEnabled(PluginOption.Overview.Id, false);
@@ -118,6 +120,8 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         restored.SetEnabled(PluginOption.Overview.Id, true);
         Assert.Equal(14, saves[^1].DisabledMask);
         Assert.True(restored.Overview(Now) is []);
+        restored.SetEnabled(PluginOption.CreditsAndLimits.Id, true);
+        Assert.Equal(12, saves[^1].DisabledMask);
     }
 
     [Theory]

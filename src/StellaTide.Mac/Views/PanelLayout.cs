@@ -1,5 +1,6 @@
 using StellaTide.Application;
 using StellaTide.Application.Updates;
+using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure.AppKit;
 using static StellaTide.Mac.Views.MacText;
 
@@ -11,18 +12,27 @@ internal enum Command
     FiveHours, Weekly, Lowest, Icon, CheckUpdates, CheckOnLaunch, Download, CancelDownload,
     RestartUpdate, ShowInFinder, BrowserDownload,
     ActivitySettings, ActivityBack, CheckActivity, ToggleActivity, PreviewHooks, PreviewRemoval,
-    ApplyHooks, CancelHooks, PreviousSessions, NextSessions, PluginSettings
+    ApplyHooks, CancelHooks, PreviousSessions, NextSessions, PluginSettings,
+    Credits, CreditsBack, PreviousCredits, NextCredits, PreviousModels, NextModels,
+    UseReset, UsageSettings, ToggleAutoReset
 }
 
-internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session }
+internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session, Detail, DetailValue }
 internal enum ChannelAction { Anonymous = 1, Personal, Replace, Remove }
 
 internal abstract record Part(Rect Bounds);
 internal sealed record ChannelPicker(Rect Box, bool Personal, bool HasToken, bool Enabled) : Part(Box);
 internal sealed record Caption(Rect Box, string Value, LabelStyle Style, bool Right = false) : Part(Box);
 internal sealed record Control(Rect Box, string Name, Command Action, string? Symbol = null,
-    bool Enabled = true, bool? Checked = null, bool Badge = false) : Part(Box);
+    bool Enabled = true, bool? Checked = null, bool Badge = false) : Part(Box)
+{
+    internal ManualResetChoice? ResetChoice { get; init; }
+    internal AutoResetState? AutoReset { get; init; }
+    internal string? AccessibleName { get; init; }
+}
 internal sealed record PluginSwitch(Rect Box, int Id, string Name, bool Checked, bool Enabled) : Part(Box);
+internal sealed record CreditLink(Rect Box, string Title, string Value, string ShortValue, bool Enabled,
+    string? CompactDate = null) : Part(Box);
 internal sealed record ScrollText(Rect Box, string Text) : Part(Box);
 internal sealed record SessionDot(Rect Box, CodexTurnStatus Status) : Part(Box);
 internal sealed record Rule(Rect Box) : Part(Box);
@@ -57,6 +67,30 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     private const int FooterHeight = 43;
     private const int SessionHeaderHeight = 40;
     private const int SessionRowHeight = 43;
+    private const int TokenHeight = 184;
+    private const int CreditHeight = 36;
+
+    // At a page boundary the button just pressed becomes unavailable. Keep
+    // keyboard navigation within that section, or return to the nearest exit.
+    internal int FocusIndex(Command requested)
+    {
+        int Find(Command action) => Parts.FindIndex(part =>
+            part is Control { Enabled: true } button && button.Action == action ||
+            part is CreditLink { Enabled: true } && action == Command.Credits);
+
+        int index = Find(requested);
+        if (index >= 0) return index;
+        index = requested switch
+        {
+            Command.Credits => Find(Command.Refresh),
+            Command.PreviousCredits => Find(Command.NextCredits),
+            Command.NextCredits => Find(Command.PreviousCredits),
+            Command.PreviousModels => Find(Command.NextModels),
+            Command.NextModels => Find(Command.PreviousModels),
+            _ => -1
+        };
+        return index >= 0 ? index : Find(requested == Command.Credits ? Command.Settings : Command.CreditsBack);
+    }
 
     internal bool CanUpdateInPlace(PanelLayout previous)
     {
@@ -65,9 +99,11 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         {
             if (Parts[i] == previous.Parts[i]) continue;
             if (Parts[i].Bounds == previous.Parts[i].Bounds &&
-                (Parts[i], previous.Parts[i]) is (Meter, Meter) or (TokenPanel, TokenPanel)) continue;
+                (Parts[i], previous.Parts[i]) is (Meter, Meter) or (TokenPanel, TokenPanel) or (CreditLink, CreditLink)) continue;
             if (Parts[i] is Control { Action: Command.Refresh } refresh && previous.Parts[i] is Control oldRefresh &&
                 refresh == oldRefresh with { Enabled = refresh.Enabled }) continue;
+            if (Parts[i] is Control { Action: Command.Credits } entry && previous.Parts[i] is Control oldEntry &&
+                entry == oldEntry with { Name = entry.Name, Enabled = entry.Enabled }) continue;
             if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
                 toggle == prior with { Checked = toggle.Checked }) continue;
             if (Parts[i] is not Caption label || previous.Parts[i] is not Caption old ||
@@ -80,7 +116,8 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     internal static PanelLayout Build(QuotaPanel panel, Reading reading, bool settings,
         string? executable, bool manual, UpdateState? update = null, bool checkOnLaunch = true,
         MacActivityState? activity = null, Func<int, SessionPage?>? sessions = null,
-        (TokenHistory History, TokenSelection Selection)? tokens = null)
+        (TokenHistory History, TokenSelection Selection)? tokens = null,
+        CreditDetails? credits = null, DateTimeOffset? now = null, int availableHeight = 600)
     {
         var parts = new List<Part>
         {
@@ -115,14 +152,33 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             y += 42;
         }
         if (panel.Rows is { } rows) y = Overview(parts, y, rows, panel.Warning.Length == 0);
+        int budget = Math.Min(600, availableHeight);
+        if (credits != null)
+        {
+            var link = CreditPanel.Link(new(Inset, y + 2, Inner, CreditHeight - 4), credits,
+                now ?? DateTimeOffset.Now, panel.Warning.Length != 0, update?.HandingOff != true);
+            int reserve = sessions != null && activity?.Sessions.Count != 0 ? SessionHeaderHeight + SessionRowHeight : 0;
+            // A short screen must still leave space for the first waiting session.
+            if (y + CreditHeight + (tokens == null ? 0 : TokenHeight) + reserve + FooterHeight > budget)
+            {
+                parts.Add(new Control(new(238, 11, 32, 32), $"{link.Title} · {link.Value}",
+                    Command.Credits, "creditcard", link.Enabled));
+            }
+            else
+            {
+                parts.Add(new Rule(new(Inset, y, Inner, 1)));
+                parts.Add(link);
+                y += CreditHeight;
+            }
+        }
         if (tokens is { } section)
         {
             parts.Add(new Rule(new(Inset, y, Inner, 1)));
-            parts.Add(new TokenPanel(new(Inset, y + 1, Inner, 183), section.History, section.Selection));
-            y += 184;
+            parts.Add(new TokenPanel(new(Inset, y + 1, Inner, TokenHeight - 1), section.History, section.Selection));
+            y += TokenHeight;
         }
         // Request titles only after computing the number of rows that actually fit.
-        int capacity = Math.Clamp((600 - y - FooterHeight - SessionHeaderHeight) / SessionRowHeight,
+        int capacity = Math.Clamp((budget - y - FooterHeight - SessionHeaderHeight) / SessionRowHeight,
             1, MacSessionList.MaxPageSize);
         if (sessions?.Invoke(capacity) is { } page) y = SessionRows(parts, y, page, update?.HandingOff != true);
         parts.Add(new Rule(new(Inset, y, Inner, 1)));

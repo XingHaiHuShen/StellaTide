@@ -8,6 +8,21 @@ namespace StellaTide.Mac.Views;
 
 internal static class Dialogs
 {
+    internal static bool ConfirmReset(ResetPrompt prompt) => Get(ResetAlert(prompt), "runModal") == 1001;
+
+    internal static nint ResetAlert(ResetPrompt prompt)
+    {
+        var alert = Get(New("NSAlert"), "autorelease");
+        Send(alert, "setMessageText:", Str(prompt.Title));
+        Send(alert, "setInformativeText:", Str(prompt.Explanation));
+        // Return cancels. Never let Escape or a default key spend a reset.
+        var cancel = Get(alert, "addButtonWithTitle:", Str(ResetPrompt.Cancel));
+        var confirm = Get(alert, "addButtonWithTitle:", Str(prompt.Confirm));
+        Send(cancel, "setKeyEquivalent:", Str("\r"));
+        Send(confirm, "setKeyEquivalent:", Str(""));
+        return alert;
+    }
+
     internal static int Alert(string title, string message, params string[] choices)
     {
         nint alert = Get(New("NSAlert"), "autorelease");

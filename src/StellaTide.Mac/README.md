@@ -15,14 +15,23 @@ For Apple silicon Macs running macOS 15 or later. The preview includes .NET and 
 
 ## Home panel modules
 
-Open **Settings → Plugins → Modules** to manage **Overview** and **Token Activity** separately. Both are on by default. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. Menu bar quota, errors and session monitoring stay active.
+Open **Settings → Plugins → Modules** to control three modules independently. All three start enabled. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. Menu bar quota, errors and session monitoring stay active.
 
 - **Overview** shows quota bars, the weekly margin and reset times. Quota checks continue when you hide it.
+- **Credits & Limits** shows one line when Codex supplies extra information. Click the line, or the card icon on a short screen, for ChatGPT credits, personal spending limits, available resets and model limits. Each model period counts as one limit. Use the two sets of arrows to page through resets and models independently. **Back** returns to your token selection and session list.
 - **Token Activity** starts on today. Hover over a day to preview its count. Move the pointer away to return to your selection. Click or drag and release to select a day, or use the date menu and arrows. Choose **Summary** for lifetime tokens, peak daily tokens, the longest turn and usage streaks. The home refresh button checks for new data. Turning off this module stops collection.
 
 For each day, the account count takes priority, including an explicit zero. Local Codex logs fill missing dates and may include other accounts that share the same Codex folder. Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. Summary uses only account data and shows **—** for missing values.
 
 While enabled, Token Activity reads usage events in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`), even without session hooks. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
+
+### Viewing and using resets
+
+Open **Credits & Limits** for dates in local time. The summary shows the earliest expiry only when Codex accounts for every available reset. Refresh after a known expiry. During a connection problem, reset details disappear. Other figures may show the last successful reading for an identified account. Viewing, paging and refreshing only read data.
+
+- **Manual use.** Click **Use…** next to the reset you want and review its expiry and your remaining quota. If Codex supplies only a count, click **Use next reset…**. Codex chooses the reset and may pick one that expires later. The dialog defaults to **Cancel**. After confirmation, StellaTide checks the account and available resets again. Redemption is irreversible. If the button is missing, refresh or check in Codex.
+- **Automatic use.** Turn this on per account in **Settings → Plugins → Usage**. It starts off. **Enable it on only one device per account.** Devices cannot check each other's settings. While running, StellaTide tries a specific reset only in its last 60 seconds and only if you have used general quota. Count-only and non-expiring resets are for manual use. Hiding the home module keeps the permission active. Turn it off under **Usage**. The switch survives a normal quit or update. After an unexpected exit, enable it again for affected accounts.
+- **Unconfirmed result.** Refresh or check in Codex. A manual retry needs confirmation. Automatic use allows at most two retries before expiry. Retries keep the original request ID and selection. A manual retry stops further background retries. StellaTide blocks conflicting requests while the outcome is unknown. Keep your local reset records intact.
 
 ## Session activity
 
@@ -85,4 +94,6 @@ StellaTide reads quota through your local Codex CLI. Codex handles sign-in and q
 
 StellaTide also remembers module switches and the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
 
-Credit redemption and Bridge are outside this preview. To uninstall, remove any saved GitHub token and StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.
+The private folder `~/Library/Application Support/StellaTide/Resets` holds account fingerprints, automatic permissions and records to prevent duplicate use (credit and request IDs, deadlines and retry progress). Another running copy or a folder permission issue can restrict redemption. Reset records, balances, dates and model names stay out of the menu bar and diagnostic reports.
+
+Bridge is outside this preview. To uninstall, disable automatic resets, check any outstanding requests and remove saved GitHub tokens and StellaTide's hooks. Then quit and remove the app. Downloaded ZIPs, preferences, reset records, reminders and the bundled runtime’s extraction cache may remain.

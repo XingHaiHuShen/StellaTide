@@ -4,4 +4,7 @@ public sealed record SpendLimit(
     string Used,
     string Limit,
     double RemainingPercent,
-    DateTimeOffset ResetsAt);
+    DateTimeOffset ResetsAt)
+{
+    internal bool WasClamped { get; init; }
+}

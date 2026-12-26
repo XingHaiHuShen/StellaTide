@@ -58,8 +58,26 @@ internal static class CodexProbe
         bool diagnostic = false, TimeSpan? testTimeout = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var report = initial with { Stage = CheckStage.Start, Result = CheckResult.LaunchFailed };
         var rpc = new JsonRpcConnection();
+        try
+        {
+            return await ReadQuotaAsync(rpc, initial, server, cancellationToken, diagnostic, testTimeout)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            await CloseAsync(rpc).ConfigureAwait(false);
+        }
+    }
+
+    // The owner supplies the connection and determines how long to keep it alive.
+    // Both the standalone check and normal quota reads always close it above.
+    internal static async Task<(CheckReport Report, UsageRateLimits? Limits)> ReadQuotaAsync(
+        JsonRpcConnection rpc, CheckReport initial, ProcessStartInfo server, CancellationToken cancellationToken,
+        bool diagnostic = false, TimeSpan? testTimeout = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var report = initial with { Stage = CheckStage.Start, Result = CheckResult.LaunchFailed };
         var watch = Stopwatch.StartNew();
         try
         {
@@ -101,17 +119,18 @@ internal static class CodexProbe
             cancellationToken.ThrowIfCancellationRequested();
             return (report.Stage == CheckStage.Start ? report : Timed(report, watch, CodexCheck.Classify(error)), null);
         }
-        finally
+    }
+
+    internal static async Task CloseAsync(JsonRpcConnection rpc)
+    {
+        // A third-party wrapper can leave a child holding a pipe after exit.
+        try
         {
-            // A third-party wrapper can leave a child holding a pipe after exit.
-            try
-            {
-                await rpc.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is IOException or Win32Exception or TimeoutException or InvalidOperationException)
-            {
-                // The last completed protocol stage is still useful. Never print transport errors.
-            }
+            await rpc.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or Win32Exception or TimeoutException or InvalidOperationException)
+        {
+            // The last completed protocol stage is still useful. Never print transport errors.
         }
     }
 

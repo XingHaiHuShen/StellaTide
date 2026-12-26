@@ -10,7 +10,7 @@ public sealed class PreviewUsageProviderTests
     public async Task OptInOnlyRedeemsSyntheticCardsAndNeverContactsTheWrappedProvider()
     {
         var wrapped = new TrackingUsageProvider();
-        var clock = new UsageResetRefreshTests.Clock();
+        var clock = new ResetTestClock();
         var preview = new PreviewUsageProvider(wrapped, clock);
         await using var monitor = new UsageMonitor(preview);
         var reset = new RateLimitResetUseCase(preview, monitor);

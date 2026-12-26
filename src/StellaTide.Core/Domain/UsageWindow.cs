@@ -6,5 +6,7 @@ public sealed record UsageWindow(
     long? WindowDurationMinutes,
     DateTimeOffset? ResetsAt)
 {
+    internal bool WasClamped { get; init; }
+    internal bool HasMalformedResetTime { get; init; }
     public double RemainingPercent => Math.Clamp(100d - UsedPercent, 0d, 100d);
 }

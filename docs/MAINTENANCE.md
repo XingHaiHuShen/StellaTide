@@ -136,7 +136,8 @@ The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
 It also checks the [menu image](../tests/StellaTide.Mac.Tests/MenuActivityIconTests.cs),
-both module switches, native checkbox actions, shortest home panel,
+all three module switches, native checkbox actions, the shortest home panel,
+[credit navigation, reset buttons and confirmation defaults](../tests/StellaTide.Mac.Tests/NativeCreditsChecks.cs),
 [bilingual token chart](../tests/StellaTide.Mac.Tests/NativeTokenPanelChecks.cs),
 session paging, title changes without replacing the focused page, clearing
 the page on close, hook review, the gear dot, scrollable notes, bilingual update
@@ -179,6 +180,26 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   warnings still work. Relaunch with the module off, then enable it. Check
   the latest reading and countdown. Switch CLI or sign out while it is off
   and confirm the previous account's rows never return.
+- Check **Credits & Limits** with a synthetic CLI. Compare a general-only reply,
+  a count with no dates, partial dates, a known expiry and multiple model
+  windows. In both languages, verify the whole row, short-screen icon,
+  VoiceOver, independent pages and keyboard focus. Return to a selected token
+  date and session page. Check expiry across sleep, a failed refresh and an
+  executable change. Old reset counts must disappear. Re-enable the switch
+  and check the current reading. Expect no extra quota read for navigation
+  and no redemption requests from browsing. Keep card details out of exported reports.
+- **Use synthetic credits only.** Check two cards with the same expiry, a
+  non-expiring card and a count alone. Check both languages, VoiceOver and
+  the default Cancel action. Return, Escape, a stale button, a changed CLI
+  or signing out and back in during confirmation must never redeem a credit.
+  Drop the reply. Verify that Refresh only reads and a confirmed retry keeps
+  the original request ID. See [manual cases](../tests/StellaTide.Mac.Tests/MacManualResetTests.cs).
+- In **Settings → Plugins → Usage**, enable one synthetic account. Hide the
+  home module, sleep or change the clock, then verify the final minute and
+  the two-retry limit. Check disable during preflight, restart, forced exit,
+  update acceptance and rollback. Only one instance may write, even with
+  session monitoring off. Check [automatic cases](../tests/StellaTide.Mac.Tests/MacAutomaticResetTests.cs)
+  and [private files](../tests/StellaTide.Mac.Tests/MacResetFilesTests.cs) on macOS.
 - Check **Token Activity** with session monitoring off. Preview and pin a day,
   drag beyond each end, use the arrow keys and date menu, then switch to
   **Summary** and back. Verify a weekly countdown leaves focus in place.
@@ -254,8 +275,8 @@ See [cache recovery](#rebuilding-local-counts).
 | Retired item | Regression check |
 | --- | --- |
 | TD-001 · Overlapping resets | [Restart with pending and completed credits](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Preserve the original key and keep an independent window 60 seconds later. |
-| TD-002 · Revoking automatic use | [Stop without a clean exit](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [lock the preferences file](../tests/StellaTide.Tests/AutoResetPreferenceStoreTests.cs). Check the other account separately. |
-| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Expect zero requests. |
+| TD-002 · Revoking automatic use | [Stop without a clean exit](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) and [lock the preferences file](../tests/StellaTide.Tests/AutoResetPreferenceStoreTests.cs). Check the other account separately. |
+| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Expect zero requests. |
 | TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
@@ -310,7 +331,11 @@ snapshot replaces the schedule.
 - **Pending resets.** StellaTide saves
   the idempotency key in `pending-rate-limit-reset.json` before sending the
   request. Preserve that file across retries, restarts and upgrades if the outcome
-  is unknown. Resolve any conflicting request in Codex Usage Widget there.
+  is unknown. On Windows, resolve any conflicting request in Codex Usage Widget there.
+  On Mac, check the private `~/Library/Application Support/StellaTide/Resets`
+  folder and quit any second instance. A manual retry keeps the original
+  selection and requires confirmation. Automatic retries stop at expiry or
+  after two retries. Never include these files in a diagnostic report.
   A definitive outcome triggers a fresh quota read after any read in progress.
   Preserve the short-lived guard for overlapping credits after a confirmed reset.
 

@@ -8,7 +8,7 @@ namespace StellaTide.Mac.Views;
 // quota when every section is off, so this feed follows the existing monitor.
 internal sealed class MacPanelPlugins : IAsyncDisposable
 {
-    private readonly DataFeed<IReadOnlyList<UsageWindow>> _quota;
+    private readonly DataFeed<UsageSnapshot?> _quota;
     private readonly DataFeed<TokenActivitySummary?> _tokens;
     private readonly ConcurrentQueue<Action> _pending = new();
     private Func<bool, IDataSource<TokenActivitySummary?>>? _createTokens;
@@ -22,12 +22,14 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     private Reading _reading = new();
     private IDisposable? _overviewSubscription;
     private IReadOnlyList<UsageWindow>? _overview;
+    private IDisposable? _creditsSubscription;
+    private CreditDetails? _credits;
 
     internal PluginCatalog Catalog { get; }
 
     internal MacPanelPlugins(long disabledMask, Action<PluginSelection> save, Action<Exception> reportError)
     {
-        _quota = new([], reportError);
+        _quota = new(null, reportError);
         _tokens = new(() => _createTokens!(_accountScope != null), action =>
         {
             _pending.Enqueue(action);
@@ -36,6 +38,7 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         var selection = disabledMask is >= 0 and <= int.MaxValue ? new PluginSelection((int)disabledMask) : default;
         Catalog = new(selection, save,
             new PluginRegistration(PluginOption.Overview, _quota),
+            new PluginRegistration(PluginOption.CreditsAndLimits, _quota),
             new PluginRegistration(PluginOption.TokenActivity, _tokens));
         Catalog.SelectionChanged += ApplySelection;
         ApplySelection();
@@ -59,13 +62,23 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     {
         if (Catalog.Selection.IsEnabled(PluginOption.Overview.Id))
         {
-            _overviewSubscription ??= _quota.Subscribe(windows => _overview = windows);
+            _overviewSubscription ??= _quota.Subscribe(snapshot => _overview = snapshot?.GeneralWindows ?? []);
         }
         else
         {
             _overviewSubscription?.Dispose();
             _overviewSubscription = null;
             _overview = null;
+        }
+        if (Catalog.Selection.IsEnabled(PluginOption.CreditsAndLimits.Id))
+        {
+            _creditsSubscription ??= _quota.Subscribe(snapshot => _credits = snapshot?.ReadOnlyDetails);
+        }
+        else
+        {
+            _creditsSubscription?.Dispose();
+            _creditsSubscription = null;
+            _credits = null;
         }
         if (Catalog.Selection.IsEnabled(PluginOption.TokenActivity.Id))
         {
@@ -110,7 +123,7 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     internal void Publish(Reading reading)
     {
         if (!ReferenceEquals(_reading.Snapshot, reading.Snapshot))
-            _quota.Publish(reading.Snapshot?.GeneralWindows ?? []);
+            _quota.Publish(reading.Snapshot);
         _reading = reading;
         // Invalidate the old subscription before draining the worker queue.
         // DataFeed drops replies from that source and serializes the restart.
@@ -130,6 +143,20 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     internal QuotaRow[]? Overview(DateTimeOffset now) =>
         _overview?.Select(window => QuotaRow.From(window, now)).ToArray();
 
+    // A failed refresh can keep the same snapshot. Never present its resets
+    // as available, even when the user re-enables the module while offline.
+    internal CreditDetails? Credits
+    {
+        get
+        {
+            if (!_reading.Failed) return _credits;
+            if (_reading.Snapshot?.RateLimits.AccountKey == null) return null;
+            if (_credits?.Resets == null) return _credits;
+            if (_credits is { Balance: null, Spending: null, Models.Count: 0 }) return null;
+            return _credits with { Resets = null };
+        }
+    }
+
     internal (TokenHistory History, TokenSelection Selection)? Tokens(DateTimeOffset now)
     {
         if (_tokenSubscription == null) return null;
@@ -144,8 +171,11 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         StopTokens();
         _overviewSubscription?.Dispose();
         _overviewSubscription = null;
+        _creditsSubscription?.Dispose();
+        _creditsSubscription = null;
         _reading = new();
         _overview = null;
+        _credits = null;
         return Catalog.DisposeAsync();
     }
 }

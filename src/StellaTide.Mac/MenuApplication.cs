@@ -11,9 +11,9 @@ namespace StellaTide.Mac;
 
 // AppKit owns the UI thread. UsageMonitor serializes background reads and raises
 // its state events under one lock. Publish an immutable reading to the next UI tick.
-internal sealed class MenuApplication : IDisposable
+internal sealed partial class MenuApplication : IDisposable
 {
-    private enum Page { Home, Settings, Activity, Plugins }
+    private enum Page { Home, Settings, Activity, Plugins, Usage, Credits }
 
     private const string ModeKey = "MenuDisplayMode";
     private const string DisabledPluginsKey = "DisabledPlugins";
@@ -22,6 +22,7 @@ internal sealed class MenuApplication : IDisposable
     private const string ActivityKey = "MonitorCodexSessions";
     private readonly MacUsageProvider _provider = new();
     private readonly UsageMonitor _monitor;
+    private readonly MacResetHost _resets;
     private readonly MacActivityController _activity = new(saveEnabled: SaveActivityPreference);
     private readonly MacSessionList _sessions;
     private readonly MacPanelPlugins _plugins;
@@ -33,6 +34,7 @@ internal sealed class MenuApplication : IDisposable
     private nint _application;
     private nint _target;
     private nint _workspaceEvents;
+    private nint _clockEvents;
     private nint _item;
     private nint _button;
     private nint _tick;
@@ -40,10 +42,13 @@ internal sealed class MenuApplication : IDisposable
     private MenuActivityIcon? _activityIcon;
     private MenuMode _mode;
     private volatile Page _page;
+    private CreditPages? _creditPages;
     private bool _showing;
-    private bool _sessionClock;
+    private bool _fastClock;
     private bool _manual;
     private bool _checkOnLaunch;
+    private bool _cleanTermination;
+    private bool _fatal;
     private ChannelAction? _tokenDialog;
     private Guid? _relaunch;
 
@@ -57,7 +62,7 @@ internal sealed class MenuApplication : IDisposable
                 selection => SavePreference(DisabledPluginsKey, selection.DisabledMask),
                 _ => Console.Error.WriteLine("StellaTide · MAC_PLUGIN_FAILED"));
             var choice = (int)Get(Defaults, "integerForKey:", Str(UpdateChannelKey));
-            _updates = new(new MacGitHubUpdates(), DownloadDestination.DownloadsFolder, MacUpdateInstaller.InstallAsync,
+            _updates = new(new MacGitHubUpdates(), DownloadDestination.DownloadsFolder, InstallUpdateAsync,
                 new MacUpdatePreferences(new MacUpdateKeychain(), choice, value => SavePreference(UpdateChannelKey, value)));
         }
         finally { Send(pool, "drain"); }
@@ -66,6 +71,7 @@ internal sealed class MenuApplication : IDisposable
         // Allow the probe's individual version, handshake and quota deadlines to
         // produce a useful diagnostic before the monitor's outer cancellation.
         _monitor = new UsageMonitor(_provider, requestTimeout: TimeSpan.FromSeconds(40));
+        _resets = new(_monitor, QueueRender);
         _monitor.RefreshStarted += () => Publish(_reading with { Refreshing = true });
         _monitor.AccountChanged += () => Publish(new Reading());
         _monitor.SnapshotUpdated += snapshot => Publish(_reading.Success(snapshot, _provider.LastReport));
@@ -115,9 +121,18 @@ internal sealed class MenuApplication : IDisposable
             }, "v@:@");
 
         Bind("applicationDidFinishLaunching:", _ => Launch());
-        Bind("applicationWillTerminate:", _ => Dispose());
+        Bind("applicationWillTerminate:", _ =>
+        {
+            _cleanTermination = !_fatal;
+            Dispose();
+        });
         Bind("togglePanel:", _ => Toggle());
-        Bind("performAction:", sender => Perform((Command)(int)Get(sender, "tag")));
+        Bind("performAction:", sender =>
+        {
+            var action = (Command)(int)Get(sender, "tag");
+            if (action is Command.UseReset or Command.ToggleAutoReset) HandleReset(sender);
+            else Perform(action);
+        });
         Bind("togglePlugin:", sender =>
         {
             if (_page != Page.Plugins || _relaunch != null || _updates.State.HandingOff) return;
@@ -126,9 +141,14 @@ internal sealed class MenuApplication : IDisposable
         });
         Bind("selectChannel:", SelectChannel);
         Bind("editToken:", _ => EditToken());
+        Bind("confirmReset:", _ => ConfirmReset());
+        Bind("resetInvalidated:", _ => ResetAccountWarning(revoking: false));
+        Bind("resetRevocationFailed:", _ => ResetAccountWarning(revoking: true));
+        Bind("clockChanged:", _ => _resets.Current?.Recheck());
         Bind("wake:", sender =>
         {
             if (_relaunch != null) return;
+            _resets.Current?.Recheck();
             _ = _monitor.RefreshAsync();
             if (_activity.State is { Enabled: true, Busy: false, Preview: null }) _ = _activity.RefreshAsync();
         });
@@ -141,12 +161,17 @@ internal sealed class MenuApplication : IDisposable
         Bind("refreshView:", _ =>
         {
             Interlocked.Exchange(ref _queued, 0);
+            if (_resets.TakeGrantWarning())
+                Dialogs.Alert(Text("自动用卡授权未保存", "Automatic reset permission not saved"),
+                    Text("请检查本机目录权限，更新后为需要的账号重新开启自动用卡。",
+                        "Check folder permissions. After updating, re-enable automatic resets for the affected accounts."),
+                    Text("好", "OK"));
             if (_updates.State.Stage == UpdateStage.Installed) Send(_application, "terminate:", 0);
             else Render();
         });
         Bind("tick:", _ =>
         {
-            if (_page == Page.Home && _panel?.IsVisible == true) Render();
+            if (_page is Page.Home or Page.Credits or Page.Usage && _panel?.IsVisible == true) Render();
         });
         // A status item behind the camera housing may have a window even
         // though AppKit declines to show a popover. Don't run a hidden clock.
@@ -163,11 +188,13 @@ internal sealed class MenuApplication : IDisposable
         {
             _showing = false;
             _page = Page.Home;
+            _creditPages = null;
             _activity.CancelPreview();
             _sessions.Hide();
             _panel?.Clear();
             StopTick();
             if (_tokenDialog != null) OnMainThread(_target, "editToken:");
+            if (_resetDialog != null) OnMainThread(_target, "confirmReset:");
         });
         NativeClass.Bind<NativeClass.ReopenMethod>(cls, "applicationShouldHandleReopen:hasVisibleWindows:",
             (_, _, _, _) =>
@@ -198,9 +225,11 @@ internal sealed class MenuApplication : IDisposable
         var saved = (int)Get(Defaults, "integerForKey:", Str(ModeKey));
         _mode = Enum.IsDefined((MenuMode)saved) ? (MenuMode)saved : MenuMode.FiveHours;
         _checkOnLaunch = Get(Defaults, "integerForKey:", Str(DisableUpdateCheckKey)) == 0;
-        _panel = new NativePanel(_target);
+        _panel = new NativePanel(_target, _button);
         _workspaceEvents = Get(Get(Class("NSWorkspace"), "sharedWorkspace"), "notificationCenter");
         ObserveWake(_workspaceEvents, _target, _framework);
+        _clockEvents = Get(Class("NSNotificationCenter"), "defaultCenter");
+        ObserveClock(_clockEvents, _target);
         Render();
         // A successful launch request is not enough. Wait for the new status
         // item and a live AppKit event loop before the previous process leaves.
@@ -226,6 +255,7 @@ internal sealed class MenuApplication : IDisposable
     {
         if (_relaunch != null) Set(_item, "setVisible:", true);
         _relaunch = null;
+        _resets.Start();
         // The local index belongs to this process and Codex home. Serialized
         // subscriptions can reuse it when the quota account changes.
         var local = new MacLocalTokenUsageSource();
@@ -261,13 +291,27 @@ internal sealed class MenuApplication : IDisposable
         if (!_stopping && Interlocked.Exchange(ref _queued, 1) == 0) OnMainThread(_target);
     }
 
-    private void Render(bool opening = false)
+    private void Render(bool opening = false, Command? focus = null)
     {
         if (_panel == null) return;
         var reading = _reading;
         var now = DateTimeOffset.Now;
         var visible = opening || _panel.IsVisible;
         _plugins.Publish(reading);
+        var resets = _page is Page.Credits or Page.Usage
+            ? _resets.Current?.State(reading.Snapshot, !reading.Refreshing && !reading.Failed) ?? new MacResetState()
+            : null;
+        var credits = visible && _page is Page.Home or Page.Credits ? _plugins.Credits : null;
+        if (visible && _page == Page.Credits && credits is null &&
+            resets is { Busy: true } or { Pending: true } or { StorageError: true } or { ManualResult: not null })
+            credits = new(null, null, null, []);
+        if (_page == Page.Credits && credits == null)
+        {
+            _page = Page.Home;
+            _creditPages = null;
+            focus = Command.Credits;
+        }
+        _creditPages?.SelectAccount(reading.AccountScope);
         var overview = visible && _page == Page.Home ? _plugins.Overview(now) : null;
         var view = QuotaPanel.From(reading, _mode, overview);
         var activity = _activity.State;
@@ -280,28 +324,33 @@ internal sealed class MenuApplication : IDisposable
         Send(_button, "setAccessibilityLabel:", summary);
         if (visible)
         {
-            bool sessionClock = _page == Page.Home && _sessions.Sessions.Count > 0;
-            if (_showing && (_tick == 0 || _sessionClock != sessionClock))
+            // Reuse the visible clock near expiry, without another query or background timer.
+            bool fastClock = _page == Page.Home && _sessions.Sessions.Count > 0 ||
+                credits?.Resets?.Expirations is [var first, ..] && first > now && first <= now.AddMinutes(1);
+            if (_showing && (_tick == 0 || _fastClock != fastClock))
             {
                 StopTick();
-                _sessionClock = sessionClock;
-                _tick = ScheduleTick(_target, seconds: sessionClock ? 1 : 30);
+                _fastClock = fastClock;
+                _tick = ScheduleTick(_target, seconds: fastClock ? 1 : 30);
             }
             _panel.Display(_page switch
             {
                 Page.Activity => ActivitySetupPanel.Build(activity),
                 Page.Plugins => PluginSettingsPanel.Build(_plugins.Catalog, _updates.State.HandingOff),
+                Page.Usage => PluginSettingsPanel.Usage(resets!, _updates.State.HandingOff),
+                Page.Credits => CreditPanel.Build(credits!, view, now, _creditPages,
+                    _updates.State.HandingOff, reading.Refreshing, resets),
                 _ => PanelLayout.Build(view, reading, _page == Page.Settings, _provider.LastLocation?.Executable,
                     _manual, _updates.State, _checkOnLaunch, activity,
                     size => _sessions.Page(now, visible: _showing && !opening, size),
-                    _page == Page.Home ? _plugins.Tokens(now) : null)
-            });
+                    _page == Page.Home ? _plugins.Tokens(now) : null, credits, now, _panel.AvailableHeight)
+            }, focus);
         }
     }
 
     private void Toggle()
     {
-        if (_panel == null || _relaunch != null) return;
+        if (_panel == null || _relaunch != null || _resetDialog != null) return;
         if (_panel.IsVisible)
         {
             _panel.Close();
@@ -398,8 +447,28 @@ internal sealed class MenuApplication : IDisposable
         switch (command)
         {
             case Command.Refresh:
-                _plugins.RequestRefreshAfterQuota();
+                if (_page == Page.Home) _plugins.RequestRefreshAfterQuota();
+                _resets.Start();
                 _ = _monitor.RefreshAsync();
+                break;
+            case Command.Credits:
+                if (_page != Page.Home) return;
+                _sessions.ClearTitles();
+                _creditPages = new();
+                _page = Page.Credits;
+                Render(focus: Command.CreditsBack);
+                break;
+            case Command.CreditsBack:
+                _creditPages = null;
+                _page = Page.Home;
+                Render(focus: Command.Credits);
+                break;
+            case Command.PreviousCredits:
+            case Command.NextCredits:
+            case Command.PreviousModels:
+            case Command.NextModels:
+                _creditPages?.Move(command);
+                Render(focus: command);
                 break;
             case Command.Settings:
                 _page = _page == Page.Settings ? Page.Home : Page.Settings;
@@ -408,6 +477,11 @@ internal sealed class MenuApplication : IDisposable
                 break;
             case Command.PluginSettings:
                 _page = Page.Plugins;
+                Render();
+                break;
+            case Command.UsageSettings:
+                if (_page != Page.Plugins) return;
+                _page = Page.Usage;
                 Render();
                 break;
             case Command.ActivitySettings:
@@ -503,6 +577,7 @@ internal sealed class MenuApplication : IDisposable
 
     private void FatalError()
     {
+        _fatal = true;
         try
         {
             Dialogs.Alert("StellaTide · MAC_UI_FAILED",
@@ -520,10 +595,13 @@ internal sealed class MenuApplication : IDisposable
     {
         if (_stopping) return;
         _stopping = true;
+        _resetDialog?.Response?.TrySetResult(false);
+        var resets = _resets.Detach();
         StopTick();
         _sessions.Dispose();
         _activityIcon?.Dispose();
         if (_workspaceEvents != 0) Send(_workspaceEvents, "removeObserver:", _target);
+        if (_clockEvents != 0) Send(_clockEvents, "removeObserver:", _target);
         if (_item != 0)
         {
             Send(Get(Class("NSStatusBar"), "systemStatusBar"), "removeStatusItem:", _item);
@@ -533,9 +611,12 @@ internal sealed class MenuApplication : IDisposable
         // CLI and any pending .part cleanup without waiting for a UI callback.
         try
         {
-            Task.WhenAll(_plugins.DisposeAsync().AsTask(), _monitor.DisposeAsync().AsTask(),
+            Task.WhenAll(resets?.StopAsync() ?? Task.CompletedTask,
+                    _plugins.DisposeAsync().AsTask(), _monitor.DisposeAsync().AsTask(),
                     _updates.DisposeAsync().AsTask(), _activity.DisposeAsync().AsTask())
                 .WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            if (resets?.Release(_cleanTermination) == false)
+                Console.Error.WriteLine("StellaTide · MAC_RESET_PREFERENCES");
         }
         catch (Exception)
         {

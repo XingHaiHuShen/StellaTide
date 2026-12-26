@@ -90,6 +90,40 @@ public sealed class TokenPanelTests
     }
 
     [Fact]
+    public async Task CreditDetailsShareOneReadingAndKeepTheTokenDateAndWorkerAcrossNavigation()
+    {
+        var runs = new List<Source>();
+        await using var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail());
+        var snapshot = Snapshot() with { ReadOnlyDetails = new(null, null, new(3, []), []) };
+        var reading = new Reading().Success(snapshot, null);
+        plugins.Publish(reading);
+        plugins.StartTokens(allow => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        var source = Assert.Single(runs);
+        source.Push(Usage(123));
+        plugins.Publish(reading);
+        var (history, selection) = plugins.Tokens(Now)!.Value;
+        selection.Select(history, 11);
+        selection.Summary = true;
+
+        for (int i = 0; i < 3; i++)
+        {
+            CheckBounds(CreditPanel.Build(plugins.Credits!, Quota, Now));
+            plugins.SetEnabled(PluginOption.CreditsAndLimits.Id, false);
+            Assert.Null(plugins.Credits);
+            plugins.SetEnabled(PluginOption.CreditsAndLimits.Id, true);
+            Assert.Same(snapshot.ReadOnlyDetails, plugins.Credits);
+        }
+        plugins.Publish(reading.Success(snapshot, null));
+        var returned = plugins.Tokens(Now)!.Value;
+        Assert.Same(history, returned.History);
+        Assert.True(returned.Selection.Summary);
+        Assert.Equal(11, returned.Selection.Index(returned.History));
+        Assert.Single(runs);
+        Assert.False(source.Stopped);
+        Assert.Equal(0, source.Refreshes);
+    }
+
+    [Fact]
     public async Task QuotaRefreshDoesNotReuseOrDuplicateHistoryForAnotherIdentity()
     {
         var runs = new List<Source>();
