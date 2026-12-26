@@ -1,3 +1,5 @@
+using StellaTide.Domain;
+
 namespace StellaTide.Application;
 
 public sealed class RateLimitResetUseCase
@@ -11,6 +13,8 @@ public sealed class RateLimitResetUseCase
     internal event Action<string?, ResetContext>? CreditRedeemed;
     internal bool IsBusy => Volatile.Read(ref _busy) != 0;
     internal IReadOnlyList<ResetWindow> RestoreWindows() => _consumer.RestoreWindows();
+    internal bool CanSchedule(string account, string creditId, DateTimeOffset expiry) =>
+        _consumer.CanSchedule(account, creditId, expiry);
 
     public RateLimitResetUseCase(
         IRateLimitResetConsumer consumer,
@@ -38,7 +42,8 @@ public sealed class RateLimitResetUseCase
 
     internal async Task<RateLimitResetUseResult?> TryUseAsync(
         string? creditId, Func<CancellationToken, Task<bool>>? confirm,
-        ResetContext context, CancellationToken cancellationToken)
+        ResetContext context, CancellationToken cancellationToken,
+        Func<UsageSnapshot?, bool>? validateAutomatic = null)
     {
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
@@ -47,7 +52,7 @@ public sealed class RateLimitResetUseCase
 
         try
         {
-            var generation = _usageMonitor.AccountGeneration;
+            var generation = context.AccountGeneration ?? _usageMonitor.AccountGeneration;
             AvailabilityChanged?.Invoke();
             var account = context.AccountKey;
             void VerifyBeforeSend()
@@ -67,30 +72,40 @@ public sealed class RateLimitResetUseCase
                 return null;
             }
             VerifyBeforeSend();
-            // The modal dialog may outlive a sign-in. A cached quota is still
-            // useful for display but cannot authorize an irreversible request.
-            if (context.AutomaticExpiry is null)
+            RateLimitResetOutcome outcome;
+            // Only the operation which performed this read can send on its
+            // connection. Close it even on cancellation or a rejected card.
+            await using (var session = _usageMonitor.CreateResetSession())
             {
-                var fresh = await _usageMonitor.ReadForResetAsync(cancellationToken).ConfigureAwait(false);
+                var fresh = await _usageMonitor.ReadForResetAsync(session, cancellationToken).ConfigureAwait(false);
                 VerifyBeforeSend();
-                if (fresh is null || fresh.RateLimits.AccountKey != account)
+                if (context.AutomaticExpiry.HasValue)
                 {
-                    return new RateLimitResetUseResult(RateLimitResetUseStatus.AccountUnverified);
+                    if (validateAutomatic?.Invoke(fresh) != true) return null;
                 }
-                if (fresh.RateLimits.ResetCredits is not { AvailableCount: > 0 } credits ||
-                    (creditId is not null && credits.Credits?.Any(credit =>
-                        credit.Id == creditId && string.Equals(credit.Status, "available", StringComparison.OrdinalIgnoreCase) &&
-                        credit.GrantedAt <= fresh.FetchedAt &&
-                        (credit.ExpiresAt is null || credit.ExpiresAt > fresh.FetchedAt)) != true))
+                else
                 {
-                    return new RateLimitResetUseResult(RateLimitResetUseStatus.NoCredit);
+                    if (fresh is null || fresh.ResetLimits.AccountKey != account)
+                        return new RateLimitResetUseResult(RateLimitResetUseStatus.AccountUnverified);
+                    if (fresh.ResetLimits.ResetCredits is not { AvailableCount: > 0 } credits ||
+                        (creditId is not null && credits.Credits?.Any(credit =>
+                            credit.Id == creditId && string.Equals(credit.Status, "available", StringComparison.OrdinalIgnoreCase) &&
+                            credit.GrantedAt <= fresh.FetchedAt && (credit.ExpiresAt is null || credit.ExpiresAt > fresh.FetchedAt) &&
+                            (context.SelectedCredit is null || credit == context.SelectedCredit)) != true) ||
+                        (fresh.ResetSource is not null && creditId is null && credits.Credits is not null && !context.RetryPending))
+                        return new RateLimitResetUseResult(RateLimitResetUseStatus.NoCredit);
+                    context = context with { ManualAt = fresh.FetchedAt, ManualCredits = credits.Credits };
                 }
-                context = context with { ManualAt = fresh.FetchedAt, ManualCredits = credits.Credits };
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_requestTimeout);
+                void CheckWrite()
+                {
+                    VerifyBeforeSend();
+                    context.BeforeSend?.Invoke();
+                }
+                outcome = await _consumer.ConsumeAsync(creditId, context with { Session = session, BeforeSend = CheckWrite },
+                    timeout.Token).ConfigureAwait(false);
             }
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(_requestTimeout);
-            var outcome = await _consumer.ConsumeAsync(creditId, context with { BeforeSend = VerifyBeforeSend }, timeout.Token)
-                .ConfigureAwait(false);
 
             if (outcome is RateLimitResetOutcome.Reset or RateLimitResetOutcome.AlreadyRedeemed)
             {

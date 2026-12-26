@@ -9,4 +9,6 @@ public sealed record RateLimitResetCredit(
     string? Description)
 {
     internal bool IsCodexRateLimitReset { get; init; }
+    // Only an explicit null establishes that this credit never expires.
+    internal bool HasNoExpiry { get; init; }
 }

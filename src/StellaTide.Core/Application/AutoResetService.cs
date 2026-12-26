@@ -51,8 +51,8 @@ internal sealed class AutoResetService : IAsyncDisposable
         {
             if (window.Expiry is { } expiry)
             {
-                _attempts[new Batch(window.Account, expiry)] = new Attempt(window.RetryCreditId, 0,
-                    window.RetryCreditId is null ? null : expiry - LeadTime);
+                _attempts[new Batch(window.Account, expiry)] = new Attempt(window.RetryCreditId, window.AutomaticAttempts,
+                    window.RetryCreditId is null ? null : window.RetryAt ?? expiry - LeadTime);
             }
             if (window.ManualAt is { } at)
             {
@@ -117,6 +117,20 @@ internal sealed class AutoResetService : IAsyncDisposable
         return true;
     }
 
+    // The host may lose access to its pending-request journal after an
+    // account switch. Revoke only the grant associated with that write.
+    internal void Revoke(string account)
+    {
+        lock (_gate)
+        {
+            _activeOptIns.Remove(account);
+            if (_disposeTask is not null || _limits?.AccountKey != account) return;
+            _enabled = false;
+            _ = _active?.CancelAsync();
+            Schedule();
+        }
+    }
+
     private bool Disarm(string account)
     {
         if (_preferences?.TrySetEnabled(account, false) == false)
@@ -179,7 +193,7 @@ internal sealed class AutoResetService : IAsyncDisposable
                 _enabled = account is not null && RestoreConsent(account);
                 _lastResult = null;
             }
-            _limits = snapshot.RateLimits;
+            _limits = snapshot.ResetLimits;
             RememberManualWindows();
             Schedule();
         }
@@ -306,7 +320,7 @@ internal sealed class AutoResetService : IAsyncDisposable
             // [expiry - 60s, expiry) is half-open: exact neighboring minutes
             // are independent. A manual retry's guard can extend past the
             // selected credit's expiry. Only that same credit may retry.
-            if (_manual.ContainsKey((account, credit.Id)) ||
+            if (!_reset.CanSchedule(account, credit.Id, expiry) || _manual.ContainsKey((account, credit.Id)) ||
                 _attempts.Any(other => other.Key.Account == account && other.Key.ExpiresAt != expiry &&
                     (other.Value.RetryAt is null || other.Value.CreditId != credit.Id) &&
                     ResetContext.Overlaps(other.Key.ExpiresAt, expiry, credit.GrantedAt)))
@@ -321,7 +335,8 @@ internal sealed class AutoResetService : IAsyncDisposable
                 {
                     continue;
                 }
-                due = retry;
+                // A wall-clock correction can move a retry outside the final minute.
+                if (retry > due) due = retry;
             }
             if (next is null || due < next.Due ||
                 (due == next.Due && string.CompareOrdinal(credit.Id, next.CreditId) < 0))
@@ -356,13 +371,17 @@ internal sealed class AutoResetService : IAsyncDisposable
     {
         RateLimitResetUseStatus? status = null;
         var submitted = false;
-        async Task<bool> ConfirmAsync(CancellationToken cancellationToken)
+        UsageRateLimits? verified = null;
+        static bool HasUsage(UsageRateLimits limits, DateTimeOffset now) =>
+            limits.Limits.Any(bucket => bucket.IsGeneral && bucket.Windows.Any(window =>
+                window.UsedPercent > 0 && (window.ResetsAt is null || window.ResetsAt > now)));
+
+        bool Confirm(UsageSnapshot? fresh)
         {
-            var fresh = await _monitor.ReadForResetAsync(cancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
                 var now = _clock.GetUtcNow();
-                if (cancellationToken.IsCancellationRequested || !_enabled || now < target.Due)
+                if (source.IsCancellationRequested || !_enabled || now < target.Due)
                 {
                     return false;
                 }
@@ -371,7 +390,7 @@ internal sealed class AutoResetService : IAsyncDisposable
                     status = RateLimitResetUseStatus.Failed;
                     return false;
                 }
-                if (!ReferenceEquals(fresh.RateLimits, _limits))
+                if (!ReferenceEquals(fresh.ResetLimits, _limits))
                 {
                     // A newer read won the race. Reschedule from it without consuming this attempt.
                     return false;
@@ -381,22 +400,37 @@ internal sealed class AutoResetService : IAsyncDisposable
                     status = RateLimitResetUseStatus.NoCredit;
                     return false;
                 }
-                if (!fresh.GeneralWindows.Any(window =>
-                    window.UsedPercent > 0 && (window.ResetsAt is null || window.ResetsAt > now)))
+                if (!HasUsage(fresh.ResetLimits, now))
                 {
                     status = RateLimitResetUseStatus.NothingToReset;
                     return false;
                 }
+                verified = fresh.ResetLimits;
                 submitted = true;
                 return true;
+            }
+        }
+
+        void CheckWrite()
+        {
+            // The clock may jump or a newer read can arrive while the key
+            // is being saved. Check again inside the transport's write lock.
+            lock (_gate)
+            {
+                var now = _clock.GetUtcNow();
+                if (_disposeTask is not null || !_enabled || source.IsCancellationRequested ||
+                    verified is null || !ReferenceEquals(verified, _limits) ||
+                    now < target.Due || now >= target.Batch.ExpiresAt || target.Batch.ExpiresAt - now > LeadTime ||
+                    !HasUsage(verified, now))
+                    throw new OperationCanceledException(source.Token);
             }
         }
 
         try
         {
             var context = new ResetContext(target.Batch.Account, target.Batch.ExpiresAt)
-                { GrantedAt = target.GrantedAt };
-            var result = await _reset.TryUseAsync(target.CreditId, ConfirmAsync, context, source.Token).ConfigureAwait(false);
+                { GrantedAt = target.GrantedAt, BeforeSend = CheckWrite };
+            var result = await _reset.TryUseAsync(target.CreditId, null, context, source.Token, Confirm).ConfigureAwait(false);
             status = result?.Status ?? status;
         }
         finally

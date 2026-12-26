@@ -8,4 +8,8 @@ public sealed record UsageLimitBucket(
     CreditBalance? Credits,
     SpendLimit? IndividualLimit,
     string? ReachedState,
-    bool? SpendControlReached);
+    bool? SpendControlReached)
+{
+    // A label derived from the bucket ID is not an explicit display name.
+    internal bool UsesFallbackLabel { get; init; }
+}

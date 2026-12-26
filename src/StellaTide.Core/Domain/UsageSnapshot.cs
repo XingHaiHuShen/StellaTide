@@ -4,6 +4,13 @@ public sealed record UsageSnapshot(
     UsageRateLimits RateLimits,
     DateTimeOffset FetchedAt)
 {
+    internal CreditDetails? ReadOnlyDetails { get; init; }
+
+    // A host can keep actionable cards out of its public, display-only limits.
+    // Windows continues to use the original response.
+    internal UsageRateLimits? ResetSource { get; init; }
+    internal UsageRateLimits ResetLimits => ResetSource ?? RateLimits;
+
     public IReadOnlyList<UsageLimitBucket> GeneralLimits => RateLimits.Limits
         .Where(limit => limit.IsGeneral)
         .ToArray();
