@@ -31,6 +31,7 @@ internal static class PopoverCheck
     public static Task<int> Main(string[] args)
     {
         if (args is ["--activity-cli", var mode]) return Task.FromResult(ActivityCli.Run(mode));
+        if (args is ["--token-cli", var tokenMode]) return Task.FromResult(TokenCli.Run(tokenMode));
         if (args is ["--check-upgrade", var package]) return MacUpgradeCheck.RunAsync(package);
         if (args is ["--check-launch", var appPath]) return MacUpgradeCheck.CheckLaunchAsync(appPath);
         if (args is not ["--check-popover"]) return FakeCli.Main(args);

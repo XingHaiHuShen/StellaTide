@@ -8,7 +8,7 @@ internal static class DarwinFile
     internal const int NoLinks = 0x0800; // AT_SYMLINK_NOFOLLOW_ANY (Darwin)
 
     // Darwin arm64 uses the 64-bit inode ABI without the x86_64 $INODE64 suffix.
-    // Reserve the complete struct stat, even though only its prefix is used.
+    // Keep the complete struct stat size, including fields omitted below.
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     internal readonly struct StatData
     {
@@ -17,6 +17,9 @@ internal static class DarwinFile
         [FieldOffset(6)] internal readonly ushort Links;
         [FieldOffset(8)] internal readonly ulong Inode;
         [FieldOffset(16)] internal readonly uint Uid;
+        // st_ctimespec (metadata change time), distinct from mtime and birth time.
+        [FieldOffset(64)] internal readonly long ChangeSeconds;
+        [FieldOffset(72)] internal readonly long ChangeNanoseconds;
     }
 
     // Only for existing paths. Do not pass O_CREAT: arm64's variadic mode

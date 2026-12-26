@@ -35,6 +35,62 @@ public sealed class TokenActivityMonitorTests
     }
 
     [Fact]
+    public async Task LocalOnlyModeFollowsTheCalendarWithoutAccountRequests()
+    {
+        var today = new DateOnly(2026, 12, 31);
+        var clock = new TestClock(today);
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        var errors = new List<string>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(null,
+            (first, last, _) => [new(first, 20), new(last, 45)], clock, Timeout.InfiniteTimeSpan);
+        monitor.DiagnosticMessage += (_, message) => errors.Add(message);
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        foreach (var day in new[] { today, today.AddDays(2) })
+        {
+            if (day != today)
+            {
+                clock.SetDay(day);
+                monitor.RequestRefresh();
+            }
+            var summary = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+            Assert.Null(summary.LifetimeTokens);
+            Assert.Equal(day, summary.WindowEndDate);
+            Assert.Equal([day.AddDays(-27), day], summary.DailyUsage.Select(value => value.Date));
+            Assert.All(summary.DailyUsage, value => Assert.Equal(TokenUsageSource.Local, value.Source));
+        }
+        await monitor.DisposeAsync();
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task ExplicitSignOutRestoresLocalDaysAndClearsSummaryUntilNextSuccess()
+    {
+        var day = new DateOnly(2026, 12, 10);
+        var replies = Channel.CreateUnbounded<Task<TokenActivitySummary?>>();
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(
+            () => new AccountSource(async token => await (await replies.Reader.ReadAsync(token)).WaitAsync(token)),
+            (_, _, _) => [new(day, 45)], new TestClock(day));
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        replies.Writer.TryWrite(Task.FromResult<TokenActivitySummary?>(AccountSummary(new DailyTokenUsage(day, 0))));
+        var account = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Equal(0, Assert.Single(account.DailyUsage).Tokens);
+
+        replies.Writer.TryWrite(Task.FromException<TokenActivitySummary?>(new TokenAccountInvalidatedException("SignIn")));
+        monitor.RequestRefresh();
+        var signedOut = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Null(signedOut.LifetimeTokens);
+        Assert.Equal(Assert.Single(local.DailyUsage), Assert.Single(signedOut.DailyUsage));
+
+        replies.Writer.TryWrite(Task.FromResult<TokenActivitySummary?>(AccountSummary() with { LifetimeTokens = 8 }));
+        monitor.RequestRefresh();
+        Assert.Equal(8, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
+    }
+
+    [Fact]
     public async Task LocalPublishesWhileAccountIsPendingAndLastAccountDataSurvivesFailure()
     {
         var today = new DateOnly(2026, 12, 10);
