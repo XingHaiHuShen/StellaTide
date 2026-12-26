@@ -7,6 +7,7 @@
   <data name="App_Name" xml:space="preserve"><value>StellaTide</value></data>
   <data name="App_MainTitle" xml:space="preserve"><value>StellaTide</value></data>
   <data name="App_InstallFailure" xml:space="preserve"><value>StellaTide could not install itself for the current user. {0}</value></data>
+  <data name="App_RestartFailure" xml:space="preserve"><value>StellaTide closed but could not restart. Open StellaTide.exe manually.</value></data>
   <data name="App_StartupFailure" xml:space="preserve"><value>StellaTide could not start. See the log under {0}</value></data>
   <data name="Common_Available" xml:space="preserve"><value>Available</value></data>
   <data name="Common_Cancel" xml:space="preserve"><value>Cancel</value></data>
@@ -15,6 +16,7 @@
   <data name="Common_Exit" xml:space="preserve"><value>Exit</value></data>
   <data name="Common_NoneAvailable" xml:space="preserve"><value>None available</value></data>
   <data name="Common_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Common_Restart" xml:space="preserve"><value>Restart</value></data>
   <data name="Common_Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Common_Unlimited" xml:space="preserve"><value>Unlimited</value></data>
   <data name="Main_ActivityRunning" xml:space="preserve"><value>Codex task is running</value></data>

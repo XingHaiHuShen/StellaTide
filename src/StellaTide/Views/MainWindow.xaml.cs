@@ -40,7 +40,7 @@ public partial class MainWindow : Window
     private string? _updateMenuText;
     private readonly TaskbarLabelWindow _taskbarLabel = new();
     private readonly WidgetVisibilityController _widgetVisibility;
-    private readonly MainWindowCloseState _closeState = new();
+    private readonly MainWindowCloseState _closeState;
     private SettingsView? _settingsView;
     private double _overviewScrollOffset;
     private WidgetDisplayMode _displayMode;
@@ -50,6 +50,7 @@ public partial class MainWindow : Window
     private bool _shutdownStarted;
 
     internal MainWindow(
+        MainWindowCloseState closeState,
         UsagePresenter usage,
         DetailedPluginCatalog plugins,
         CodexActivityMonitor activityMonitor,
@@ -67,6 +68,7 @@ public partial class MainWindow : Window
         UpdatePreferenceStore? updatePreferences,
         ICodexSessionMetadataReader? sessionMetadata)
     {
+        _closeState = closeState;
         _usage = usage;
         _plugins = plugins;
         _activityMonitor = activityMonitor;
@@ -126,6 +128,7 @@ public partial class MainWindow : Window
             });
         _taskbarLabel.UpdateCheckRequested += (_, _) =>
             Dispatcher.BeginInvoke(CheckForUpdates);
+        _taskbarLabel.RestartRequested += (_, _) => Dispatcher.BeginInvoke(RestartApplication);
         _taskbarLabel.ExitRequested += (_, _) => Dispatcher.BeginInvoke(ExitApplication);
 
         _trayIcon.OpenRequested += (_, _) => Dispatcher.BeginInvoke(_widgetVisibility.Show);
@@ -527,6 +530,7 @@ public partial class MainWindow : Window
             return;
         }
         var state = _updates.Current;
+        _taskbarLabel.SetRestartEnabled(_closeState.CanRestart(state.Phase));
         if (state.Phase == UpdatePhase.Restarting)
         {
             ExitApplication();
@@ -648,11 +652,21 @@ public partial class MainWindow : Window
 
     private void ExitApplication()
     {
+        if (_shutdownStarted)
+        {
+            return;
+        }
         _closeState.RequestExplicitExit();
         Close();
     }
 
-    internal void NotifySessionEnding() => _closeState.NotifySessionEnding();
+    private void RestartApplication()
+    {
+        if (_closeState.TryRequestRestart(_updates.Current.Phase))
+        {
+            Close();
+        }
+    }
 
     private void MainWindowOnClosing(object? sender, CancelEventArgs e)
     {
@@ -677,7 +691,7 @@ public partial class MainWindow : Window
         _activityMonitor.SessionsChanged -= ActivityMonitorOnSessionsChanged;
         _autoReset.Changed -= AutoResetOnChanged;
         _updates.Changed -= UpdatesOnChanged;
-        if (closeAction == MainWindowCloseAction.CloseAndShutdownApplication)
+        if (closeAction is MainWindowCloseAction.CloseAndShutdownApplication or MainWindowCloseAction.RestartApplication)
         {
             System.Windows.Application.Current.Shutdown();
         }

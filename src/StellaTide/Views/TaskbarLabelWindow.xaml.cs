@@ -79,6 +79,8 @@ public partial class TaskbarLabelWindow : Window
 
     public event EventHandler? UpdateCheckRequested;
 
+    public event EventHandler? RestartRequested;
+
     public event EventHandler? ExitRequested;
 
     public bool IsPointerOver => IsMouseOver;
@@ -308,6 +310,11 @@ public partial class TaskbarLabelWindow : Window
 
     internal void SetUpdateMenuText(string text) =>
         CheckUpdatesItem.SetCurrentValue(HeaderedItemsControl.HeaderProperty, text);
+
+    internal void SetRestartEnabled(bool enabled) => RestartItem.IsEnabled = enabled;
+
+    private void RestartMenuItem_OnClick(object sender, RoutedEventArgs e) =>
+        RestartRequested?.Invoke(this, EventArgs.Empty);
 
     private void ExitMenuItem_OnClick(object sender, RoutedEventArgs e) =>
         ExitRequested?.Invoke(this, EventArgs.Empty);

@@ -87,6 +87,8 @@
                     </MenuItem.Icon>
                 </MenuItem>
                 <Separator />
+                <MenuItem x:Name="RestartItem" Header="{localization:Loc Common_Restart}"
+                          Click="RestartMenuItem_OnClick" />
                 <MenuItem Header="{localization:Loc Common_Exit}" Click="ExitMenuItem_OnClick">
                     <MenuItem.Icon>
                         <Path Data="M 6,3 H 3 V 13 H 6 M 9.5,5 L 12.5,8 L 9.5,11 M 12.5,8 H 6"

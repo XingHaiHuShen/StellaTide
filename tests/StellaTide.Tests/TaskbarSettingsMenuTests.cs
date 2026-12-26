@@ -62,6 +62,7 @@ public sealed class TaskbarSettingsMenuTests
                 var usageText = Assert.IsType<Run>(window.FindName("UsageText"));
                 Assert.Equal(uiFont, usageText.FontFamily);
                 var menu = Assert.IsType<ContextMenu>(window.FindName("TaskbarMenu"));
+                VerifyRestartMenu(window, menu);
 
                 window.SetSystemTheme(EffectiveTheme.Light);
                 TaskbarActivityIndicatorChecks.Verify(window);
@@ -339,6 +340,36 @@ public sealed class TaskbarSettingsMenuTests
         finally
         {
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"));
+        }
+    }
+
+    private static void VerifyRestartMenu(TaskbarLabelWindow window, ContextMenu menu)
+    {
+        var restart = Assert.IsType<MenuItem>(menu.Items[^2]);
+        var exit = Assert.IsType<MenuItem>(menu.Items[^1]);
+        Assert.Equal("Restart", restart.Header);
+        Assert.Equal("Exit", exit.Header);
+        var original = Strings.Current.Culture;
+        try
+        {
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
+            Assert.Equal("重启", restart.Header);
+            window.SetRestartEnabled(false);
+            Assert.False(restart.IsEnabled);
+            Assert.True(exit.IsEnabled);
+            window.SetRestartEnabled(true);
+            Assert.True(restart.IsEnabled);
+            var restarts = 0;
+            var exits = 0;
+            window.RestartRequested += (_, _) => restarts++;
+            window.ExitRequested += (_, _) => exits++;
+            restart.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(1, restarts);
+            Assert.Equal(0, exits);
+        }
+        finally
+        {
+            Strings.Current.SetCulture(original);
         }
     }
 
