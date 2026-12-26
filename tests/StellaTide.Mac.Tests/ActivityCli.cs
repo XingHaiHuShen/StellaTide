@@ -38,12 +38,12 @@ internal static class ActivityCli
             var method = request.GetProperty("method").GetString();
             if (method == "hooks/list")
             {
-                if (mode == "hold-trust") continue;
                 if (request.TryGetProperty("params", out var fields) && fields.TryGetProperty("release", out _))
                 {
                     foreach (int pending in held) Reply(pending, ThreadList("late"));
                     held.Clear();
                 }
+                else if (mode == "hold-trust") continue;
                 Reply(id, new { pid = Environment.ProcessId, pending = held.Count });
                 continue;
             }
