@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
-using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure;
 
 namespace StellaTide.Mac;
@@ -44,8 +43,9 @@ internal static class Program
 
         try
         {
-            Strings.Current.SetCulture(CultureInfo.GetCultureInfo(Chinese ? "zh-CN" : "en-US"),
-                CultureInfo.CurrentCulture);
+            if (args.Length > 0 && args[0] == "--check-localization")
+                return MacLocalization.Check(args);
+
             using var app = new MenuApplication(MacRelaunch.Parse(args));
             app.Run();
             return 0;

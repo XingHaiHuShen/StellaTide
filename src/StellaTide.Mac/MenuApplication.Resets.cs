@@ -61,7 +61,7 @@ internal sealed partial class MenuApplication
         var status = await controller.UseAsync(choice, token =>
         {
             var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _resetDialog = new(ResetText.Manual(choice, DateTimeOffset.Now), Response: answer, Pages: _creditPages);
+            _resetDialog = new(ResetText.Manual(choice, DateTimeOffset.Now, _general.TimeFormat), Response: answer, Pages: _creditPages);
             _panel!.Close();
             return answer.Task.WaitAsync(token);
         }).ConfigureAwait(false);

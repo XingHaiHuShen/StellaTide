@@ -9,7 +9,7 @@ namespace StellaTide.Mac.Views;
 internal enum Command
 {
     Refresh = 1, Settings, ChooseCli, Automatic, Export, Quit,
-    FiveHours, Weekly, Lowest, Icon, CheckUpdates, CheckOnLaunch, Download, CancelDownload,
+    GeneralSettings, EnableLogin, DisableLogin, LoginSettings, CheckUpdates, CheckOnLaunch, Download, CancelDownload,
     RestartUpdate, ShowInFinder, BrowserDownload,
     ActivitySettings, ActivityBack, CheckActivity, ToggleActivity, PreviewHooks, PreviewRemoval,
     ApplyHooks, CancelHooks, PreviousSessions, NextSessions, PluginSettings,
@@ -106,6 +106,9 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
                 entry == oldEntry with { Name = entry.Name, Enabled = entry.Enabled }) continue;
             if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
                 toggle == prior with { Checked = toggle.Checked }) continue;
+            if (Parts[i] is GeneralPicker picker && previous.Parts[i] is GeneralPicker oldPicker &&
+                picker == oldPicker with { Choices = picker.Choices } &&
+                picker.Choices.AsSpan().SequenceEqual(oldPicker.Choices)) continue;
             if (Parts[i] is not Caption label || previous.Parts[i] is not Caption old ||
                 label.Bounds != old.Bounds || label.Style != old.Style || label.Right != old.Right)
                 return false;
@@ -156,7 +159,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         if (credits != null)
         {
             var link = CreditPanel.Link(new(Inset, y + 2, Inner, CreditHeight - 4), credits,
-                now ?? DateTimeOffset.Now, panel.Warning.Length != 0, update?.HandingOff != true);
+                now ?? DateTimeOffset.Now, panel.Warning.Length != 0, update?.HandingOff != true, panel.TimeFormat);
             int reserve = sessions != null && activity?.Sessions.Count != 0 ? SessionHeaderHeight + SessionRowHeight : 0;
             // A short screen must still leave space for the first waiting session.
             if (y + CreditHeight + (tokens == null ? 0 : TokenHeight) + reserve + FooterHeight > budget)
@@ -242,22 +245,12 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     private static PanelLayout Settings(List<Part> parts, QuotaPanel panel, Reading reading, string? executable, bool manual,
         UpdateState update, bool checkOnLaunch, MacActivityState activity)
     {
-        int y = 50;
-        foreach (var mode in panel.Options)
-        {
-            var (title, command) = mode switch
-            {
-                MenuMode.FiveHours => (Text("5 小时剩余", "5-hour remaining"), Command.FiveHours),
-                MenuMode.Weekly => (Text("每周剩余", "Weekly remaining"), Command.Weekly),
-                MenuMode.Icon => (Text("仅图标", "Icon only"), Command.Icon),
-                _ => (reading.Snapshot?.GeneralWindows.Count is not > 1 ? Text("剩余百分比", "Remaining percentage")
-                    : Text("剩余较少的额度", "Lowest remaining quota"), Command.Lowest)
-            };
-            parts.Add(new Control(new(Inset, y, Inner, 26), title, command, Enabled: !update.HandingOff,
-                Checked: mode == panel.Selected));
-            y += 27;
-        }
-        y += 6;
+        parts.Add(new Rule(new(Inset, 53, Inner, 1)));
+        parts.Add(new Caption(new(Inset, 68, 204, 21), GeneralSettingsPanel.ModeTitle(panel.Selected,
+            panel.Options.Length > 2), LabelStyle.Limit));
+        parts.Add(new Control(new(226, 62, 112, 30), Localize("Settings_TabGeneral"),
+            Command.GeneralSettings, Enabled: !update.HandingOff));
+        const int y = 101;
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, Inner, 21),
             ("Codex CLI " + reading.Report?.CliVersion).TrimEnd(), LabelStyle.Limit));
@@ -275,14 +268,12 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         parts.Add(new Caption(new(Inset, y + 123, 170, 18), status, LabelStyle.Note));
         parts.Add(new Control(new(190, y + 117, 148, 30), Text("导出诊断…", "Export report…"), Command.Export,
             Enabled: reading.Report != null && !reading.Refreshing && !update.HandingOff));
-        parts.Add(new Caption(new(Inset, y + 158, 170, 19), Text("会话监测", "Session activity"), LabelStyle.Limit));
-        var manage = !activity.Enabled ? Text("设置…", "Set up…")
-            : activity.Titles != null ? Text("已开启 · 管理", "On · Manage") : Text("查看状态", "View status");
-        parts.Add(new Control(new(190, y + 152, 148, 30), manage, Command.ActivitySettings, Enabled: !update.HandingOff));
-        return SoftwareUpdate(parts, y + 192, update, checkOnLaunch);
+        ActivitySetupPanel.AddEntry(parts, y + 152, activity, update.HandingOff);
+        return SoftwareUpdate(parts, y + 192, update, checkOnLaunch, panel.TimeFormat);
     }
 
-    private static PanelLayout SoftwareUpdate(List<Part> parts, int y, UpdateState update, bool checkOnLaunch)
+    private static PanelLayout SoftwareUpdate(List<Part> parts, int y, UpdateState update, bool checkOnLaunch,
+        TimeFormatPreference timeFormat)
     {
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, 170, 21),
@@ -290,7 +281,11 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         var action = new Rect(190, y + 7, 148, 30);
         parts.Add(update.Stage switch
         {
+            UpdateStage.Downloaded when update.Issue is InstallIssue.Location or InstallIssue.Translocated =>
+                new Control(action, Text("校验并在访达显示", "Verify & Reveal"), Command.ShowInFinder),
             UpdateStage.Downloaded => new Control(action, Text("重启并更新", "Restart & Update"), Command.RestartUpdate),
+            UpdateStage.VerifyingPackage =>
+                new Control(action, Text("正在校验…", "Verifying…"), Command.ShowInFinder, Enabled: false),
             UpdateStage.Installing or UpdateStage.Installed =>
                 new Control(action, Text("正在更新…", "Updating…"), Command.RestartUpdate, Enabled: false),
             UpdateStage.ManualInstall or UpdateStage.RecoveryRequired =>
@@ -308,7 +303,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             update.Access.Preferred == UpdateChannel.GitHubPersonal, update.Access.HasToken, update.CanChangeChannel));
         y += 72;
 
-        var (message, warn) = ChannelMessage(update);
+        var (message, warn) = ChannelMessage(update, timeFormat);
         if (message.Length > 0)
         {
             var height = warn ? 35 : 18;
@@ -323,16 +318,32 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
                 Text($"{failed.Version} 版 ZIP 下载失败。请重试或用浏览器从 GitHub 下载后手动安装。",
                     $"Could not download {failed.Version}. Retry or use your browser to install manually."),
             UpdateStage.NetworkError => Text("连接 GitHub 失败，请检查网络后重试。", "Cannot reach GitHub. Check your connection and retry."),
-            UpdateStage.RateLimited => RateLimit(update.RetryAt),
+            UpdateStage.RateLimited => RateLimit(update.RetryAt, timeFormat),
             UpdateStage.Denied => Text("GitHub 拒绝了查询，请检查访问权限。", "GitHub denied the request. Check access permissions."),
             UpdateStage.InvalidRelease => Text("无法核实 Mac 试用版信息，请稍后重试。", "Could not verify the Mac preview. Try again later."),
             UpdateStage.VerificationFailed => Text("更新包校验失败。请重新下载或检查更新。", "Verification failed. Retry the download or check for updates."),
             UpdateStage.SaveFailed => Text("无法安全保存 ZIP。请检查下载文件夹权限和可用空间。", "Could not save the ZIP safely. Check Downloads access and free space."),
+            UpdateStage.Downloaded when update.Issue == InstallIssue.Translocated =>
+                Text("星汐在系统隔离目录中运行。请在访达中手动替换应用。", "Running in an isolated location. Replace the app in Finder."),
+            UpdateStage.Downloaded when update.Issue == InstallIssue.Location =>
+                Text("当前位置无法直接更新。请在访达中手动替换应用。", "This location can't be updated. Replace the app in Finder."),
             UpdateStage.Downloaded => Text($"已校验 {update.Release?.Version} 版 ZIP。准备好后再重启星汐。",
                 $"ZIP verified. Restart StellaTide when ready to install {update.Release?.Version}."),
             UpdateStage.Installing => Text("正在启动新版，请留意 macOS 的确认提示。", "Starting the new version. Watch for a macOS prompt."),
             UpdateStage.ManualInstall when update.Issue == InstallIssue.Launch =>
                 Text("新版未能启动，已恢复原版。可在访达中手动更新。", "The new app did not start. The previous version is back. Update in Finder."),
+            UpdateStage.ManualInstall when update.Issue == InstallIssue.LaunchTimeout =>
+                Text("等待系统启动新版超时，已恢复原版。请在访达中更新。",
+                    "Launch timed out. Previous app restored. Update in Finder."),
+            UpdateStage.ManualInstall when update.Issue == InstallIssue.Connection =>
+                Text("新版未完成连接，已恢复原版。请在访达中更新。",
+                    "Connection failed. Previous app restored. Update in Finder."),
+            UpdateStage.ManualInstall when update.Issue == InstallIssue.Identity =>
+                Text("新版位置或身份核验失败，已恢复原版。请在访达中更新。",
+                    "App identity mismatch. Previous app restored. Update in Finder."),
+            UpdateStage.ManualInstall when update.Issue == InstallIssue.Translocated =>
+                Text("星汐在系统隔离目录中运行。请退出星汐，解压 ZIP 后替换「应用程序」中的原版。",
+                    "Running in isolation. Quit, unzip and replace the app in Applications."),
             UpdateStage.ManualInstall when update.Issue == InstallIssue.Location =>
                 Text("当前安装位置无法直接更新。请在访达中解压 ZIP 并手动替换。", "Cannot update in this location. Unzip and replace the app in Finder."),
             UpdateStage.ManualInstall => Text("无法直接更新。请在访达中解压 ZIP 并手动替换。", "Automatic replacement failed. Unzip and replace the app in Finder."),
@@ -341,7 +352,8 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         };
         if (status.Length != 0)
         {
-            bool error = update.Stage is not (UpdateStage.Current or UpdateStage.Downloaded or UpdateStage.Installing);
+            bool error = update.Stage is not (UpdateStage.Current or UpdateStage.Downloaded or UpdateStage.Installing)
+                || update.Stage == UpdateStage.Downloaded && update.Issue != InstallIssue.None;
             int height = update.Stage == UpdateStage.Current ? 18 : 35;
             parts.Add(new Caption(new(Inset, y, Inner, height), status, error ? LabelStyle.Warning : LabelStyle.Hint));
             y += height + 5;
@@ -369,8 +381,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         }
         if (update.Release is { } version && Text(version.ChineseNotes, version.EnglishNotes) is { Length: > 0 } notes)
         {
-            // Keep both the channel warning and download controls visible when
-            // all four menu modes are present. Only the notes need to scroll.
+            // Bound long notes separately from the outer small-screen viewport.
             var height = Math.Min(78, 600 - y - 15);
             parts.Add(new ScrollText(new(Inset, y + 3, Inner, height), notes));
             y += height + 3;
@@ -378,11 +389,15 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         return new(y + 12, parts);
     }
 
-    private static string RateLimit(DateTimeOffset? retryAt) => retryAt?.ToLocalTime() is { } local
-        ? Text($"GitHub 已限流，请在 {local:HH:mm:ss} 后重试。", $"GitHub rate limit reached. Retry after {local:HH:mm:ss}.")
-        : Text("GitHub 暂时限制了访问，请稍后重试。", "GitHub limited access. Try again later.");
+    private static string RateLimit(DateTimeOffset? retryAt, TimeFormatPreference timeFormat)
+    {
+        if (retryAt is null)
+            return Text("GitHub 暂时限制了访问，请稍后重试。", "GitHub limited access. Try again later.");
+        var time = TimeTextFormatter.FormatTimeWithSeconds(retryAt.Value.ToLocalTime(), timeFormat);
+        return Text($"GitHub 已限流，请在 {time} 后重试。", $"GitHub rate limit reached. Retry after {time}.");
+    }
 
-    private static (string Message, bool Warn) ChannelMessage(UpdateState update)
+    private static (string Message, bool Warn) ChannelMessage(UpdateState update, TimeFormatPreference timeFormat)
     {
         if (update.Stage is UpdateStage.VerifyingToken or UpdateStage.RemovingToken) return ("", false);
         if (update.ChannelProblem is { } problem)
@@ -392,7 +407,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
                 UpdateQueryFailure.InvalidToken => Text("令牌无效，请核对后重试。", "Invalid token. Check it and try again."),
                 UpdateQueryFailure.Unverified => Text("无法确认个人配额，请检查代理。", "Could not verify personal access. Check your proxy."),
                 UpdateQueryFailure.Denied => Text("GitHub 拒绝访问，请检查令牌权限。", "Access denied. Check token permissions."),
-                UpdateQueryFailure.RateLimited => RateLimit(problem.RetryAt),
+                UpdateQueryFailure.RateLimited => RateLimit(problem.RetryAt, timeFormat),
                 UpdateQueryFailure.SaveFailed => Text("更新钥匙串失败，请检查授权。", "Could not change the token. Check Keychain access."),
                 _ => Text("暂时无法验证令牌，请稍后重试。", "Could not verify the token. Try again later.")
             };

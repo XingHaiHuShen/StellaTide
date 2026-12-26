@@ -1,4 +1,5 @@
 using StellaTide.Application;
+using StellaTide.Localization;
 using StellaTide.Views.Controls;
 using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Views.MacText;
@@ -20,20 +21,26 @@ internal sealed class MacSessionList(Action changed) : IDisposable
     private ICodexSessionMetadataReader? _reader;
     private volatile TitleRequest? _titles;
     private int _page;
+    private string? _summaryLanguage;
 
     internal IReadOnlyList<CodexSessionActivity> Sessions => _ordered;
     internal string Summary { get; private set; } = "";
 
     internal void Update(MacActivityState state, DateTimeOffset now)
     {
-        if (ReferenceEquals(_last, state.Sessions) && ReferenceEquals(state.Titles, _reader)) return;
-        _last = state.Sessions;
-        _ordered = TaskbarActivityLayout.OrderedSessions(state.Sessions);
-        _details.Update(_ordered, now);
-        _page = Math.Min(_page, Math.Max(0, PageCount - 1));
-        if (_reader != state.Titles || _titles != null && !VisibleIds().SequenceEqual(_titles.Ids))
-            ClearTitles();
-        _reader = state.Titles;
+        if (!ReferenceEquals(_last, state.Sessions) || !ReferenceEquals(state.Titles, _reader))
+        {
+            _last = state.Sessions;
+            _ordered = TaskbarActivityLayout.OrderedSessions(state.Sessions);
+            _details.Update(_ordered, now);
+            _page = Math.Min(_page, Math.Max(0, PageCount - 1));
+            if (_reader != state.Titles || _titles != null && !VisibleIds().SequenceEqual(_titles.Ids))
+                ClearTitles();
+            _reader = state.Titles;
+        }
+        else if (_summaryLanguage == Strings.Current.Culture.Name) return;
+
+        _summaryLanguage = Strings.Current.Culture.Name;
         Summary = _ordered.Length == 0 ? "" : "\n" + string.Join(Text("，", ", "),
             _ordered.GroupBy(s => s.Status).Select(g => $"{SessionActivityDetails.StateLabel(g.Key)} × {g.Count()}"));
     }

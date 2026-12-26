@@ -6,12 +6,20 @@ namespace StellaTide.Mac.Views;
 
 internal static class ActivitySetupPanel
 {
+    internal static void AddEntry(List<Part> parts, int y, MacActivityState activity, bool handingOff)
+    {
+        parts.Add(new Caption(new(18, y + 6, 170, 19), Localize("Settings_SessionActivity"), LabelStyle.Limit));
+        var manage = !activity.Enabled ? Text("设置…", "Set up…")
+            : activity.Titles != null ? Text("已开启 · 管理", "On · Manage") : Text("查看状态", "View status");
+        parts.Add(new Control(new(190, y, 148, 30), manage, Command.ActivitySettings, Enabled: !handingOff));
+    }
+
     internal static PanelLayout Build(MacActivityState activity)
     {
         var parts = new List<Part>
         {
             new Logo(new(18, 14, 26, 26)),
-            new Caption(new(52, 16, 202, 23), Text("会话监测", "Session activity"), LabelStyle.Heading)
+            new Caption(new(52, 16, 202, 23), Localize("Settings_SessionActivity"), LabelStyle.Heading)
         };
         if (activity.Preview is { } preview) return Preview(parts, preview, activity.Busy);
 

@@ -17,12 +17,6 @@ namespace StellaTide.Mac.Tests;
 internal static class PopoverCheck
 {
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern Pair ReadSize(nint view, nint selector);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern Pair CellSize(nint cell, nint selector, Rect bounds);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
     private static extern nint DateAfter(nint cls, nint selector, double seconds);
 
     public static Task<int> Main(string[] args)
@@ -43,7 +37,8 @@ internal static class PopoverCheck
         Send(app, "finishLaunching");
         var bar = Get(Class("NSStatusBar"), "systemStatusBar");
         var item = StatusItem(bar);
-        var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail());
+        var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail(),
+            new MacActivityController(_ => throw new InvalidOperationException("Unexpected session check")));
         try
         {
             DownloadDestinationCheck.Run();
@@ -54,11 +49,14 @@ internal static class PopoverCheck
             Send(button, "setTitle:", Str("ST"));
             // Exercise NSButton's actual checkbox action without touching the user's preferences.
             (int Id, bool Enabled)? clicked = null;
+            (GeneralOption Option, int Choice)? selected = null;
             var credits = new NativeCreditsChecks();
             var targetClass = NativeClass.Create("STTestPanelDelegate", "NSObject", cls =>
             {
                 NativeClass.Bind<NativeClass.ActionMethod>(cls, "togglePlugin:", (_, _, sender) =>
                     clicked = ((int)Get(sender, "tag"), Get(sender, "state") == 1), "v@:@");
+                NativeClass.Bind<NativeClass.ActionMethod>(cls, "selectGeneral:", (_, _, sender) =>
+                    selected = ((GeneralOption)(int)Get(sender, "tag"), (int)Get(Get(sender, "selectedItem"), "tag")), "v@:@");
                 NativeClass.Bind<NativeClass.ActionMethod>(cls, "performAction:", credits.RecordAction, "v@:@");
             });
             var target = Get(Get(targetClass, "new"), "autorelease");
@@ -105,19 +103,34 @@ internal static class PopoverCheck
             var more = Activity(2);
             var pages = new List<PanelLayout> { weekly, settings, weekly, both, badge, updates, progress, advanced,
                 first, tick, more };
+            var shortPages = new List<PanelLayout>();
             var previousCulture = CultureInfo.CurrentUICulture;
             var previousStrings = Strings.Current.Culture;
             try
             {
                 foreach (var locale in new[] { "en-US", "zh-CN" })
                 {
-                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
-                    Strings.Current.SetCulture(CultureInfo.CurrentUICulture);
-                    CheckChannelControls(panel, host, quota, reading, locale == "zh-CN");
+                    MacLocalization.Apply(CultureInfo.GetCultureInfo(locale), Strings.Current.WindowsRegionalCulture);
+                    shortPages.AddRange(PanelViewportTests.ShortScreenPages());
+                    CheckChannelControls(panel, quota, reading, locale == "zh-CN");
                     CheckTokenPrompt(replacing: false);
                     CheckTokenPrompt(replacing: true);
+                    var allModes = quota with
+                    {
+                        Options = [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]
+                    };
+                    foreach (var status in Enum.GetValues<MacLoginStatus>())
+                        pages.Add(GeneralSettingsPanel.Build(allModes, new(), new(status), handingOff: false));
+                    pages.Add(GeneralSettingsPanel.Build(allModes, new(), new(MacLoginStatus.Enabled), handingOff: true));
+                    pages.Add(GeneralSettingsPanel.Build(allModes, new(),
+                        new(MacLoginStatus.NotRegistered, MacLoginIssue.ChangeFailed), handingOff: false));
+                    pages.Add(GeneralSettingsPanel.Build(allModes, new(), new(MacLoginStatus.RequiresApproval),
+                        handingOff: false, settingsUnavailable: true));
+                    shortPages.Add(GeneralSettingsPanel.Build(allModes, new(),
+                        new(MacLoginStatus.NotRegistered, MacLoginIssue.Translocated), handingOff: false));
                     pages.Add(PanelLayout.Build(quota, reading, true, null, false));
                     var modules = PluginSettingsPanel.Build(plugins.Catalog, handingOff: false);
+                    Assert.Single(modules.Parts.OfType<Control>(), item => item.Action == Command.ActivitySettings);
                     Assert.Collection(modules.Parts.OfType<PluginSwitch>(),
                         item => Assert.Equal(PluginOption.Overview.Id, item.Id),
                         item => Assert.Equal(PluginOption.CreditsAndLimits.Id, item.Id),
@@ -141,11 +154,43 @@ internal static class PopoverCheck
                         HasInstalledHandlers: true))));
                     pages.Add(ActivitySetupPanel.Build(new(true, new(ActivityHookSetupState.UpdateRequired,
                         HasInstalledHandlers: true))));
+                    pages.Add(ActivitySetupPanel.Build(new(true, new(ActivityHookSetupState.Active,
+                        HasInstalledHandlers: true))));
+                    foreach (var issue in new[] { ActivityIssue.Listener, ActivityIssue.Setup, ActivityIssue.Change })
+                        pages.Add(ActivitySetupPanel.Build(new(Issue: issue)));
+                    shortPages.Add(ActivitySetupPanel.Build(new(Status: new(ActivityHookSetupState.Error, "hookConflict"))));
                     pages.Add(ActivitySetupPanel.Build(new(Preview: new(ActivityHookChangeKind.Install,
                         true, string.Concat(Enumerable.Repeat("Example command\n", 24))))));
                     pages.Add(PanelLayout.Build(quota, reading, true, null, false,
                         new UpdateState(UpdateStage.Downloading, release, 37, Reconnecting: true)));
-                    foreach (var stage in new[] { UpdateStage.NetworkError, UpdateStage.Downloaded, UpdateStage.Installing, UpdateStage.ManualInstall,
+                    foreach (var stage in new[] { UpdateStage.Current, UpdateStage.NetworkError, UpdateStage.Denied,
+                        UpdateStage.InvalidRelease, UpdateStage.VerifyingToken, UpdateStage.RemovingToken })
+                        pages.Add(PanelLayout.Build(quota, reading, true, null, false, new UpdateState(stage)));
+                    // Both messages can be visible at once. Only synthetic access
+                    // metadata is needed to exercise the "previous token kept" suffix.
+                    var limited = new UpdateState(UpdateStage.RateLimited)
+                    {
+                        Access = new(true, UpdateChannel.GitHubPersonal),
+                        RetryAt = now,
+                        ChannelProblem = new(UpdateQueryFailure.Unverified)
+                    };
+                    shortPages.Add(PanelLayout.Build(allModes with { TimeFormat = TimeFormatPreference.TwelveHour },
+                        reading, true, null, false, limited));
+                    shortPages.Add(PanelLayout.Build(quota, reading, true, null, false,
+                        new UpdateState(UpdateStage.NetworkError, release)
+                        {
+                            Access = new(true, UpdateChannel.GitHubPersonal, Fallback: UpdateQueryFailure.Unreadable)
+                        }));
+                    foreach (var issue in new[] { InstallIssue.Translocated, InstallIssue.Location })
+                        pages.Add(PanelLayout.Build(quota, reading, true, null, false,
+                            new UpdateState(UpdateStage.Downloaded, release, Issue: issue)));
+                    foreach (var issue in new[] { InstallIssue.LaunchTimeout, InstallIssue.Connection,
+                        InstallIssue.Identity, InstallIssue.Translocated, InstallIssue.Location })
+                        pages.Add(PanelLayout.Build(quota, reading, true, null, false,
+                            new UpdateState(UpdateStage.ManualInstall, release, Issue: issue)));
+                    foreach (var stage in new[] { UpdateStage.NetworkError, UpdateStage.SaveFailed,
+                        UpdateStage.Downloaded, UpdateStage.VerifyingPackage,
+                        UpdateStage.Installing, UpdateStage.ManualInstall,
                         UpdateStage.RecoveryRequired, UpdateStage.VerificationFailed })
                         pages.Add(PanelLayout.Build(quota, reading, true, null, false,
                             new UpdateState(stage, release, Issue: InstallIssue.Launch)));
@@ -153,8 +198,8 @@ internal static class PopoverCheck
             }
             finally
             {
-                CultureInfo.CurrentUICulture = previousCulture;
                 Strings.Current.SetCulture(previousStrings);
+                CultureInfo.CurrentUICulture = previousCulture;
             }
             pages.Add(weekly);
 
@@ -166,24 +211,23 @@ internal static class PopoverCheck
                 return GetRect(host, "frame");
             }
 
-            panel.Display(weekly);
+            panel.DisplayFullPage(weekly);
             ShowPopover(panel.Popover, button);
             var initial = Measure();
             Console.WriteLine($"AppKit initial content frame: {initial}");
             Assert.Equal((PanelLayout.Width, weekly.Height), ((int)initial.Width, (int)initial.Height));
             credits.Run(panel, host, quota, reading, Measure);
-            CheckTokenActivity(panel, host, quota, reading, Measure);
+            CheckTokenActivity(panel, quota, reading, Measure);
             nint downloadPage = 0;
             nint sessionPage = 0;
             var moduleButtons = new Dictionary<int, nint>();
             foreach (var layout in pages)
             {
                 if (!layout.Parts.Any(part => part is PluginSwitch)) moduleButtons.Clear();
-                panel.Display(layout);
+                var page = panel.DisplayFullPage(layout);
                 var current = Measure();
                 Console.WriteLine($"Content frame after redraw: {current}");
                 Assert.Equal(new Rect(initial.X, initial.Y, PanelLayout.Width, layout.Height), current);
-                var page = Get(Get(host, "subviews"), "lastObject");
                 if (layout == progress) downloadPage = page;
                 if (layout == advanced) Assert.Equal(downloadPage, page);
                 if (layout == first) sessionPage = page;
@@ -196,16 +240,11 @@ internal static class PopoverCheck
                     var child = Get(children, "objectAtIndex:", i);
                     switch (layout.Parts[i])
                     {
-                        case Caption { Style: LabelStyle.Hint } hint when layout.Parts.Any(p => p is PluginSwitch):
-                            var wrapped = CellSize(Get(child, "cell"), Sel("cellSizeForBounds:"),
-                                new Rect(0, 0, hint.Bounds.Width, 1000));
-                            Assert.InRange(wrapped.Y, 1, hint.Bounds.Height);
-                            break;
                         case PluginSwitch module:
                             Assert.Equal(Sel("togglePlugin:"), Get(child, "action"));
                             Assert.Equal(module.Name, Managed(Get(child, "title")));
                             Assert.Equal(module.Checked, Get(child, "state") == 1);
-                            Assert.True(ReadSize(child, Sel("intrinsicContentSize")).X <= module.Bounds.Width);
+                            Assert.True(IntrinsicSize(child).X <= module.Bounds.Width);
                             if (!moduleButtons.TryAdd(module.Id, child)) Assert.Equal(moduleButtons[module.Id], child);
                             clicked = null;
                             Send(child, "performClick:", 0);
@@ -213,13 +252,13 @@ internal static class PopoverCheck
                             // The next layout must update the checkbox independently of this click.
                             Send(child, "setState:", module.Checked ? 1 : 0);
                             break;
-                        case Caption { Style: LabelStyle.Progress } label:
-                            Assert.Equal(label.Value, Managed(Get(child, "stringValue")));
-                            break;
                         case Caption { Style: LabelStyle.Session } title:
                             Assert.Equal(title.Value, Managed(Get(child, "stringValue")));
                             Assert.Equal(title.Value, Managed(Get(child, "toolTip")));
                             Assert.Equal(4, (int)Get(child, "lineBreakMode"));
+                            break;
+                        case Caption caption:
+                            NativeViewportChecks.CheckCaption(child, caption);
                             break;
                         case SessionDot:
                             Assert.NotEqual(0, Get(Get(child, "layer"), "backgroundColor"));
@@ -228,24 +267,44 @@ internal static class PopoverCheck
                             Assert.Equal((int)nav.Action, (int)Get(child, "tag"));
                             Assert.Equal(nav.Enabled, Flag(child, "isEnabled"));
                             break;
-                        case Control { Action: Command.CheckOnLaunch } toggle:
+                        case Control { Action: Command.CheckOnLaunch or Command.EnableLogin or Command.DisableLogin,
+                            Checked: not null } toggle:
                             Assert.Equal(toggle.Checked == true, Get(child, "state") == 1);
                             Assert.Equal(toggle.Enabled, Flag(child, "isEnabled"));
-                            Assert.True(ReadSize(child, Sel("intrinsicContentSize")).X <= toggle.Bounds.Width,
+                            Assert.True(IntrinsicSize(child).X <= toggle.Bounds.Width,
                                 $"Checkbox label does not fit: {toggle.Name}");
                             break;
                         case ChannelPicker picker:
                             Assert.Equal(picker.Enabled, Flag(child, "isEnabled"));
                             Assert.Equal(picker.Personal ? 1 : 0, (int)Get(child, "indexOfSelectedItem"));
                             break;
-                        case Control { Symbol: null, Action: Command.Settings or Command.PluginSettings or
-                            Command.RestartUpdate or Command.ShowInFinder or Command.Download or Command.BrowserDownload
-                            or Command.ActivitySettings or Command.ActivityBack or Command.CheckActivity or Command.ToggleActivity
-                            or Command.PreviewHooks or Command.PreviewRemoval or Command.ApplyHooks or Command.CancelHooks } action:
+                        case GeneralPicker general:
+                            Assert.Equal(general, panel.CurrentPart(child));
+                            Assert.True(Flag(child, "isKindOfClass:", Class("NSPopUpButton")));
+                            Assert.Equal(general.Label, Managed(Get(child, "accessibilityLabel")));
+                            Assert.Equal(general.Enabled, Flag(child, "isEnabled"));
+                            Assert.Equal(general.Selected, (int)Get(Get(child, "selectedItem"), "tag"));
+                            Assert.Equal(general.Choices.Length, (int)Get(child, "numberOfItems"));
+                            Assert.Equal(Sel("selectGeneral:"), Get(child, "action"));
+                            foreach (var choice in general.Choices)
+                            {
+                                Assert.True(Flag(child, "selectItemWithTag:", choice.Value));
+                                Assert.Equal(choice.Title, Managed(Get(Get(child, "selectedItem"), "title")));
+                                var size = IntrinsicSize(child);
+                                Assert.True(size.X <= general.Bounds.Width && size.Y <= general.Bounds.Height,
+                                    $"{general.Option} choice '{choice.Title}' needs {size} in {general.Bounds}");
+                                if (!general.Enabled) continue;
+                                selected = null;
+                                Send(Get(child, "target"), "selectGeneral:", child);
+                                Assert.Equal((general.Option, choice.Value), selected);
+                            }
+                            Flag(child, "selectItemWithTag:", general.Selected);
+                            break;
+                        case Control { Symbol: null } action:
                             Assert.Equal(action.Name, Managed(Get(child, "title")));
                             Assert.Equal((int)action.Action, (int)Get(child, "tag"));
                             Assert.Equal(action.Enabled, Flag(child, "isEnabled"));
-                            Assert.True(ReadSize(child, Sel("intrinsicContentSize")).X <= action.Bounds.Width,
+                            Assert.True(IntrinsicSize(child).X <= action.Bounds.Width,
                                 $"Button label does not fit: {action.Name}");
                             break;
                         case Control { Badge: true }:
@@ -264,11 +323,12 @@ internal static class PopoverCheck
                     }
                 }
             }
-            panel.Display(tick);
+            NativeViewportChecks.Run(panel, Measure, shortPages);
+            panel.DisplayFullPage(tick);
             panel.Close();
             panel.Clear();
             Assert.Equal(0, (int)Get(Get(host, "subviews"), "count"));
-            panel.Display(weekly);
+            panel.DisplayFullPage(weekly);
             ShowPopover(panel.Popover, button);
             Assert.Equal(initial, Measure());
             panel.Close();
@@ -282,7 +342,7 @@ internal static class PopoverCheck
         return Task.FromResult(0);
     }
 
-    private static void CheckTokenActivity(NativePanel panel, nint host, QuotaPanel quota, Reading reading,
+    private static void CheckTokenActivity(NativePanel panel, QuotaPanel quota, Reading reading,
         Func<Rect> measure)
     {
         var previous = Strings.Current.Culture;
@@ -293,15 +353,14 @@ internal static class PopoverCheck
         {
             foreach (var language in new[] { "en-US", "zh-CN" })
             {
-                Strings.Current.SetCulture(CultureInfo.GetCultureInfo(language));
+                MacLocalization.Apply(CultureInfo.GetCultureInfo(language), Strings.Current.WindowsRegionalCulture);
                 var selection = new TokenSelection();
                 nint Display(QuotaPanel view, TokenHistory history, bool refreshing = false)
                 {
                     var layout = PanelLayout.Build(view, reading with { Refreshing = refreshing },
                         false, null, false, tokens: (history, selection));
-                    panel.Display(layout);
+                    var page = panel.DisplayFullPage(layout);
                     Assert.Equal(layout.Height, (int)measure().Height);
-                    var page = Get(Get(host, "subviews"), "lastObject");
                     int button = layout.Parts.FindIndex(part => part is Control { Action: Command.Refresh });
                     Assert.Equal(!refreshing, Flag(Get(Get(page, "subviews"), "objectAtIndex:", button), "isEnabled"));
                     int index = layout.Parts.FindIndex(part => part is TokenPanel);
@@ -320,7 +379,7 @@ internal static class PopoverCheck
                 Assert.Equal(child, Display(tick, nextDay));
                 Assert.Equal(13, selection.Index(nextDay));
                 NativeTokenPanelChecks.Check(child);
-                panel.Display(PanelLayout.Build(quota, reading, false, null, false));
+                panel.DisplayFullPage(PanelLayout.Build(quota, reading, false, null, false));
             }
         }
         finally { Strings.Current.SetCulture(previous); }
@@ -346,7 +405,7 @@ internal static class PopoverCheck
         }
     }
 
-    private static void CheckChannelControls(NativePanel panel, nint host, QuotaPanel quota, Reading reading, bool chinese)
+    private static void CheckChannelControls(NativePanel panel, QuotaPanel quota, Reading reading, bool chinese)
     {
         foreach (var access in new[] { new UpdateAccess(false, UpdateChannel.GitHubAnonymous),
             new UpdateAccess(true, UpdateChannel.GitHubAnonymous),
@@ -357,13 +416,12 @@ internal static class PopoverCheck
             var picker = Assert.Single(layout.Parts.OfType<ChannelPicker>());
             bool personal = access.Preferred == UpdateChannel.GitHubPersonal;
             var preferred = personal ? ChannelAction.Personal : ChannelAction.Anonymous;
-            panel.Display(layout);
-            var page = Get(Get(host, "subviews"), "lastObject");
+            var page = panel.DisplayFullPage(layout);
             var button = Get(Get(page, "subviews"), "objectAtIndex:", layout.Parts.IndexOf(picker));
             Assert.True(Flag(button, "isKindOfClass:", Class("NSPopUpButton")));
             Assert.Equal(Sel("selectChannel:"), Get(button, "action"));
             Assert.Equal(chinese ? "更新渠道" : "Update channel", Managed(Get(button, "accessibilityLabel")));
-            var size = ReadSize(button, Sel("intrinsicContentSize"));
+            var size = IntrinsicSize(button);
             Assert.True(size.X <= picker.Bounds.Width && size.Y <= picker.Bounds.Height,
                 $"Channel picker does not fit: {size} in {picker.Bounds}");
             Assert.Equal(access.HasToken ? 5 : 2, (int)Get(button, "numberOfItems"));

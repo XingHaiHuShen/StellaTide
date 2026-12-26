@@ -243,7 +243,7 @@ public sealed class TokenPanelTests
         Assert.Equal("92", plugins.Tokens(Now)!.Value.History.Metrics[0].Value);
     }
 
-    private sealed class Source(bool account, Task? stop = null) : IDataSource<TokenActivitySummary?>
+    internal sealed class Source(bool account, Task? stop = null) : IDataSource<TokenActivitySummary?>
     {
         private Action<TokenActivitySummary?>? _publish;
         internal bool Account { get; } = account;

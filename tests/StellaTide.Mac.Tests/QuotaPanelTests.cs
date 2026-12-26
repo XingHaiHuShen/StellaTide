@@ -82,13 +82,34 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
             Assert.Equal((panel.Title, panel.Tooltip, panel.Selected), (hidden.Title, hidden.Tooltip, hidden.Selected));
             Assert.Equal(panel.Options, hidden.Options);
             var after = PanelLayout.Build(hidden, reading, true, null, false);
-            Assert.Equal(lowest, Button(after, Command.Lowest).Name);
+            Assert.Equal(language == "zh-CN" ? "通用" : "General", Button(after, Command.GeneralSettings).Name);
+            Assert.Contains(after.Parts.OfType<Caption>(), label => label.Value == lowest);
             Assert.Equal(settings.Parts, after.Parts);
         }
         finally
         {
             CultureInfo.CurrentUICulture = previous;
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BothActivityEntriesManageOneListenerOutsideTheModuleMask(bool enabled)
+    {
+        var monitor = new MacActivityController(_ => throw new InvalidOperationException("Unexpected setup check"));
+        await using var plugins = new MacPanelPlugins(7, _ => Assert.Fail(), _ => Assert.Fail(), monitor);
+        var state = new MacActivityState(enabled);
+        var reading = Read(Week);
+        var settings = PanelLayout.Build(Home(reading, MenuMode.Weekly), reading, true, null, false, activity: state);
+        var page = PluginSettingsPanel.Build(plugins.Catalog, false, state);
+        CheckBounds(page);
+        Assert.Equal(Button(settings, Command.ActivitySettings).Name, Button(page, Command.ActivitySettings).Name);
+        Assert.True(Button(page, Command.ActivitySettings).Enabled);
+        Assert.False(Button(PluginSettingsPanel.Build(plugins.Catalog, true, state), Command.ActivitySettings).Enabled);
+        Assert.All(page.Parts.OfType<PluginSwitch>(), option => Assert.False(option.Checked));
+        Assert.Equal(3, page.Parts.OfType<PluginSwitch>().Count());
+        Assert.Equal(7, plugins.Catalog.Selection.DisabledMask);
     }
 
     [Fact]
@@ -285,16 +306,20 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     public void WeeklyOnlyHidesTheFiveHourChoiceAndFallsBackToTheActualWindow()
     {
         var reading = Read(Week with { UsedPercent = 0 });
-        var panel = Home(reading, MenuMode.FiveHours);
+        var saved = MacGeneralPreferences.Load(key => key == "MenuDisplayMode" ? (int)MenuMode.FiveHours : 0);
+        var panel = Home(reading, saved.Mode);
         Assert.Equal("100%", panel.Title);
         Assert.Equal(MenuMode.Weekly, panel.Selected);
         Assert.NotNull(panel.Rows);
         Assert.Single(panel.Rows);
-        var settings = PanelLayout.Build(panel, reading, true, null, false);
-        var choices = settings.Parts.OfType<Control>().Where(control => control.Checked.HasValue &&
-            control.Action != Command.CheckOnLaunch);
-        Assert.Equal([Command.Weekly, Command.Icon], choices.Select(control => control.Action));
-        Assert.Equal(Command.Weekly, Assert.Single(choices, control => control.Checked == true).Action);
+        var settings = GeneralSettingsPanel.Build(panel, saved, new(), false);
+        var picker = Assert.Single(settings.Parts.OfType<GeneralPicker>(), x => x.Option == GeneralOption.Quota);
+        Assert.Equal([MenuMode.Weekly, MenuMode.Icon], picker.Choices.Select(choice => (MenuMode)choice.Value));
+        Assert.Equal((int)MenuMode.Weekly, picker.Selected);
+
+        var restored = Home(Read(Week, Five), saved.Mode);
+        Assert.Equal(MenuMode.FiveHours, restored.Selected);
+        Assert.Equal("72%", restored.Title);
     }
 
     [Fact]

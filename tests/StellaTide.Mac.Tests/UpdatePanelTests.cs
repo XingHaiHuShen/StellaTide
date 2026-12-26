@@ -74,7 +74,7 @@ public sealed class UpdatePanelTests
             var layout = Build(new(stage, Offer));
             var disabled = stage is UpdateStage.Checking or UpdateStage.VerifyingToken or UpdateStage.RemovingToken
                 or UpdateStage.Downloading or UpdateStage.Downloaded or UpdateStage.Installing or UpdateStage.Installed
-                or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired;
+                or UpdateStage.VerifyingPackage or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired;
             Assert.Equal(!disabled, Assert.Single(layout.Parts.OfType<ChannelPicker>()).Enabled);
             if (stage is UpdateStage.VerifyingToken or UpdateStage.RemovingToken)
             {
@@ -260,5 +260,38 @@ public sealed class UpdatePanelTests
             if (hasOffer) Assert.True(Assert.Single(layout.Parts.OfType<ScrollText>()).Bounds.Height >= 40);
             CheckBounds(layout);
         }
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "隔离", "校验", "已恢复")]
+    [InlineData("en-US", "isolated", "Verify", "restored")]
+    public void FinderPreflightAndHandoffFailuresAreActionable(string language, string isolated,
+        string verify, string restored)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            foreach (var issue in new[] { InstallIssue.Translocated, InstallIssue.Location })
+            {
+                var ready = Build(new(UpdateStage.Downloaded, Offer, Issue: issue));
+                Assert.Contains(verify, Button(ready, Command.ShowInFinder).Name);
+                Assert.DoesNotContain(ready.Parts.OfType<Control>(), b => b.Action == Command.RestartUpdate);
+                var reason = Assert.Single(ready.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning);
+                Assert.Equal(issue == InstallIssue.Translocated, reason.Value.Contains(isolated, StringComparison.Ordinal));
+                CheckBounds(ready);
+            }
+            var warnings = new HashSet<string>();
+            foreach (var issue in new[] { InstallIssue.LaunchTimeout, InstallIssue.Connection, InstallIssue.Identity })
+            {
+                var failed = Build(new(UpdateStage.ManualInstall, Offer, Issue: issue));
+                var reason = Assert.Single(failed.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning);
+                Assert.Contains(restored, reason.Value);
+                Assert.True(warnings.Add(reason.Value));
+                Assert.True(Button(failed, Command.ShowInFinder).Enabled);
+                CheckBounds(failed);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
     }
 }

@@ -13,6 +13,9 @@
     <ProjectReference Include="../StellaTide.Core/StellaTide.Core.csproj" />
     <!-- CLI discovery and launch policy are specific to the two Mac hosts. -->
     <Compile Include="$(MacCheck)/CliLocator.cs;$(MacCheck)/CodexProbe.cs;$(MacCheck)/CheckReport.cs" LinkBase="Infrastructure/MacCheck" />
+    <!-- Use the shared translation even when the single-file host cannot resolve its satellite. -->
+    <EmbeddedResource Include="../StellaTide.Core/Resources/Strings.zh-CN.resx"
+                      WithCulture="false" LogicalName="StellaTide.Mac.SimplifiedChinese.resources" />
     <EmbeddedResource Include="../../assets/brand/tray/StellaTide-on-light.ico" LogicalName="StellaTide.Template.ico" />
     <EmbeddedResource Include="../../assets/brand/StellaTide.ico" LogicalName="StellaTide.Icon.ico" />
   </ItemGroup>
