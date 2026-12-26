@@ -44,9 +44,16 @@ the same switch identities, shared subscriptions and shutdown rules. Keep
 them in [Core](../src/StellaTide.Core/Application/Plugins/) under [D14](#d14-share-rules-in-one-net-library).
 Each host registers only the sections it implements and owns the native
 controls and local preferences. Both hosts share the shell's quota feed
-between Overview and Credits & Limits. Only Token Activity starts optional
-workers. On Mac, binding the details to the same snapshot prevents an old
-account's data from being paired with a later quota response.
+between Overview and Credits & Limits. Of the home sections, only Token
+Activity starts optional workers. On Mac, binding the details to the same
+snapshot prevents an old account's data from being paired with a later
+quota response.
+
+Use a separate lifecycle in the same catalog for [session monitoring](#d16-keep-one-session-indicator-across-both-desktops).
+It runs with the panel closed and owns long-lived connections and trusted
+hooks. A default-on section bit would turn on monitoring for Mac users who
+never selected it. Keep each platform's existing default and save an
+explicit monitoring choice independently of the three home sections.
 
 The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
 exercises the same contract with a source unrelated to Codex. Revisit the
@@ -148,12 +155,17 @@ Mac separates [display details](../src/StellaTide.Core/Domain/CreditDetails.cs)
 from [verified candidates](../src/StellaTide.Core/Domain/ResetCreditSelection.cs).
 Two cards may expire at the same instant. A date or row number cannot identify
 one. Keep the confirmation bound to its account and selection, and use the
-same short-lived connection for its fresh read and write. A new connection
-could pick up a different login.
+same connection for its fresh read and write. A new connection could pick
+up a different login before the next quota response identifies the switch.
+Windows borrows the verified connection once. Mac keeps a dedicated one
+open only for the operation.
 
-Both apps share the scheduler and confirmation rules. The Mac journal can
-reserve the retry budget before sending because it starts with a new format.
-Windows must also recognize pending requests from existing installations.
+Both apps reserve an automatic attempt in the local journal before sending.
+An interrupted write can consume a retry, but a restart cannot grant more
+attempts. On Windows an older pending automatic key with no attempt count
+proves at least one reservation. Count it once and preserve the original
+retry eligibility because its submission time is unknown. A legacy manual
+key alone does not consume an automatic attempt.
 Each host protects its own device. A local lock cannot coordinate two
 devices signed in to the same account, so advise enabling only one.
 
@@ -263,6 +275,16 @@ exchange to the known bundle layout and a writable local installation.
 Keep quarantine and [manual recovery](../src/StellaTide.Mac/README.md#if-an-update-fails)
 for OS policy, unsupported locations and interrupted updates.
 
+App Translocation can change the running path even after the ZIP and
+signature checks pass. Compare the actual executable path and version,
+then require another AppKit response before transferring reset permissions.
+An ordinary second launch exits. An update candidate holds the same menu
+lease but stays hidden until acceptance. Keep the last installer reply as
+the commit point. Waiting for a further reply after starting services risks
+rolling back an already active replacement. A normal quit during that
+decision is deferred within the candidate's connection deadline. Force
+quit and power loss still require [manual recovery](../src/StellaTide.Mac/README.md#if-an-update-fails).
+
 [Sparkle](https://sparkle-project.org/documentation/) supports ad hoc
 apps with dedicated EdDSA keys. It would add a framework, a separate
 appcast and a release signing key lifecycle. The [2.11.0 installer](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Autoupdate/AppInstaller.m#L838-L856)
@@ -312,6 +334,15 @@ WPF and AppKit own drawing, native accessibility and their idle icons.
 The same monitor reconciles turns and receipts, so fixes for missed log
 events and side chats apply to both hosts.
 
+The session listener outlives the panel. Its preference, trust checks, waits
+and read receipts must stay independent of home module visibility. Keep
+the original settings entry and route the plugin entry to the same page.
+Turning off the listener preserves reviewed commands and unread outcomes.
+Removing commands remains a separate previewed change. A delayed
+Stop may belong to an earlier turn. Keep the existing reminder until a
+lookup establishes the order. A locked reminder file can delay that same
+decision, so merge on recovery instead of saving over an unread snapshot.
+
 Mac hooks invoke the installed app in a short-lived mode. A private Unix
 socket avoids a shell dependency, a second binary and persistent event
 queues. A closed app can miss a transient approval request. Use trusted
@@ -326,3 +357,22 @@ Moving an entry can transfer a disabled setting to another command. Update
 Mac commands in place. Leave an empty group when removing it would shift
 later handlers. [Regression tests](../tests/StellaTide.Mac.Tests/MacActivityHooksTests.cs)
 cover these cases and changes between review and confirmation.
+
+## D17. Share display choices and defer system preferences to each host
+
+Use [General](ARCHITECTURE.md#general-settings) on both desktops. Only
+an explicit selection changes the preferred quota window. A temporary
+weekly-only response may reflect an account switch, so reevaluate the
+original choice on every reading. Keep Windows layout and accent controls
+and the Mac icon-only choice with their native hosts.
+
+Language and local time can follow different system preferences. Reuse
+the same English and Simplified Chinese sources and format cached values
+again on changes. Embed the Chinese resource in the Mac single-file app
+so it remains available when satellite resolution fails. Check both
+languages on the extracted, signed preview.
+
+Windows keeps its current-user startup entry. On Mac, use the system's
+main app login service. Reading its status after a change or a return from
+System Settings respects approval and revocation. A local on/off flag
+could misreport either and trigger unwanted registration on restart.

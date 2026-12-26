@@ -15,9 +15,9 @@ See [decisions](DECISIONS.md) before removing a safeguard.
 | `Update failed · last reading` | Compare the last successful time with the latest log entry. | Check connectivity and the child process's proxy settings, then select **Refresh**. |
 | A reset time passed but the percentage did not change | Check whether Codex has returned a new reset deadline. | Allow the [deadline checks](#usage-refresh) to run. **Refresh** requests a reading without spending a reset. |
 | Today's bar is missing or looks low | Check **Settings → Plugins → Modules**. On Windows, hover for the source. On Mac, select a day for the count. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
-| No running dot | Check hook status, trust and the Codex home used by each client. | Follow the [hook checks](ACTIVITY_DOTS.md#troubleshooting). A successful quota read says nothing about hook delivery. |
-| A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](https://github.com/XingHaiHuShen/StellaTide-Bridge#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
-| Update check fails | Check the [channel and retry time](USAGE.md#update-channel). | Distinguish a quota limit from an unreadable or rejected token. A download failure is a separate stage. |
+| No running dot | Check the session monitoring switch under Plugins, hook status, trust and the Codex home used by each client. | Follow the [Windows hook checks](ACTIVITY_DOTS.md#troubleshooting) or open [Session activity on Mac](../src/StellaTide.Mac/README.md#session-activity). A successful quota read says nothing about hook delivery. |
+| A green or red dot remains | On Windows, hover over the panel dot. On Mac, click the menu bar item and find the session in the list. | Open the latest reply in the corresponding client and check whether Codex supplied a read receipt. For Claudian on Windows, also check [Bridge status](https://github.com/XingHaiHuShen/StellaTide-Bridge#troubleshooting). |
+| Update check fails | Check the channel and retry time on [Windows](USAGE.md#update-channel) or [Mac](../src/StellaTide.Mac/README.md#update-channel). | Distinguish a quota limit from an unreadable or rejected token. A download failure is a separate stage. |
 
 ### Read-only diagnostics
 
@@ -136,7 +136,8 @@ The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
 It also checks the [menu image](../tests/StellaTide.Mac.Tests/MenuActivityIconTests.cs),
-all three module switches, native checkbox actions, the shortest home panel,
+all three home module switches, both monitoring entries, the General pickers,
+native checkbox actions, [short and scrolling layouts](../tests/StellaTide.Mac.Tests/NativeViewportChecks.cs),
 [credit navigation, reset buttons and confirmation defaults](../tests/StellaTide.Mac.Tests/NativeCreditsChecks.cs),
 [bilingual token chart](../tests/StellaTide.Mac.Tests/NativeTokenPanelChecks.cs),
 session paging, title changes without replacing the focused page, clearing
@@ -153,8 +154,10 @@ The [upgrade check](../tests/StellaTide.Mac.Tests/MacUpgradeCheck.cs)
 uses two temporary copies of that build to test signatures, exchange and
 rollback with simulated launch decisions. The runner separately
 [starts the extracted app](../tests/mac_preview_startup.py) against a
-synthetic CLI with startup update checks disabled. It tests normal launch,
-acceptance, rejection and timeout. Only normal or accepted launches may
+synthetic CLI with startup update checks disabled. It checks both languages
+with `--check-localization`, starts a second ordinary copy and exercises
+acceptance by current and previous installers, rejection before and after
+readiness and timeout. Only normal or accepted launches may
 query quota and token history. These use separate CLI processes. With the
 Token Activity switch off, expect quota alone. The same script invokes all five hook events with a disposable
 home. Check that only four metadata fields cross the socket, a permission
@@ -162,7 +165,7 @@ request produces no output and hook mode opens no CLI. With all five hooks
 trusted in the synthetic CLI, follow one running turn through `Stop`, verify
 the private unread reminder, then confirm a matching read clears it while
 quota queries still work. A final runner-only check uses LaunchServices on
-the local build and declines handoff after the app responds with its identity.
+the local build and declines handoff after the hidden candidate confirms readiness.
 Verify cross-version launch of an Internet download and Gatekeeper separately.
 The trial has an ad hoc signature without Developer ID or notarization.
 
@@ -170,11 +173,27 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 
 - Double-click the app in Finder. Compare CLI discovery and the returned
   windows with the Terminal probe. Check path selection and automatic
-  discovery. A weekly-only response should offer weekly and icon modes.
+  discovery. Select the 5-hour window. A weekly-only response should offer
+  weekly and icon modes. Restore the original windows and expect the 5-hour
+  display again, even after a restart.
 - Check the popover placement on first open, after 30 seconds, after a refresh
   and after returning from settings. The bar should retain equal side margins.
   Check both appearances, reopening when the menu bar is crowded, and the
   saved mode after relaunch.
+- Open [General](../src/StellaTide.Mac/README.md#general-settings). Change the
+  theme and system appearance independently. Move the menu bar to a smaller
+  screen at a different scale. Check scrolling, keyboard focus, VoiceOver,
+  Increase Contrast, and that the status image follows the menu bar.
+  Switch between Chinese, English and System. Verify reset and refresh times,
+  weekly margin, Token Activity totals, durations, streaks, session details
+  and update notes. Change the regional clock and both manual time formats.
+  Preserve the selected day and avoid a new CLI read for display changes.
+- With a disposable user and a stable installation, verify that a fresh
+  launch does not request login startup. In General, register, cancel a
+  pending request, approve or revoke it in System Settings, then check
+  StellaTide's displayed status after returning. Sign in again, confirm
+  one menu and remove the login item. Repeat after replacement and check
+  that a translocated app cannot register.
 - In **Settings → Plugins → Modules**, turn off **Overview** and return with
   **Back → Done**. Verify the menu quota, session paging, refresh and offline
   warnings still work. Relaunch with the module off, then enable it. Check
@@ -210,10 +229,14 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   wake refresh, reset timing and idle impact with the popover closed.
   Quit during a read and check that the spawned CLI exits.
 - Use a disposable Codex profile for [session setup](../src/StellaTide.Mac/README.md#session-activity).
-  Verify default off, cancel a preview and compare the unchanged file.
+  Follow both the main settings and Plugins entries to the same page.
+  Check Back returns to the opening page. Verify default off, cancel a
+  preview and compare the unchanged file.
   Confirm installation, then check that monitoring waits for the fifth
   trusted command. Revoke trust, switch CLI and turn monitoring off before
-  quitting. Confirm that reopening respects the switch. Review removal and
+  quitting. Confirm that reopening respects the switch. While disabled,
+  expect no listener, log recovery or title lookups. Keep hooks and an unread
+  result intact. Re-enable and verify trust again. Review removal and
   compare the indices of unrelated handlers. Keep all real configurations private.
 - Check a mixed group with one approval, one question and running turns.
   Try both appearances, Reduce Motion, quota and icon-only modes, and pages
@@ -236,10 +259,13 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 - From an older preview with updates, disable startup checks and relaunch.
   Confirm a manual check shows the gear dot and the selected language's
   notes. Re-enable startup checks and relaunch. Cancel a download, retry
-  and verify that existing downloads survive. Expect **Restart & Update**
-  alone after verification. Leave the app running until clicked. From a
-  writable folder, check the system prompt, new version, single status
-  item, retained preferences, quota refresh and absence of a dot.
+  and verify that existing downloads survive. With a writable installation,
+  expect **Restart & Update** alone after verification. Leave the app
+  running until clicked. Check the system prompt, new version, single status
+  item, retained preferences, quota refresh and absence of an update dot.
+  Repeat with a second ordinary launch, and a normal quit between readiness
+  and acceptance. The pending quit must complete after the decision or the
+  candidate timeout, without a second listener or background worker.
 - If a check succeeds but the ZIP stalls, record the two versions, last
   progress and message. The check uses `api.github.com`. The ZIP uses
   `github.com` and may redirect to `release-assets.githubusercontent.com`
@@ -249,8 +275,13 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   simulate interrupted streams, fresh redirects, range validation and
   whole-file integrity. The Codex diagnostic does not test GitHub.
 - On a disposable copy, decline launch if prompted. Check the old app is
-  back in place and still running. Verify **Show in Finder** reveals the
-  ZIP after rollback or a read-only install. Alter a test ZIP before
+  back in place and still running. Verify **Show in Finder** rechecks the
+  ZIP after rollback. Read-only and `AppTranslocation` launches should
+  offer **Verify & Reveal** directly after download. Change permissions
+  between download and restart and confirm the same fallback before handoff.
+  Follow [manual replacement in Finder](../src/StellaTide.Mac/README.md#if-an-update-fails).
+  Keep Gatekeeper enabled. After relaunch, check for one menu bar item and
+  verify the installed version under **Software update**. Alter a test ZIP before
   restarting and check that verification failure offers a fresh download
   without launching anything. Keep both copies if recovery is uncertain.
 
@@ -263,14 +294,19 @@ Record the failure, evidence and exit check for each new risk. Keep IDs stable
 and retire fixed items to their regression tests. Check tags separately to
 determine which changes shipped.
 
-No open items. The regression checks below record the conditions for reopening one.
+| Open item | Evidence and exit check |
+| --- | --- |
+| TD-009 · Mac update handoff | A system launch block and App Translocation preceded a rollback after 90 seconds. [Location checks](../tests/StellaTide.Mac.Tests/MacUpdateInstallerTests.cs), [readiness and deferred quit](../tests/StellaTide.Mac.Tests/MacRelaunchTests.cs) and [single-instance checks](../tests/StellaTide.Mac.Tests/MacMenuInstanceTests.cs) now cover the local paths. Retire after the Apple silicon checks above pass for a quarantined cross-version download, a second launch, successful handoff and recovery. Verify the installed version and one active menu with Gatekeeper enabled. |
+| TD-010 · Mac display language | Missing satellite resources reproduce the English labels on a Chinese panel. The Mac host now embeds the shared Chinese resources. Retire after [signed startup](../tests/mac_preview_startup.py) and a clean Apple silicon installation both show the expected reset times, margin, totals, durations and day counts in each language. |
+
+The regression checks below record the conditions for reopening a retired item.
 
 | Retired item | Regression check |
 | --- | --- |
-| TD-001 · Overlapping resets | [Restart with pending and completed credits](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Preserve the original key and keep an independent window 60 seconds later. |
+| TD-001 · Overlapping resets | [Restart with pending and completed credits](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Lock the journal during startup or a late write. Check [slow failures and retry limits](../tests/StellaTide.Core.Tests/ResetAttemptJournalTests.cs). Preserve the original key and keep an independent window 60 seconds later. |
 | TD-002 · Revoking automatic use | [Stop without a clean exit](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) and [lock the preferences file](../tests/StellaTide.Tests/AutoResetPreferenceStoreTests.cs). Check the other account separately. |
-| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Expect zero requests. |
-| TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
+| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). [Invalidate the selected card or quota](../tests/StellaTide.Tests/WindowsResetValidationTests.cs) or [reconnect before the write](../tests/StellaTide.Tests/WindowsResetConnectionRaceTests.cs). Expect zero reset requests. |
+| TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and mismatched fingerprints in either startup order. Retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
 | TD-007 · Equal-stamp log rewrites | [Rewrite a closed log outside all three samples](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) at the same length and restore all three timestamps. Restart must count the edit while reusing an unchanged file larger than one pass. Check [missing revision support](#rebuilding-local-counts) separately. |
@@ -417,7 +453,11 @@ logs, change account totals or clear session reminders.
 
 ## Lifecycle delivery
 
-The four lifecycle hooks (`UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd`)
+Check the Windows session monitoring switch before investigating delivery.
+The default is on when `session-activity.txt` is absent. Disabling monitoring
+stops the widget's activity workers. Installed Codex commands can still run
+and write their last event. The four lifecycle hooks
+(`UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd`)
 retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
 `PermissionRequest` only signals a live approval request. Review trusted
 commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
@@ -460,6 +500,20 @@ launches the executable from a regular folder and a temporary ZIP location on
 a clean runner, and uploads the portable build as a workflow artifact.
 For visual changes, run the app on Windows and check the affected layout, DPI,
 taskbar position and auto-hide behavior.
+
+In **General**, check the display choices and startup state in both languages
+and themes. With a synthetic CLI, exercise a weekly-only reading followed by
+both windows. The original limit must return unless the user chose another.
+Move the open Settings page between monitors with different scales and
+negative coordinates, then back. Check its height, focus and scroll position.
+On a short work area, scroll Compact to the second limit and reset time
+with and without visible scroll bars. Confirm the full height returns on
+the larger display.
+Use **Plugins → Integration → Manage** and **Run → Integration** to reach
+the same session switch. Expand hook details during a delayed start. Check
+the transition, failure and retry, including a locked preference file.
+Disable and re-enable with an unread result. Keep the commands, check that
+the listener stops, and verify trust before resuming log recovery.
 
 For the taskbar label, leave the widget running while switching between a
 full-screen app and a maximized window at different scales. Verify that only
@@ -517,16 +571,19 @@ untested paths separately. A passing connection check cannot replace a visit.
 
 To test distribution, first [build the portable ZIP](USAGE.md#build-a-portable-zip).
 For the x64 build, choose an existing empty folder or a separate StellaTide
-installation. Replace the placeholder with that folder. Exit any instance
-running from another directory first so it releases the single-instance lock.
+installation. Replace the placeholder with that folder. Close diagnostic
+windows and choose **Exit** from the tray menu before running the script.
+This releases the single-instance lock and saves automatic reset permissions.
 
 ```powershell
 .\scripts\install-local.ps1 -PublishDirectory .\artifacts\release\win-x64 -InstallDirectory "<install-folder>"
 ```
 
 The [installer](../scripts/install-local.ps1) backs up existing package files
-under `backup\` in the target folder, stops only the executable running from
-that path, installs the new files and starts the app. The optional `-UpdateHooks`
+under `backup\` in the target folder, installs the new files and starts the app.
+It forcibly stops any StellaTide process still running from the target path.
+If this happens, recheck [automatic resets](USAGE.md#auto-use-expiring-resets)
+for each affected account after launch. The optional `-UpdateHooks`
 switch also backs up an existing `hooks.json` and confirms the hook installation.
 Review changed commands separately in Codex with `/hooks`.
 
