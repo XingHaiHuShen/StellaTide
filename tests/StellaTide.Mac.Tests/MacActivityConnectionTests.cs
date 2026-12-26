@@ -14,7 +14,11 @@ public sealed class MacActivityConnectionTests
 {
     private const string Automatic = "/private/" + FakeCli.Marker + "/codex";
     private const string Selected = "/chosen path/bin/codex";
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(8);
+    // The outer guard must outlast a normal request (10 s). Only deliberately
+    // stalled clients use a shorter budget, still allowing the previous client's
+    // 3 s teardown and a cold process start on reconnect.
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(5);
 
     private static CliLocation Locate(string? path) =>
         new(path is null ? CliSource.Path : CliSource.Override, path ?? Automatic, path is null, false);
@@ -115,20 +119,24 @@ public sealed class MacActivityConnectionTests
     public async Task DisconnectAndTimeoutAllowTheNextCheckToReconnect(string mode)
     {
         int launches = 0;
+        var stalled = mode is "hold" or "init-timeout";
         await using var session = new MacActivityConnection(Locate, (_, _) =>
             Interlocked.Increment(ref launches) == 1
                 ? mode is "bad-init" or "init-timeout" ? FakeCli.Launch(mode) : Start(mode)
-                : Start(), requestTimeout: TimeSpan.FromSeconds(2));
+                : Start(), requestTimeout: stalled ? StallTimeout : null);
+        if (mode is "hold" or "close") await ProbeAsync(session);
         var turns = new CodexTurnCompletionReader(session);
         var failure = await Record.ExceptionAsync(() => turns.ReadStatusAsync(ThreadId, "turn", CancellationToken.None)
             .WaitAsync(Deadline));
-        if (mode is "hold" or "init-timeout")
+        if (stalled)
             Assert.Equal("Activity.TimedOut", Assert.IsType<TimeoutException>(failure).Message);
         else
-            Assert.IsType<InvalidOperationException>(failure);
+            Assert.Equal(mode == "bad-init" ? "Activity.InvalidReply" : "Activity.Disconnected",
+                Assert.IsType<InvalidOperationException>(failure).Message);
         Assert.Null(failure.InnerException);
         Assert.DoesNotContain(FakeCli.Marker, failure.ToString());
-        Assert.Equal(CodexTurnStatus.Completed, (await turns.ReadStatusAsync(ThreadId, "turn", CancellationToken.None)).Status);
+        var reconnected = await turns.ReadStatusAsync(ThreadId, "turn", CancellationToken.None).WaitAsync(Deadline);
+        Assert.Equal(CodexTurnStatus.Completed, reconnected.Status);
         Assert.Equal(2, launches);
     }
 
@@ -138,10 +146,14 @@ public sealed class MacActivityConnectionTests
         int launches = 0;
         await using var session = new MacActivityConnection(Locate, (_, _) =>
             Start(Interlocked.Increment(ref launches) == 1 ? "hold-trust" : "normal"),
-            requestTimeout: TimeSpan.FromSeconds(2));
-        await Assert.ThrowsAsync<TimeoutException>(() =>
-            session.RequestOptionalAsync("hooks/list", null, CancellationToken.None));
-        await session.RequestOptionalAsync("hooks/list", null, CancellationToken.None);
+            requestTimeout: StallTimeout);
+        // Complete the handshake first so a slow launch cannot satisfy the timeout assertion.
+        await session.RequestOptionalAsync("hooks/list", new { release = true }, CancellationToken.None).WaitAsync(Deadline);
+        var failure = await Assert.ThrowsAsync<TimeoutException>(() =>
+            session.RequestOptionalAsync("hooks/list", null, CancellationToken.None).WaitAsync(Deadline));
+        Assert.Equal("Activity.TimedOut", failure.Message);
+        var reply = await session.RequestOptionalAsync("hooks/list", null, CancellationToken.None).WaitAsync(Deadline);
+        Assert.Equal(0, reply.GetProperty("pending").GetInt32());
         Assert.Equal(2, launches);
     }
 

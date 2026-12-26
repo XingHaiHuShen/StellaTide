@@ -10,12 +10,12 @@ namespace StellaTide.Infrastructure.Codex;
 // A disposable index of completed rollouts. Cache keys never supply paths to open.
 internal sealed class LocalTokenUsageCache(string path)
 {
-    private const int FormatVersion = 1;
+    private const int FormatVersion = 2;
     private const int MaximumBytes = 4 * 1024 * 1024;
     internal const int MaximumEntries = 4096;
     private readonly string _path = Path.GetFullPath(path);
 
-    internal sealed record Entry(long Length, long Created, long Written, long Changed,
+    internal sealed record Entry(long Length, long Created, long Written, long Changed, byte[]? Revision,
         byte[] Sample, byte[] Baseline, Dictionary<DateOnly, long> Days);
 
     internal sealed record Snapshot(int Version, string Scope, DateOnly FirstDay, DateOnly LastDay,

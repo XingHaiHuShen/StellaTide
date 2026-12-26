@@ -7,7 +7,7 @@ using StellaTide.Infrastructure.Codex.Hooks;
 
 namespace StellaTide.Tests;
 
-public sealed class WindowsDiagnosticServiceTests : IDisposable
+public sealed class WindowsDiagnosticServiceTests(Xunit.Abstractions.ITestOutputHelper output) : IDisposable
 {
     private static readonly string[] Events = ["userPromptSubmit", "stop", "sessionEnd", "interrupt", "permissionRequest"];
     private const string Weekly = """
@@ -154,6 +154,8 @@ public sealed class WindowsDiagnosticServiceTests : IDisposable
         ConfigureHooks(permissionStatus);
         var before = File.ReadAllBytes(Hooks);
         var report = await Service().CheckConnectionAsync(CancellationToken.None);
+        output.WriteLine($"Initialize: {report.Initialize} {report.InitializeMs} ms, " +
+            $"quota: {report.Quota} {report.QuotaMs} ms, hooks: {report.HookQuery} {report.HooksMs} ms");
         Assert.Equal(new Version(1, 2, 3), report.CliVersion);
         Assert.Equal(CheckResult.Ready, report.Initialize);
         Assert.Equal(CheckResult.Ready, report.Quota);
@@ -270,10 +272,12 @@ public sealed class WindowsDiagnosticServiceTests : IDisposable
     {
         File.WriteAllText(FilePath("1.json"), """{"id":1,"result":{"userAgent":"private-user"}}""");
         File.WriteAllText(FilePath("2.json"), Weekly);
-        // A single reader handles adjacent initialized and request messages.
+        // Keep the launcher ASCII even when the checkout path is not.
+        var assembly = typeof(DiagnosticCli).Assembly.Location;
+        File.Copy(assembly, FilePath("fixture.dll"));
+        File.Copy(Path.ChangeExtension(assembly, ".runtimeconfig.json"), FilePath("fixture.runtimeconfig.json"));
         File.WriteAllText(Command, """
             @echo off
-            set "STELLATIDE_TEST_ROOT=%~dp0"
             >>"%~dp0calls.txt" echo %~1
             if "%~1"=="--version" (
               echo codex-cli 1.2.3
@@ -281,7 +285,8 @@ public sealed class WindowsDiagnosticServiceTests : IDisposable
             )
             echo private-stdout
             >&2 echo private-stderr
-            powershell.exe -NoLogo -NoProfile -NonInteractive -Command "$d=$env:STELLATIDE_TEST_ROOT; while ($null -ne ($line = [Console]::ReadLine())) { $r = ConvertFrom-Json -InputObject $line; [IO.File]::AppendAllText(($d+'calls.txt'), ($r.method+[Environment]::NewLine)); if ($null -ne $r.id) { [Console]::WriteLine([IO.File]::ReadAllText(($d+$r.id+'.json'))) } }"
+            if not defined DOTNET_HOST_PATH set "DOTNET_HOST_PATH=dotnet"
+            "%DOTNET_HOST_PATH%" "%~dp0fixture.dll" --diagnostic-cli
             """, Encoding.ASCII);
     }
 }
