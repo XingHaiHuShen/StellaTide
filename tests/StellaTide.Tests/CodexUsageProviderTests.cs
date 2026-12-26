@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Threading.Channels;
 using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
@@ -7,6 +8,44 @@ namespace StellaTide.Tests;
 
 public sealed class CodexUsageProviderTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyMatchingHistoryRemainsAfterBothIndependentReadsFinish(bool quotaFirst)
+    {
+        var quota = new FakeCodexAppServerSession(quotaReply: """{ "accountId": "first" }""");
+        await using var usage = new UsageMonitor(new CodexUsageProvider(quota));
+        if (quotaFirst) await usage.StartAsync();
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        var reads = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(() =>
+        {
+            var reply = ++reads == 1
+                ? """{ "accountId": "other", "summary": { "lifetimeTokens": 100 } }"""
+                : """{ "accountId": "first", "summary": { "lifetimeTokens": 200 } }""";
+            started.TrySetResult();
+            return new CodexAccountTokenSource(new FakeCodexAppServerSession(tokenReply: reply));
+        }, (_, _, _) => [], usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        await started.Task.WaitAsync(timeout.Token);
+        if (!quotaFirst)
+        {
+            Assert.Equal(100, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
+            await usage.StartAsync();
+            Assert.True(updates.Reader.TryRead(out var cleared));
+            Assert.Null(cleared);
+        }
+
+        monitor.RequestRefresh();
+        Assert.Equal(200, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
+        Assert.Equal(2, reads);
+        Assert.Equal(1, quota.QuotaRequests);
+        Assert.Equal(0, quota.TokenRequests);
+    }
+
     [Fact]
     public async Task SlowTokenReadDoesNotDelayQuotaRead()
     {
@@ -160,12 +199,13 @@ public sealed class CodexUsageProviderTests
             args => Assert.IsType<UsageAccountChangedEventArgs>(args));
     }
 
-    private sealed class FakeCodexAppServerSession(bool slow = false, Exception? error = null)
+    private sealed class FakeCodexAppServerSession(
+        bool slow = false, Exception? error = null, string? quotaReply = null, string? tokenReply = null)
         : ICodexAppServerSession
     {
-        private readonly JsonElement _rateLimits = ParseAndClone(
+        private readonly JsonElement _rateLimits = ParseAndClone(quotaReply ??
             """{ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 30 } } }""");
-        private readonly JsonElement _tokenUsage = ParseAndClone("""{ "summary": { "lifetimeTokens": 100 } }""");
+        private readonly JsonElement _tokenUsage = ParseAndClone(tokenReply ?? """{ "summary": { "lifetimeTokens": 100 } }""");
         private int _activeRequests;
         public Action? OnQuotaRead { get; set; }
         public int QuotaRequests { get; private set; }

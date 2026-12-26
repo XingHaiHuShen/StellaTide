@@ -20,7 +20,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     private DateOnly? _accountRequestedOn;
     private int _accountGeneration;
     private bool _accountQueued;
-    private TokenActivitySummary? _account;
+    private (string? Key, TokenActivitySummary? Summary) _account;
     private IReadOnlyList<DailyTokenUsage> _local = [];
     private TokenActivitySummary? _published;
     private Action<TokenActivitySummary?>? _publish;
@@ -57,6 +57,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             if (_usage is not null)
             {
                 _usage.AccountChanged += OnAccountChanged;
+                _usage.SnapshotUpdated += OnQuotaUpdated;
             }
             var stopping = _lifetime.Token;
             var local = Task.Run(() => RunLocalAsync(stopping));
@@ -88,11 +89,9 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 return;
             }
 
-            // Only count changes. The first quota snapshot can arrive during
-            // the independent startup read without invalidating its result.
             _accountGeneration++;
             _accountQueued = false;
-            _account = null;
+            _account = default;
             Publish();
             if (_usage?.AccountKey is not null)
             {
@@ -100,6 +99,23 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             }
         }
     }
+
+    private void OnQuotaUpdated(UsageSnapshot snapshot)
+    {
+        // The first quota snapshot does not raise AccountChanged. History
+        // may already have arrived on the independent startup connection.
+        lock (_stateLock)
+        {
+            if (Conflicts(_account.Key, snapshot.RateLimits.AccountKey))
+            {
+                _account = default;
+                Publish();
+            }
+        }
+    }
+
+    private static bool Conflicts(string? first, string? second) =>
+        first is not null && second is not null && first != second;
 
     private void RequestAccount(DateOnly day)
     {
@@ -184,6 +200,8 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 generation = _accountGeneration;
             }
             TokenActivitySummary? account;
+            string? key = null;
+            var invalidated = false;
             try
             {
                 using var request = CancellationTokenSource.CreateLinkedTokenSource(stopping);
@@ -192,8 +210,8 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 await using (source.ConfigureAwait(false))
                 {
                     account = await source.ReadAsync(request.Token).ConfigureAwait(false);
+                    key = source.AccountKey;
                 }
-                if (account is null) continue;
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -201,7 +219,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             }
             catch (TokenAccountInvalidatedException)
             {
-                // Keep the local days but drop both the account totals and its daily overrides.
+                invalidated = true;
                 account = null;
             }
             catch (Exception ex)
@@ -212,11 +230,20 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
 
             lock (_stateLock)
             {
-                if (generation == _accountGeneration)
+                if (generation != _accountGeneration) continue;
+                // Even without an identified quota, an empty history reply can
+                // prove that the cached totals belong to a different account.
+                if (invalidated || Conflicts(key, _usage?.AccountKey) ||
+                    (account is null && Conflicts(key, _account.Key)))
                 {
-                    _account = account;
-                    Publish();
+                    _account = default;
                 }
+                else if (account is not null)
+                {
+                    _account = (key, account);
+                }
+                else continue;
+                Publish();
             }
         }
     }
@@ -231,7 +258,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             return;
         }
 
-        var next = TokenActivitySummary.CombineDailyUsage(_account, _local, Today);
+        var next = TokenActivitySummary.CombineDailyUsage(_account.Summary, _local, Today);
         if (next is null ? _published is null :
             _published is { } previous && (next with { DailyUsage = previous.DailyUsage }) == previous &&
             next.DailyUsage.SequenceEqual(previous.DailyUsage))
@@ -250,6 +277,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             if (_usage is not null)
             {
                 _usage.AccountChanged -= OnAccountChanged;
+                _usage.SnapshotUpdated -= OnQuotaUpdated;
             }
             _publish = null;
             return new ValueTask(_shutdown ??= StopAsync());

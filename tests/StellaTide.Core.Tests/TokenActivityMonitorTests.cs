@@ -130,6 +130,115 @@ public sealed class TokenActivityMonitorTests
     }
 
     [Theory]
+    [InlineData("first", "first")]
+    [InlineData("first", null)]
+    [InlineData(null, "first")]
+    public async Task FirstQuotaKeepsHistoryWhenIdentifiersMatchOrOneIsMissing(string? quotaKey, string? historyKey)
+    {
+        await using var usage = new UsageMonitor(new QuotaProvider { Account = quotaKey });
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(
+            () => new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(AccountSummary()), historyKey),
+            (_, _, _) => [], usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        Assert.Equal(10_000, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
+
+        await usage.StartAsync();
+        await usage.RefreshAsync();
+        Assert.False(updates.Reader.TryRead(out _));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExplicitConflictDropsCachedTotalsAndDailyOverridesEvenWithoutNewMetrics(bool hasMetrics)
+    {
+        var today = new DateOnly(2026, 12, 10);
+        var zero = new DailyTokenUsage(today, 0);
+        await using var usage = new UsageMonitor(new QuotaProvider());
+        await usage.StartAsync();
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        var first = new TaskCompletionSource<TokenActivitySummary?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(() => ++attempts switch
+        {
+            1 => new AccountSource(token => first.Task.WaitAsync(token), "first"),
+            2 => new AccountSource(_ => Task.FromException<TokenActivitySummary?>(new IOException())),
+            3 => new AccountSource(_ => Task.FromResult(hasMetrics ? AccountSummary(zero) : null), "other"),
+            _ => new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(AccountSummary(zero)), "first")
+        }, (_, _, _) => [new(today, 45)], new TestClock(today), usage: usage);
+        monitor.DiagnosticMessage += (_, _) => failed.TrySetResult();
+        monitor.Start(value => updates.Writer.TryWrite(value));
+
+        var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        first.SetResult(AccountSummary(zero));
+        var account = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Equal(zero, Assert.Single(account.DailyUsage));
+        monitor.RequestRefresh();
+        await failed.Task.WaitAsync(timeout.Token);
+        Assert.False(updates.Reader.TryRead(out _));
+
+        monitor.RequestRefresh();
+        var fallback = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Null(fallback.LifetimeTokens);
+        Assert.Null(fallback.PeakDailyTokens);
+        Assert.Equal(Assert.Single(local.DailyUsage), Assert.Single(fallback.DailyUsage));
+
+        monitor.RequestRefresh();
+        var recovered = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Equal(10_000, recovered.LifetimeTokens);
+        Assert.Equal(zero, Assert.Single(recovered.DailyUsage));
+    }
+
+    [Theory]
+    [InlineData(true, "first", "second", true)]
+    [InlineData(false, "first", "second", true)]
+    [InlineData(false, "first", "first", false)]
+    [InlineData(false, "first", null, false)]
+    [InlineData(false, null, "second", false)]
+    public async Task WithoutQuotaIdentityAnEmptyHistoryClearsOnlyAConflictingAccount(
+        bool quotaFailed, string? initialKey, string? emptyKey, bool expectLocal)
+    {
+        var today = new DateOnly(2026, 12, 10);
+        await using var usage = new UsageMonitor(new QuotaProvider { Fail = quotaFailed, Account = null });
+        await usage.StartAsync();
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        var first = new TaskCompletionSource<TokenActivitySummary?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var empty = new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(null), emptyKey);
+        var second = AccountSummary(new DailyTokenUsage(today, 18)) with { LifetimeTokens = 456 };
+        var attempts = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(() => ++attempts switch
+        {
+            1 => new AccountSource(token => first.Task.WaitAsync(token), initialKey),
+            2 => empty,
+            _ => new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(second), "second")
+        }, (_, _, _) => [new(today, 42)], new TestClock(today), usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        first.SetResult(AccountSummary(new DailyTokenUsage(today, 0)) with { LifetimeTokens = 123 });
+        var initial = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Equal(123, initial.LifetimeTokens);
+        Assert.Equal(0, Assert.Single(initial.DailyUsage).Tokens);
+
+        monitor.RequestRefresh();
+        await empty.Closed.Task.WaitAsync(timeout.Token);
+        monitor.RequestRefresh();
+        if (expectLocal)
+        {
+            var fallback = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+            Assert.Null(fallback.LifetimeTokens);
+            Assert.Equal(Assert.Single(local.DailyUsage), Assert.Single(fallback.DailyUsage));
+        }
+        var current = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
+        Assert.Equal(second.LifetimeTokens, current.LifetimeTokens);
+        Assert.Equal(Assert.Single(second.DailyUsage), Assert.Single(current.DailyUsage));
+    }
+
+    [Theory]
     [InlineData("first")]
     [InlineData(null)]
     public async Task ChangingAccountsDropsOldTotalsEvenWhenNewHistoryFails(string? previousAccount)
@@ -181,7 +290,7 @@ public sealed class TokenActivityMonitorTests
         usage.RefreshFailed += _ => quotaFailed.TrySetResult();
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var slowReply = new TaskCompletionSource<TokenActivitySummary?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var slow = new AccountSource(token => slowReply.Task.WaitAsync(token));
+        var slow = new AccountSource(token => slowReply.Task.WaitAsync(token), "first");
         var attempts = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var monitor = new TokenActivityMonitor(
@@ -346,8 +455,10 @@ public sealed class TokenActivityMonitorTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class AccountSource(Func<CancellationToken, Task<TokenActivitySummary?>> read) : IAccountTokenSource
+    private sealed class AccountSource(
+        Func<CancellationToken, Task<TokenActivitySummary?>> read, string? accountKey = null) : IAccountTokenSource
     {
+        public string? AccountKey => accountKey;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Disposed => Closed.Task.IsCompleted;
