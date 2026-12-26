@@ -15,14 +15,23 @@ internal readonly record struct ResetContext(string? AccountKey, DateTimeOffset?
     internal RateLimitResetCredit? SelectedCredit { get; init; }
     internal bool RetryPending { get; init; }
 
+    internal static DateTimeOffset? NextRetry(int attempts, DateTimeOffset now, DateTimeOffset expiry)
+    {
+        var delay = TimeSpan.FromSeconds(attempts == 1 ? 5 : 20);
+        return attempts < 3 && delay < expiry - now ? now + delay : null;
+    }
+
     // All active windows intersect at this instant. The latest endpoint
     // protects their final overlap even if the next response omits a card.
     internal DateTimeOffset? ManualWindowAt(DateTimeOffset at) =>
         ManualCredits?.Where(credit => InWindow(credit, at)).Max(credit => credit.ExpiresAt);
 
     internal static bool InWindow(RateLimitResetCredit credit, DateTimeOffset at) =>
-        credit.IsCodexRateLimitReset && credit.Status == "available" && credit.GrantedAt <= at &&
-        credit.ExpiresAt is { } expiry && expiry > at && expiry - at <= LeadTime;
+        credit.IsCodexRateLimitReset && credit.Status == "available" &&
+        credit.ExpiresAt is { } expiry && InWindow(credit.GrantedAt, expiry, at);
+
+    internal static bool InWindow(DateTimeOffset grantedAt, DateTimeOffset expiry, DateTimeOffset at) =>
+        grantedAt <= at && expiry > at && expiry - at <= LeadTime;
 
     internal static bool Overlaps(DateTimeOffset previous, DateTimeOffset next, DateTimeOffset? grantedAt) =>
         previous == next || ((grantedAt is null || grantedAt < previous) && (previous - next).Duration() < LeadTime);
@@ -37,8 +46,9 @@ internal sealed class ResetAccountChangedException : Exception;
 
 public interface IRateLimitResetConsumer
 {
-    internal IReadOnlyList<ResetWindow> RestoreWindows() => [];
+    internal IReadOnlyList<ResetWindow> RestoreWindows(UsageRateLimits? reading) => [];
     internal bool CanSchedule(string account, string creditId, DateTimeOffset expiry) => true;
+    internal bool TrySaveResetGuards(string? account, IReadOnlyList<RateLimitResetCredit>? credits) => true;
 
     Task<RateLimitResetOutcome> ConsumeAsync(
         string? creditId,

@@ -1,0 +1,233 @@
+using System.Text.Json;
+using StellaTide.Application;
+using StellaTide.Domain;
+using StellaTide.Infrastructure.Codex;
+using StellaTide.Infrastructure.Settings;
+using StellaTide.Views.ViewModels;
+
+namespace StellaTide.Tests;
+
+public sealed class WindowsResetValidationTests : IAsyncDisposable
+{
+    private readonly string _directory = Directory.CreateTempSubdirectory().FullName;
+    private readonly ResetTestClock _clock = new(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    private readonly Session _session = new();
+    private readonly UsageMonitor _monitor;
+    private readonly RateLimitResetUseCase _reset;
+    private readonly string _journal;
+
+    public WindowsResetValidationTests()
+    {
+        _session.Reading = Reading();
+        _monitor = new UsageMonitor(new CodexUsageProvider(_session));
+        _journal = Path.Combine(_directory, "attempts.json");
+        _reset = new(new CodexRateLimitResetConsumer(_session, new RateLimitResetAttemptStore(_journal, null, _clock)),
+            _monitor);
+    }
+
+    private JsonElement Reading(string variant = "valid")
+    {
+        var now = _clock.GetUtcNow().ToUnixTimeSeconds();
+        var card = new
+        {
+            id = "original", status = "available", grantedAt = now - (variant == "new" ? 3 : 30),
+            expiresAt = now + (variant == "expiry" ? 900 : 50),
+            resetType = variant == "type" ? "other" : "codexRateLimits"
+        };
+        object[]? cards = variant switch
+        {
+            "duplicate" => [card, card with { expiresAt = now + 900 }],
+            "incomplete" => [card, new { card.id, status = "used" }],
+            "missing" => [card with { id = "replacement" }],
+            "count" => null,
+            _ => [card]
+        };
+        return JsonSerializer.SerializeToElement(new
+        {
+            accountId = "example",
+            rateLimits = new { primary = new
+            {
+                usedPercent = variant == "overflow" ? 101 : 30,
+                resetsAt = variant == "bad-time" ? (object)"invalid" : now + 600
+            } },
+            rateLimitResetCredits = new { availableCount = variant == "partial" ? 2 : 1, credits = cards }
+        });
+    }
+
+    [Theory]
+    [InlineData("bad-time")]
+    [InlineData("overflow")]
+    [InlineData("incomplete")]
+    [InlineData("duplicate")]
+    [InlineData("valid")]
+    public async Task AutomaticUseRequiresVerifiedGeneralUsageAndAnUnambiguousCard(string variant)
+    {
+        _session.Reading = Reading(variant);
+        await using var service = new AutoResetService(_monitor, _reset, null, _clock);
+        await _monitor.RefreshAsync();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        if (variant is "incomplete" or "duplicate")
+        {
+            Assert.Null(service.Current.NextAttemptAt);
+        }
+        else
+        {
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.Changed += state =>
+            {
+                if (!state.IsRunning && state.LastResult.HasValue) finished.TrySetResult();
+            };
+            _clock.Advance(1);
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Assert.Equal(variant == "valid" ? 1 : 0, _session.Sends);
+    }
+
+    [Theory]
+    [InlineData("failure")]
+    [InlineData("revoked")]
+    [InlineData("before-grant")]
+    public async Task AutomaticWriteRejectsAStalePreflightAfterSavingTheKey(string change)
+    {
+        _session.Reading = Reading("new");
+        await using var service = new AutoResetService(_monitor, _reset, null, _clock);
+        await _monitor.RefreshAsync();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.Changed += state =>
+        {
+            if (!state.IsRunning && state.LastResult.HasValue) finished.TrySetResult();
+        };
+        var reached = false;
+        _session.WaitingForWriter = () =>
+        {
+            reached = File.Exists(_journal);
+            if (change == "before-grant") _clock.JumpWithoutFiring(-5);
+            else
+            {
+                _session.Reading = change == "failure" ? JsonElement.Parse("null") : Reading("missing");
+                Assert.True(_monitor.RefreshAsync().IsCompletedSuccessfully);
+            }
+        };
+        _clock.Advance(1);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(reached);
+        Assert.Equal(RateLimitResetUseStatus.TimedOut, service.Current.LastResult);
+        Assert.Equal(0, _session.Sends);
+        Assert.Equal("[]", File.ReadAllText(_journal));
+    }
+
+    [Theory]
+    [InlineData("expiry")]
+    [InlineData("type")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("valid")]
+    public async Task ManualConfirmationPinsTheOfferedCard(string variant)
+    {
+        await _monitor.RefreshAsync();
+        var result = await _reset.TryUseAsync("original", _ =>
+        {
+            _session.Reading = Reading(variant);
+            return Task.FromResult(true);
+        });
+        Assert.Equal(variant == "valid" ? RateLimitResetUseStatus.Reset : RateLimitResetUseStatus.NoCredit, result?.Status);
+        Assert.Equal(variant == "valid" ? 1 : 0, _session.Sends);
+    }
+
+    [Fact]
+    public async Task AStaleDisplayedRowCannotBeReplacedWithAReissuedCardBeforeConfirmation()
+    {
+        UsageSnapshot? snapshot = null;
+        _monitor.SnapshotUpdated += value => snapshot = value;
+        await _monitor.RefreshAsync();
+        var view = UsageWidgetViewModel.FromSnapshot(snapshot!, snapshot!.GeneralWindows[0]);
+        var row = Assert.Single(view.ResetCredits!.Credits);
+        Assert.NotNull(row.SelectedCredit);
+        _session.Reading = Reading("expiry");
+        await _monitor.RefreshAsync();
+        var result = await _reset.TryUseAsync(row.CreditId, _ => Task.FromResult(true),
+            new ResetContext(row.AccountKey) { SelectedCredit = row.SelectedCredit }, CancellationToken.None);
+        Assert.Equal(RateLimitResetUseStatus.NoCredit, result?.Status);
+        Assert.Equal(0, _session.Sends);
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("revoked")]
+    [InlineData("before-grant")]
+    public async Task ManualWriteRechecksTheCardAfterPersistingTheKey(string variant)
+    {
+        await _monitor.RefreshAsync();
+        _session.WaitingForWriter = () =>
+        {
+            Assert.True(File.Exists(_journal));
+            if (variant == "revoked")
+            {
+                _session.Reading = Reading("missing");
+                Assert.True(_monitor.RefreshAsync().IsCompletedSuccessfully);
+            }
+            else _clock.JumpWithoutFiring(variant == "expired" ? 50 : -31);
+        };
+
+        var result = await _reset.UseAsync("original");
+        Assert.Equal(RateLimitResetUseStatus.NoCredit, result.Status);
+        Assert.Equal(0, _session.Sends);
+        Assert.Equal("[]", File.ReadAllText(_journal));
+    }
+
+    [Theory]
+    [InlineData("count", true)]
+    [InlineData("partial", true)]
+    [InlineData("incomplete", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("type", false)]
+    [InlineData("valid", false)]
+    public async Task OnlyVerifiedMissingDetailsOfferServerSelection(string variant, bool allowed)
+    {
+        _session.Reading = Reading(variant);
+        UsageSnapshot? snapshot = null;
+        _monitor.SnapshotUpdated += value => snapshot = value;
+        await _monitor.RefreshAsync();
+        var current = Assert.IsType<UsageSnapshot>(snapshot);
+        var view = UsageWidgetViewModel.FromSnapshot(current, current.GeneralWindows[0]);
+        Assert.Equal(allowed, view.ResetCredits!.Credits.Any(row => row.CreditId is null));
+        if (variant is "incomplete" or "duplicate" or "type") Assert.Empty(view.ResetCredits.Credits);
+        var result = await _reset.UseAsync(null);
+        Assert.Equal(allowed ? RateLimitResetUseStatus.Reset : RateLimitResetUseStatus.NoCredit, result.Status);
+        Assert.Equal(allowed ? 1 : 0, _session.Sends);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _monitor.DisposeAsync();
+        Directory.Delete(_directory, recursive: true);
+    }
+
+    private sealed class Session : ICodexAppServerSession
+    {
+        public JsonElement Reading { get; set; }
+        public Action? WaitingForWriter { get; set; }
+        public int Sends { get; private set; }
+        public event EventHandler<string>? NotificationReceived { add { } remove { } }
+        public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
+        public Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken)
+        {
+            Assert.Equal("account/rateLimits/read", method);
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Reading);
+        }
+
+        Task<JsonElement> ICodexAppServerSession.RequestGuardedAsync(
+            string method, object parameters, Action beforeSend, CancellationToken cancellationToken)
+        {
+            Assert.Equal("account/rateLimitResetCredit/consume", method);
+            WaitingForWriter?.Invoke();
+            beforeSend();
+            Sends++;
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { outcome = "reset" }));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

@@ -140,6 +140,41 @@ public sealed class MacManualResetTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("before-confirmation")]
+    [InlineData("during-confirmation")]
+    [InlineData("after-save")]
+    public async Task ManualExpiryReturnsNoCreditWithoutSendingOrLeavingANewKey(string stage)
+    {
+        var files = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder));
+        // Use the journal write as the boundary, independent of CLI startup time.
+        DateTimeOffset? expiry = null;
+        var clock = new ExpiryClock(() => expiry is { } at && (stage != "after-save" || files.ReadAttempts() is not null)
+            ? at : DateTimeOffset.UtcNow);
+        await using var controller = new MacResetController(_monitor, files, () => { }, clock);
+        await _monitor.StartAsync();
+        var card = Assert.Single(_shown!.ResetLimits.ResetCredits!.Credits!);
+        var choice = Assert.IsType<ManualResetChoice>(controller.State(_shown, fresh: true).Choice(card, 1));
+        if (stage == "before-confirmation") expiry = card.ExpiresAt;
+        var confirmed = false;
+        var result = await controller.UseAsync(choice, _ =>
+        {
+            confirmed = true;
+            expiry = card.ExpiresAt;
+            return Task.FromResult(true);
+        });
+
+        Assert.Equal(stage != "before-confirmation", confirmed);
+        Assert.Equal(RateLimitResetUseStatus.NoCredit, result);
+        Assert.False(File.Exists(Trace));
+        Assert.Equal(stage == "after-save" ? "[]" : null, files.ReadAttempts());
+    }
+
+    private sealed class ExpiryClock(Func<DateTimeOffset> now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now();
+    }
+
+    [Theory]
     [InlineData("reset-other-account")]
     [InlineData("unauthorized")]
     public async Task AnOldAlertCannotFollowAnAccountSwitchAndReturn(string change)
@@ -327,6 +362,7 @@ public sealed class MacManualResetTests : IAsyncDisposable
             // The private synthetic grant is deliberately unreadable to the store.
             File.WriteAllText(grant, "{");
             transfer();
+            Assert.True(_host.GrantWarningPending);
             return Task.FromResult(new InstallResult(UpdateStage.Installed));
         });
         Assert.True(_host.TakeGrantWarning());

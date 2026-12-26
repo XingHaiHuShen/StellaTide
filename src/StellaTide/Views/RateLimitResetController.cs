@@ -67,7 +67,7 @@ internal sealed class RateLimitResetController : INotifyPropertyChanged
         {
             var result = await _resetUseCase.TryUseAsync(
                 credit.CreditId, _ => Task.FromResult(Confirm(owner, credit)),
-                new ResetContext(credit.AccountKey), CancellationToken.None);
+                new ResetContext(credit.AccountKey) { SelectedCredit = credit.SelectedCredit }, CancellationToken.None);
             if (result is null)
             {
                 return;

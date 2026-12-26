@@ -6,10 +6,17 @@ public sealed record UsageSnapshot(
 {
     internal CreditDetails? ReadOnlyDetails { get; init; }
 
-    // A host can keep actionable cards out of its public, display-only limits.
-    // Windows continues to use the original response.
+    // Both Codex adapters separate actionable credits from display values.
     internal UsageRateLimits? ResetSource { get; init; }
     internal UsageRateLimits ResetLimits => ResetSource ?? RateLimits;
+
+    // Windows also offers the unlisted remainder of a partial response. Every
+    // supplied row must verify before the server may choose an unspecified card.
+    internal bool CanUseNextReset => ResetSource is null ||
+        ResetSource.ResetCredits is { Credits: null } ||
+        ResetSource.ResetCredits is { Credits.Count: > 0 } verified &&
+        verified.Credits.Count < verified.AvailableCount &&
+        RateLimits.ResetCredits?.Credits?.Count == verified.Credits.Count;
 
     public IReadOnlyList<UsageLimitBucket> GeneralLimits => RateLimits.Limits
         .Where(limit => limit.IsGeneral)

@@ -21,8 +21,10 @@ public sealed class UsageMonitor : IAsyncDisposable
     // Reference identity distinguishes a sign-out and return to the same account.
     private sealed record AccountState(string? Key, bool Pending = false);
     private volatile AccountState? _account;
+    private volatile UsageRateLimits? _currentResetLimits;
 
     internal string? AccountKey => _account?.Key;
+    internal UsageRateLimits? CurrentResetLimits => _currentResetLimits;
     internal bool IsAccountPending => _account?.Pending == true;
     internal object? AccountGeneration => _account;
     internal event Action? AccountChanged;
@@ -208,7 +210,8 @@ public sealed class UsageMonitor : IAsyncDisposable
 
                     break;
                 }
-                catch (Exception ex) when (session is null && ReferenceEquals(account, _account) && !cancellationToken.IsCancellationRequested &&
+                catch (Exception ex) when (session is not { CanRetryRead: false } &&
+                    ReferenceEquals(account, _account) && !cancellationToken.IsCancellationRequested &&
                     (attempt == 0 && IsTransient(ex) ||
                      attempt == 1 && UsageTextFormatter.IsRateLimitConnectionError(ex.Message)))
                 {
@@ -227,6 +230,7 @@ public sealed class UsageMonitor : IAsyncDisposable
                     return;
                 }
                 PlanResetChecks(snapshot, requestedAt);
+                _currentResetLimits = snapshot.ResetLimits;
                 var key = snapshot.RateLimits.AccountKey;
                 if (account is null || account.Pending || account.Key != key)
                 {
@@ -265,6 +269,7 @@ public sealed class UsageMonitor : IAsyncDisposable
             {
                 if (ReferenceEquals(account, _account))
                 {
+                    _currentResetLimits = null;
                     if (ex is UsageSignInRequiredException && account?.Key != null)
                     {
                         // Wait for the next normal read. Retrying a known
@@ -304,6 +309,7 @@ public sealed class UsageMonitor : IAsyncDisposable
             var pending = new AccountState(null, Pending: true);
             NotifyIfRunning(() =>
             {
+                _currentResetLimits = null;
                 _account = pending;
                 change.RefreshQueued = true;
                 AccountChanged?.Invoke();

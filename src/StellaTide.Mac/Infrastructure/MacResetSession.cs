@@ -77,6 +77,7 @@ internal sealed class MacResetSession(
             }).ConfigureAwait(false);
         }
         catch (ResetAccountChangedException) { throw; }
+        catch (ResetCreditUnavailableException) { throw; }
         // Automatic consent or the expiry window can be revoked by the guard
         // before cancellation reaches this request's linked token.
         catch (OperationCanceledException) { throw; }

@@ -31,6 +31,7 @@ internal sealed class AutoResetService : IAsyncDisposable
     private AutoResetState _current = new(false, false, null, false, null);
     private object? _accountGeneration;
     private UsageRateLimits? _limits;
+    private bool _windowsRestored;
     private bool _enabled;
     private RateLimitResetUseStatus? _lastResult;
     private CancellationTokenSource? _active;
@@ -47,7 +48,19 @@ internal sealed class AutoResetService : IAsyncDisposable
         _reset = reset;
         _preferences = preferences;
         _clock = clock ?? TimeProvider.System;
-        foreach (var window in reset.RestoreWindows())
+        RestoreWindows();
+        _timer = _clock.CreateTimer(_ => OnTimer(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _monitor.AccountChanged += OnAccountChanged;
+        _monitor.SnapshotUpdated += OnSnapshot;
+        _reset.AvailabilityChanged += Recheck;
+        _reset.CreditRedeemed += OnCreditRedeemed;
+    }
+
+    private void RestoreWindows()
+    {
+        if (_reset.RestoreWindows(_limits) is not { } windows) return;
+        _windowsRestored = true;
+        foreach (var window in windows)
         {
             if (window.Expiry is { } expiry)
             {
@@ -59,11 +72,6 @@ internal sealed class AutoResetService : IAsyncDisposable
                 _manual[(window.Account, null)] = new ManualReset(at, window.Expiry);
             }
         }
-        _timer = _clock.CreateTimer(_ => OnTimer(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _monitor.AccountChanged += OnAccountChanged;
-        _monitor.SnapshotUpdated += OnSnapshot;
-        _reset.AvailabilityChanged += Recheck;
-        _reset.CreditRedeemed += OnCreditRedeemed;
     }
 
     internal event Action<AutoResetState>? Changed;
@@ -194,6 +202,7 @@ internal sealed class AutoResetService : IAsyncDisposable
                 _lastResult = null;
             }
             _limits = snapshot.ResetLimits;
+            if (!_windowsRestored) RestoreWindows();
             RememberManualWindows();
             Schedule();
         }
@@ -250,6 +259,8 @@ internal sealed class AutoResetService : IAsyncDisposable
         }
 
         // Count-only responses may reveal the expiring cards on a later read.
+        // Keep the guard in memory even if the journal is temporarily locked.
+        _reset.TrySaveResetGuards(account, credits);
         var now = _clock.GetUtcNow();
         foreach (var (key, reset) in _manual)
         {
@@ -290,7 +301,8 @@ internal sealed class AutoResetService : IAsyncDisposable
             _active is { IsCancellationRequested: false }, _lastResult)
         {
             AccountGeneration = _accountGeneration,
-            PreferenceError = _limits?.AccountKey is { } account && _failedDisarms.Contains(account)
+            PreferenceError = _limits?.AccountKey is { } account &&
+                (_failedDisarms.Contains(account) || _enabled && !_windowsRestored)
         };
         if (_current != state)
         {
@@ -301,7 +313,7 @@ internal sealed class AutoResetService : IAsyncDisposable
 
     private Target? SelectTarget(DateTimeOffset now, string? requiredCredit = null)
     {
-        if (_limits?.AccountKey is not { } account ||
+        if (!_windowsRestored || _limits?.AccountKey is not { } account ||
             _limits.ResetCredits is not { AvailableCount: > 0, Credits: { } credits })
         {
             return null;
@@ -420,6 +432,7 @@ internal sealed class AutoResetService : IAsyncDisposable
                 var now = _clock.GetUtcNow();
                 if (_disposeTask is not null || !_enabled || source.IsCancellationRequested ||
                     verified is null || !ReferenceEquals(verified, _limits) ||
+                    !ReferenceEquals(verified, _monitor.CurrentResetLimits) || now < target.GrantedAt ||
                     now < target.Due || now >= target.Batch.ExpiresAt || target.Batch.ExpiresAt - now > LeadTime ||
                     !HasUsage(verified, now))
                     throw new OperationCanceledException(source.Token);
@@ -469,12 +482,7 @@ internal sealed class AutoResetService : IAsyncDisposable
         if (status is RateLimitResetUseStatus.Failed or RateLimitResetUseStatus.TimedOut)
         {
             failures = 1 + (prior?.Failures ?? 0);
-            var now = _clock.GetUtcNow();
-            var delay = TimeSpan.FromSeconds(failures == 1 ? 5 : 20);
-            if (failures <= 2 && delay < target.Batch.ExpiresAt - now)
-            {
-                retryAt = now + delay;
-            }
+            retryAt = ResetContext.NextRetry(failures, _clock.GetUtcNow(), target.Batch.ExpiresAt);
         }
         _attempts[target.Batch] = new Attempt(target.CreditId, failures, retryAt);
     }
@@ -509,10 +517,17 @@ internal sealed class AutoResetService : IAsyncDisposable
     internal bool SaveForCleanExit()
     {
         if (_disposeTask?.IsCompletedSuccessfully != true) return false;
-        var saved = true;
+        if (!_windowsRestored) RestoreWindows();
+        if (!_windowsRestored) return false;
+        // A manual receipt can matter after the next launch even when
+        // automatic use was off. Flush all guards before restoring grants.
+        var flushed = _reset.TrySaveResetGuards();
+        var saved = flushed;
         foreach (var account in _activeOptIns)
         {
-            saved &= _preferences?.TrySetEnabled(account, true) != false;
+            // Do not rearm an account while the next process could miss a live guard.
+            saved &= (flushed || _reset.TrySaveResetGuards(account)) &&
+                _preferences?.TrySetEnabled(account, true) != false;
         }
         return saved;
     }

@@ -8,7 +8,7 @@ namespace StellaTide.Infrastructure.Codex;
 public sealed class CodexAppServerSession : ICodexAppServerSession
 {
     private readonly SemaphoreSlim _startLock = new(1, 1);
-    private JsonRpcConnection? _connection;
+    private volatile JsonRpcConnection? _connection;
     private bool _disposed;
 
     public event EventHandler<string>? NotificationReceived;
@@ -35,16 +35,36 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
         return await RequestCoreAsync(connection, method, parameters, null, cancellationToken).ConfigureAwait(false);
     }
 
-    Task<JsonElement> ICodexAppServerSession.RequestGuardedAsync(
+    internal async Task<(JsonElement Result, JsonRpcConnection Connection)> ReadForResetAsync(
+        string method, CancellationToken cancellationToken)
+    {
+        var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var result = await RequestCoreAsync(connection, method, null, null, cancellationToken).ConfigureAwait(false);
+        return (result, connection);
+    }
+
+    // A normal refresh can reconnect while the reset key is being saved. Its
+    // new CLI may already be serving another account before quota has arrived.
+    internal Task<JsonElement> RequestGuardedAsync(JsonRpcConnection connection,
         string method, object parameters, Action beforeSend, CancellationToken cancellationToken)
     {
-        // Do not start another app-server between the quota preflight and a reset.
-        if (_connection is not { IsRunning: true } connection)
+        void Verify()
         {
-            throw new Application.ResetAccountChangedException();
+            if (!ReferenceEquals(_connection, connection) || !connection.IsRunning)
+                throw new Application.ResetAccountChangedException();
         }
-        return RequestCoreAsync(connection, method, parameters, beforeSend, cancellationToken);
+        Verify();
+        return RequestCoreAsync(connection, method, parameters, () =>
+        {
+            Verify();
+            beforeSend();
+        }, cancellationToken);
     }
+
+    // The live transport must never fall back to an unbound send.
+    Task<JsonElement> ICodexAppServerSession.RequestGuardedAsync(
+        string method, object parameters, Action beforeSend, CancellationToken cancellationToken) =>
+        throw new Application.ResetAccountChangedException();
 
     private async Task<JsonElement> RequestCoreAsync(JsonRpcConnection connection, string method,
         object? parameters, Action? beforeSend, CancellationToken cancellationToken)

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Domain;
+using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Settings;
 
 namespace StellaTide.Core.Tests;
@@ -148,6 +149,51 @@ public sealed class ResetAttemptJournalTests
         Assert.NotEqual(key, Open().GetOrCreate("other", Manual(), out _));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SlowFailuresDelayRetriesFromTheFailureTimeAcrossRestart(bool strict)
+    {
+        var context = new ResetContext(Account, Start.AddSeconds(60));
+        foreach (var delay in new[] { 5, 20 })
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => ResetCreditRequest.SendAsync(Open(strict),
+                (_, _, beforeSend, _) =>
+                {
+                    beforeSend();
+                    _clock.Advance(7);
+                    throw new OperationCanceledException();
+                }, "one", context, default));
+            var retry = Assert.Single(Open(strict).RestoreWindows());
+            Assert.Equal(_clock.GetUtcNow().AddSeconds(delay), retry.RetryAt);
+            _clock.Advance(delay - 1);
+            Assert.Throws<InvalidOperationException>(() => Open(strict).GetOrCreate("one", context, out _));
+            _clock.Advance(1);
+        }
+        Assert.NotEmpty(Open(strict).GetOrCreate("one", context, out var created));
+        Assert.False(created);
+        Assert.Null(Assert.Single(Open(strict).RestoreWindows()).RetryCreditId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SlowFailureDoesNotRetryOnOrAfterTheDeadline(bool strict)
+    {
+        var context = new ResetContext(Account, Start.AddSeconds(12));
+        await Assert.ThrowsAsync<IOException>(() => ResetCreditRequest.SendAsync(Open(strict),
+            (_, _, beforeSend, _) =>
+            {
+                beforeSend();
+                _clock.Advance(7);
+                throw new IOException();
+            }, "one", context, default));
+        Assert.Null(Assert.Single(Open(strict).RestoreWindows()).RetryCreditId);
+        Assert.Throws<InvalidOperationException>(() => Open(strict).GetOrCreate("one", context, out _));
+        Assert.NotEmpty(Open(strict).GetOrCreate("one", Manual(Card("one", 12)), out var created));
+        Assert.False(created);
+    }
+
     [Fact]
     public void AConfirmedDatedCardBlocksOnlyItsOwnIdUntilItsExpiry()
     {
@@ -228,6 +274,70 @@ public sealed class ResetAttemptJournalTests
         Assert.Equal(key, journal.GetOrCreate("one", Manual(), out _));
     }
 
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    [InlineData(true, "selected")]
+    [InlineData(false, "selected")]
+    public void LateDetailsOnlyExtendTheOriginalAccountsConfirmedManualWindow(bool strict, string? id)
+    {
+        var journal = Open(strict);
+        var manual = id is null ? Manual() : Manual(Card(id, 300));
+        var key = journal.GetOrCreate(id, manual, out _);
+        var pending = _file;
+        Assert.True(journal.TrySaveResetGuards(Account, [Card("first", 50)]));
+        Assert.Equal(pending, _file);
+        Assert.Equal(key, journal.GetOrCreate(id, manual, out _));
+        journal.Complete(id, manual, RateLimitResetOutcome.Reset);
+
+        _clock.Advance(10);
+        var confirmed = _file;
+        Assert.True(journal.TrySaveResetGuards(Other, [Card("foreign", 60)]));
+        Assert.True(journal.TrySaveResetGuards(Account,
+            [Card("future", 60) with { GrantedAt = Start.AddSeconds(1) }, Card("late", 61)]));
+        Assert.Equal(confirmed, _file);
+        Assert.True(journal.TrySaveResetGuards(Account, [Card("first", 50)]));
+        Assert.True(journal.TrySaveResetGuards(Account, [Card("last", 60)]));
+        Assert.True(journal.TrySaveResetGuards(Account, [Card("first", 50)]));
+        Assert.DoesNotContain("last", _file, StringComparison.Ordinal);
+
+        _clock.Advance(51);
+        var reopened = Open(strict);
+        Assert.Equal(new ResetWindow(Account, Start.AddSeconds(60), ManualAt: Start),
+            Assert.Single(reopened.RestoreWindows()));
+        Assert.Throws<InvalidOperationException>(() =>
+            reopened.GetOrCreate("overlap", new(Account, Start.AddMilliseconds(119_999)), out _));
+        Assert.NotEmpty(reopened.GetOrCreate("independent", new(Account, Start.AddSeconds(120)), out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnsavedManualWindowSurvivesTheOriginalReceiptsExpiryAndCanBeRetried(bool strict)
+    {
+        var blocked = false;
+        var journal = new ResetAttemptJournal(() => _file,
+            value => _file = blocked ? throw new IOException() : value, _clock, strict: strict);
+        journal.GetOrCreate(null, Manual(), out _);
+        journal.Complete(null, Manual(), RateLimitResetOutcome.Reset);
+        var original = _file;
+        blocked = true;
+        _clock.Advance(10);
+        Assert.False(journal.TrySaveResetGuards(Account, [Card("first", 60)]));
+        Assert.True(journal.TrySaveResetGuards(Other, null));
+        Assert.Equal(original, _file);
+        _clock.Advance(51);
+        Assert.Null(journal.GetPending(Account));
+        Assert.False(journal.TrySaveResetGuards(Account, null));
+        Assert.Throws<InvalidOperationException>(() => journal.GetOrCreate("neighbor", new(Account, Start.AddSeconds(90)), out _));
+
+        blocked = false;
+        Assert.True(journal.TrySaveResetGuards(Account, null));
+        Assert.Equal(Start.AddSeconds(60), Assert.Single(Open(strict).RestoreWindows()).Expiry);
+        _clock.Advance(59);
+        Assert.Empty(Open(strict).RestoreWindows());
+    }
+
     [Fact]
     public void RollingBackTheLastReservationCannotReopenAnAutomaticRetry()
     {
@@ -245,17 +355,115 @@ public sealed class ResetAttemptJournalTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecoveryMatchesOnlyTheOriginalAccountsVerifiedDatesBeforePruning(bool strict)
+    {
+        var original = Manual(Card("known", 40));
+        Open(strict).GetOrCreate(null, original, out _);
+        Open(strict).Complete(null, original, RateLimitResetOutcome.Reset);
+        var before = _file;
+        var locked = true;
+        var readOnly = true;
+        var journal = new ResetAttemptJournal(() => locked ? throw new IOException() : _file,
+            value => _file = readOnly ? throw new UnauthorizedAccessException() : value, _clock, strict: strict);
+        _clock.Advance(10);
+        UsageRateLimits Reading(string key, params RateLimitResetCredit[] cards) =>
+            new([], null, new(cards.Length, cards)) { AccountKey = key };
+        Assert.Throws<IOException>(() => journal.RestoreWindows(Reading(Other, Card("other", 60))));
+        Assert.Throws<IOException>(() => journal.RestoreWindows(Reading(Account, Card("valid", 50),
+            Card("early", 20), Card("late", 61), Card("new", 60) with { GrantedAt = Start.AddSeconds(1) },
+            Card("wrong", 59) with { IsCodexRateLimitReset = false })));
+        locked = false;
+        _clock.Advance(91);
+        // A Mac pending-state check or a manual action may read first.
+        Assert.Throws<UnauthorizedAccessException>(() => journal.GetPending(Account));
+        Assert.Equal(before, _file);
+        readOnly = false;
+        Assert.Null(journal.GetPending(Account));
+        Assert.Equal(Start.AddSeconds(50), Assert.Single(Open(strict).RestoreWindows()).Expiry);
+        Assert.DoesNotContain("valid", _file, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => journal.GetOrCreate("overlap", new(Account, Start.AddSeconds(109)), out _));
+        Assert.NotEmpty(journal.GetOrCreate("adjacent", new(Account, Start.AddSeconds(110)), out _));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task FailureToSaveTheLongerRetryDelayKeepsTheOriginalReservationAndBlocksEarlyReuse(
+        bool strict, bool pruneOther)
+    {
+        if (pruneOther)
+        {
+            _clock.Advance(-54);
+            var manual = Manual() with { AccountKey = Other };
+            Open(strict).GetOrCreate(null, manual, out _);
+            Open(strict).Complete(null, manual, RateLimitResetOutcome.Reset);
+            _clock.Advance(54);
+        }
+        var context = new ResetContext(Account, Start.AddSeconds(60));
+        var blocked = false;
+        var journal = new ResetAttemptJournal(() => _file,
+            value => _file = blocked ? throw new IOException() : value, _clock, strict: strict);
+        await Assert.ThrowsAsync<IOException>(() => ResetCreditRequest.SendAsync(journal,
+            (_, _, beforeSend, _) =>
+            {
+                beforeSend();
+                _clock.Advance(7);
+                blocked = true;
+                throw new OperationCanceledException();
+            }, "one", context, default));
+        using (var saved = JsonDocument.Parse(_file!))
+        {
+            var entry = saved.RootElement.EnumerateArray().Single(e => e.GetProperty("AccountKey").GetString() == Account);
+            Assert.Equal(Start.AddSeconds(5), entry.GetProperty("RetryAt").GetDateTimeOffset());
+        }
+        Assert.True(journal.TrySaveResetGuards(Other, null));
+        Assert.False(journal.TrySaveResetGuards(Account, null));
+        blocked = false;
+        Assert.Throws<InvalidOperationException>(() => journal.GetOrCreate("one", context, out _));
+        Assert.True(journal.TrySaveResetGuards(Account, null));
+        Assert.Equal(Start.AddSeconds(12), Open(strict).GetPending(Account)!.RetryAt);
+        _clock.Advance(5);
+        Assert.NotEmpty(Open(strict).GetOrCreate("one", context, out var created));
+        Assert.False(created);
+    }
+
+    [Fact]
+    public void PendingCheckBetweenBlockedStartupReadsDoesNotDiscardLaterEvidence()
+    {
+        Open().GetOrCreate(null, Manual(), out _);
+        Open().Complete(null, Manual(), RateLimitResetOutcome.Reset);
+        var locked = true;
+        var journal = new ResetAttemptJournal(() => locked ? throw new IOException() : _file,
+            value => _file = value, _clock);
+        Assert.Throws<IOException>(() => journal.RestoreWindows());
+        locked = false;
+        Assert.Null(journal.GetPending(Account));
+        locked = true;
+        _clock.Advance(10);
+        var reading = new UsageRateLimits([], null, new(1, [Card("first", 60)])) { AccountKey = Account };
+        Assert.Throws<IOException>(() => journal.RestoreWindows(reading));
+        locked = false;
+        _clock.Advance(51);
+        Assert.Equal(Start.AddSeconds(60), Assert.Single(journal.RestoreWindows()).Expiry);
+        Assert.Equal(Start.AddSeconds(60), Assert.Single(Open().RestoreWindows()).Expiry);
+    }
+
+    [Theory]
     [InlineData("null")]
     [InlineData("[null]")]
     [InlineData("[{}]")]
     [InlineData("not json")]
     [InlineData("""[{"CreditId":null,"IdempotencyKey":"old"}]""")]
     [InlineData("""[{"IdempotencyKey":"00000000-0000-0000-0000-000000000001","AccountKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","ManualAt":"1970-01-01T00:00:00Z"}]""")]
-    public void CorruptOrUnscopedPendingStateBlocksRequestsWithoutBreakingStartup(string content)
+    public void CorruptOrUnscopedPendingStateBlocksRestorationAndRequests(string content)
     {
         _file = content;
         var journal = Open();
-        Assert.Empty(journal.RestoreWindows());
+        Assert.Throws<InvalidDataException>(() => journal.RestoreWindows());
         Assert.Throws<InvalidDataException>(() => journal.GetPending(Account));
         Assert.Throws<InvalidDataException>(() => journal.GetOrCreate(null, Manual(), out _));
         Assert.Equal(content, _file);
@@ -275,17 +483,39 @@ public sealed class ResetAttemptJournalTests
     }
 
     [Fact]
-    public void CompatibilityModeRetainsLegacyShapeAndCanPromoteAManualKey()
+    public void CompatibilityModePreservesALegacyManualKeyWhenReservingAnAutomaticAttempt()
     {
         _file = """[{"CreditId":"one","IdempotencyKey":"old"}]""";
         Assert.Equal("old", Open(strict: false).GetOrCreate("one", new(Account, Start.AddSeconds(60)), out _));
-        Assert.Equal(new ResetWindow(Account, Start.AddSeconds(60), "one"), Assert.Single(Open(false).RestoreWindows()));
+        Assert.Equal(new ResetWindow(Account, Start.AddSeconds(60), "one", null, 1, Start.AddSeconds(5)),
+            Assert.Single(Open(false).RestoreWindows()));
         using var parsed = JsonDocument.Parse(_file);
-        Assert.Equal(["CreditId", "IdempotencyKey", "AccountKey", "AutomaticExpiry"],
+        Assert.Equal(["CreditId", "IdempotencyKey", "AccountKey", "AutomaticExpiry", "AutomaticAttempts", "RetryAt"],
             parsed.RootElement[0].EnumerateObject().Select(item => item.Name));
         Assert.True(ResetAttemptJournal.ConflictsWithLegacy(_file, null));
         Assert.False(ResetAttemptJournal.ConflictsWithLegacy(_file, "other"));
         Assert.Throws<InvalidOperationException>(() => Open(false).GetOrCreate("one", new(Other), out _));
+    }
+
+    [Fact]
+    public void LegacyAutomaticRequestKeepsItsKeyAndCountsTheOriginalSubmission()
+    {
+        var context = new ResetContext(Account, Start.AddSeconds(60));
+        _file = JsonSerializer.Serialize(new[]
+        {
+            new { CreditId = "one", IdempotencyKey = "old", AccountKey = Account, context.AutomaticExpiry }
+        });
+        var original = _file;
+        Assert.Equal(1, Assert.Single(Open(false).RestoreWindows()).AutomaticAttempts);
+        Assert.Equal(original, _file);
+        Assert.Equal("old", Open(false).GetOrCreate("one", context, out _));
+        Assert.Equal(new ResetWindow(Account, context.AutomaticExpiry, "one", null, 2, Start.AddSeconds(20)),
+            Assert.Single(Open(false).RestoreWindows()));
+        Assert.Throws<InvalidOperationException>(() => Open(false).GetOrCreate("one", context, out _));
+        _clock.Advance(20);
+        Assert.Equal("old", Open(false).GetOrCreate("one", context, out _));
+        Assert.Null(Assert.Single(Open(false).RestoreWindows()).RetryCreditId);
+        Assert.Throws<InvalidOperationException>(() => Open(false).GetOrCreate("one", context, out _));
     }
 
     private sealed class Clock : TimeProvider

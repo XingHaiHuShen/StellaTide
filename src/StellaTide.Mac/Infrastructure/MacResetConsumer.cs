@@ -1,5 +1,6 @@
 using System.Security;
 using StellaTide.Application;
+using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Settings;
 
@@ -52,7 +53,11 @@ internal sealed class MacResetConsumer(ResetAttemptJournal journal) : IRateLimit
         return pending.Expiry <= expiry - ResetContext.LeadTime;
     }
 
-    IReadOnlyList<ResetWindow> IRateLimitResetConsumer.RestoreWindows() => journal.RestoreWindows();
+    IReadOnlyList<ResetWindow> IRateLimitResetConsumer.RestoreWindows(UsageRateLimits? reading) =>
+        journal.RestoreWindows(reading);
+
+    bool IRateLimitResetConsumer.TrySaveResetGuards(string? account, IReadOnlyList<RateLimitResetCredit>? credits) =>
+        journal.TrySaveResetGuards(account, credits);
 
     Task<RateLimitResetOutcome> IRateLimitResetConsumer.ConsumeAsync(string? creditId, CancellationToken cancellationToken) =>
         throw new InvalidOperationException("Reset requires an active preflight.");

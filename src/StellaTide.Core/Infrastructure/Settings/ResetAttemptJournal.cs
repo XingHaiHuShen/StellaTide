@@ -2,6 +2,7 @@ using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using StellaTide.Application;
+using StellaTide.Domain;
 
 namespace StellaTide.Infrastructure.Settings;
 
@@ -27,10 +28,18 @@ internal sealed class ResetAttemptJournal(
 
     private readonly Lock _sync = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Dictionary<Attempt, Attempt> _unsavedGuards = [];
+    private readonly HashSet<(string Account, DateTimeOffset GrantedAt, DateTimeOffset Expiry)> _unmatched = [];
     private List<Attempt>? _attempts;
 
     internal Func<string> PendingMessage { private get; init; } = () => "A reset is already pending.";
     internal Func<string> NoCreditMessage { private get; init; } = () => "The credit is unavailable.";
+
+    internal bool IsAvailableNow(RateLimitResetCredit card)
+    {
+        var now = _clock.GetUtcNow();
+        return card.GrantedAt <= now && !(card.ExpiresAt <= now);
+    }
 
     internal PendingReset? GetPending(string accountKey) => GetPending(accountKey, out _);
 
@@ -49,28 +58,71 @@ internal sealed class ResetAttemptJournal(
         }
     }
 
-    internal IReadOnlyList<ResetWindow> RestoreWindows()
+    internal IReadOnlyList<ResetWindow> RestoreWindows(UsageRateLimits? reading = null)
     {
         lock (_sync)
         {
+            // While the first read is blocked, a card can appear and then
+            // disappear. Retain only the dates needed to match a receipt.
+            if (reading is { AccountKey: { } account, ResetCredits.Credits: { } cards })
+            {
+                var observed = _clock.GetUtcNow();
+                _unmatched.RemoveWhere(item => observed - item.Expiry >= ResetContext.LeadTime);
+                foreach (var card in cards)
+                {
+                    if (ResetContext.InWindow(card, observed) && card.ExpiresAt is { } expiry)
+                        _unmatched.Add((account, card.GrantedAt, expiry));
+                }
+            }
+            var attempts = GetAttempts();
+            var now = _clock.GetUtcNow();
+            var windows = new List<ResetWindow>();
+            foreach (var entry in attempts.Where(entry => entry.Redeemed || now - entry.WindowExpiry < ResetContext.LeadTime))
+            {
+                var retry = !entry.Redeemed && (strict ? entry.RetryAt.HasValue && entry.IsPending(now)
+                    : entry.AutomaticAttempts == 0 || entry.RetryAt.HasValue);
+                var window = new ResetWindow(entry.AccountKey!, entry.WindowExpiry,
+                    retry ? entry.CreditId : null, entry.Redeemed || strict ? entry.ManualAt : null,
+                    entry.ReservedAttempts, retry ? entry.RetryAt : null);
+                windows.Add(window);
+                // A Windows manual retry can extend the guard beyond this
+                // card. Restore its delay on the card's own deadline too.
+                if (retry && entry.AutomaticExpiry is { } due && due != entry.WindowExpiry)
+                    windows.Add(window with { Expiry = due });
+            }
+            return windows;
+        }
+    }
+
+    // A later reading may extend a confirmed receipt, never a card's
+    // lifetime. A null account flushes outstanding guards for all accounts.
+    internal bool TrySaveResetGuards(string? account, IReadOnlyList<RateLimitResetCredit>? credits)
+    {
+        lock (_sync)
+        {
+            var now = _clock.GetUtcNow();
+            if (account is not null && credits is { Count: > 0 } && _attempts is not null)
+            {
+                foreach (var entry in _attempts)
+                {
+                    if (!entry.Redeemed || entry.AccountKey != account || entry.ManualAt is not { } at ||
+                        now - at >= ResetContext.LeadTime) continue;
+                    var context = new ResetContext(account) { ManualAt = at, ManualCredits = credits };
+                    var updated = _unsavedGuards.GetValueOrDefault(entry, entry).WithManualWindow(context, at);
+                    if (updated != entry) _unsavedGuards[entry] = updated;
+                }
+            }
+            if (!_unsavedGuards.Values.Any(entry => (account is null || entry.AccountKey == account) &&
+                    now - entry.WindowExpiry < ResetContext.LeadTime)) return true;
             try
             {
-                var attempts = GetAttempts();
-                var now = _clock.GetUtcNow();
-                return attempts.Where(entry => entry.Redeemed || now - entry.WindowExpiry < ResetContext.LeadTime)
-                    .Select(entry =>
-                    {
-                        var retry = !entry.Redeemed && (!strict || entry.RetryAt.HasValue && entry.IsPending(now));
-                        return new ResetWindow(entry.AccountKey!, entry.WindowExpiry,
-                            retry ? entry.CreditId : null, entry.Redeemed || strict ? entry.ManualAt : null,
-                            entry.AutomaticAttempts, retry ? entry.RetryAt : null);
-                    }).ToArray();
+                _ = GetAttempts(saveGuards: true);
+                return true;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
             {
-                // A damaged file must not prevent startup. Both GetPending and
-                // GetOrCreate still require valid storage before a request.
-                return [];
+                // Keep the update for the next read, write or clean shutdown.
+                return false;
             }
         }
     }
@@ -107,12 +159,8 @@ internal sealed class ResetAttemptJournal(
                 checkLegacy?.Invoke(creditId);
             }
             var pending = existing ?? new Attempt(creditId, Guid.NewGuid().ToString());
-            pending = pending with
-            {
-                AccountKey = pending.AccountKey ?? context.AccountKey,
-                AutomaticExpiry = pending.AutomaticExpiry ?? context.AutomaticExpiry
-            };
-            if (strict)
+            pending = pending with { AccountKey = pending.AccountKey ?? context.AccountKey };
+            if (strict || context.AutomaticExpiry.HasValue)
             {
                 if (context.AutomaticExpiry is null && context.ManualAt is null)
                     context = context with { ManualAt = now };
@@ -133,12 +181,11 @@ internal sealed class ResetAttemptJournal(
         {
             // Reserve before handing the key to the writer. A crash during a send
             // must not reset either the delay or the three-submission limit.
-            var count = pending.AutomaticAttempts + 1;
-            var delay = TimeSpan.FromSeconds(count == 1 ? 5 : 20);
+            var count = pending.ReservedAttempts + 1;
             return pending with
             {
-                AutomaticAttempts = count,
-                RetryAt = count < 3 && delay < deadline - now ? now + delay : null
+                AutomaticExpiry = deadline, AutomaticAttempts = count,
+                RetryAt = ResetContext.NextRetry(count, now, deadline)
             };
         }
 
@@ -148,9 +195,11 @@ internal sealed class ResetAttemptJournal(
             credit => credit.Id == pending.CreditId && credit.IsCodexRateLimitReset &&
                 credit.Status == "available" && credit.GrantedAt <= context.ManualAt);
         var previous = pending.AutomaticExpiry ?? pending.ManualCreditExpiry;
-        if (selected?.ExpiresAt is { } expiry && (expiry <= now || expiry <= context.ManualAt) ||
-            (pending.ManualAt.HasValue || pending.AutomaticExpiry.HasValue) &&
-                selected is not null && previous != selected.ExpiresAt)
+        if (selected is not null && (selected.GrantedAt > now || selected.ExpiresAt <= now ||
+            selected.ExpiresAt <= context.ManualAt))
+            throw new ResetCreditUnavailableException();
+        if ((pending.ManualAt.HasValue || pending.AutomaticExpiry.HasValue) &&
+            selected is not null && previous != selected.ExpiresAt)
         {
             throw new InvalidOperationException(NoCreditMessage());
         }
@@ -197,7 +246,29 @@ internal sealed class ResetAttemptJournal(
         {
             return expiry > now;
         }
-        return creditId == pending.CreditId && context.AutomaticExpiry is { } requested && requested != expiry;
+        return creditId == pending.CreditId && context.AutomaticExpiry is { } requested &&
+            (requested != expiry || pending.AutomaticAttempts > 0 && (pending.RetryAt is null || now < pending.RetryAt));
+    }
+
+    // A slow failure can outlast the reservation made before the write.
+    // Keep the restart deadline in step with the running scheduler.
+    internal void DeferRetry(string key, ResetContext context)
+    {
+        if (context.AutomaticExpiry is not { } expiry) return;
+        lock (_sync)
+        {
+            // GetOrCreate already reserved this key. Record the longer delay
+            // before any disk check, including pruning a different account.
+            var pending = _attempts?.Find(entry => entry.IdempotencyKey == key && entry.AccountKey == context.AccountKey &&
+                entry.AutomaticExpiry == expiry && entry.RetryAt.HasValue);
+            if (pending is null) return;
+            var retry = ResetContext.NextRetry(pending.AutomaticAttempts, _clock.GetUtcNow(), expiry);
+            if (retry is null || retry > pending.RetryAt)
+            {
+                _unsavedGuards[pending] = pending with { RetryAt = retry };
+                _ = GetAttempts(saveGuards: true);
+            }
+        }
     }
 
     internal void Complete(string? creditId, ResetContext context, RateLimitResetOutcome outcome)
@@ -221,7 +292,7 @@ internal sealed class ResetAttemptJournal(
                 var now = _clock.GetUtcNow();
                 updated.Add(pending.WithManualWindow(context, now) with
                 {
-                    Redeemed = true, RetryAt = null,
+                    Redeemed = true, RetryAt = null, AutomaticAttempts = strict ? pending.AutomaticAttempts : 0,
                     ManualCreditExpiry = pending.ManualCreditExpiry > now ? pending.ManualCreditExpiry : null
                 });
             }
@@ -229,7 +300,7 @@ internal sealed class ResetAttemptJournal(
         }
     }
 
-    private List<Attempt> GetAttempts()
+    private List<Attempt> GetAttempts(bool saveGuards = false)
     {
         var attempts = _attempts;
         if (attempts is null || strict)
@@ -242,18 +313,40 @@ internal sealed class ResetAttemptJournal(
         {
             // The platform holds an exclusive lease. Never replace a known
             // unresolved request with a new key after a file loss or rollback.
-            if (_attempts is { Count: > 0 } && _attempts.Except(attempts).Any(entry => entry.Retain(now, strict)))
+            if (_attempts is { Count: > 0 } && _attempts.Except(attempts)
+                    .Any(entry => _unsavedGuards.GetValueOrDefault(entry, entry).Retain(now, strict)))
                 throw new InvalidDataException("The pending rate-limit reset attempt file changed unexpectedly.");
             if (attempts.Where(entry => entry.IsPending(now)).GroupBy(entry => entry.AccountKey)
                     .Any(group => group.Count() > 1))
                 throw new InvalidDataException("Multiple pending resets for one account.");
         }
 
-        var retained = attempts.Where(entry => entry.Retain(now, strict)).ToList();
-        if (retained.Count != attempts.Count)
+        // Any read (including a Mac pending check) can be the first to
+        // succeed. Match before Retain drops an aged count-only receipt.
+        if (_unmatched.Count > 0)
+        {
+            foreach (var entry in attempts)
+            {
+                if (!entry.Redeemed || entry.ManualAt is not { } at) continue;
+                var end = _unmatched.Where(item => item.Account == entry.AccountKey &&
+                        ResetContext.InWindow(item.GrantedAt, item.Expiry, at))
+                    .Max(item => (DateTimeOffset?)item.Expiry);
+                if (end > (entry.ManualWindowExpiry ?? at))
+                {
+                    _unsavedGuards[entry] = entry with { ManualWindowExpiry = end };
+                    saveGuards = true;
+                }
+            }
+        }
+        // Compare the original records against disk before applying any
+        // uncommitted guard, including when the original has just expired.
+        var retained = attempts.Select(entry => _unsavedGuards.GetValueOrDefault(entry, entry))
+            .Where(entry => entry.Retain(now, strict)).ToList();
+        if (saveGuards || retained.Count != attempts.Count)
             Commit(retained);
         else
             _attempts = attempts;
+        _unmatched.Clear();
         return retained;
     }
 
@@ -261,6 +354,7 @@ internal sealed class ResetAttemptJournal(
     {
         write(JsonSerializer.Serialize(attempts));
         _attempts = attempts;
+        _unsavedGuards.Clear();
     }
 
     internal static bool ConflictsWithLegacy(string content, string? creditId) =>
@@ -287,7 +381,7 @@ internal sealed class ResetAttemptJournal(
                         end <= at || end - at > ResetContext.LeadTime)) ||
                     (attempt.AutomaticExpiry is not null &&
                         (attempt.CreditId is null || !IsFingerprint(attempt.AccountKey))) ||
-                    strict && !attempt.ValidReservation()) ||
+                    !attempt.ValidReservation(strict)) ||
                 (strict
                     ? attempts.GroupBy(attempt => attempt.IdempotencyKey).Any(group => group.Count() > 1)
                     : attempts.Where(attempt => !attempt.Redeemed).GroupBy(attempt => attempt.CreditId)
@@ -329,12 +423,18 @@ internal sealed class ResetAttemptJournal(
             (strict ? IsPending(now) || ManualCreditExpiry > now : !Redeemed) ||
             now - (WindowExpiry ?? ManualAt) < ResetContext.LeadTime;
 
-        internal bool ValidReservation() =>
-            AccountKey is not null && Guid.TryParseExact(IdempotencyKey, "D", out var key) && key != Guid.Empty &&
-            (AutomaticExpiry.HasValue ? AutomaticAttempts is >= 1 and <= 3 : AutomaticAttempts == 0 && ManualAt.HasValue) &&
-            (ManualCreditExpiry is null || CreditId is not null && AutomaticExpiry is null && ManualCreditExpiry > ManualAt) &&
-            (RetryAt is null || !Redeemed && ManualAt is null && AutomaticAttempts is 1 or 2 &&
-                RetryAt < AutomaticExpiry && AutomaticExpiry - RetryAt < ResetContext.LeadTime);
+        // A legacy Windows automatic key proves one reservation. Its send
+        // time is unknown, so keep the old first eligible retry time.
+        internal int ReservedAttempts => !Redeemed && AutomaticExpiry.HasValue && AutomaticAttempts == 0
+            ? 1 : AutomaticAttempts;
+
+        internal bool ValidReservation(bool strict) =>
+            AutomaticAttempts is >= 0 and <= 3 && (AutomaticAttempts == 0 || AutomaticExpiry.HasValue) &&
+            (RetryAt is null || !Redeemed && (!strict || ManualAt is null) && AutomaticAttempts is 1 or 2 &&
+                RetryAt < AutomaticExpiry && AutomaticExpiry - RetryAt < ResetContext.LeadTime) &&
+            (!strict || AccountKey is not null && Guid.TryParseExact(IdempotencyKey, "D", out var key) && key != Guid.Empty &&
+                (AutomaticExpiry.HasValue ? AutomaticAttempts > 0 : ManualAt.HasValue) &&
+                (ManualCreditExpiry is null || CreditId is not null && AutomaticExpiry is null && ManualCreditExpiry > ManualAt));
 
         internal Attempt WithManualWindow(ResetContext context, DateTimeOffset? at)
         {
