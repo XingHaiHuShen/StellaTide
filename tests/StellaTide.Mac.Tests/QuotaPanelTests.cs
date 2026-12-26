@@ -1,15 +1,23 @@
+using System.Globalization;
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
 using StellaTide.Diagnostics;
 using StellaTide.Domain;
 using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck;
+using static StellaTide.Mac.Tests.PanelLayoutChecks;
 
 namespace StellaTide.Mac.Tests;
 
-public sealed class QuotaPanelTests
+public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
 {
+    private readonly MacPanelPlugins _plugins = new(0, _ => { }, _ => Assert.Fail("Unexpected subscription error."));
+    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask DisposeAsync() => _plugins.DisposeAsync();
+    Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
+
     private const string Private = "synthetic-private-value";
     private static readonly DateTimeOffset Now = new(2030, 1, 2, 12, 0, 0, TimeSpan.Zero);
     private static readonly UsageWindow Five = new(Private, 27.8, 300, Now.AddSeconds(35));
@@ -26,8 +34,166 @@ public sealed class QuotaPanelTests
         Program.VersionNumber, new Version(15, 0), CliSource.Homebrew, true, false, false, false,
         Stage: CheckStage.Quota, Result: result, InitializeMs: 20, QuotaMs: 300);
 
-    private static Control Button(PanelLayout layout, Command action) =>
-        Assert.Single(layout.Parts.OfType<Control>(), control => control.Action == action);
+    private QuotaPanel Home(Reading reading, MenuMode mode)
+    {
+        _plugins.Publish(reading.Snapshot);
+        return QuotaPanel.From(reading, mode, _plugins.Overview(Now));
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "插件", "模块", "概览", "返回", "剩余较少的额度")]
+    [InlineData("en-US", "Plugins", "MODULES", "OVERVIEW", "Back", "Lowest remaining quota")]
+    public void SettingsOnlyListsImplementedModulesAndKeepsMenuChoicesIndependent(
+        string language, string title, string group, string module, string back, string lowest)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var reading = Read(Five, Week);
+            var panel = Home(reading, MenuMode.Lowest);
+            var settings = PanelLayout.Build(panel, reading, true, null, false);
+            var entry = Button(settings, Command.PluginSettings);
+            Assert.True(entry.Enabled);
+            Assert.Equal(title, entry.Name);
+
+            var layout = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: false);
+            CheckBounds(layout);
+            Assert.Contains(layout.Parts.OfType<Caption>(), label => label.Value == title);
+            Assert.Contains(layout.Parts.OfType<Caption>(), label => label.Value == group);
+            Assert.Equal(back, Button(layout, Command.Settings).Name);
+            var toggle = Assert.Single(layout.Parts.OfType<PluginSwitch>());
+            Assert.Equal((PluginOption.Overview.Id, module, true, true), (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled));
+            _plugins.SetEnabled(toggle.Id, false);
+            var changed = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: false);
+            Assert.True(changed.CanUpdateInPlace(layout));
+            Assert.False(Assert.Single(changed.Parts.OfType<PluginSwitch>()).Checked);
+            var locked = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: true);
+            Assert.False(Assert.Single(locked.Parts.OfType<PluginSwitch>()).Enabled);
+            Assert.False(locked.CanUpdateInPlace(changed));
+
+            var hidden = Home(reading, MenuMode.Lowest);
+            Assert.Null(hidden.Rows);
+            Assert.Equal((panel.Title, panel.Tooltip, panel.Selected), (hidden.Title, hidden.Tooltip, hidden.Selected));
+            Assert.Equal(panel.Options, hidden.Options);
+            var after = PanelLayout.Build(hidden, reading, true, null, false);
+            Assert.Equal(lowest, Button(after, Command.Lowest).Name);
+            Assert.Equal(settings.Parts, after.Parts);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Fact]
+    public async Task PreferencesSurviveRelaunchAndOnlyInstalledModulesAreEditable()
+    {
+        var saves = new List<PluginSelection>();
+        await using (var first = new MacPanelPlugins(14, saves.Add, _ => Assert.Fail()))
+        {
+            first.SetEnabled(PluginOption.TokenActivity.Id, true);
+            first.SetEnabled(3, false);
+            Assert.Empty(saves);
+            first.SetEnabled(PluginOption.Overview.Id, false);
+            first.SetEnabled(PluginOption.Overview.Id, false);
+        }
+        var stored = Assert.Single(saves).DisabledMask;
+        Assert.Equal(15, stored);
+        await using var restored = new MacPanelPlugins(stored, saves.Add, _ => Assert.Fail());
+        var initial = new Reading();
+        var hidden = QuotaPanel.From(initial, MenuMode.FiveHours, restored.Overview(Now));
+        var home = PanelLayout.Build(hidden, initial, false, null, false);
+        CheckBounds(home);
+        Assert.Null(hidden.Rows);
+        Assert.Empty(home.Parts.OfType<Meter>());
+        Assert.DoesNotContain(home.Parts.OfType<Caption>(), label => label.Value == MacText.Text(
+            "正在读取 Codex 额度…", "Checking Codex quota…"));
+        Assert.True(Button(home, Command.Settings).Enabled);
+        Assert.True(Button(home, Command.Quit).Enabled);
+        Assert.False(Button(home, Command.Refresh).Enabled);
+        restored.SetEnabled(PluginOption.Overview.Id, true);
+        Assert.Equal(14, saves[^1].DisabledMask);
+        Assert.True(restored.Overview(Now) is []);
+    }
+
+    [Theory]
+    [InlineData(-1L)]
+    [InlineData(2147483649L)]
+    public async Task InvalidDefaultsLeaveOverviewEnabled(long invalid)
+    {
+        await using var plugins = new MacPanelPlugins(invalid, _ => Assert.Fail(), _ => Assert.Fail());
+        Assert.Equal(default, plugins.Catalog.Selection);
+        plugins.Publish(Read(Week).Snapshot);
+        Assert.True(plugins.Overview(Now) is [{ Percent: "35%" }]);
+    }
+
+    [Fact]
+    public void ReenablingShowsOnlyCurrentWindowsAndRecomputesTimeWithoutAnotherReading()
+    {
+        int id = PluginOption.Overview.Id;
+        _plugins.Publish(Read(Week).Snapshot);
+        Assert.True(_plugins.Overview(Now) is [{ Pace: 50 }]);
+        _plugins.SetEnabled(id, false);
+        var next = Read(Five);
+        _plugins.Publish(next.Snapshot);
+        Assert.Null(_plugins.Overview(Now));
+        _plugins.SetEnabled(id, true);
+        Assert.True(_plugins.Overview(Now) is [{ Percent: "72%" }]);
+        var elapsed = _plugins.Overview(Now.AddMinutes(1));
+        Assert.NotNull(elapsed);
+        Assert.Equal(Strings.Get("Usage_ResetAwaitingUpdate"), Assert.Single(elapsed).Reset);
+        _plugins.SetEnabled(id, false);
+        var signedOut = next.Failure(Error(CheckResult.SignIn));
+        _plugins.Publish(signedOut.Snapshot);
+        Assert.Null(_plugins.Overview(Now));
+        _plugins.SetEnabled(id, true);
+        Assert.True(_plugins.Overview(Now) is []);
+    }
+
+    [Fact]
+    public void MenuAndFinderSummaryDoNotRequireAnOverviewProjection()
+    {
+        foreach (var reading in new[] { Read(Five, Week), Read(Week).Failure(Error(CheckResult.SignIn)) })
+        foreach (var mode in Enum.GetValues<MenuMode>())
+        {
+            var shell = QuotaPanel.From(reading, mode);
+            var home = Home(reading, mode);
+            Assert.Null(shell.Rows);
+            Assert.Equal((home.Title, home.Tooltip, home.Sync, home.Warning, home.Selected),
+                (shell.Title, shell.Tooltip, shell.Sync, shell.Warning, shell.Selected));
+            Assert.Equal(home.Options, shell.Options);
+            if (reading.Failed)
+            {
+                Assert.NotEmpty(shell.Warning);
+                Assert.Contains(shell.Warning, shell.Tooltip);
+            }
+        }
+    }
+
+    [Fact]
+    public void HiddenOverviewKeepsWarningsRefreshAndBothSessionPages()
+    {
+        _plugins.SetEnabled(PluginOption.Overview.Id, false);
+        var reading = Read(Five, Week).Failure(Error(CheckResult.Network));
+        var panel = Home(reading, MenuMode.Weekly);
+        Assert.Equal("35% !", panel.Title);
+        Assert.Contains(panel.Warning, panel.Tooltip);
+        using var sessions = new MacSessionList(() => { });
+        sessions.Update(new() { Sessions = Enumerable.Range(1, 7).Select(i =>
+            new CodexSessionActivity($"sample-{i}", "turn", CodexTurnStatus.Running)).ToArray() }, Now);
+        foreach (var count in new[] { 6, 1 })
+        {
+            var main = PanelLayout.Build(panel, reading, false, null, false, sessions: sessions.Page(Now, true));
+            CheckBounds(main);
+            Assert.Empty(main.Parts.OfType<Meter>());
+            Assert.Equal(count, main.Parts.OfType<SessionDot>().Count());
+            Assert.Contains(main.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning && c.Value == panel.Warning);
+            Assert.True(Button(main, Command.Refresh).Enabled);
+            Assert.Equal(count == 6, Button(main, Command.NextSessions).Enabled);
+            sessions.Move(1);
+        }
+    }
 
     [Theory]
     [InlineData("pro", "Pro", false)]
@@ -39,11 +205,12 @@ public sealed class QuotaPanelTests
         var snapshot = (both ? Read(Five, Week) : Read(Week)).Snapshot!;
         var reading = new Reading(snapshot with { RateLimits = snapshot.RateLimits with { PlanType = plan } },
             Refreshing: false);
-        var panel = QuotaPanel.From(reading, MenuMode.FiveHours, Now);
+        var panel = Home(reading, MenuMode.FiveHours);
 
         Assert.Equal(name, panel.Plan);
         Assert.Equal(both ? "72%" : "35%", panel.Title);
         Assert.Equal(both, panel.Options.Contains(MenuMode.FiveHours));
+        Assert.NotNull(panel.Rows);
         Assert.Equal(both ? 2 : 1, panel.Rows.Length);
         Assert.Empty(panel.Warning);
         Assert.DoesNotContain(Private, panel.Tooltip);
@@ -60,7 +227,7 @@ public sealed class QuotaPanelTests
             Assert.Same(previous.Snapshot, timedOut.Snapshot);
             Assert.Null(timedOut.Report);
             Assert.Equal(CheckResult.TimedOut, timedOut.Error);
-            var panel = QuotaPanel.From(timedOut, MenuMode.Weekly, Now);
+            var panel = Home(timedOut, MenuMode.Weekly);
             Assert.Equal("35% !", panel.Title);
             Assert.NotEmpty(panel.Warning);
             var settings = PanelLayout.Build(panel, timedOut, true, null, false);
@@ -91,16 +258,17 @@ public sealed class QuotaPanelTests
     public void MenuShowsRemainingQuotaAndIconModeKeepsBothPanelRows()
     {
         var reading = Read(Week, Five);
-        var panel = QuotaPanel.From(reading, MenuMode.FiveHours, Now);
+        var panel = Home(reading, MenuMode.FiveHours);
         Assert.Equal([MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon], panel.Options);
         Assert.Equal("72%", panel.Title);
         Assert.Contains(panel.Title, panel.Tooltip);
-        Assert.Equal("35%", QuotaPanel.From(reading, MenuMode.Weekly, Now).Title);
-        Assert.Equal("35%", QuotaPanel.From(reading, MenuMode.Lowest, Now).Title);
-        Assert.Equal("0%", QuotaPanel.From(Read(Five with { UsedPercent = 100 }, Week), MenuMode.Lowest, Now).Title);
+        Assert.Equal("35%", Home(reading, MenuMode.Weekly).Title);
+        Assert.Equal("35%", Home(reading, MenuMode.Lowest).Title);
+        Assert.Equal("0%", Home(Read(Five with { UsedPercent = 100 }, Week), MenuMode.Lowest).Title);
 
-        var icon = QuotaPanel.From(reading, MenuMode.Icon, Now);
+        var icon = Home(reading, MenuMode.Icon);
         Assert.Empty(icon.Title);
+        Assert.NotNull(icon.Rows);
         Assert.Equal(["72%", "35%"], icon.Rows.Select(row => row.Percent));
         var layout = PanelLayout.Build(icon, reading, false, null, false);
         Assert.Equal(icon.Rows, layout.Parts.OfType<Meter>().Select(meter => meter.Row));
@@ -110,9 +278,10 @@ public sealed class QuotaPanelTests
     public void WeeklyOnlyHidesTheFiveHourChoiceAndFallsBackToTheActualWindow()
     {
         var reading = Read(Week with { UsedPercent = 0 });
-        var panel = QuotaPanel.From(reading, MenuMode.FiveHours, Now);
+        var panel = Home(reading, MenuMode.FiveHours);
         Assert.Equal("100%", panel.Title);
         Assert.Equal(MenuMode.Weekly, panel.Selected);
+        Assert.NotNull(panel.Rows);
         Assert.Single(panel.Rows);
         var settings = PanelLayout.Build(panel, reading, true, null, false);
         var choices = settings.Parts.OfType<Control>().Where(control => control.Checked.HasValue &&
@@ -125,8 +294,9 @@ public sealed class QuotaPanelTests
     public void InitialRefreshHasNoFabricatedQuotaAndKeepsSettingsAndQuitReachable()
     {
         var reading = new Reading();
-        var panel = QuotaPanel.From(reading, MenuMode.FiveHours, Now);
+        var panel = Home(reading, MenuMode.FiveHours);
         Assert.Equal("--%", panel.Title);
+        Assert.NotNull(panel.Rows);
         Assert.Empty(panel.Rows);
         Assert.Empty(panel.Warning);
         var main = PanelLayout.Build(panel, reading, false, null, false);
@@ -145,7 +315,7 @@ public sealed class QuotaPanelTests
     {
         var previous = Read(Five, Week);
         var reading = previous.Failure(Error(CheckResult.Network));
-        var panel = QuotaPanel.From(reading, MenuMode.Weekly, Now);
+        var panel = Home(reading, MenuMode.Weekly);
         Assert.Equal("35% !", panel.Title);
         Assert.Contains(TimeTextFormatter.FormatTime(previous.Snapshot!.FetchedAt.ToLocalTime()), panel.Sync);
         Assert.NotEmpty(panel.Warning);
@@ -170,8 +340,9 @@ public sealed class QuotaPanelTests
         foreach (var result in new[] { CheckResult.SignIn, CheckResult.NoGeneralQuota, CheckResult.InvalidReply })
         {
             var reading = Read(Five, Week).Failure(Error(result));
-            var panel = QuotaPanel.From(reading, MenuMode.FiveHours, Now);
+            var panel = Home(reading, MenuMode.FiveHours);
             Assert.Null(reading.Snapshot);
+            Assert.NotNull(panel.Rows);
             Assert.Empty(panel.Rows);
             Assert.Equal("--% !", panel.Title);
             Assert.NotEmpty(panel.Warning);
@@ -190,7 +361,7 @@ public sealed class QuotaPanelTests
     public void NarrowWeeklyGapKeepsTheActualFillAndSignedMargin(double remaining, double pace, int margin)
     {
         var reading = Read(Week with { UsedPercent = 100 - remaining, ResetsAt = Now.AddDays(7 * pace / 100) });
-        var panel = QuotaPanel.From(reading, MenuMode.Weekly, Now);
+        var panel = Home(reading, MenuMode.Weekly);
         var layout = PanelLayout.Build(panel, reading, false, null, false);
         var meter = Assert.Single(layout.Parts.OfType<Meter>());
         Assert.Equal((meter.Bounds.Width * remaining / 100, 0d), meter.Widths);
@@ -257,22 +428,9 @@ public sealed class QuotaPanelTests
     {
         foreach (var reading in new[] { new Reading(), Read(Week), Read(Five, Week).Failure(Error(CheckResult.TimedOut)) })
         {
-            var panel = QuotaPanel.From(reading, MenuMode.Weekly, Now);
+            var panel = Home(reading, MenuMode.Weekly);
             var layout = PanelLayout.Build(panel, reading, settings, null, false);
-            Assert.All(layout.Parts, part =>
-            {
-                var box = part.Bounds;
-                Assert.True(box.Width > 0 && box.Height > 0);
-                Assert.InRange(box.X, 0, PanelLayout.Width - box.Width);
-                Assert.InRange(box.Y, 0, layout.Height - box.Height);
-            });
-            foreach (var control in layout.Parts.OfType<Control>())
-            {
-                var a = control.Bounds;
-                Assert.DoesNotContain(layout.Parts, part => !ReferenceEquals(part, control) &&
-                    part.Bounds.X < a.X + a.Width && a.X < part.Bounds.X + part.Bounds.Width &&
-                    part.Bounds.Y < a.Y + a.Height && a.Y < part.Bounds.Y + part.Bounds.Height);
-            }
+            CheckBounds(layout);
         }
     }
 }

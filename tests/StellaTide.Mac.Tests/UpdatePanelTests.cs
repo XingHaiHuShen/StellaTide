@@ -1,6 +1,7 @@
 using System.Globalization;
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Views;
+using static StellaTide.Mac.Tests.PanelLayoutChecks;
 
 namespace StellaTide.Mac.Tests;
 
@@ -19,9 +20,6 @@ public sealed class UpdatePanelTests
             [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
         return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup, sessions: sessions);
     }
-
-    private static Control Button(PanelLayout layout, Command action) =>
-        Assert.Single(layout.Parts.OfType<Control>(), c => c.Action == action);
 
     [Theory]
     [InlineData("zh-CN", "启动时检查", "钥匙串", "匿名", "已保留原令牌")]
@@ -126,7 +124,7 @@ public sealed class UpdatePanelTests
     {
         var waiting = Build(new(UpdateStage.Downloading, Offer));
         var started = Build(new(UpdateStage.Downloading, Offer, 0));
-        Assert.True(started.CanUpdateCaptions(waiting));
+        Assert.True(started.CanUpdateInPlace(waiting));
         Assert.Contains("<1%", Assert.Single(started.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
         Assert.DoesNotContain('%', Assert.Single(waiting.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
         Assert.True(Button(waiting, Command.CancelDownload).Enabled);
@@ -144,7 +142,7 @@ public sealed class UpdatePanelTests
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
             var active = Build(new(UpdateStage.Downloading, Offer, 30));
             var reconnect = Build(new(UpdateStage.Downloading, Offer, 30, Reconnecting: true));
-            Assert.True(reconnect.CanUpdateCaptions(active));
+            Assert.True(reconnect.CanUpdateInPlace(active));
             var progress = Assert.Single(reconnect.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress);
             Assert.Contains(reconnecting, progress.Value);
             Assert.Contains("30%", progress.Value);
@@ -181,13 +179,13 @@ public sealed class UpdatePanelTests
         Assert.False(Button(busy, Command.CheckUpdates).Enabled);
         Assert.Contains(busy.Parts.OfType<Caption>(), c => c.Value.Contains("41%", StringComparison.Ordinal));
         var next = Build(new(UpdateStage.Downloading, Offer, 52));
-        Assert.True(next.CanUpdateCaptions(busy));
+        Assert.True(next.CanUpdateInPlace(busy));
         Assert.Contains("52%", Assert.Single(next.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Progress).Value);
         Assert.Single(next.Parts.OfType<ScrollText>());
-        Assert.False(next.CanUpdateCaptions(Build(new(UpdateStage.Available, Offer))));
-        Assert.False(next.CanUpdateCaptions(Build(new(UpdateStage.Downloading, Offer, 51), startup: false)));
+        Assert.False(next.CanUpdateInPlace(Build(new(UpdateStage.Available, Offer))));
+        Assert.False(next.CanUpdateInPlace(Build(new(UpdateStage.Downloading, Offer, 51), startup: false)));
         var done = Build(new(UpdateStage.Downloaded, Offer));
-        Assert.False(done.CanUpdateCaptions(next));
+        Assert.False(done.CanUpdateInPlace(next));
         Assert.DoesNotContain(done.Parts.OfType<Control>(), b => b.Action is Command.CancelDownload or Command.Download);
         Assert.Contains(done.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Hint && c.Value.Contains("ZIP", StringComparison.Ordinal));
     }
@@ -260,15 +258,7 @@ public sealed class UpdatePanelTests
             var layout = Build(new(stage, hasOffer ? release : null) { Access = access });
             Assert.InRange(layout.Height, 300, 600);
             if (hasOffer) Assert.True(Assert.Single(layout.Parts.OfType<ScrollText>()).Bounds.Height >= 40);
-            foreach (var part in layout.Parts)
-            {
-                var a = part.Bounds;
-                Assert.InRange(a.X, 0, PanelLayout.Width - a.Width);
-                Assert.InRange(a.Y, 0, layout.Height - a.Height);
-                Assert.DoesNotContain(layout.Parts, other => !ReferenceEquals(other, part) &&
-                    other.Bounds.X < a.X + a.Width && a.X < other.Bounds.X + other.Bounds.Width &&
-                    other.Bounds.Y < a.Y + a.Height && a.Y < other.Bounds.Y + other.Bounds.Height);
-            }
+            CheckBounds(layout);
         }
     }
 }

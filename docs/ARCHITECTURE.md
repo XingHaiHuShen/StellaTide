@@ -1,9 +1,11 @@
 # StellaTide architecture
 
-[`App.xaml.cs`](../src/StellaTide/App.xaml.cs) connects the WPF shell to three
-independent monitors. The widget owns its display, preferences and recovery data.
-The local Codex CLI owns sign-in and account requests. The optional Obsidian
-companion runs in a separate process.
+StellaTide has two native hosts, [WPF on Windows](../src/StellaTide/App.xaml.cs)
+and [AppKit on Mac](../src/StellaTide.Mac/MenuApplication.cs). Each assembles
+its own monitors and [built-in plugins](#built-in-plugins) from the same Core
+library. Each owns its display, preferences and recovery data. The local Codex
+CLI owns sign-in and account requests. The optional Obsidian companion runs
+in a separate process.
 
 See [design decisions](DECISIONS.md) for the reasons behind these boundaries,
 [maintenance](MAINTENANCE.md) for known risks and [the test map](#test-boundaries)
@@ -20,9 +22,9 @@ to find a regression suite.
 - **Session** identifies a Codex thread. A **turn** is one unit of work in that thread.
   A **reminder** is a confirmed outcome awaiting review. A **receipt** supplies
   evidence that a reminder can be dismissed.
-- **Built-in plugins** are sections compiled into the Windows app. A **data source**
-  supplies readings to subscribers. **Bridge** is an optional Obsidian plugin with
-  its own process host, version and installation.
+- A **data source** produces readings. A typed **feed** delivers them to subscribers.
+  A **built-in plugin** is a switchable feature with one or more native sections.
+  Several plugins can share a feed. **Bridge** is a separate Obsidian plugin.
 
 ## System overview
 
@@ -30,34 +32,33 @@ The Windows widget, Mac menu bar app and standalone Mac check all reference
 [StellaTide.Core](../src/StellaTide.Core/). Each host publishes a self-contained
 executable with its own version. The library has no UI framework, platform
 launcher, credentials or release channel. Both apps use the same quota
-monitor, session state machine, dot layout, JSON-RPC transport, parsers,
+monitor, plugin catalog and feeds, session state machine, dot layout, JSON-RPC transport, parsers,
 localized resources and download checks. Each host owns its connections.
 The Mac quota reader starts a CLI for each read. Its optional session
 monitor reuses a separate client while work is pending.
 
-The upper group shows the layers inside the Windows widget. The bottom row shows
-which processes and files the Infrastructure layer connects to. Application
-defines the interfaces that Infrastructure implements.
+The diagram shows the flow within one running app. The hosts share code.
+Each process creates its own catalog, feeds and native controls.
 
 ```mermaid
 flowchart TB
-    subgraph widget["StellaTide.exe"]
-        app["Application<br/>Monitors and feeds"]
-        views["Views<br/>Panel, taskbar and tray"]
-        infra["Infrastructure<br/>CLI, files and Windows"]
-        domain["Domain<br/>Models and rules"]
-        app <--> views
-        app <--> infra
-        app --> domain
+    activity["Sessions and<br/>reminders"] --> shell["Windows widget<br/>or Mac menu bar"]
+    quota["Quota monitor"] --> shell
+    history["Token monitor<br/>on demand"] --> lazy["Token feed"]
+    settings["Native settings"] --> catalog["Plugin catalog"]
+    quota --> feed["Quota feed"]
+    subgraph modules["Built-in plugins"]
+        overview["Overview"]
+        limits["Credits and Limits<br/>Windows only"]
+        tokens["Token Activity<br/>Windows only"]
     end
-    infra --- cli["Codex app-server<br/>JSON-RPC"]
-    infra --- hooks["Codex hooks<br/>Pipe and state files"]
-    infra --- disk["Local storage<br/>Logs and settings"]
-    infra --- bridge["StellaTide Bridge<br/>Obsidian plugin"]
-    infra --- releases["GitHub Releases<br/>Version and Windows x64 package"]
+    feed --> overview
+    feed --> limits
+    lazy --> tokens
+    catalog -.-> modules
 ```
 
-Bridge supplies three kinds of data to the widget. Waits and receipts arrive
+On Windows, Bridge supplies three kinds of data to the widget. Waits and receipts arrive
 through local files. Title lookups use a separate pipe on hover. Claudian
 handles Codex read status independently.
 
@@ -67,16 +68,17 @@ handles Codex read status independently.
 src/StellaTide.Core/         Platform-neutral .NET library
 ├── Domain/                  Quota, credits, weekly pace and daily token totals
 ├── Application/             Display selection, formatting, quota, session and token monitors
+│   └── Plugins/             Source contract, typed feeds, catalog and selection
 ├── Diagnostics/             Check results, CLI version, quota checks and safe report I/O
 ├── Infrastructure/          JSON-RPC, hook rules, log recovery, reminder storage and downloads
 ├── Views/                   Framework-free dot geometry, status order and session details
 └── Localization/, Resources/ Shared strings and labels
 src/StellaTide.Mac/          AppKit, preferences, CLI lifetime, Unix sockets and installer
+└── Views/                   Native popover, module subscriptions and settings
 tools/StellaTide.MacCheck/   Standalone checker and Mac CLI discovery
 src/StellaTide/              Windows host
 ├── Diagnostics/             Windows discovery, one-shot checks and report schema
 ├── Application/             Windows scheduling, integration and use cases
-│   ├── Plugins/             Typed sources, subscriptions and plugin selection
 │   └── Updates/             Release checks, download state and installer handoff
 ├── Infrastructure/
 │   ├── Codex/               App-server processes, PowerShell hooks and named pipes
@@ -111,15 +113,21 @@ WPF chart rendering stay with the Windows host.
 menu bar application. [MenuApplication](../src/StellaTide.Mac/MenuApplication.cs)
 owns the main thread, status item, popover, wake notifications and shutdown.
 The shared `UsageMonitor` serializes reads and schedules refreshes. Only an
-open popover needs a countdown timer. [PanelLayout](../src/StellaTide.Mac/Views/PanelLayout.cs)
-maps immutable readings to controls using the returned general windows.
+open popover needs a countdown timer. Monitor events replace an immutable
+reading and request a render. On the AppKit main thread,
+[MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) publishes the
+general windows when the snapshot changes, including an empty list on account
+loss. Overview derives reset text and weekly pace from the current clock.
+[PanelLayout](../src/StellaTide.Mac/Views/PanelLayout.cs) distinguishes a
+disabled section from one waiting for its first reading. The menu percentage,
+refresh, warnings and session list remain available in either case.
 
 [MacUsageProvider](../src/StellaTide.Mac/Infrastructure/MacUsageProvider.cs)
 uses the same CLI locator, probe and diagnostic allowlist as
 [MacCheck](../tools/StellaTide.MacCheck/). Each read opens a short-lived
 app-server. Switching executable invalidates the previous reading and
-cancels outstanding work. User defaults persist the menu mode and the
-opt-out for checking previews at launch, plus the local session monitoring switch.
+cancels outstanding work. User defaults persist the menu mode, disabled
+modules, update channel, startup check preference and session monitoring switch.
 Manual CLI selection, quota and the last diagnostic stay in memory. Export
 requires preview and a destination. The diagnostic excludes paths, raw
 messages, identities, balances and deadlines.
@@ -252,8 +260,8 @@ continue to use `StellaTide.MacCheck/arm64/1`.
 
 ## Data flow
 
-Each column follows one reading from its inputs to the UI. Only the middle
-column starts and stops with a detail plugin.
+The Windows host follows three independent paths. Only the middle column
+starts and stops with a detail plugin.
 
 ```mermaid
 flowchart TB
@@ -319,44 +327,49 @@ latest model and refreshes the chart when visible again.
 
 ## Built-in plugins
 
-Plugins are compiled into StellaTide and run in process. `BuiltInPlugins` registers each
-plugin once with a stable ID, localized title and one or more sections. The same
-`DetailedPluginCatalog` supplies the switches in Settings and the sections in
-`DetailedUsageView`. For example, Credits & Limits controls both the account section
-and the model-specific limits shown at the end of the list.
+Both apps compile their plugins into the executable. There is no dynamic loader.
+[Core](../src/StellaTide.Core/Application/Plugins/) owns the stable options,
+selection, feed lifetime and catalog rules. Each host registers only working
+features and builds its switches from that catalog. A registration names the
+feeds it uses. The native host attaches the actual subscribers.
 
-- **Enable.** The detail view creates each section and subscribes it to its typed
-  `DataFeed<T>`. `PluginSection.Bind` projects each reading into the section's WPF
-  data context. A null result hides the section while it waits for usable data.
+| Host | Registration and presentation | Local preference |
+| --- | --- | --- |
+| Windows | [BuiltInPlugins](../src/StellaTide/Views/Controls/BuiltInPlugins.cs) binds Overview, Credits & Limits and Token Activity to WPF sections. Credits & Limits has both an account section and a trailing model limits section. | `DetailedViewSectionsStore` in `detail-modules.txt` |
+| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) subscribes Overview to the quota windows. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists it under Plugins → Modules. | `DisabledPlugins` in `NSUserDefaults` |
+
+The standalone Mac check and Windows diagnostic mode start no plugins.
+Quota monitoring, session activity and updates follow their own lifetimes.
+
+- **Enable.** The host subscribes each selected section to its typed
+  `DataFeed<T>`. On Windows, `PluginSection.Bind` projects a reading into a WPF
+  data context. On Mac, the subscription keeps the windows for the next render.
 - **Share.** A feed initialized with a value, such as the quota feed, keeps its latest
   reading even with no subscribers. A feed created with a source factory, such as
   Token Activity, starts one `IDataSource<T>` when the first subscriber arrives.
   Further subscribers share that run and receive its latest reading. When the
-  selection changes, the view attaches new sections before detaching old ones.
+  selection changes, the WPF view attaches new sections before detaching old ones.
   This keeps a shared source running across the handoff.
 - **Refresh.** The shell requests a quota refresh and the catalog visits each distinct
-  feed once. Only subscribed, factory-backed feeds request work. Workers post results
-  to the WPF dispatcher. Language changes can replay the current readings locally.
-  If a section fails to project a reading, it clears its previous content while the
-  other sections keep receiving updates.
-- **Disable.** The view unsubscribes, removes the controls, clears their binding
-  contexts and disposes controls implementing `IDisposable`. When the last subscriber
+  feed once. Only subscribed, factory-backed feeds request work. Serialize publication,
+  subscription and disposal on the WPF dispatcher or AppKit main thread. Language
+  changes can replay current values locally. A failed WPF projection clears its
+  previous content while the other sections keep receiving updates.
+- **Disable.** The host unsubscribes and clears the section. When the last subscriber
   leaves an optional feed, the feed clears its cached value and disposes the source.
   A quick re-enable waits for shutdown to finish. Queued results from the old run are
   ignored. Disabling Token Activity stops both workers and retains its disk cache.
   Switching layouts or hiding the panel keeps enabled plugins subscribed.
-- **Exit.** `MainWindow` detaches the detail view and its own quota subscription.
-  `App` waits for the catalog's feeds, activity monitor and usage presenter to finish
-  shutting down before releasing the single-instance lock.
+- **Exit.** Each host detaches subscriptions and drains the catalog alongside its
+  monitors. Source shutdown must finish without waiting for a UI callback.
 
-`DetailedViewSectionsStore` preserves the existing decimal bit mask in
-`detail-modules.txt`. In `PluginSelection`, each set bit disables one plugin.
-Overview uses `1`, Credits & Limits uses `2`, and Token Activity uses `4`. A mask of `0`
-enables all three. A mask of `7` disables those three while leaving a future plugin
-with ID `8` enabled. Missing or invalid files default to `0`. Changing one switch
-preserves unknown bits.
+Each set bit in `PluginSelection` disables one plugin. Overview uses `1`,
+Credits & Limits uses `2`, and Token Activity uses `4`. A missing preference
+defaults to `0`, enabling every registered plugin. A mask of `7` leaves a
+future plugin with ID `8` enabled. A host changes only the bits it registers.
+The platforms keep separate local preferences.
 
-`AppThemeController` applies the saved theme and accent palette. `AppLanguageController`
+On Windows, `AppThemeController` applies the saved theme and accent palette. `AppLanguageController`
 updates localized bindings, and `TimeTextFormatter` formats user-visible times. The Run
 tab contains About, hook setup, software updates and StellaTide's Windows startup setting.
 
@@ -639,6 +652,7 @@ without interrupting activity checks.
 | Change | Where to test it |
 | --- | --- |
 | Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Core.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
+| Plugins | [Catalog](../tests/StellaTide.Core.Tests/PluginCatalogTests.cs), [shared feeds](../tests/StellaTide.Core.Tests/DataFeedTests.cs), [WPF sections](../tests/StellaTide.Tests/DetailedPluginChecks.cs) and [Mac overview](../tests/StellaTide.Mac.Tests/QuotaPanelTests.cs) |
 | Automatic resets | [Timer and consent](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [pending attempts](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Worker scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
@@ -653,7 +667,7 @@ the commands and checks that need a live Windows or Obsidian session.
 
 ## Extending the app
 
-The [data feed tests](../tests/StellaTide.Tests/DataFeedTests.cs) and
+The [data feed tests](../tests/StellaTide.Core.Tests/DataFeedTests.cs) and
 [WPF plugin checks](../tests/StellaTide.Tests/DetailedPluginChecks.cs) use a simulated
 temperature sensor to exercise the plugin contracts with data unrelated to Codex.
 To add a similar built-in plugin, follow these steps.
@@ -663,13 +677,15 @@ To add a similar built-in plugin, follow these steps.
    device access in Infrastructure and publish only the readings the UI needs.
    Source shutdown must finish without the UI dispatcher. Use `ConfigureAwait(false)`
    on asynchronous worker and cleanup operations.
-2. In `App.xaml.cs`, construct a `DataFeed<Temperature>` with a factory for a fresh
-   source per run, the dispatcher callback and the error reporter. Share the same feed
-   instance across sections that need the same readings.
-3. In `BuiltInPlugins`, register a `DetailedPluginDefinition` with an unused power-of-two
-   ID, a title key in both resource files and a `PluginSection.Bind` for the WPF view.
-   Settings builds the switch from that registration. The source and its view can use
-   their own data types without adding fields to `UsageSnapshot` or calling Codex.
+2. In the host, construct a `DataFeed<Temperature>` with a factory for a fresh
+   source per run, a main-thread callback and an error reporter. Share one feed
+   across consumers. Reuse a shell-published feed for readings already available.
+3. Give the shared `PluginOption` an unused power-of-two ID and a title key in
+   both resource files. Register it where supported. Windows uses a
+   `DetailedPluginDefinition` and `PluginSection.Bind` in `BuiltInPlugins`.
+   Mac connects the registration and subscription in `MacPanelPlugins` and
+   adds its native presentation to `PanelLayout`. Test disable, re-enable,
+   refresh and exit. A new sensor needs no fields in `UsageSnapshot`.
 
 For existing features, follow these boundaries.
 

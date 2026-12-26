@@ -17,10 +17,10 @@ internal static class BuiltInPlugins
             preferences.Save,
             reportError,
             new DetailedPluginDefinition(
-                new PluginOption(1, "Usage_SectionOverview"),
+                PluginOption.Overview,
                 PluginSection.Bind(quota, () => new DetailedOverviewSection(), model => model, showsWarning: true)),
             new DetailedPluginDefinition(
-                new PluginOption(2, "Usage_SectionCreditsLimits"),
+                PluginOption.CreditsAndLimits,
                 PluginSection.Bind(quota, resets.CreateView, model => model.HasAccountMetrics ? model : null),
                 PluginSection.Bind(quota, () => new DetailedModelLimitsSection(),
                     model => model.HasModelLimits ? model : null, trailing: true))
@@ -28,7 +28,7 @@ internal static class BuiltInPlugins
                 HasOpenDialog = () => resets.IsDialogOpen
             },
             new DetailedPluginDefinition(
-                new PluginOption(4, "Usage_SectionTokenActivity"),
+                PluginOption.TokenActivity,
                 PluginSection.Bind(tokens, () => new DetailedTokenActivitySection(),
                     summary => summary is null ? null : new TokenActivityViewModel(summary))));
 }

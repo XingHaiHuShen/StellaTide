@@ -10,6 +10,7 @@ namespace StellaTide.Mac.Views;
 internal static class MacText
 {
     internal static string Text(string zh, string en) => Program.Chinese ? zh : en;
+    internal static string Localize(string key) => Strings.GetForCulture(key, CultureInfo.CurrentUICulture);
 }
 
 // These values belong to the Mac preference only. Resolve the displayed window
@@ -50,26 +51,28 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, Wee
     internal static string FormatPercent(double value) =>
         Math.Round(value).ToString("0", CultureInfo.InvariantCulture) + "%";
 
+    internal static string NameFor(UsageWindow window) => window.WindowDurationMinutes switch
+    {
+        300 => Text("5 小时额度", "5-hour quota"),
+        >= 10_000 => Text("每周额度", "Weekly quota"),
+        _ => UsageLabelLocalizer.Localize(window.Label)
+    };
+
     internal static QuotaRow From(UsageWindow window, DateTimeOffset now)
     {
-        string name = window.WindowDurationMinutes switch
-        {
-            300 => Text("5 小时额度", "5-hour quota"),
-            >= 10_000 => Text("每周额度", "Weekly quota"),
-            _ => UsageLabelLocalizer.Localize(window.Label)
-        };
         string reset = window.ResetsAt is { } whenReset
             ? UsageTextFormatter.FormatReset(whenReset.ToLocalTime(), now, preciseCountdown: true)
             : Strings.Get("Usage_ResetUnavailable");
-        return new(name, window.RemainingPercent, reset, WeeklyUsage.From(window, now));
+        return new(NameFor(window), window.RemainingPercent, reset, WeeklyUsage.From(window, now));
     }
 }
 
+// Null rows omit the overview. An empty array means it is waiting for quota.
 internal sealed record QuotaPanel(
     string Title, string Tooltip, string Plan, string Sync, string Warning,
-    QuotaRow[] Rows, MenuMode Selected, MenuMode[] Options)
+    QuotaRow[]? Rows, MenuMode Selected, MenuMode[] Options)
 {
-    internal static QuotaPanel From(Reading reading, MenuMode mode, DateTimeOffset now)
+    internal static QuotaPanel From(Reading reading, MenuMode mode, QuotaRow[]? overview = null)
     {
         var snapshot = reading.Snapshot;
         bool five = snapshot != null && DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.FiveHour);
@@ -95,12 +98,10 @@ internal sealed record QuotaPanel(
             : (reading.Failed ? Text("上次成功 ", "Last success ") : Text("更新于 ", "Updated "))
                 + TimeTextFormatter.FormatTime(snapshot.FetchedAt.ToLocalTime());
         string summary = displayed is null ? sync :
-            QuotaRow.From(displayed, now).Name + Text("剩余 ", " left ") + value;
+            QuotaRow.NameFor(displayed) + Text("剩余 ", " left ") + value;
         return new(mode == MenuMode.Icon ? string.Empty : value + (reading.Failed ? " !" : string.Empty),
             "StellaTide · " + summary + (warning.Length == 0 ? "" : "\n" + warning),
-            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning,
-            snapshot?.GeneralWindows.Select(window => QuotaRow.From(window, now)).ToArray() ?? [],
-            selected, [.. options]);
+            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning, overview, selected, [.. options]);
     }
 
     private static string PlanLabel(string? plan) => plan?.Trim().ToLowerInvariant() switch

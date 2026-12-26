@@ -39,9 +39,17 @@ sources should stop when their last consumer leaves. Typed feeds let several
 sections share one worker and let a new reading type stay independent of Codex.
 Keeping subscriptions alive while the panel is hidden avoids repeated startup.
 
-The [temperature example](../tests/StellaTide.Tests/DataFeedTests.cs) exercises
-that boundary. Revisit the in-process catalog if a real integration needs
-isolation or a separate installation. See `7267e7d` and [the extension guide](ARCHITECTURE.md#extending-the-app).
+Windows introduced this separation in `7267e7d`. Both desktops now need
+the same switch identities, shared subscriptions and shutdown rules. Keep
+them in [Core](../src/StellaTide.Core/Application/Plugins/) under [D14](#d14-share-rules-in-one-net-library).
+Each host registers only the sections it implements and owns the native
+controls and local preferences. This lets Mac reuse Overview without
+starting a second quota reader or enabling Windows-only workers.
+
+The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
+exercises the same contract with a source unrelated to Codex. Revisit the
+in-process catalog if an integration needs isolation or a separate installation.
+See [the extension guide](ARCHITECTURE.md#extending-the-app).
 
 ## D04. Keep Codex sign-in with the CLI
 

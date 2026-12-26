@@ -1,6 +1,7 @@
 using System.Globalization;
 using StellaTide.Application;
 using StellaTide.Mac.Views;
+using static StellaTide.Mac.Tests.PanelLayoutChecks;
 
 namespace StellaTide.Mac.Tests;
 
@@ -47,13 +48,13 @@ public sealed class ActivityPanelTests
         Assert.DoesNotContain("Title", list.Summary);
         Assert.DoesNotContain("approve", list.Summary);
         Assert.Equal(6, Main(first).Parts.OfType<SessionDot>().Count());
-        Assert.True(Main(first).CanUpdateCaptions(Main(hidden)));
-        Assert.True(Main(list.Page(Now.AddSeconds(1), true)).CanUpdateCaptions(Main(first)));
+        Assert.True(Main(first).CanUpdateInPlace(Main(hidden)));
+        Assert.True(Main(list.Page(Now.AddSeconds(1), true)).CanUpdateInPlace(Main(first)));
         list.Move(1);
         var second = list.Page(Now, true)!;
         Assert.Equal(["other"], reader.Calls[1]);
         Assert.Equal("Title other", Assert.Single(second.Rows).Details.Title);
-        Assert.False(Main(second).CanUpdateCaptions(Main(first)));
+        Assert.False(Main(second).CanUpdateInPlace(Main(first)));
         list.Hide();
         var closed = list.Page(Now, false)!;
         Assert.Equal(0, closed.Index);
@@ -144,20 +145,6 @@ public sealed class ActivityPanelTests
             Assert.Equal(0, list.Page(Now, true)!.Index);
         }
         finally { CultureInfo.CurrentUICulture = previous; }
-    }
-
-    private static void CheckBounds(PanelLayout page)
-    {
-        Assert.InRange(page.Height, 1, 600);
-        foreach (var part in page.Parts)
-        {
-            var box = part.Bounds;
-            Assert.InRange(box.X, 0, PanelLayout.Width - box.Width);
-            Assert.InRange(box.Y, 0, page.Height - box.Height);
-            Assert.DoesNotContain(page.Parts, other => !ReferenceEquals(part, other) &&
-                other.Bounds.X < box.X + box.Width && box.X < other.Bounds.X + other.Bounds.Width &&
-                other.Bounds.Y < box.Y + box.Height && box.Y < other.Bounds.Y + other.Bounds.Height);
-        }
     }
 
     private sealed class Reader : ICodexSessionMetadataReader

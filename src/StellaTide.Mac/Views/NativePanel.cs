@@ -51,16 +51,23 @@ internal sealed class NativePanel
     internal void Display(PanelLayout layout)
     {
         // Preserve keyboard focus, tooltips and scrolling while session ages,
-        // optional names or download progress change.
-        if (_layout != null && layout.CanUpdateCaptions(_layout))
+        // optional names, module selections or download progress change.
+        if (_layout != null && layout.CanUpdateInPlace(_layout))
         {
             var children = Get(_page, "subviews");
             for (int i = 0; i < layout.Parts.Count; ++i)
             {
-                if (layout.Parts[i] is not Caption caption || caption == _layout.Parts[i]) continue;
-                var label = Get(children, "objectAtIndex:", i);
-                Send(label, "setStringValue:", Str(caption.Value));
-                if (caption.Style is LabelStyle.Path or LabelStyle.Session) Send(label, "setToolTip:", Str(caption.Value));
+                if (layout.Parts[i] == _layout.Parts[i]) continue;
+                var child = Get(children, "objectAtIndex:", i);
+                if (layout.Parts[i] is PluginSwitch toggle)
+                {
+                    Send(child, "setState:", toggle.Checked ? 1 : 0);
+                }
+                else if (layout.Parts[i] is Caption caption)
+                {
+                    Send(child, "setStringValue:", Str(caption.Value));
+                    if (caption.Style is LabelStyle.Path or LabelStyle.Session) Send(child, "setToolTip:", Str(caption.Value));
+                }
             }
             _layout = layout;
             return;
@@ -78,6 +85,7 @@ internal sealed class NativePanel
             {
                 Caption caption => Label(caption),
                 Control control => Button(control),
+                PluginSwitch toggle => ModuleCheckbox(toggle),
                 ChannelPicker picker => UpdateChannel(picker, frame),
                 ScrollText notes => ScrollingNotes(notes),
                 SessionDot dot => Dot(dot, frame),
@@ -159,6 +167,16 @@ internal sealed class NativePanel
             Send(button, "setToolTip:", Str(item.Name));
             Send(button, "setAccessibilityLabel:", Str(item.Name));
         }
+        return button;
+    }
+
+    private nint ModuleCheckbox(PluginSwitch toggle)
+    {
+        var button = Get(Class("NSButton"), "checkboxWithTitle:target:action:",
+            Str(toggle.Name), _target, Sel("togglePlugin:"));
+        Send(button, "setTag:", toggle.Id);
+        Send(button, "setState:", toggle.Checked ? 1 : 0);
+        Set(button, "setEnabled:", toggle.Enabled);
         return button;
     }
 
