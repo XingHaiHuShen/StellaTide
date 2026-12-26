@@ -10,7 +10,7 @@
     <RootNamespace>StellaTide</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\brand\StellaTide.ico</ApplicationIcon>
-    <Version>1.3.3</Version>
+    <Version>1.3.4</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>XingHaiHuShen</Authors>
     <Company>XingHaiHuShen</Company>
