@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Diagnostics;
 using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure;
+using StellaTide.Mac.Views;
 using StellaTide.MacCheck;
 using StellaTide.MacCheck.Tests;
 
@@ -64,6 +66,72 @@ public sealed class MacUsageProviderTests
     }
 
     [Fact]
+    public async Task DetailsShareOneQuotaReadAndRemainOutsideTheReportAndPublicSnapshot()
+    {
+        var launches = new List<string>();
+        var diagnostics = new List<string>();
+        var scenario = "read-only-details";
+        await using var provider = new MacUsageProvider(Locate, (_, argument) =>
+        {
+            launches.Add(argument);
+            return Start(argument, scenario);
+        });
+        provider.DiagnosticMessage += (_, message) => diagnostics.Add(message);
+        var snapshot = await provider.ReadUsageAsync();
+        Assert.Equal(["--version", "app-server"], launches);
+        var general = Assert.Single(snapshot.RateLimits.Limits);
+        Assert.True(general.IsGeneral);
+        Assert.Null(general.Credits);
+        Assert.Null(general.IndividualLimit);
+        Assert.Null(general.SpendControlReached);
+        Assert.Null(general.ReachedState);
+        Assert.Null(snapshot.RateLimits.ResetCredits);
+
+        var resetSource = Assert.IsType<UsageRateLimits>(snapshot.ResetSource);
+        Assert.Same(resetSource, snapshot.ResetLimits);
+        Assert.Equal(snapshot.RateLimits.AccountKey, resetSource.AccountKey);
+        Assert.Null(resetSource.PlanType);
+        Assert.Null(Assert.Single(resetSource.Limits).IndividualLimit);
+        Assert.Equal(2, resetSource.ResetCredits!.AvailableCount);
+        var choice = Assert.Single(resetSource.ResetCredits.Credits!);
+        Assert.Equal("card-" + FakeCli.Marker, choice.Id);
+        Assert.True(choice.IsCodexRateLimitReset);
+        Assert.Null(choice.Title);
+        Assert.Null(choice.Description);
+
+        var details = Assert.IsType<CreditDetails>(snapshot.ReadOnlyDetails);
+        Assert.Equal("13579.24", details.Balance!.Balance);
+        Assert.Equal("864.25", details.Spending!.Used);
+        Assert.Equal(83, details.Spending.RemainingPercent);
+        Assert.Equal(2, details.Resets!.Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(4070908800L), Assert.Single(details.Resets.Expirations));
+        Assert.Equal(choice.ExpiresAt, Assert.Single(details.Resets.Expirations));
+        Assert.Equal(["Preview 42", string.Empty], details.Models.Select(model => model.Name));
+        Assert.DoesNotContain(FakeCli.Marker, JsonSerializer.Serialize(details), StringComparison.OrdinalIgnoreCase);
+        var report = Assert.IsType<CheckReport>(provider.LastReport);
+        Assert.True(report.FiveHours);
+        Assert.False(report.Weekly);
+        Assert.False(report.ResetTime);
+        foreach (var text in new[] { report.ToJson(), JsonSerializer.Serialize(snapshot), snapshot.ToString() })
+        {
+            Assert.DoesNotContain(FakeCli.Marker, text);
+            Assert.DoesNotContain("13579.24", text);
+            Assert.DoesNotContain("864.25", text);
+            Assert.DoesNotContain("Preview 42", text);
+            Assert.DoesNotContain("4070908800", text);
+            Assert.DoesNotContain(snapshot.RateLimits.AccountKey!, text);
+        }
+
+        scenario = "weekly";
+        var next = await provider.ReadUsageAsync();
+        Assert.Null(next.ReadOnlyDetails);
+        Assert.Null(next.ResetLimits.ResetCredits);
+        Assert.Null(next.ResetLimits.AccountKey);
+        Assert.Equal(["--version", "app-server", "app-server"], launches);
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact]
     public async Task KeepsGeneralWindowsAndDropsCardDetailsAndRawIdentifiers()
     {
         await using var provider = new MacUsageProvider(Locate, (_, argument) => Start(argument, "noise"));
@@ -72,6 +140,9 @@ public sealed class MacUsageProviderTests
         var snapshot = await provider.ReadUsageAsync();
         Assert.Equal(37.571, Assert.Single(snapshot.GeneralWindows).UsedPercent);
         Assert.Null(snapshot.RateLimits.ResetCredits);
+        // A supplied card lacking its type and expiry is display-only.
+        Assert.Equal(8, snapshot.ResetLimits.ResetCredits!.AvailableCount);
+        Assert.Empty(snapshot.ResetLimits.ResetCredits.Credits!);
         Assert.Null(Assert.Single(snapshot.RateLimits.Limits).Credits);
         Assert.DoesNotContain(FakeCli.Marker, snapshot.RateLimits.AccountKey);
         var json = provider.LastReport!.ToJson();
@@ -168,6 +239,63 @@ public sealed class MacUsageProviderTests
         await provider.ReadUsageAsync();
         Assert.Equal(new Version(0, 123, 4), provider.LastReport!.CliVersion);
         Assert.Equal([Automatic, Selected], versions);
+    }
+
+    [Fact]
+    public async Task RediscoveredCliInvalidatesTheOldAccountBeforeStartingTheNextProbe()
+    {
+        string current = Automatic;
+        string scenario = "read-only-details";
+        var reading = new Reading();
+        var launches = new List<string>();
+        await using var provider = new MacUsageProvider(_ => Locate(current), (file, argument) =>
+        {
+            if (argument == "app-server") launches.Add(file);
+            return Start(argument, scenario);
+        });
+        provider.RateLimitsChanged += (_, args) =>
+        {
+            Assert.IsType<UsageAccountChangedEventArgs>(args);
+            Assert.Null(provider.LastReport);
+            reading = new();
+        };
+        reading = reading.Success(await provider.ReadUsageAsync(), provider.LastReport);
+        var oldScope = reading.AccountScope;
+        Assert.NotNull(reading.Snapshot!.ReadOnlyDetails);
+        current = Selected;
+        var replacement = await provider.ReadUsageAsync();
+        Assert.Null(reading.Snapshot);
+        reading = reading.Success(replacement, provider.LastReport);
+        Assert.NotSame(oldScope, reading.AccountScope);
+        current = Automatic;
+        scenario = "network";
+        await Assert.ThrowsAsync<IOException>(() => provider.ReadUsageAsync());
+        Assert.Null(reading.Failure(provider.LastReport).Snapshot);
+        Assert.Equal([Automatic, Selected, Automatic], launches);
+    }
+
+    [Fact]
+    public async Task RediscoveryUnderTheMonitorProbesTheReplacementOnlyOnce()
+    {
+        string current = Automatic;
+        var launches = new List<string>();
+        var provider = new MacUsageProvider(_ => Locate(current), (file, argument) =>
+        {
+            if (argument == "app-server") launches.Add(file);
+            return Start(argument, "read-only-details");
+        });
+        await using var monitor = new UsageMonitor(provider);
+        await monitor.StartAsync();
+        var key = monitor.AccountKey;
+        var generation = monitor.AccountGeneration;
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.SnapshotUpdated += _ => completed.TrySetResult();
+        current = Selected;
+        await monitor.RefreshAsync();
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(key, monitor.AccountKey);
+        Assert.NotSame(generation, monitor.AccountGeneration);
+        Assert.Equal([Automatic, Selected], launches);
     }
 
     [Fact]

@@ -2,17 +2,20 @@ using System.ComponentModel;
 using System.Diagnostics;
 using StellaTide.Application;
 using StellaTide.Domain;
+using StellaTide.Infrastructure.Codex;
 using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Infrastructure;
 
 internal sealed class MacUsageProvider(
     Func<string?, CliLocation> locate,
-    Func<string, string, ProcessStartInfo> start) : IUsageProvider
+    Func<string, string, ProcessStartInfo> start) : IUsageProvider, IResetSessionProvider
 {
     private readonly Lock _gate = new();
     private CancellationTokenSource? _selection = new();
     private string? _selectedPath;
+    private long _accountRevision;
+    private object? _lastPreflight;
     private (CliLocation? Location, CheckReport? Report, string? AccountKey) _last;
 
     internal MacUsageProvider() : this(CliLocator.Find, CodexProbe.StartInfo) { }
@@ -22,6 +25,40 @@ internal sealed class MacUsageProvider(
 
     internal CheckReport? LastReport { get { lock (_gate) return _last.Report; } }
     internal CliLocation? LastLocation { get { lock (_gate) return _last.Location; } }
+
+    public IResetSession CreateResetSession()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_selection is null, this);
+            var selection = _selection.Token;
+            var path = _selectedPath;
+            var revision = _accountRevision;
+            var notificationRevision = revision;
+            var ticket = new object();
+            bool IsCurrent(string key)
+            {
+                lock (_gate) return _selection?.Token == selection && _accountRevision == revision &&
+                    _last.AccountKey == key && ReferenceEquals(_lastPreflight, ticket);
+            }
+            void AccountUpdated()
+            {
+                lock (_gate)
+                {
+                    // A notification invalidates the original confirmation even if
+                    // the replacement quota read names the very same account.
+                    // If a second switch arrives during the replacement read,
+                    // invalidate that read too. Never advance the write's revision.
+                    if (_selection?.Token != selection || _accountRevision != notificationRevision) return;
+                    notificationRevision = ++_accountRevision;
+                    _last = default;
+                }
+                RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs());
+            }
+            return new MacResetSession((rpc, token) => ReadAsync(path, revision, rpc, selection, token, ticket),
+                IsCurrent, AccountUpdated, selection);
+        }
+    }
 
     internal IAccountTokenSource CreateAccountTokenSource()
     {
@@ -79,13 +116,14 @@ internal sealed class MacUsageProvider(
             ObjectDisposedException.ThrowIf(_selection is null, this);
             var selection = _selection.Token;
             var path = _selectedPath;
+            var revision = _accountRevision;
             // UsageMonitor serializes reads. Keep discovery and Process.Start off AppKit's thread.
-            return Task.Run(() => ReadAsync(path, selection, cancellationToken), cancellationToken);
+            return Task.Run(() => ReadAsync(path, revision, null, selection, cancellationToken), cancellationToken);
         }
     }
 
-    private async Task<UsageSnapshot> ReadAsync(string? path, CancellationToken selection,
-        CancellationToken cancellationToken)
+    private async Task<UsageSnapshot> ReadAsync(string? path, long revision, JsonRpcConnection? preflight,
+        CancellationToken selection, CancellationToken cancellationToken, object? ticket = null)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(selection, cancellationToken);
         var token = request.Token;
@@ -98,6 +136,29 @@ internal sealed class MacUsageProvider(
         catch (Exception error) when (IsLauncherError(error))
         {
             location = new(path is null ? CliSource.Missing : CliSource.Override, null, false, false);
+        }
+        // Automatic discovery can switch executables without a preference change.
+        // Retire the old reading before a slow or unsuccessful probe can reuse it.
+        bool changed;
+        lock (_gate)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_selection?.Token != selection) throw new OperationCanceledException(selection);
+            if (revision != _accountRevision) throw new ResetAccountChangedException();
+            changed = _last.Location?.Executable is { } previous && previous != location.Executable;
+            if (changed)
+            {
+                revision = ++_accountRevision;
+                _last = default;
+            }
+        }
+        if (changed)
+        {
+            var change = new UsageAccountChangedEventArgs();
+            RateLimitsChanged?.Invoke(this, change);
+            if (preflight is not null) throw new ResetAccountChangedException();
+            // When a monitor owns the read it already queued the new generation.
+            if (change.RefreshQueued) throw new InvalidOperationException("Quota.ExecutableChanged");
         }
         var report = CheckReport.For(location, Program.VersionNumber);
         UsageRateLimits? limits = null;
@@ -116,8 +177,10 @@ internal sealed class MacUsageProvider(
                     : cached.CliVersion;
                 report = report with { CliVersion = version };
                 token.ThrowIfCancellationRequested();
-                (report, limits) = await CodexProbe.QueryUsageAsync(report, start(executable, "app-server"), token)
-                    .ConfigureAwait(false);
+                var server = start(executable, "app-server");
+                (report, limits) = preflight is null
+                    ? await CodexProbe.QueryUsageAsync(report, server, token).ConfigureAwait(false)
+                    : await CodexProbe.ReadQuotaAsync(preflight, report, server, token).ConfigureAwait(false);
             }
             catch (Exception error) when (IsLauncherError(error))
             {
@@ -126,29 +189,44 @@ internal sealed class MacUsageProvider(
             }
         }
 
+        var snapshot = limits is null ? null : CreateSnapshot(limits, DateTimeOffset.UtcNow);
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
             if (_selection?.Token != selection) throw new OperationCanceledException(selection);
+            if (revision != _accountRevision) throw new ResetAccountChangedException();
+            if (_last.AccountKey is { } previous && previous != limits?.AccountKey) _accountRevision++;
             _last = (location, report, limits?.AccountKey);
+            // Even a same-account read can supersede a card before the write.
+            _lastPreflight = ticket;
         }
 
-        if (limits is null)
+        if (snapshot is null)
         {
             var code = $"{report.Stage}.{report.Result}";
             DiagnosticMessage?.Invoke(this, code);
+            if (report.Result == CheckResult.SignIn) throw new UsageSignInRequiredException(code);
             if (report.Result is CheckResult.TimedOut or CheckResult.Network or CheckResult.Disconnected)
             {
                 throw new IOException(code);
             }
             throw new InvalidOperationException(code);
         }
+        return snapshot;
+    }
 
-        // This prototype displays general windows only. Do not keep any card or billing data.
+    private static UsageSnapshot CreateSnapshot(UsageRateLimits limits, DateTimeOffset fetchedAt)
+    {
+        // The menu and read-only details share one response and observation time.
+        // Keep the underlying buckets free of billing data and redeemable cards.
         var general = limits.Limits.Where(bucket => bucket.IsGeneral)
             .Select(bucket => new UsageLimitBucket("codex", "Codex", true, bucket.Windows, null, null, null, null))
             .ToArray();
-        return new UsageSnapshot(limits with { Limits = general, ResetCredits = null }, DateTimeOffset.UtcNow);
+        return new UsageSnapshot(limits with { Limits = general, ResetCredits = null }, fetchedAt)
+        {
+            ReadOnlyDetails = CreditDetails.From(limits, fetchedAt),
+            ResetSource = ResetCreditSelection.For(limits, general, fetchedAt)
+        };
     }
 
     private static bool IsLauncherError(Exception error) =>
