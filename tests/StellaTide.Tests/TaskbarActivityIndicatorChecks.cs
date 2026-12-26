@@ -20,10 +20,18 @@ internal static class TaskbarActivityIndicatorChecks
         var dots = Assert.IsType<Grid>(indicator.FindName("DotHost"));
         var number = Assert.IsType<TextBlock>(indicator.FindName("CountLabel"));
         var surface = Assert.IsType<Border>(window.FindName("LabelSurface"));
+        var content = Assert.IsType<TextBlock>(surface.Child);
         var size = new Size(window.Width, window.Height);
-        window.UpdateUsage("Weekly limit", 100, null);
-        surface.Measure(size);
-        surface.Arrange(new Rect(size));
+        foreach (var percent in new double?[] { null, 0, 79, 100 })
+        {
+            window.UpdateUsage("Weekly limit", percent, null);
+            surface.Measure(size);
+            surface.Arrange(new Rect(size));
+            // Center the inline indicator and text together within the full hover background.
+            var center = content.TranslatePoint(new Point(content.ActualWidth / 2, content.ActualHeight / 2), surface);
+            Assert.InRange(center.X, surface.ActualWidth / 2 - 0.5, surface.ActualWidth / 2 + 0.5);
+            Assert.InRange(center.Y, surface.ActualHeight / 2 - 0.5, surface.ActualHeight / 2 + 0.5);
+        }
         Assert.Equal(16, indicator.ActualWidth);
         Assert.Equal(16, indicator.ActualHeight);
         Assert.Null(indicator.ToolTip);

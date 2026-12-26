@@ -20,6 +20,7 @@ namespace StellaTide;
 public partial class App : System.Windows.Application, IDisposable
 {
     private const string SingleInstanceMutexName = @"Local\StellaTide.SingleInstance";
+    private readonly MainWindowCloseState _closeState = new();
     private SingleInstanceGuard? _singleInstanceGuard;
     private FileLogger? _logger;
     private GlobalExceptionHandler? _exceptionHandler;
@@ -71,7 +72,7 @@ public partial class App : System.Windows.Application, IDisposable
                     new RateLimitResetAttemptStore());
             var usagePreviewEnabled = false;
 #if DEBUG || USAGE_PREVIEW
-            if (e.Args.Contains("--preview-usage", StringComparer.OrdinalIgnoreCase))
+            if (Program.IsUsagePreview(e.Args))
             {
                 usagePreviewEnabled = true;
                 var previewProvider = new PreviewUsageProvider(codexUsageProvider);
@@ -155,6 +156,7 @@ public partial class App : System.Windows.Application, IDisposable
 
             _trayIcon = new TrayIconService(_themeController.SystemTheme);
             var window = new MainWindow(
+                _closeState,
                 _usage,
                 _plugins,
                 _activityMonitor,
@@ -210,11 +212,14 @@ public partial class App : System.Windows.Application, IDisposable
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
         base.OnSessionEnding(e);
-        if (!e.Cancel && MainWindow is MainWindow window)
+        if (!e.Cancel)
         {
-            window.NotifySessionEnding();
+            _closeState.NotifySessionEnding();
         }
     }
+
+    internal bool ShouldRestart(int exitCode) =>
+        _closeState.ShouldRestart(exitCode, _updates?.Current.Phase ?? UpdatePhase.Idle);
 
     public void Dispose()
     {

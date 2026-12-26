@@ -25,6 +25,7 @@ You're ready to check your limits and token history. To see [session states](ACT
 | Refresh usage | Click the refresh button in the upper-right corner of the main panel, or right-click the taskbar label and choose **Refresh**. |
 | Open or leave Settings | Click the gear in the lower-right corner. To go back, click the upper-left arrow or press `Esc`. If a menu is open, the first press closes it. |
 | Find the version and project details | Open **Settings → Run → About**. |
+| Restart StellaTide | Right-click the **Codex** taskbar label and choose **Restart** to reopen the current version. To install a downloaded update, choose **Restart and update** in Settings instead. |
 | Exit StellaTide | Right-click the taskbar label or tray icon and choose **Exit**. |
 
 ### Switching from Codex Usage Widget
@@ -148,7 +149,7 @@ When a newer version is available, expand **What’s new** to read the changes. 
 2. StellaTide checks the package size and SHA-256 digest against GitHub's release details. Once verification succeeds, click **Restart and update** to install.
 3. StellaTide saves the previous version in the `backup` folder inside the app directory, then installs and launches the new version in place. If the new version fails to start, StellaTide tries to restore the previous version.
 
-If a file is in use, keep StellaTide running. Close the app using the file, then click **Restart and update**. StellaTide rechecks the saved package before installing. Quitting StellaTide discards the download.
+If a file is in use, keep StellaTide running. Close the app using the file, then click **Restart and update**. StellaTide rechecks the saved package before installing. Choosing **Exit** or **Restart** discards the download.
 
 Only the single-file Windows x64 portable build on a local drive supports in-place updates. If you run from source, visit [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest) to check for new versions. StellaTide Bridge has its own [installation and update instructions](https://github.com/XingHaiHuShen/StellaTide-Bridge#install-and-update).
 

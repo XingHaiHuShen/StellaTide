@@ -50,19 +50,32 @@ internal static class Program
             return -1;
         }
 
-#if DEBUG || USAGE_PREVIEW
-        if (!args.Contains("--preview-usage", StringComparer.OrdinalIgnoreCase))
+        var usagePreview = IsUsagePreview(args);
+        if (!usagePreview)
         {
             LegacyPreferenceMigration.ImportOnce();
         }
-#else
-        LegacyPreferenceMigration.ImportOnce();
-#endif
 
         var application = new App();
         application.InitializeComponent();
-        return application.Run();
+        var exitCode = application.Run();
+        // OnExit drains workers, saves clean-exit preferences and releases the single-instance mutex.
+        if (application.ShouldRestart(exitCode) && !WindowsAppRestart.TryLaunch(Environment.ProcessPath, usagePreview))
+        {
+            System.Windows.MessageBox.Show(
+                Strings.Get("App_RestartFailure"), Strings.Get("App_Name"),
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            return -1;
+        }
+        return exitCode;
     }
+
+    internal static bool IsUsagePreview(string[] args) =>
+#if DEBUG || USAGE_PREVIEW
+        args.Contains(WindowsAppRestart.PreviewArgument, StringComparer.OrdinalIgnoreCase);
+#else
+        false;
+#endif
 
     private static bool TryRelaunchFromStableLocation(IReadOnlyCollection<string> arguments)
     {

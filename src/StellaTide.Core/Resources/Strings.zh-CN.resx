@@ -7,6 +7,7 @@
   <data name="App_Name" xml:space="preserve"><value>星汐 StellaTide</value></data>
   <data name="App_MainTitle" xml:space="preserve"><value>StellaTide</value></data>
   <data name="App_InstallFailure" xml:space="preserve"><value>星汐无法为当前用户完成安装。{0}</value></data>
+  <data name="App_RestartFailure" xml:space="preserve"><value>星汐已退出，但未能重新启动。请手动打开 StellaTide.exe。</value></data>
   <data name="App_StartupFailure" xml:space="preserve"><value>星汐无法启动。请查看以下目录中的日志：{0}</value></data>
   <data name="Common_Available" xml:space="preserve"><value>可用</value></data>
   <data name="Common_Cancel" xml:space="preserve"><value>取消</value></data>
@@ -15,6 +16,7 @@
   <data name="Common_Exit" xml:space="preserve"><value>退出</value></data>
   <data name="Common_NoneAvailable" xml:space="preserve"><value>暂无可用额度</value></data>
   <data name="Common_Refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="Common_Restart" xml:space="preserve"><value>重启</value></data>
   <data name="Common_Settings" xml:space="preserve"><value>设置</value></data>
   <data name="Common_Unlimited" xml:space="preserve"><value>不限量</value></data>
   <data name="Main_ActivityRunning" xml:space="preserve"><value>Codex 任务正在运行</value></data>
