@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+using StellaTide.Application.Updates;
 
 namespace StellaTide.Infrastructure.Windows;
 
@@ -28,19 +31,50 @@ internal sealed class WindowsUpdateFiles
     internal static WindowsUpdateFiles Create(string executable)
     {
         var root = Path.GetDirectoryName(Path.GetFullPath(executable))!;
-        RequireDirectory(root);
-        foreach (var name in Names)
-        {
-            RequireFile(Path.Combine(root, name), optional: name != Executable);
-        }
         var backups = Path.Combine(root, "backup");
+        var files = new WindowsUpdateFiles(root, Path.Combine(backups, Guid.NewGuid().ToString("N")));
+        files.CheckTargetsAvailable();
         Directory.CreateDirectory(backups);
         RequireDirectory(backups);
-        var files = new WindowsUpdateFiles(root, Path.Combine(backups, Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(files.Incoming);
         RequireDirectory(files.Incoming);
         return files;
     }
+
+    internal void CheckTargetsAvailable()
+    {
+        RequireDirectory(_root);
+        foreach (var name in Names)
+        {
+            var path = Path.Combine(_root, name);
+            if (!RequireFile(path, optional: name != Executable))
+            {
+                continue;
+            }
+
+            // The running bundle holds a read handle. Match VerifyOriginal's sharing
+            // on the EXE and also check rename access. File.Replace only needs
+            // delete sharing on the old documents, which we never read.
+            const uint readAccess = 0x80000000;
+            const uint deleteAccess = 0x00010000;
+            const uint openReparsePoint = 0x00200000;
+            var access = name == Executable ? readAccess | deleteAccess : deleteAccess;
+            var share = name == Executable ? FileShare.Read : FileShare.ReadWrite | FileShare.Delete;
+            using var handle = CreateFile(path, access, share, IntPtr.Zero, FileMode.Open, openReparsePoint, IntPtr.Zero);
+            // Only sharing and lock violations confirm a conflict. Other errors
+            // (such as an ACL denying this probe) follow the normal install path.
+            if (handle.IsInvalid && IsSharingConflict(Marshal.GetLastPInvokeError()))
+            {
+                throw new UpdateBlockedException(UpdateBlocker.FileInUse);
+            }
+        }
+    }
+
+    private static bool IsSharingConflict(int error) => error is 32 or 33;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(
+        string path, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
 
     internal static WindowsUpdateFiles FromHelper(string executable)
     {
@@ -86,16 +120,22 @@ internal sealed class WindowsUpdateFiles
     internal FileStream CopyHelper()
     {
         RequireDirectory(Backup);
-        File.Copy(Target, Helper);
-        var image = File.OpenRead(Helper);
+        FileStream? image = null;
         try
         {
+            File.Copy(Target, Helper);
+            image = File.OpenRead(Helper);
             VerifyOriginal();
             return image;
         }
-        catch
+        catch (Exception ex)
         {
-            image.Dispose();
+            image?.Dispose();
+            // Byte-range locks can allow opening the EXE but block copying or hashing it.
+            if (ex is IOException && IsSharingConflict(ex.HResult & 0xffff))
+            {
+                throw new UpdateBlockedException(UpdateBlocker.FileInUse);
+            }
             throw;
         }
     }

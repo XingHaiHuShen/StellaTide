@@ -214,23 +214,62 @@ public sealed class UpdateServiceTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
-    public async Task OpenDiagnosticsPreservesVerifiedPackageUntilUserRetries()
+    public async Task InstallBlockersPreserveTheSameVerifiedPackageUntilUserRetries()
     {
         await _service.CheckAsync();
         await _service.DownloadAsync();
-        _backend.Install = _ => throw new DiagnosticInProgressException();
-        await _service.InstallAsync();
-        Assert.Equal(UpdatePhase.Ready, _service.Current.Phase);
-        Assert.True(_service.Current.DiagnosticsOpen);
-        Assert.Equal(0, _backend.Package.Disposals);
+        var ready = _service.Current;
+        Assert.Equal(UpdatePhase.Ready, ready.Phase);
+        foreach (var reason in new[] { UpdateBlocker.Diagnostics, UpdateBlocker.FileInUse })
+        {
+            _backend.Install = _ => throw new UpdateBlockedException(reason);
+            await _service.InstallAsync();
+            await _service.CheckAsync();
+            await _service.DownloadAsync();
+            Assert.Equal(ready with { BlockedBy = reason }, _service.Current);
+            Assert.Equal(0, _backend.Package.Disposals);
+        }
 
         _backend.Install = null;
         await _service.InstallAsync();
         Assert.Equal(UpdatePhase.Restarting, _service.Current.Phase);
-        Assert.False(_service.Current.DiagnosticsOpen);
+        Assert.Null(_service.Current.BlockedBy);
+        Assert.Equal(1, _backend.Checks);
         Assert.Single(_backend.Downloads);
+        Assert.Equal(3, _backend.Installs.Count);
+        Assert.All(_backend.Installs, attempt => Assert.Equal((_backend.Package.ArchivePath, _backend.Release), attempt));
+        Assert.Equal(1, _backend.Package.Disposals);
+    }
+
+    [Fact]
+    public async Task FailedReverificationAfterAnInstallBlockReleasesTheInvalidPackage()
+    {
+        await _service.CheckAsync();
+        await _service.DownloadAsync();
+        _backend.Install = _ => throw new UpdateBlockedException(UpdateBlocker.FileInUse);
+        await _service.InstallAsync();
+        Assert.Equal(UpdateBlocker.FileInUse, _service.Current.BlockedBy);
+
+        _backend.Install = _ => throw new InvalidDataException();
+        await _service.InstallAsync();
+        Assert.Equal(UpdatePhase.VerificationFailed, _service.Current.Phase);
+        Assert.Null(_service.Current.BlockedBy);
+        Assert.Equal(1, _backend.Package.Disposals);
+        await _service.InstallAsync();
         Assert.Equal(2, _backend.Installs.Count);
-        Assert.Equal(_backend.Installs[0], _backend.Installs[1]);
+        await _service.CheckAsync();
+        Assert.Equal(UpdatePhase.Available, _service.Current.Phase);
+    }
+
+    [Fact]
+    public async Task ExitingWhileAFileIsInUseReleasesTheRetainedDownload()
+    {
+        await _service.CheckAsync();
+        await _service.DownloadAsync();
+        _backend.Install = _ => throw new UpdateBlockedException(UpdateBlocker.FileInUse);
+        await _service.InstallAsync();
+        Assert.Equal(0, _backend.Package.Disposals);
+        await _service.DisposeAsync();
         Assert.Equal(1, _backend.Package.Disposals);
     }
 

@@ -60,7 +60,12 @@ internal sealed record UpdateCardViewModel(
                 $"{state.Received / mib:N1} / {release!.Size / mib:N1} MiB · {state.Received * 100 / release.Size}%",
                 cancel, UpdateAction.Cancel, notes, state.Received * 100d / release.Size),
             UpdatePhase.Ready => new(Strings.Format("Update_Ready", version),
-                Strings.Get(state.DiagnosticsOpen ? "Update_CloseDiagnostics" : "Update_Verified"),
+                Strings.Get(state.BlockedBy switch
+                {
+                    UpdateBlocker.Diagnostics => "Update_CloseDiagnostics",
+                    UpdateBlocker.FileInUse => "Update_FileInUse",
+                    _ => "Update_Verified"
+                }),
                 Strings.Get("Update_Restart"), UpdateAction.Restart, notes),
             UpdatePhase.Installing or UpdatePhase.Restarting => new(Strings.Get("Update_Installing"),
                 Strings.Get("Update_MainOnly"), string.Empty, UpdateAction.None, notes),

@@ -90,6 +90,9 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
             {
                 throw new IOException("Update assistant was not ready.");
             }
+            // Extraction and verification take time. A new reader may have opened
+            // an installed file since the initial check. We can still abort here.
+            files.CheckTargetsAvailable();
             cancellationToken.ThrowIfCancellationRequested();
             // Commit point. The assistant still waits for a normal exit before changing any files.
             server.WriteByte(1);

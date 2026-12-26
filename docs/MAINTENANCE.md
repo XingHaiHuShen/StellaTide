@@ -307,6 +307,14 @@ release stays on its current version. For a missing download, check the release 
 the exact `StellaTide-win-x64.zip` filename and its GitHub asset digest.
 If verification fails, check for updates again to fetch fresh metadata.
 
+For a file-in-use warning, keep StellaTide open, close the app holding the file
+and retry **Restart and update**. To reproduce this in an isolated installation,
+hold a read handle without delete sharing on `StellaTide.exe` or `README.md`.
+Verify that the current process stays up and the update remains ready. Release
+the handle and retry without another download. Check a byte-range lock during
+the executable backup separately. A rollback message means the helper already
+took over. Check for file locks as well as startup errors.
+
 In-place installation requires write access to the portable app directory and space
 for a backup and staged files. If the new app fails to start, the helper tries to
 restore the previous version. A locked document may leave its original copy in

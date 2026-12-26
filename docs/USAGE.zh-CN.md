@@ -146,6 +146,8 @@
 2. 星汐会核对更新包的大小和 GitHub 提供的 SHA-256 校验值。校验通过后，点击 **重启并更新** 才会安装。
 3. 星汐将旧版备份到程序目录下的 `backup` 文件夹，在原目录安装并启动新版。如果新版启动失败，星汐会尝试恢复旧版。
 
+如果提示文件被占用，请保持星汐运行，关闭正在使用安装文件的程序后，再点 **重启并更新**。星汐会保留已下载的更新包并在重试时重新校验。退出星汐后需要重新下载。
+
 只有本机磁盘上的 Windows x64 单文件便携版支持在原目录更新。从源码运行时，请到 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 查看新版。StellaTide Bridge [独立安装和更新](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md#安装与更新)。
 
 ### 更新渠道

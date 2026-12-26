@@ -11,6 +11,12 @@ public sealed class WindowsDiagnosticsTests : IDisposable
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("StellaTide Diagnostics ");
     private string Executable => Path.Combine(_folder.FullName, WindowsUpdateFiles.Executable);
 
+    private static void AssertBlockedByDiagnostics(string path)
+    {
+        var blocked = Assert.Throws<UpdateBlockedException>(() => WindowsUpdateGate.StartUpdate(path));
+        Assert.Equal(UpdateBlocker.Diagnostics, blocked.Reason);
+    }
+
     [Fact]
     public void OnlyTheExplicitDiagnosticCommandRunsTheWindow()
     {
@@ -18,7 +24,7 @@ public sealed class WindowsDiagnosticsTests : IDisposable
         int Run()
         {
             calls++;
-            Assert.Throws<DiagnosticInProgressException>(() => WindowsUpdateGate.StartUpdate(Executable));
+            AssertBlockedByDiagnostics(Executable);
             Assert.Throws<IOException>(() => WindowsUpdateGate.JoinUpdate(Executable));
             return 7;
         }
@@ -45,7 +51,7 @@ public sealed class WindowsDiagnosticsTests : IDisposable
             Assert.NotNull(first);
             Assert.Throws<InvalidOperationException>(() =>
                 WindowsDiagnostics.TryRun(["--diagnose"], Executable, () => throw new InvalidOperationException()));
-            Assert.Throws<DiagnosticInProgressException>(() => WindowsUpdateGate.StartUpdate(Executable.ToUpperInvariant()));
+            AssertBlockedByDiagnostics(Executable.ToUpperInvariant());
         }
         using var update = WindowsUpdateGate.StartUpdate(Executable);
         Assert.Equal(-1, WindowsDiagnostics.TryRun(["--diagnose"], Executable, () => 0));
@@ -91,7 +97,7 @@ public sealed class WindowsDiagnosticsTests : IDisposable
             }
             else
             {
-                Assert.Throws<DiagnosticInProgressException>(() => WindowsUpdateGate.StartUpdate(Executable));
+                AssertBlockedByDiagnostics(Executable);
             }
         }
         finally

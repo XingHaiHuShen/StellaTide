@@ -148,6 +148,8 @@ When a newer version is available, expand **What’s new** to read the changes. 
 2. StellaTide checks the package size and SHA-256 digest against GitHub's release details. Once verification succeeds, click **Restart and update** to install.
 3. StellaTide saves the previous version in the `backup` folder inside the app directory, then installs and launches the new version in place. If the new version fails to start, StellaTide tries to restore the previous version.
 
+If a file is in use, keep StellaTide running. Close the app using the file, then click **Restart and update**. StellaTide rechecks the saved package before installing. Quitting StellaTide discards the download.
+
 Only the single-file Windows x64 portable build on a local drive supports in-place updates. If you run from source, visit [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest) to check for new versions. StellaTide Bridge has its own [installation and update instructions](https://github.com/XingHaiHuShen/StellaTide-Bridge#install-and-update).
 
 ### Update channel

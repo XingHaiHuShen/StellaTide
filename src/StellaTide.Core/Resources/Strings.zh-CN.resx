@@ -184,6 +184,7 @@
   <data name="Update_Progress" xml:space="preserve"><value>更新下载进度</value></data>
   <data name="Update_Ready" xml:space="preserve"><value>{0} 已准备就绪</value></data>
   <data name="Update_Verified" xml:space="preserve"><value>SHA-256 校验通过</value></data>
+  <data name="Update_FileInUse" xml:space="preserve"><value>文件被其他程序占用。&#10;请关闭该程序后重试，无需重新下载。</value></data>
   <data name="Update_Restart" xml:space="preserve"><value>重启并更新</value></data>
   <data name="Update_Installing" xml:space="preserve"><value>正在准备重启…</value></data>
   <data name="Update_MainOnly" xml:space="preserve"><value>仅更新星汐主程序</value></data>

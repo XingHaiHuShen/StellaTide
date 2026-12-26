@@ -184,6 +184,7 @@
   <data name="Update_Progress" xml:space="preserve"><value>Download progress</value></data>
   <data name="Update_Ready" xml:space="preserve"><value>Version {0} ready</value></data>
   <data name="Update_Verified" xml:space="preserve"><value>SHA-256 verified</value></data>
+  <data name="Update_FileInUse" xml:space="preserve"><value>Another app is using a file. Close that app and retry without downloading again.</value></data>
   <data name="Update_Restart" xml:space="preserve"><value>Restart and update</value></data>
   <data name="Update_Installing" xml:space="preserve"><value>Preparing to restart…</value></data>
   <data name="Update_MainOnly" xml:space="preserve"><value>Updating StellaTide only</value></data>
