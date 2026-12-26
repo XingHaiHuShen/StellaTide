@@ -1,7 +1,9 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Windows;
@@ -11,6 +13,8 @@ namespace StellaTide.Tests;
 public sealed class LocalTokenUsageCacheTests : IDisposable
 {
     private static readonly DateOnly Today = new(2026, 12, 9);
+    private static readonly byte[] TestRevision = SHA256.HashData("test revision"u8);
+    private static readonly string Padding = new string('x', 1024) + "\n";
     private readonly string _home = Directory.CreateTempSubdirectory("StellaTide.Tests.TokenCache.").FullName;
     private string CacheFile => Path.Combine(_home, "token-activity.cache");
 
@@ -31,25 +35,134 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
             writer.Write(Count(17, 7));
         }
 
-        var cold = Open();
+        // Exercise the fast path on runners without a journal as well.
+        LocalTokenUsageSource WithRevision() =>
+            new(_home, TimeZoneInfo.Utc, CacheFile, handle => FileChangeStamp.ReadRevision(handle) ?? TestRevision);
+        var cold = WithRevision();
         Assert.Equal(10, Tokens(cold));
         Assert.Equal(17, Tokens(cold));
         File.SetLastWriteTimeUtc(CacheFile, DateTime.UtcNow.AddMinutes(-1));
         var saved = File.GetLastWriteTimeUtc(CacheFile);
-        var restored = Open();
+        var restored = WithRevision();
         Assert.Equal(17, Tokens(restored));
         Assert.Equal(saved, File.GetLastWriteTimeUtc(CacheFile));
 
         File.AppendAllText(path, Count(23, 6));
         Assert.Equal(23, Tokens(restored));
         File.AppendAllText(path, Count(26, 3) + Count(26, 3));
-        Assert.Equal(26, Tokens(Open()));
+        Assert.Equal(26, Tokens(WithRevision()));
 
         // Even the same file and timestamps belong to a different index under a new CODEX_HOME.
         var other = Path.Combine(_home, "other");
         var sessions = Directory.CreateDirectory(Path.Combine(other, "sessions"));
         File.Move(path, Path.Combine(sessions.FullName, Path.GetFileName(path)));
         Assert.Equal(10, Tokens(Open(home: other)));
+    }
+
+    [Fact]
+    public void RevisionMismatchRebuildsOneFileAndKeepsTheOtherAcrossRestart()
+    {
+        var large = LargeLog();
+        var path = Path.Combine(Path.GetDirectoryName(large)!, "rollout-rewritten.jsonl");
+        File.WriteAllText(path, Padding + Count(10, 10) + new string('y', 8192) + "\n");
+        var revision = TestRevision;
+        LocalTokenUsageSource Reader() => new(_home, TimeZoneInfo.Utc, CacheFile, handle =>
+            RandomAccess.GetLength(handle) > LocalTokenIndex.RolloutByteLimit ? TestRevision : revision);
+        var cold = Reader();
+        Assert.Equal(20, Tokens(cold));
+        Assert.Equal(27, Tokens(cold));
+        var key = LocalTokenUsageCache.KeyFor(Path.GetFileName(path));
+        var before = SavedEntries()[key];
+
+        RewriteAtSameTimes(path, 13);
+        revision = SHA256.HashData("new revision"u8);
+        // Getting all 17 tokens from the unchanged file in one pass requires a cache hit.
+        Assert.Equal(30, Tokens(Reader()));
+        var after = SavedEntries()[key];
+        Assert.Equal(before.Sample, after.Sample);
+        Assert.Equal(revision, after.Revision);
+    }
+
+    [Fact]
+    public void UnavailableRevisionRebuildsOnlyUnsampledFilesWithinTheUsualBudgets()
+    {
+        var path = LargeLog();
+        var small = Path.Combine(Path.GetDirectoryName(path)!, "rollout-fully-sampled.jsonl");
+        File.WriteAllText(small, Count(3, 3).PadRight(LocalTokenIndex.FullySampledLength - 1) + "\n");
+        var cold = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        Assert.Equal(13, Tokens(cold));
+        Assert.Equal(20, Tokens(cold));
+        Assert.Equal(2, SavedEntries().Count);
+
+        var probes = 0;
+        var restarted = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => { ++probes; return null; });
+        Assert.Equal(13, Tokens(restarted));
+        Assert.Equal(20, Tokens(restarted));
+        var attempts = probes;
+        Assert.Equal(20, Tokens(restarted));
+        Assert.Equal(attempts, probes);
+        Assert.Equal(LocalTokenUsageCache.KeyFor(Path.GetFileName(small)), Assert.Single(SavedEntries().Keys));
+        Assert.Equal(13, Tokens(new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => null)));
+    }
+
+    [Fact]
+    public void EqualStampRewriteBetweenBudgetedPassesInvalidatesTheIndexedPrefix()
+    {
+        var path = LargeLog();
+        var revision = TestRevision;
+        var source = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => revision);
+        Assert.Equal(10, Tokens(source));
+        RewriteAtSameTimes(path, 13);
+        revision = SHA256.HashData("rewritten"u8);
+        Assert.Equal(13, Tokens(source));
+        Assert.Empty(SavedEntries());
+        // The remaining event's total (17) no longer equals the new baseline plus 7.
+        Assert.Equal(13, Tokens(source));
+        Assert.Equal(revision, Assert.Single(SavedEntries().Values).Revision);
+    }
+
+    [Fact]
+    public void AChangeDuringAReadCannotCertifyOldCountsWithTheNewRevision()
+    {
+        var path = Write(Padding + Count(10, 10) + new string('y', 8192) + "\n");
+        var next = SHA256.HashData("next revision"u8);
+        int probes = 0;
+        var source = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ =>
+        {
+            if (++probes == 2) RewriteAtSameTimes(path, 13);
+            return probes == 1 ? TestRevision : next;
+        });
+        Assert.Empty(Read(source));
+        Assert.Empty(SavedEntries());
+        Assert.Equal(13, Tokens(source));
+        Assert.Equal(next, Assert.Single(SavedEntries().Values).Revision);
+    }
+
+    [Fact]
+    public void AppendingDuringEachReadKeepsThePreviousBoundaryAndCountsNewEventsOnce()
+    {
+        var path = Write(Padding + Count(10, 10));
+        int probes = 0;
+        var source = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ =>
+        {
+            if (++probes == 1) File.AppendAllText(path, Count(17, 7));
+            if (probes == 3) File.AppendAllText(path, Count(19, 2));
+            return TestRevision;
+        });
+        Assert.Equal(10, Tokens(source));
+        Assert.Equal(17, Tokens(source));
+        Assert.Equal(19, Tokens(source));
+        Assert.Equal(19, Tokens(source));
+    }
+
+    private string LargeLog()
+    {
+        var path = Write(Padding + Count(10, 10));
+        using var file = File.OpenWrite(path);
+        file.Position = LocalTokenIndex.RolloutByteLimit;
+        file.WriteByte((byte)'\n');
+        file.Write(Encoding.UTF8.GetBytes(Count(17, 7)));
+        return path;
     }
 
     [Fact]
@@ -147,23 +260,75 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
     }
 
     [Fact]
+    public void RestartRejectsAnEqualStampRewriteOutsideAllThreeSamples()
+    {
+        var path = Write(Padding + Count(10, 10) + new string('y', 8192) + "\n");
+        Assert.Equal(10, Tokens(Open()));
+        var prior = SavedEntries().Values.SingleOrDefault();
+        RewriteAtSameTimes(path, 13);
+        Assert.Equal(13, Tokens(Open()));
+        if (prior is not null)
+        {
+            var current = Assert.Single(SavedEntries().Values);
+            Assert.Equal(prior.Sample, current.Sample);
+            Assert.NotEqual(prior.Revision, current.Revision);
+        }
+    }
+
+    private static void RewriteAtSameTimes(string path, int tokens)
+    {
+        var written = File.GetLastWriteTimeUtc(path);
+        var created = File.GetCreationTimeUtc(path);
+        var length = new FileInfo(path).Length;
+        long changed;
+        using (var handle = File.OpenHandle(path))
+        {
+            changed = FileChangeStamp.Read(handle);
+        }
+
+        // Edit only the event between the first and middle samples. Reproduce the
+        // same NTFS timestamps deterministically, independently of clock granularity.
+        using (var stream = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            stream.Position = Padding.Length;
+            stream.Write(Encoding.UTF8.GetBytes(Count(tokens, tokens)));
+            stream.Flush();
+            var times = new BasicInfo { LastWriteTime = written.ToFileTimeUtc(), ChangeTime = changed };
+            Assert.True(SetFileInformationByHandle(stream.SafeFileHandle, 0, in times, Marshal.SizeOf<BasicInfo>()));
+        }
+        Assert.Equal(length, new FileInfo(path).Length);
+        Assert.Equal(created, File.GetCreationTimeUtc(path));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+        using (var handle = File.OpenHandle(path))
+        {
+            Assert.Equal(changed, FileChangeStamp.Read(handle));
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicInfo
+    {
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public long ChangeTime;
+        public uint Attributes;
+    }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(
+        SafeFileHandle file, int informationClass, in BasicInfo info, int bufferSize);
+
+    [Fact]
     public void SameSizeEditsOutsideSampledBytesInvalidateTheNtfsChangeStamp()
     {
         var line = new string('x', 1024) + "\n";
         var path = Write(line + Count(10, 10) + new string('y', 8192) + "\n");
         var modified = File.GetLastWriteTimeUtc(path);
-        Assert.Equal(10, Tokens(Open()));
-
-        var scope = LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc);
-        var cache = new LocalTokenUsageCache(CacheFile);
-        LocalTokenUsageCache.Entry ReadEntry()
-        {
-            var saved = Assert.IsType<LocalTokenUsageCache.Snapshot>(
-                cache.Load(scope, Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today));
-            return Assert.Single(saved.Files.Values);
-        }
-
-        var entry = ReadEntry();
+        LocalTokenUsageSource WithFixedRevision() => new(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        Assert.Equal(10, Tokens(WithFixedRevision()));
+        var entry = Assert.Single(SavedEntries().Values);
         Assert.True(entry.Changed > 0);
 
         // Two fast writes can share an NTFS clock tick. Only retry the fixture write,
@@ -177,8 +342,8 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
             return FileChangeStamp.Read(handle) > entry.Changed;
         }, TimeSpan.FromSeconds(2)), "NTFS did not advance ChangeTime for the rewritten fixture.");
 
-        Assert.Equal(13, Tokens(Open()));
-        var updated = ReadEntry();
+        Assert.Equal(13, Tokens(WithFixedRevision()));
+        var updated = Assert.Single(SavedEntries().Values);
         Assert.True(updated.Changed > entry.Changed);
         Assert.Equal(entry.Length, updated.Length);
         Assert.Equal(entry.Created, updated.Created);
@@ -210,6 +375,14 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
 
     private LocalTokenUsageSource Open(TimeZoneInfo? zone = null, string? home = null) =>
         new(home ?? _home, zone ?? TimeZoneInfo.Utc, cachePath: CacheFile);
+
+    private Dictionary<string, LocalTokenUsageCache.Entry> SavedEntries()
+    {
+        var scope = LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc);
+        var cache = new LocalTokenUsageCache(CacheFile);
+        return Assert.IsType<LocalTokenUsageCache.Snapshot>(
+            cache.Load(scope, Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today)).Files;
+    }
 
     private static IReadOnlyList<DailyTokenUsage> Read(LocalTokenUsageSource source) =>
         source.ReadRecent(Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today, CancellationToken.None);

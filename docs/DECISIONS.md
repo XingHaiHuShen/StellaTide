@@ -122,6 +122,12 @@ query. This trades startup latency for fewer idle processes. Reuse validated
 local counts, defer hidden chart rendering and cap continuous breathing at
 24 fps. Quota and session checks keep their own schedules.
 
+Windows can reuse a large, closed log across restarts without rereading it
+in full. Equal timestamps and three matching samples can miss a same-size
+edit. Query the [open file's revision](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_file_usn_data)
+and keep only a digest. If unavailable, give up the disk shortcut for that
+log. Keep sharing writes with Codex even when Windows coalesces revisions.
+
 On Mac, rebuild the log index in bounded passes after launch and reuse it
 only in memory. This avoids persisting another copy of usage data and tying
 the preview to the Windows cache format. Large histories can take longer

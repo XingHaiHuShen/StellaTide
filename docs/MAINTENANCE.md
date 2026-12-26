@@ -263,14 +263,7 @@ Record the failure, evidence and exit check for each new risk. Keep IDs stable
 and retire fixed items to their regression tests. Check tags separately to
 determine which changes shipped.
 
-**TD-007 · Equal-stamp log rewrites.** A synthetic restart with an equal-length
-edit outside the three samples reused the old token count when creation, write
-and NTFS change times all matched. A changed sample or later change time
-invalidated the entry. This requires rewriting existing bytes outside the
-normal append-only flow. The [NTFS test](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs)
-checks the distinct-stamp case. Close this item when a controlled equal-stamp
-rewrite also yields the new count without scanning every unchanged log in full.
-See [cache recovery](#rebuilding-local-counts).
+No open items. The regression checks below record the conditions for reopening one.
 
 | Retired item | Regression check |
 | --- | --- |
@@ -280,6 +273,7 @@ See [cache recovery](#rebuilding-local-counts).
 | TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
+| TD-007 · Equal-stamp log rewrites | [Rewrite a closed log outside all three samples](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) at the same length and restore all three timestamps. Restart must count the edit while reusing an unchanged file larger than one pass. Check [missing revision support](#rebuilding-local-counts) separately. |
 | TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
 
 ## Compatibility and regression checks
@@ -403,9 +397,17 @@ daily counts for fully indexed files, file metadata and validation hashes. Its
 limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
 
 The reader checks the cache format, checksum, Codex home, time zone and date
-range. A changed file that fails validation is rescanned. For growing files the
-reader samples the indexed prefix under Codex's append-only convention. A rewrite
-outside those samples followed by an append may escape detection.
+range. Format 2 replaces the old index on first use. The samples cover all bytes
+through 768 bytes. For larger logs, an equal-length restore also requires a
+matching digest of the file reference and update sequence number (USN). If the
+file system provides no such revision, the reader rebuilds that file in bounded
+passes and retains its progress in memory. It never enables a change journal.
+
+The five-second poll skips unchanged directory entries. The restart check
+covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
+while a handle remains open. Closing all handles before checking again lets
+NTFS finish the record. Growing files still use the append-only convention.
+A rewrite outside the samples followed by an append may escape detection.
 
 If the original logs were edited or local counts still look wrong after the scan,
 exit StellaTide, remove only `%LOCALAPPDATA%\StellaTide\token-activity.cache`

@@ -367,8 +367,12 @@ application request. Explicit CLI paths and interactive hook setup keep their no
 
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
 The reader matches the current Codex home, time zone and 28-day window, then checks
-each log before reusing it. Growing logs use the Codex append-only convention and
-sample the indexed prefix. A mismatch triggers a rescan of that file. Cache failure
+each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)
+supplement timestamps when the samples leave gaps. Only a completed file with
+enough evidence for a later restore enters the cache. The reader distinguishes
+the previous file size from its scan position. Growing logs use the Codex
+append-only convention and sample the indexed prefix. A mismatch triggers
+a rescan of that file within the usual byte limits. Cache failure
 leaves the in-memory reader operational. The hidden Token Activity view keeps the
 latest model and refreshes the chart when visible again.
 

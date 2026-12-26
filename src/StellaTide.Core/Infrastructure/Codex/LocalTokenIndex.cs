@@ -12,6 +12,8 @@ internal sealed class LocalTokenIndex
     public const int ReadBufferSize = 64 * 1024;
     public const int ScanByteLimit = 128 * 1024 * 1024;
     public const int RolloutByteLimit = 16 * 1024 * 1024;
+    private const int SampleSize = 256;
+    public const int FullySampledLength = 3 * SampleSize;
     private const int MaximumEventBytes = 16 * 1024;
 
     private ArrayBufferWriter<byte>? _pending;
@@ -97,19 +99,18 @@ internal sealed class LocalTokenIndex
     // Check the already indexed prefix, including the old EOF if the log has grown.
     private byte[] Sample(Stream stream)
     {
-        const int size = 256;
-        Span<byte> bytes = stackalloc byte[3 * size];
+        Span<byte> bytes = stackalloc byte[FullySampledLength];
         stream.Position = 0;
         if (Position <= bytes.Length)
         {
             stream.ReadExactly(bytes[..(int)Position]);
             return SHA256.HashData(bytes[..(int)Position]);
         }
-        stream.ReadExactly(bytes[..size]);
-        stream.Position = (Position - size) / 2;
-        stream.ReadExactly(bytes[size..(2 * size)]);
-        stream.Position = Position - size;
-        stream.ReadExactly(bytes[(2 * size)..]);
+        stream.ReadExactly(bytes[..SampleSize]);
+        stream.Position = (Position - SampleSize) / 2;
+        stream.ReadExactly(bytes[SampleSize..(2 * SampleSize)]);
+        stream.Position = Position - SampleSize;
+        stream.ReadExactly(bytes[(2 * SampleSize)..]);
         return SHA256.HashData(bytes);
     }
 
