@@ -68,7 +68,7 @@ internal sealed class MenuApplication : IDisposable
         _monitor = new UsageMonitor(_provider, requestTimeout: TimeSpan.FromSeconds(40));
         _monitor.RefreshStarted += () => Publish(_reading with { Refreshing = true });
         _monitor.AccountChanged += () => Publish(new Reading());
-        _monitor.SnapshotUpdated += snapshot => Publish(new Reading(snapshot, _provider.LastReport, Refreshing: false));
+        _monitor.SnapshotUpdated += snapshot => Publish(_reading.Success(snapshot, _provider.LastReport));
         _monitor.RefreshFailed += error => Publish(_reading.Failure(_provider.LastReport, error));
         _updates.Changed += () =>
         {
@@ -226,6 +226,11 @@ internal sealed class MenuApplication : IDisposable
     {
         if (_relaunch != null) Set(_item, "setVisible:", true);
         _relaunch = null;
+        // The local index belongs to this process and Codex home. Serialized
+        // subscriptions can reuse it when the quota account changes.
+        var local = new MacLocalTokenUsageSource();
+        _plugins.StartTokens(allowAccount => new TokenActivityMonitor(
+            allowAccount ? _provider.CreateAccountTokenSource : null, local.ReadRecent), QueueRender);
         _ = _monitor.StartAsync();
         if (Get(Defaults, "integerForKey:", Str(ActivityKey)) == 1)
             _ = _activity.SetEnabledAsync(true, remember: false);
@@ -262,7 +267,7 @@ internal sealed class MenuApplication : IDisposable
         var reading = _reading;
         var now = DateTimeOffset.Now;
         var visible = opening || _panel.IsVisible;
-        _plugins.Publish(reading.Snapshot);
+        _plugins.Publish(reading);
         var overview = visible && _page == Page.Home ? _plugins.Overview(now) : null;
         var view = QuotaPanel.From(reading, _mode, overview);
         var activity = _activity.State;
@@ -288,7 +293,8 @@ internal sealed class MenuApplication : IDisposable
                 Page.Plugins => PluginSettingsPanel.Build(_plugins.Catalog, _updates.State.HandingOff),
                 _ => PanelLayout.Build(view, reading, _page == Page.Settings, _provider.LastLocation?.Executable,
                     _manual, _updates.State, _checkOnLaunch, activity,
-                    _page == Page.Home ? _sessions.Page(now, visible: _showing && !opening) : null)
+                    size => _sessions.Page(now, visible: _showing && !opening, size),
+                    _page == Page.Home ? _plugins.Tokens(now) : null)
             });
         }
     }
@@ -392,8 +398,8 @@ internal sealed class MenuApplication : IDisposable
         switch (command)
         {
             case Command.Refresh:
+                _plugins.RequestRefreshAfterQuota();
                 _ = _monitor.RefreshAsync();
-                _plugins.Catalog.RequestRefresh();
                 break;
             case Command.Settings:
                 _page = _page == Page.Settings ? Page.Home : Page.Settings;

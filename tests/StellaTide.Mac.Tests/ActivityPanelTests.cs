@@ -25,7 +25,7 @@ public sealed class ActivityPanelTests
     ];
 
     private static PanelLayout Main(SessionPage? page) =>
-        PanelLayout.Build(Quota, new(), false, null, false, sessions: page);
+        PanelLayout.Build(Quota, new(), false, null, false, sessions: _ => page);
 
     [Fact]
     public void OnlyTheVisiblePageRequestsNamesAndCloseDropsThem()
@@ -67,6 +67,36 @@ public sealed class ActivityPanelTests
         Assert.Null(list.Page(Now, true));
         Assert.Empty(list.Summary);
         Assert.Empty(Main(null).Parts.OfType<SessionDot>());
+    }
+
+    [Fact]
+    public void ResizingTheTokenSectionReplacesTheTitleRequestAndKeepsTheCurrentSessionVisible()
+    {
+        var reader = new Reader { Delayed = new() };
+        using var list = new MacSessionList(() => { });
+        list.Update(new() { Sessions = Sessions, Titles = reader }, Now);
+        list.Page(Now, visible: true, size: 4);
+        Assert.Equal(["approve", "ask", "done", "failed"], Assert.Single(reader.Calls));
+        var first = reader.Token;
+        list.Move(1);
+        Assert.True(first.IsCancellationRequested);
+        var second = list.Page(Now, visible: true, size: 4)!;
+        var pending = reader.Token;
+        Assert.Equal(["unknown", "run", "other"], reader.Calls[^1]);
+        var small = list.Page(Now, visible: true, size: 2)!;
+        Assert.True(pending.IsCancellationRequested);
+        Assert.Equal(["unknown", "run"], reader.Calls[^1]);
+        Assert.Equal(2, small.Index);
+        Assert.Equal(second.Rows[0], small.Rows[0]);
+        Assert.Equal(4, small.Count);
+        list.Page(Now, visible: true, size: 2);
+        Assert.Equal(3, reader.Calls.Count);
+        var large = list.Page(Now, visible: true)!;
+        Assert.Contains(small.Rows[0], large.Rows);
+        Assert.Equal(6, reader.Calls[^1].Length);
+        list.Hide();
+        Assert.True(reader.Token.IsCancellationRequested);
+        reader.Delayed.SetResult(new Dictionary<string, CodexSessionMetadata>());
     }
 
     [Fact]

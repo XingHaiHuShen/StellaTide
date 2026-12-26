@@ -13,7 +13,7 @@ internal sealed class MacUsageProvider(
     private readonly Lock _gate = new();
     private CancellationTokenSource? _selection = new();
     private string? _selectedPath;
-    private (CliLocation? Location, CheckReport? Report) _last;
+    private (CliLocation? Location, CheckReport? Report, string? AccountKey) _last;
 
     internal MacUsageProvider() : this(CliLocator.Find, CodexProbe.StartInfo) { }
 
@@ -22,6 +22,29 @@ internal sealed class MacUsageProvider(
 
     internal CheckReport? LastReport { get { lock (_gate) return _last.Report; } }
     internal CliLocation? LastLocation { get { lock (_gate) return _last.Location; } }
+
+    internal IAccountTokenSource CreateAccountTokenSource()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_selection is null, this);
+            if (_last.Report is { Result: not CheckResult.Ready })
+                throw new InvalidOperationException("TokenActivity.QuotaUnavailable");
+            var selection = _selection.Token;
+            var path = _selectedPath;
+            // Reuse the exact executable that supplied the quota. Discovery
+            // order can change between two independent app-server launches.
+            var location = _last.Location;
+            var accountKey = _last.AccountKey;
+            // A switch changes the selection before it notifies the monitor and cancels old reads.
+            bool IsCurrent()
+            {
+                lock (_gate) return _selection?.Token == selection && _last.AccountKey == accountKey &&
+                    _last.Location?.Executable == location?.Executable;
+            }
+            return new MacAccountTokenSource(() => location ?? locate(path), start, IsCurrent, accountKey, selection);
+        }
+    }
 
     internal void SelectExecutable(string? absolutePath)
     {
@@ -107,7 +130,7 @@ internal sealed class MacUsageProvider(
         {
             token.ThrowIfCancellationRequested();
             if (_selection?.Token != selection) throw new OperationCanceledException(selection);
-            _last = (location, report);
+            _last = (location, report, limits?.AccountKey);
         }
 
         if (limits is null)

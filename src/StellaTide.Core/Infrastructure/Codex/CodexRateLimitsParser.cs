@@ -29,7 +29,6 @@ public static class CodexRateLimitsParser
             limits.Add(ParseBucket(legacyBucket, "codex", ref planType));
         }
 
-        var accountId = ReadString(result, "accountId");
         return new UsageRateLimits(
             limits
                 .OrderByDescending(limit => limit.IsGeneral)
@@ -38,10 +37,16 @@ public static class CodexRateLimitsParser
             planType,
             ParseResetCredits(result))
         {
-            AccountKey = string.IsNullOrWhiteSpace(accountId)
-                ? null
-                : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("StellaTide.AutoReset:" + accountId)))
+            AccountKey = ReadAccountKey(result)
         };
+    }
+
+    internal static string? ReadAccountKey(JsonElement result)
+    {
+        var accountId = result.ValueKind == JsonValueKind.Object ? ReadString(result, "accountId") : null;
+        return string.IsNullOrWhiteSpace(accountId)
+            ? null
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("StellaTide.AutoReset:" + accountId)));
     }
 
     private static UsageLimitBucket ParseBucket(

@@ -43,8 +43,8 @@ Windows introduced this separation in `7267e7d`. Both desktops now need
 the same switch identities, shared subscriptions and shutdown rules. Keep
 them in [Core](../src/StellaTide.Core/Application/Plugins/) under [D14](#d14-share-rules-in-one-net-library).
 Each host registers only the sections it implements and owns the native
-controls and local preferences. This lets Mac reuse Overview without
-starting a second quota reader or enabling Windows-only workers.
+controls and local preferences. Mac reuses the shell's quota feed for
+Overview and starts optional workers only for Token Activity.
 
 The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
 exercises the same contract with a source unrelated to Codex. Revisit the
@@ -75,6 +75,11 @@ dates use local counts. Keep lifetime statistics account-only. Local counts
 cover the machine's Codex home and can span multiple accounts.
 Reusing an account snapshot after a failed read is valid only for that same
 account. A sign-in change invalidates both the snapshot and outstanding reads.
+
+Mac checks quota and history using separate short-lived clients. Wait for
+quota success before starting an account read. If the CLI omits the quota
+account ID, a later success may represent another user. Read history afresh
+in that case. When both replies carry IDs, reject a conflicting pair.
 
 Revisit the merge rule if Codex distinguishes partial daily totals from final
 ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs).
@@ -114,6 +119,11 @@ local date change, manual refresh and confirmed account changes. Close the dedic
 query. This trades startup latency for fewer idle processes. Reuse validated
 local counts, defer hidden chart rendering and cap continuous breathing at
 24 fps. Quota and session checks keep their own schedules.
+
+On Mac, rebuild the log index in bounded passes after launch and reuse it
+only in memory. This avoids persisting another copy of usage data and tying
+the preview to the Windows cache format. Large histories can take longer
+to fill after restart. Measure that cost before adding a persistent cache.
 
 Before increasing polling or animation frequency, compare the same visible
 and hidden workloads, including child processes, using consistent memory metrics.
@@ -251,9 +261,9 @@ Keep the existing namespaces and resource base name. The library ships
 inside the product executables and has no separate release.
 
 Select the CLI, choose storage and start background work in the host.
-For example, the 28-day merge and refresh rules are portable, while the
-Windows log index uses filesystem-specific change times. Sharing these
-rules does not start Mac history collection. The three Mac-only probe
+The 28-day merge, incremental parser and presentation rules are portable.
+Each host validates its own files and chooses how long to keep the index.
+The three Mac-only probe
 files still compile in both Mac hosts. Keep version checks anchored to
 the host that is being updated, regardless of where shared code lives.
 

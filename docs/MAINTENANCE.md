@@ -14,7 +14,7 @@ See [decisions](DECISIONS.md) before removing a safeguard.
 | `Usage unavailable` | Run `codex --version` and confirm the CLI is signed in. Check `STELLATIDE_CODEX_PATH` if set. | [Test the local app-server](#read-only-diagnostics) with the same CLI. |
 | `Update failed · last reading` | Compare the last successful time with the latest log entry. | Check connectivity and the child process's proxy settings, then select **Refresh**. |
 | A reset time passed but the percentage did not change | Check whether Codex has returned a new reset deadline. | Allow the [deadline checks](#usage-refresh) to run. **Refresh** requests a reading without spending a reset. |
-| Today's bar is missing or looks low | Hover over the date to identify the source. Check **Settings → Plugins → Modules**. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
+| Today's bar is missing or looks low | Check **Settings → Plugins → Modules**. On Windows, hover for the source. On Mac, select a day for the count. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
 | No running dot | Check hook status, trust and the Codex home used by each client. | Follow the [hook checks](ACTIVITY_DOTS.md#troubleshooting). A successful quota read says nothing about hook delivery. |
 | A green or red dot remains | Hover to identify the client and open the latest reply there. | For Claudian, check [Bridge status](https://github.com/XingHaiHuShen/StellaTide-Bridge#troubleshooting). For other clients, check whether Codex supplied a read receipt. |
 | Update check fails | Check the [channel and retry time](USAGE.md#update-channel). | Distinguish a quota limit from an unreadable or rejected token. A download failure is a separate stage. |
@@ -136,7 +136,8 @@ The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
 It also checks the [menu image](../tests/StellaTide.Mac.Tests/MenuActivityIconTests.cs),
-the bilingual module switch, native checkbox action, shortest home panel,
+both module switches, native checkbox actions, shortest home panel,
+[bilingual token chart](../tests/StellaTide.Mac.Tests/NativeTokenPanelChecks.cs),
 session paging, title changes without replacing the focused page, clearing
 the page on close, hook review, the gear dot, scrollable notes, bilingual update
 buttons, [quarantine](../tests/StellaTide.Mac.Tests/DownloadDestinationCheck.cs)
@@ -153,7 +154,8 @@ rollback with simulated launch decisions. The runner separately
 [starts the extracted app](../tests/mac_preview_startup.py) against a
 synthetic CLI with startup update checks disabled. It tests normal launch,
 acceptance, rejection and timeout. Only normal or accepted launches may
-query quota. The same script invokes all five hook events with a disposable
+query quota and token history. These use separate CLI processes. With the
+Token Activity switch off, expect quota alone. The same script invokes all five hook events with a disposable
 home. Check that only four metadata fields cross the socket, a permission
 request produces no output and hook mode opens no CLI. With all five hooks
 trusted in the synthetic CLI, follow one running turn through `Stop`, verify
@@ -177,6 +179,12 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   warnings still work. Relaunch with the module off, then enable it. Check
   the latest reading and countdown. Switch CLI or sign out while it is off
   and confirm the previous account's rows never return.
+- Check **Token Activity** with session monitoring off. Preview and pin a day,
+  drag beyond each end, use the arrow keys and date menu, then switch to
+  **Summary** and back. Verify a weekly countdown leaves focus in place.
+  Check both languages, appearances, VoiceOver, an explicit zero and a missing
+  day. Test a full list with one or two quota bars, then turn the module off
+  and relaunch. Verify paging, quota and sessions continue without token reads.
 - Refresh offline and reconnect. Verify the warning and last success time,
   wake refresh, reset timing and idle impact with the popover closed.
   Quit during a read and check that the spawned CLI exits.
@@ -331,13 +339,19 @@ so the Windows startup entry points to the right path.
 ## Token history and cache
 
 [`TokenActivityMonitor`](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
-runs two workers while **Token Activity** is enabled. Hiding the panel leaves
-them running. Disabling the plugin stops both and preserves the local index.
+coordinates local and account reads while **Token Activity** is enabled.
+Hiding the panel keeps collection active. Disabling the plugin stops both
+workers. Windows keeps a disk cache. Mac keeps its index in memory until quit.
 
 | Source | When it runs | What survives a failed read |
 | --- | --- | --- |
 | Account | Plugin startup, a change of local date including after sleep, manual refresh and a confirmed account change. Each request has an eight-second timeout and closes its own app-server session. | The last successful snapshot for the same account. A switch clears it immediately. |
-| Local | About every five seconds and on manual refresh. The reader scans `sessions` and `archived_sessions` under `CODEX_HOME` (default `%USERPROFILE%\.codex`). | The reader can continue in memory if the disk cache is unavailable. A large backlog can take several passes. |
+| Local | About every five seconds and on refresh. The reader scans `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`). | Inaccessible files can leave gaps. A large backlog can take several passes. |
+
+On Mac, local counts start independently of session hooks. An account read
+starts after quota success. Manual refresh checks quota first. A quota reply
+without an account ID starts a new history read even on routine refresh.
+An explicit sign-out or conflicting history ID drops account totals.
 
 For each of the last 28 local calendar dates, an account entry wins even when it
 is zero. Only dates missing from the account use local counts. The two sources
@@ -346,12 +360,20 @@ Local counts are independent of the signed-in account.
 
 ### Rebuilding local counts
 
-[`LocalTokenUsageSource`](../src/StellaTide/Infrastructure/Codex/LocalTokenUsageSource.cs)
+[`LocalTokenIndex`](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenIndex.cs)
 counts an increment when the change in cumulative tokens matches the last reported
 usage. It skips duplicates and context estimates. Each scan processes up to
 128 MiB of events, with a 16 MiB limit per file. Cache validation reads samples
 separately.
-The [cache](../src/StellaTide/Infrastructure/Codex/LocalTokenUsageCache.cs) stores
+
+On Mac, [the reader](../src/StellaTide.Mac/Infrastructure/MacLocalTokenUsageSource.cs)
+checks file ownership, permissions and identity. Use the physical absolute
+Codex home path. Symlinks, hard-linked logs and files writable by other users
+are skipped. Quit and reopen the app to rebuild the index. No token cache
+file needs removal.
+
+On Windows, [the reader](../src/StellaTide/Infrastructure/Codex/LocalTokenUsageSource.cs)
+uses a [cache](../src/StellaTide/Infrastructure/Codex/LocalTokenUsageCache.cs) that stores
 daily counts for fully indexed files, file metadata and validation hashes. Its
 limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
 

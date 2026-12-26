@@ -54,6 +54,9 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     internal const int Width = 352;
     private const int Inset = 18;
     private const int Inner = Width - Inset * 2;
+    private const int FooterHeight = 43;
+    private const int SessionHeaderHeight = 40;
+    private const int SessionRowHeight = 43;
 
     internal bool CanUpdateInPlace(PanelLayout previous)
     {
@@ -61,6 +64,10 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         for (int i = 0; i < Parts.Count; i++)
         {
             if (Parts[i] == previous.Parts[i]) continue;
+            if (Parts[i].Bounds == previous.Parts[i].Bounds &&
+                (Parts[i], previous.Parts[i]) is (Meter, Meter) or (TokenPanel, TokenPanel)) continue;
+            if (Parts[i] is Control { Action: Command.Refresh } refresh && previous.Parts[i] is Control oldRefresh &&
+                refresh == oldRefresh with { Enabled = refresh.Enabled }) continue;
             if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
                 toggle == prior with { Checked = toggle.Checked }) continue;
             if (Parts[i] is not Caption label || previous.Parts[i] is not Caption old ||
@@ -72,7 +79,8 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
 
     internal static PanelLayout Build(QuotaPanel panel, Reading reading, bool settings,
         string? executable, bool manual, UpdateState? update = null, bool checkOnLaunch = true,
-        MacActivityState? activity = null, SessionPage? sessions = null)
+        MacActivityState? activity = null, Func<int, SessionPage?>? sessions = null,
+        (TokenHistory History, TokenSelection Selection)? tokens = null)
     {
         var parts = new List<Part>
         {
@@ -92,7 +100,8 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         {
             parts.Add(new Caption(new(Program.Chinese ? 94 : 143, 17, 81, 20), panel.Plan, LabelStyle.Plan));
         }
-        parts.Add(new Control(new(271, 11, 32, 32), Text("刷新额度", "Refresh quota"),
+        parts.Add(new Control(new(271, 11, 32, 32), tokens == null ? Text("刷新额度", "Refresh quota")
+            : Text("刷新额度和 Token 活动", "Refresh quota and token activity"),
             Command.Refresh, "arrow.clockwise", !reading.Refreshing && update?.HandingOff != true));
         bool available = update?.Release != null;
         parts.Add(new Control(new(304, 11, 32, 32), available
@@ -106,13 +115,22 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             y += 42;
         }
         if (panel.Rows is { } rows) y = Overview(parts, y, rows, panel.Warning.Length == 0);
-        if (sessions != null) y = SessionRows(parts, y, sessions, update?.HandingOff != true);
+        if (tokens is { } section)
+        {
+            parts.Add(new Rule(new(Inset, y, Inner, 1)));
+            parts.Add(new TokenPanel(new(Inset, y + 1, Inner, 183), section.History, section.Selection));
+            y += 184;
+        }
+        // Request titles only after computing the number of rows that actually fit.
+        int capacity = Math.Clamp((600 - y - FooterHeight - SessionHeaderHeight) / SessionRowHeight,
+            1, MacSessionList.MaxPageSize);
+        if (sessions?.Invoke(capacity) is { } page) y = SessionRows(parts, y, page, update?.HandingOff != true);
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, 180, 18), panel.Sync, LabelStyle.Note));
         parts.Add(new Caption(new(212, y + 13, 80, 18), "Codex", LabelStyle.Note, true));
         parts.Add(new Control(new(302, y + 6, 34, 30), Text("退出星汐", "Quit StellaTide"), Command.Quit, "power",
             Enabled: update?.HandingOff != true));
-        return new(y + 43, parts);
+        return new(y + FooterHeight, parts);
     }
 
     private static int Overview(List<Part> parts, int y, QuotaRow[] rows, bool showLoading)
@@ -154,13 +172,13 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             parts.Add(new Control(new(305, y + 4, 30, 30), Text("下一页", "Next page"),
                 Command.NextSessions, "chevron.right", enabled && page.Index + 1 < page.Count));
         }
-        y += 37;
+        y += SessionHeaderHeight - 3;
         foreach (var row in page.Rows)
         {
             parts.Add(new SessionDot(new(Inset + 1, y + 6, 8, 8), row.Status));
             parts.Add(new Caption(new(36, y, 298, 19), row.Details.Title, LabelStyle.Session));
             parts.Add(new Caption(new(36, y + 19, 298, 18), $"{row.Details.Source} · {row.Details.Status}", LabelStyle.Note));
-            y += 43;
+            y += SessionRowHeight;
         }
         return y + 3;
     }

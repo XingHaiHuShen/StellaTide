@@ -19,27 +19,13 @@ public sealed class TokenActivityViewModel(TokenActivitySummary activity)
     private static List<DetailMetricViewModel> BuildMetrics(TokenActivitySummary activity)
     {
         var metrics = new List<DetailMetricViewModel>();
-        AddMetric(metrics, Strings.Get("Token_Lifetime"), FormatNumber(activity.LifetimeTokens));
-        AddMetric(metrics, Strings.Get("Token_PeakDaily"), FormatNumber(activity.PeakDailyTokens));
-        AddMetric(
-            metrics,
-            Strings.Get("Token_LongestTurn"),
-            activity.LongestRunningTurnSeconds is { } seconds &&
-                seconds >= 0 && seconds <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond
-                ? FormatDuration(seconds)
-                : null);
-        AddMetric(
-            metrics,
-            Strings.Get("Token_CurrentStreak"),
-            activity.CurrentStreakDays is { } currentStreak
-                ? Strings.Format("Token_Days", currentStreak.ToString("N0", CultureInfo.CurrentCulture))
-                : null);
-        AddMetric(
-            metrics,
-            Strings.Get("Token_LongestStreak"),
-            activity.LongestStreakDays is { } longestStreak
-                ? Strings.Format("Token_Days", longestStreak.ToString("N0", CultureInfo.CurrentCulture))
-                : null);
+        foreach (var (label, value) in TokenActivityPresentation.Metrics(activity))
+        {
+            if (value is not null)
+            {
+                metrics.Add(new(label, value));
+            }
+        }
         return metrics;
     }
 
@@ -51,26 +37,8 @@ public sealed class TokenActivityViewModel(TokenActivitySummary activity)
         }
 
         var endDate = activity.WindowEndDate ?? activity.DailyUsage.Max(item => item.Date);
-        var firstDay = Math.Max(DateOnly.MinValue.DayNumber, endDate.DayNumber - TokenActivitySummary.HistoryDays + 1);
-        var usageByDay = new Dictionary<int, DailyTokenUsage>();
-        foreach (var usage in activity.DailyUsage)
-        {
-            var day = usage.Date.DayNumber;
-            if (day >= firstDay && day <= endDate.DayNumber)
-            {
-                usageByDay[day] = usage;
-            }
-        }
-
-        var maximum = usageByDay.Count == 0
-            ? 1L
-            : Math.Max(1L, usageByDay.Values.Max(usage => usage.Tokens));
-        return Enumerable.Range(firstDay, endDate.DayNumber - firstDay + 1)
-            .Select(day => CreateDailyBar(
-                DateOnly.FromDayNumber(day),
-                usageByDay.GetValueOrDefault(day),
-                maximum))
-            .ToArray();
+        var days = TokenActivityPresentation.Calendar(activity.DailyUsage, endDate, out var maximum);
+        return days.Select(day => CreateDailyBar(day.Date, day.Usage, maximum)).ToArray();
     }
 
     private static DailyUsageBarViewModel CreateDailyBar(DateOnly date, DailyTokenUsage? usage, long maximum)
@@ -96,33 +64,5 @@ public sealed class TokenActivityViewModel(TokenActivitySummary activity)
             Strings.Format("Token_Count", usage.Tokens.ToString("N0", culture)),
             Strings.Get(sourceKey),
             Strings.Format("Token_ChartPeak", Math.Round(100d * usage.Tokens / maximum)));
-    }
-
-    private static void AddMetric(
-        List<DetailMetricViewModel> metrics,
-        string label,
-        string? value)
-    {
-        if (value is not null)
-        {
-            metrics.Add(new DetailMetricViewModel(label, value));
-        }
-    }
-
-    private static string? FormatNumber(long? value) => value is null
-        ? null
-        : value.Value.ToString("N0", CultureInfo.CurrentCulture);
-
-    private static string FormatDuration(long seconds)
-    {
-        var duration = TimeSpan.FromSeconds(Math.Max(0, seconds));
-        return duration.TotalHours >= 1
-            ? Strings.Format(
-                "Token_DurationHoursMinutes",
-                (int)duration.TotalHours,
-                duration.Minutes)
-            : Strings.Format(
-                "Token_DurationMinutes",
-                Math.Max(1, (int)Math.Ceiling(duration.TotalMinutes)));
     }
 }

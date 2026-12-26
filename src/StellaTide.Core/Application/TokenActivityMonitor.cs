@@ -7,7 +7,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
 {
     private static readonly TimeSpan AccountRequestTimeout = TimeSpan.FromSeconds(8);
 
-    private readonly Func<IAccountTokenSource> _createAccountSource;
+    private readonly Func<IAccountTokenSource>? _createAccountSource;
     private readonly Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> _readLocal;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _localRefreshInterval;
@@ -27,7 +27,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     private Task? _shutdown;
 
     internal TokenActivityMonitor(
-        Func<IAccountTokenSource> createAccountSource,
+        Func<IAccountTokenSource>? createAccountSource,
         Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> readLocal,
         TimeProvider? clock = null,
         TimeSpan? localRefreshInterval = null,
@@ -59,9 +59,9 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 _usage.AccountChanged += OnAccountChanged;
             }
             var stopping = _lifetime.Token;
-            _runTask = Task.WhenAll(
-                Task.Run(() => RunLocalAsync(stopping)),
-                Task.Run(() => RunAccountAsync(stopping)));
+            var local = Task.Run(() => RunLocalAsync(stopping));
+            _runTask = _createAccountSource is null ? local :
+                Task.WhenAll(local, Task.Run(() => RunAccountAsync(_createAccountSource, stopping)));
         }
     }
 
@@ -104,7 +104,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     private void RequestAccount(DateOnly day)
     {
         _accountRequestedOn = day;
-        if (_usage?.IsAccountPending != true)
+        if (_createAccountSource is not null && _usage?.IsAccountPending != true)
         {
             _accountQueued = true;
             Wake(_accountWake);
@@ -167,7 +167,7 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
         }
     }
 
-    private async Task RunAccountAsync(CancellationToken stopping)
+    private async Task RunAccountAsync(Func<IAccountTokenSource> createSource, CancellationToken stopping)
     {
         while (!stopping.IsCancellationRequested)
         {
@@ -183,35 +183,39 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 _accountQueued = false;
                 generation = _accountGeneration;
             }
-            TokenActivitySummary? account = null;
+            TokenActivitySummary? account;
             try
             {
                 using var request = CancellationTokenSource.CreateLinkedTokenSource(stopping);
                 request.CancelAfter(AccountRequestTimeout);
-                var source = _createAccountSource();
+                var source = createSource();
                 await using (source.ConfigureAwait(false))
                 {
                     account = await source.ReadAsync(request.Token).ConfigureAwait(false);
                 }
+                if (account is null) continue;
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
                 return;
             }
+            catch (TokenAccountInvalidatedException)
+            {
+                // Keep the local days but drop both the account totals and its daily overrides.
+                account = null;
+            }
             catch (Exception ex)
             {
                 DiagnosticMessage?.Invoke(this, $"Account token statistics request failed ({ex.GetType().Name}).");
+                continue;
             }
 
-            if (account is not null)
+            lock (_stateLock)
             {
-                lock (_stateLock)
+                if (generation == _accountGeneration)
                 {
-                    if (generation == _accountGeneration)
-                    {
-                        _account = account;
-                        Publish();
-                    }
+                    _account = account;
+                    Publish();
                 }
             }
         }

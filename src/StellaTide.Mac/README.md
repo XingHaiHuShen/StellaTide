@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · English
 
-For Apple silicon Macs running macOS 15 or later. The preview includes .NET and uses your signed-in local Codex CLI. Quota is visible by default. Starting with 0.3.0, you can turn on [session activity](#session-activity) to see session status in the menu bar.
+For Apple silicon Macs running macOS 15 or later. The preview includes .NET and uses your signed-in local Codex CLI. The home panel shows quota and 28 days of token activity by default. Turn on [session activity](#session-activity) to see session status in the menu bar.
 
 ## First launch
 
@@ -15,11 +15,18 @@ For Apple silicon Macs running macOS 15 or later. The preview includes .NET and 
 
 ## Home panel modules
 
-Starting with 0.3.2, open **Settings → Plugins → Modules** to manage **Overview**. It is on by default. Turn it off, then choose **Back → Done** to hide the quota bars, weekly margin and reset times. StellaTide remembers your choice. Your menu bar preference, quota checks, error messages and session list stay active. Turn Overview on again to see the latest reading.
+Open **Settings → Plugins → Modules** to manage **Overview** and **Token Activity** separately. Both are on by default. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. Menu bar quota, errors and session monitoring stay active.
+
+- **Overview** shows quota bars, the weekly margin and reset times. Quota checks continue when you hide it.
+- **Token Activity** starts on today. Hover over a day to preview its count. Move the pointer away to return to your selection. Click or drag and release to select a day, or use the date menu and arrows. Choose **Summary** for lifetime tokens, peak daily tokens, the longest turn and usage streaks. The home refresh button checks for new data. Turning off this module stops collection.
+
+For each day, the account count takes priority, including an explicit zero. Local Codex logs fill missing dates and may include other accounts that share the same Codex folder. Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. Summary uses only account data and shows **—** for missing values.
+
+While enabled, Token Activity reads usage events in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`), even without session hooks. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
 
 ## Session activity
 
-Monitoring is off by default. Skip this section if you only want quota.
+Monitoring is off by default. Skip this section if you only want quota and token activity.
 
 1. Put the app in its permanent location. Open the gear and choose **Set up…** beside **Session activity**, then **Review installation…**. Check that the five proposed commands in `hooks.json` point to your copy of StellaTide.app before choosing **Install and enable**.
 2. In the same Codex CLI, enter `/hooks`. Review and trust StellaTide's `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` and `PermissionRequest` entries. The first four use `--activity-hook`. The last uses `--activity-permission` and leaves decisions to you.
@@ -34,7 +41,7 @@ During activity the menu bar icon turns into the same pattern of dots as the Win
 | Amber | Unconfirmed. StellaTide is checking the turn. |
 | Green or red | Completed or failed, respectively. Open the conversation to review the outcome. |
 
-Click StellaTide to see up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder.
+Click StellaTide to see sessions. The list adjusts to the available space, with up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder.
 
 - **Stop monitoring.** Choose **Turn off and keep hooks** under **Session activity**. To remove the commands, choose **Review removal…** and confirm after checking the preview. If you move the app, review the hook update and check trust again.
 - **No dots.** Check the monitoring status first. Finder and Terminal may use different executables or `CODEX_HOME` directories. Check folder access, configuration and whether a second copy is listening. Changing CLI triggers a fresh check. Include the status, error code and versions in feedback. Keep previews, session names, paths and raw logs private.
@@ -78,4 +85,4 @@ StellaTide reads quota through your local Codex CLI. Codex handles sign-in and q
 
 StellaTide also remembers module switches and the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
 
-History charts, credit redemption and Bridge are outside this preview. To uninstall, remove any saved GitHub token and StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.
+Credit redemption and Bridge are outside this preview. To uninstall, remove any saved GitHub token and StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.

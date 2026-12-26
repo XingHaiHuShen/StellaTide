@@ -9,6 +9,10 @@ internal static class MacActivityFiles
     internal static FileStream OpenRollout(string path) => OpenRead(path, bufferSize: 1);
     internal static FileStream OpenReminder(string path) => OpenRead(path, requirePrivate: true);
 
+    internal static bool IsRegularUserFile(DarwinFile.StatData info) =>
+        (info.Mode & 0xf000) == 0x8000 && info.Links == 1 && info.Uid == DarwinFile.CurrentUid &&
+        (info.Mode & 0x12) == 0;
+
     private static FileStream OpenRead(string path, bool requirePrivate = false, int bufferSize = 4096)
     {
         if (!OperatingSystem.IsMacOS()) return File.OpenRead(path);
@@ -20,8 +24,7 @@ internal static class MacActivityFiles
         try
         {
             var info = DarwinFile.Stat(handle);
-            if ((info.Mode & 0xf000) != 0x8000 || info.Links != 1 || info.Uid != DarwinFile.CurrentUid ||
-                (info.Mode & 0x12) != 0 || requirePrivate && (info.Mode & 0xfff) != 0x180) // 0600
+            if (!IsRegularUserFile(info) || requirePrivate && (info.Mode & 0xfff) != 0x180) // 0600
                 throw new IOException("Unexpected activity file type, owner or permissions.");
             return new FileStream(handle, FileAccess.Read, bufferSize);
         }

@@ -36,7 +36,7 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
 
     private QuotaPanel Home(Reading reading, MenuMode mode)
     {
-        _plugins.Publish(reading.Snapshot);
+        _plugins.Publish(reading);
         return QuotaPanel.From(reading, mode, _plugins.Overview(Now));
     }
 
@@ -62,14 +62,17 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
             Assert.Contains(layout.Parts.OfType<Caption>(), label => label.Value == title);
             Assert.Contains(layout.Parts.OfType<Caption>(), label => label.Value == group);
             Assert.Equal(back, Button(layout, Command.Settings).Name);
-            var toggle = Assert.Single(layout.Parts.OfType<PluginSwitch>());
-            Assert.Equal((PluginOption.Overview.Id, module, true, true), (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled));
-            _plugins.SetEnabled(toggle.Id, false);
+            Assert.Collection(layout.Parts.OfType<PluginSwitch>(),
+                toggle => Assert.Equal((PluginOption.Overview.Id, module, true, true),
+                    (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)),
+                toggle => Assert.Equal((PluginOption.TokenActivity.Id, language == "zh-CN" ? "TOKEN 活动" : "TOKEN ACTIVITY", true, true),
+                    (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)));
+            _plugins.SetEnabled(PluginOption.Overview.Id, false);
             var changed = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: false);
             Assert.True(changed.CanUpdateInPlace(layout));
-            Assert.False(Assert.Single(changed.Parts.OfType<PluginSwitch>()).Checked);
+            Assert.Equal([false, true], changed.Parts.OfType<PluginSwitch>().Select(toggle => toggle.Checked));
             var locked = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: true);
-            Assert.False(Assert.Single(locked.Parts.OfType<PluginSwitch>()).Enabled);
+            Assert.All(locked.Parts.OfType<PluginSwitch>(), toggle => Assert.False(toggle.Enabled));
             Assert.False(locked.CanUpdateInPlace(changed));
 
             var hidden = Home(reading, MenuMode.Lowest);
@@ -92,7 +95,7 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         var saves = new List<PluginSelection>();
         await using (var first = new MacPanelPlugins(14, saves.Add, _ => Assert.Fail()))
         {
-            first.SetEnabled(PluginOption.TokenActivity.Id, true);
+            first.SetEnabled(PluginOption.CreditsAndLimits.Id, true);
             first.SetEnabled(3, false);
             Assert.Empty(saves);
             first.SetEnabled(PluginOption.Overview.Id, false);
@@ -124,7 +127,7 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     {
         await using var plugins = new MacPanelPlugins(invalid, _ => Assert.Fail(), _ => Assert.Fail());
         Assert.Equal(default, plugins.Catalog.Selection);
-        plugins.Publish(Read(Week).Snapshot);
+        plugins.Publish(Read(Week));
         Assert.True(plugins.Overview(Now) is [{ Percent: "35%" }]);
     }
 
@@ -132,11 +135,11 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     public void ReenablingShowsOnlyCurrentWindowsAndRecomputesTimeWithoutAnotherReading()
     {
         int id = PluginOption.Overview.Id;
-        _plugins.Publish(Read(Week).Snapshot);
+        _plugins.Publish(Read(Week));
         Assert.True(_plugins.Overview(Now) is [{ Pace: 50 }]);
         _plugins.SetEnabled(id, false);
         var next = Read(Five);
-        _plugins.Publish(next.Snapshot);
+        _plugins.Publish(next);
         Assert.Null(_plugins.Overview(Now));
         _plugins.SetEnabled(id, true);
         Assert.True(_plugins.Overview(Now) is [{ Percent: "72%" }]);
@@ -145,7 +148,7 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         Assert.Equal(Strings.Get("Usage_ResetAwaitingUpdate"), Assert.Single(elapsed).Reset);
         _plugins.SetEnabled(id, false);
         var signedOut = next.Failure(Error(CheckResult.SignIn));
-        _plugins.Publish(signedOut.Snapshot);
+        _plugins.Publish(signedOut);
         Assert.Null(_plugins.Overview(Now));
         _plugins.SetEnabled(id, true);
         Assert.True(_plugins.Overview(Now) is []);
@@ -184,7 +187,7 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
             new CodexSessionActivity($"sample-{i}", "turn", CodexTurnStatus.Running)).ToArray() }, Now);
         foreach (var count in new[] { 6, 1 })
         {
-            var main = PanelLayout.Build(panel, reading, false, null, false, sessions: sessions.Page(Now, true));
+            var main = PanelLayout.Build(panel, reading, false, null, false, sessions: size => sessions.Page(Now, true, size));
             CheckBounds(main);
             Assert.Empty(main.Parts.OfType<Meter>());
             Assert.Equal(count, main.Parts.OfType<SessionDot>().Count());
