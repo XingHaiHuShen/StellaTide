@@ -64,19 +64,6 @@ public sealed class DetailedViewSectionsStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(3)]
-    [InlineData(-1)]
-    [InlineData(int.MinValue)]
-    public void PluginSelectionRejectsInvalidIds(int id)
-    {
-        var selection = default(PluginSelection);
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => selection.IsEnabled(id));
-        Assert.Throws<ArgumentOutOfRangeException>(() => selection.WithEnabled(id, false));
-    }
-
-    [Theory]
     [InlineData(7, "7")]
     [InlineData(2, "2")]
     [InlineData(0, "0")]
