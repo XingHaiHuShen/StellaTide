@@ -28,7 +28,7 @@
     <Border x:Name="LabelSurface"
             CornerRadius="6"
             Cursor="Hand"
-            Padding="8,0,0,0"
+            Padding="4,0"
             ContextMenuService.Placement="Top"
             ContextMenuService.VerticalOffset="-2"
             ToolTipService.Placement="Top"
