@@ -411,11 +411,21 @@ public sealed class TaskbarSettingsMenuTests
         Show(UpdatePhase.Ready);
         Assert.Equal(Visibility.Collapsed, progress.Visibility);
         Assert.Equal("Restart and update", button.Content);
-        var waiting = UpdateCardViewModel.Create(new UpdateState(UpdatePhase.Ready, package) { DiagnosticsOpen = true },
-            new Version(1, 1, 0), "GitHub", true);
-        Assert.Equal(Strings.Get("Update_CloseDiagnostics"), waiting.Detail);
-        Assert.Equal(UpdateAction.Restart, waiting.Action);
-        view.ShowUpdate(waiting);
+        foreach (var (reason, key) in new[]
+        {
+            (UpdateBlocker.Diagnostics, "Update_CloseDiagnostics"),
+            (UpdateBlocker.FileInUse, "Update_FileInUse")
+        })
+        {
+            var waiting = UpdateCardViewModel.Create(new UpdateState(UpdatePhase.Ready, package) { BlockedBy = reason },
+                new Version(1, 1, 0), "GitHub", true);
+            view.ShowUpdate(waiting);
+            Assert.Equal(Strings.Get(key), view.UpdateDetail.Text);
+            Assert.Equal(UpdateAction.Restart, waiting.Action);
+            Assert.Equal("Restart and update", button.Content);
+            Assert.Equal(Visibility.Visible, button.Visibility);
+            Assert.Equal(package.EnglishNotes, notes.Text);
+        }
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Installing);
         Assert.Equal(Visibility.Collapsed, button.Visibility);
@@ -468,6 +478,12 @@ public sealed class TaskbarSettingsMenuTests
             Show(package);
             Assert.Equal("更新内容", view.ReleaseNotesToggle.Content);
             Assert.Equal(package.ChineseNotes, view.ReleaseNotes.Text);
+            Assert.True(view.ReleaseNotesToggle.IsChecked);
+            view.ShowUpdate(UpdateCardViewModel.Create(
+                new UpdateState(UpdatePhase.Ready, package) { BlockedBy = UpdateBlocker.FileInUse },
+                new Version(1, 1, 0), "GitHub", true));
+            Assert.Contains("占用", view.UpdateDetail.Text, StringComparison.Ordinal);
+            Assert.Equal("重启并更新", view.UpdateButton.Content);
             Assert.True(view.ReleaseNotesToggle.IsChecked);
             Show(package, UpdatePhase.Downloading);
             Assert.Equal(package.ChineseNotes, view.ReleaseNotes.Text);

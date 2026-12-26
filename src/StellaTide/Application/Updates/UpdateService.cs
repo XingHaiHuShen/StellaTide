@@ -24,7 +24,7 @@ internal sealed record UpdateState(UpdatePhase Phase, UpdateRelease? Release = n
 {
     internal UpdateAccess? Access { get; init; }
     internal UpdateProblem? Problem { get; init; }
-    internal bool DiagnosticsOpen { get; init; }
+    internal UpdateBlocker? BlockedBy { get; init; }
 }
 
 // One operation per app instance. Hiding the settings view does not cancel an
@@ -122,7 +122,7 @@ internal sealed class UpdateService(
             _active = active;
             _state = operation == UpdatePhase.Checking
                 ? new UpdateState(operation) { Access = previous.Access is { } a ? a with { Fallback = null } : null }
-                : previous with { Phase = operation, Received = 0, DiagnosticsOpen = false };
+                : previous with { Phase = operation, Received = 0, BlockedBy = null };
             _worker = Task.Run(() => RunAsync(operation, previous, active, candidate));
             Changed?.Invoke();
             return _worker;
@@ -235,7 +235,7 @@ internal sealed class UpdateService(
                     break;
                 case UpdatePhase.Installing:
                     await installer.StartAsync(_package!.ArchivePath, previous.Release!, token).ConfigureAwait(false);
-                    next = previous with { Phase = UpdatePhase.Restarting, DiagnosticsOpen = false };
+                    next = previous with { Phase = UpdatePhase.Restarting, BlockedBy = null };
                     break;
             }
         }
@@ -248,9 +248,9 @@ internal sealed class UpdateService(
             problem = ex is UpdateQueryException e
                 ? new(e.Failure, e.RetryAt) : new(UpdateQueryFailure.Unavailable);
         }
-        catch (DiagnosticInProgressException) when (operation == UpdatePhase.Installing)
+        catch (UpdateBlockedException ex) when (operation == UpdatePhase.Installing)
         {
-            next = previous with { DiagnosticsOpen = true };
+            next = previous with { BlockedBy = ex.Reason };
         }
         catch (Exception ex)
         {

@@ -403,6 +403,16 @@ keeps a handle through launch confirmation or rollback. A conflict keeps the
 verified download and asks the user to close diagnostics and retry. The
 gate disappears when the last handle closes.
 
+Before staging and again before the parent commits the handoff, Windows checks
+the three installation targets for sharing conflicts. A reader can allow a
+backup copy while denying replacement. The probe checks read and delete access
+for the running executable, and delete access alone for existing documents.
+It closes each handle immediately and never enumerates processes. A conflict
+at either check or a lock while backing up the executable keeps the app
+running and the ZIP available for a manual retry. Another reader sharing
+read and delete access can look like the running bundle itself. Such readers
+and locks acquired after the check can still require retries or rollback.
+
 [`UpdateService`](../src/StellaTide/Application/Updates/UpdateService.cs) owns the state shared
 by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.
 The default startup check runs once. Download and restart each require a separate user action.

@@ -41,7 +41,7 @@ internal static class WindowsUpdateGate
         {
             if (!gate.WaitOne(0))
             {
-                throw new DiagnosticInProgressException();
+                throw new UpdateBlockedException(UpdateBlocker.Diagnostics);
             }
             throw new InvalidOperationException("An update is already in progress.");
         }

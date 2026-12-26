@@ -12,6 +12,101 @@ public sealed class WindowsUpdateInstallerTests : IDisposable
     private string Archive => Path.Combine(_folder.FullName, "update.zip");
     private string Installed(string name) => Path.Combine(_folder.FullName, name);
 
+    [Theory]
+    [InlineData("StellaTide.exe")]
+    [InlineData("README.md")]
+    [InlineData("LICENSE")]
+    public void ReaderDenyingRenameStopsPreparationBeforeAnyBackup(string name)
+    {
+        foreach (var file in WindowsUpdateFiles.Names)
+        {
+            File.WriteAllText(Installed(file), "old " + file);
+        }
+        var executable = Installed(WindowsUpdateFiles.Executable);
+        using (File.Open(Installed(name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            // The file is readable, but a replace would fail with ERROR_SHARING_VIOLATION.
+            Assert.Equal("old " + name, File.ReadAllText(Installed(name)));
+            var blocked = Assert.Throws<UpdateBlockedException>(() => WindowsUpdateFiles.Create(executable));
+            Assert.Equal(UpdateBlocker.FileInUse, blocked.Reason);
+            Assert.False(Directory.Exists(Installed("backup")));
+        }
+        var retry = WindowsUpdateFiles.Create(executable);
+        Assert.True(Directory.Exists(retry.Incoming));
+    }
+
+    [Fact]
+    public void MissingDocumentsDoNotBlockPreparation()
+    {
+        var executable = Installed(WindowsUpdateFiles.Executable);
+        File.WriteAllText(executable, "old");
+        var files = WindowsUpdateFiles.Create(executable);
+        files.CheckTargetsAvailable();
+        Assert.False(File.Exists(Installed("README.md")));
+        Assert.False(File.Exists(Installed("LICENSE")));
+    }
+
+    [Fact]
+    public void ReplaceableDocumentDoesNotNeedToShareReadAccess()
+    {
+        var files = Prepare(out var hashes);
+        using (File.Open(Installed("README.md"), FileMode.Open, FileAccess.Read, FileShare.Delete))
+        {
+            files.CheckTargetsAvailable();
+            Assert.True(files.Apply(hashes, _ => true));
+        }
+        Assert.Equal("new README.md", File.ReadAllText(Installed("README.md")));
+        Assert.Equal("old README.md", File.ReadAllText(Path.Combine(files.Backup, "README.md")));
+    }
+
+    [Fact]
+    public void WriterSharingAllAccessStillConflictsWithExecutableVerification()
+    {
+        var executable = Installed(WindowsUpdateFiles.Executable);
+        File.WriteAllText(executable, "original");
+        using var writer = File.Open(executable, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        var blocked = Assert.Throws<UpdateBlockedException>(() => WindowsUpdateFiles.Create(executable));
+        Assert.Equal(UpdateBlocker.FileInUse, blocked.Reason);
+        Assert.False(Directory.Exists(Installed("backup")));
+    }
+
+    [Fact]
+    public void ByteRangeLockDuringBackupCanBeRetriedWithoutChangingTheOriginal()
+    {
+        var executable = Installed(WindowsUpdateFiles.Executable);
+        File.WriteAllText(executable, "original");
+        using (var reader = File.Open(executable, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            reader.Lock(0, 1);
+            var files = WindowsUpdateFiles.Create(executable);
+            var blocked = Assert.Throws<UpdateBlockedException>(() => files.CopyHelper());
+            Assert.Equal(UpdateBlocker.FileInUse, blocked.Reason);
+            files.DiscardPreparedFiles();
+            Assert.False(Directory.Exists(files.Backup));
+        }
+        var retry = WindowsUpdateFiles.Create(executable);
+        using var helper = retry.CopyHelper();
+        Assert.Equal("original", File.ReadAllText(executable));
+    }
+
+    [Fact]
+    public void NewLockDuringPreparationIsDetectedBeforeCommitAndDoesNotChangeInstalledFiles()
+    {
+        var files = Prepare(out var hashes);
+        using (File.OpenRead(files.Target))
+        {
+            files.VerifyPrepared(hashes);
+            var blocked = Assert.Throws<UpdateBlockedException>(files.CheckTargetsAvailable);
+            Assert.Equal(UpdateBlocker.FileInUse, blocked.Reason);
+            files.DiscardPreparedFiles();
+        }
+        Assert.False(Directory.Exists(files.Backup));
+        foreach (var file in WindowsUpdateFiles.Names)
+        {
+            Assert.Equal("old " + file, File.ReadAllText(Installed(file)));
+        }
+    }
+
     [Fact]
     public async Task DevelopmentBuildCannotReplaceItselfOrBecomeAHelper()
     {
