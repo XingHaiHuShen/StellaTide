@@ -16,15 +16,11 @@ public partial class MainWindow : Window
 {
     private const double CompactBaseHeight = 236d;
     private const double CompactLimitRowHeight = 56d;
-    private const double CompactMaximumHeight = 292d;
-    private const double DetailedHeight = 620d;
-    private const double SettingsMinimumHeight = 520d;
 
     private readonly UsagePresenter _usage;
     private readonly DetailedPluginCatalog _plugins;
     private readonly IDisposable _quotaSubscription;
-    private readonly CodexActivityMonitor _activityMonitor;
-    private readonly IActivityHookSetupService _activityHookSetupService;
+    private readonly WindowsSessionActivityPlugin _sessionActivity;
     private readonly ICodexLauncher _codexLauncher;
     private readonly DisplayModeStore _displayModeStore;
     private readonly WidgetDensityStore _densityStore;
@@ -45,16 +41,16 @@ public partial class MainWindow : Window
     private double _overviewScrollOffset;
     private WidgetDisplayMode _displayMode;
     private WidgetDensity _density;
-    private IReadOnlyList<CodexSessionActivity> _sessions = [];
     private bool _isActivityPreviewEnabled;
     private bool _shutdownStarted;
+    private bool _moving;
+    private bool _fitQueued;
 
     internal MainWindow(
         MainWindowCloseState closeState,
         UsagePresenter usage,
         DetailedPluginCatalog plugins,
-        CodexActivityMonitor activityMonitor,
-        IActivityHookSetupService activityHookSetupService,
+        WindowsSessionActivityPlugin sessionActivity,
         ICodexLauncher codexLauncher,
         DisplayModeStore displayModeStore,
         WidgetDensityStore densityStore,
@@ -65,14 +61,12 @@ public partial class MainWindow : Window
         AppLanguageController languageController,
         AutoResetService autoReset,
         UpdateService updates,
-        UpdatePreferenceStore? updatePreferences,
-        ICodexSessionMetadataReader? sessionMetadata)
+        UpdatePreferenceStore? updatePreferences)
     {
         _closeState = closeState;
         _usage = usage;
         _plugins = plugins;
-        _activityMonitor = activityMonitor;
-        _activityHookSetupService = activityHookSetupService;
+        _sessionActivity = sessionActivity;
         _codexLauncher = codexLauncher;
         _displayModeStore = displayModeStore;
         _densityStore = densityStore;
@@ -90,9 +84,8 @@ public partial class MainWindow : Window
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
-        WidgetActivityDots.MetadataReader = sessionMetadata;
-        DetailedView.HideScrollBars = _scrollBarStore.LoadHidden();
-        WidgetActivityDots.HideScrollBars = DetailedView.HideScrollBars;
+        WidgetActivityDots.MetadataReader = _sessionActivity.Titles;
+        ApplyScrollBarPreference(_scrollBarStore.LoadHidden());
         _taskbarLabel.SetTimeFormatPreference(_usage.TimeFormat);
         DataContext = _usage.Current;
         _quotaSubscription = _usage.Quota.Subscribe(ApplyUsage);
@@ -105,6 +98,8 @@ public partial class MainWindow : Window
     private void WireEvents()
     {
         Loaded += MainWindowOnLoaded;
+        LocationChanged += (_, _) => QueuePageFit();
+        DpiChanged += (_, _) => QueuePageFit();
         Deactivated += MainWindowOnDeactivated;
         Closing += MainWindowOnClosing;
 
@@ -113,7 +108,7 @@ public partial class MainWindow : Window
             ShowSettings();
             _settingsView?.ShowPluginPage();
         };
-        _activityMonitor.SessionsChanged += ActivityMonitorOnSessionsChanged;
+        _sessionActivity.Changed += ActivityPluginOnChanged;
         _autoReset.Changed += AutoResetOnChanged;
         _updates.Changed += UpdatesOnChanged;
         _taskbarLabel.ToggleRequested += (_, _) => _widgetVisibility.Toggle();
@@ -155,6 +150,7 @@ public partial class MainWindow : Window
     private async void MainWindowOnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= MainWindowOnLoaded;
+        SystemParameters.StaticPropertyChanged += OnWorkAreaChanged;
         PositionNearWorkAreaEdge();
         _trayIcon.SetDisplayMode(_displayMode);
         _trayIcon.SetTheme(_themeController.EffectiveTheme);
@@ -173,10 +169,12 @@ public partial class MainWindow : Window
         await _usage.StartAsync();
     }
 
-    private void ActivityMonitorOnSessionsChanged(IReadOnlyList<CodexSessionActivity> sessions) =>
+    private void ActivityPluginOnChanged() =>
         Dispatcher.BeginInvoke(() =>
         {
-            _sessions = sessions;
+            if (_shutdownStarted) return;
+            _settingsView?.RefreshSessionMonitoring(_sessionActivity.Starting, _sessionActivity.StartFailed);
+            WidgetActivityDots.MetadataReader = _sessionActivity.Titles;
             ApplyActivityIndicatorState();
         });
 
@@ -184,7 +182,7 @@ public partial class MainWindow : Window
     {
         IReadOnlyList<CodexSessionActivity> sessions = _isActivityPreviewEnabled
             ? [new("preview", "preview", CodexTurnStatus.Running)]
-            : _sessions;
+            : _sessionActivity.Sessions;
         WidgetActivityDots.Update(sessions);
         _taskbarLabel.SetActivityState(sessions);
     }
@@ -226,25 +224,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        var previousBottom = IsLoaded ? Top + ActualHeight : 0d;
-        var workArea = SystemParameters.WorkArea;
-        var desiredHeight = _density == WidgetDensity.Detailed
-            ? Math.Min(DetailedHeight, Math.Max(CompactMaximumHeight, workArea.Height - 40d))
-            : CalculateCompactHeight();
-
-        if (returningFromSettings)
-        {
-            ResizeForPage(desiredHeight);
-        }
-        else
-        {
-            MinHeight = desiredHeight;
-            Height = desiredHeight;
-            if (repositionBottomEdge && IsLoaded)
-            {
-                Top = Math.Clamp(previousBottom - desiredHeight, workArea.Top, workArea.Bottom - desiredHeight);
-            }
-        }
+        var workArea = IsLoaded
+            ? WindowWorkAreaProvider.GetVerticalBoundsInDips(this)
+            : (SystemParameters.WorkArea.Top, SystemParameters.WorkArea.Bottom);
+        var bottom = IsLoaded ? Top + (returningFromSettings ? Height : ActualHeight) : workArea.Bottom;
+        ResizeForPage(workArea, bottom, repositionBottomEdge && IsLoaded);
 
         CompactView.Visibility = _density == WidgetDensity.Compact
             ? Visibility.Visible
@@ -267,7 +251,7 @@ public partial class MainWindow : Window
     {
         var additionalRows = Math.Max(0, _usage.Current.GeneralLimits.Count - 1);
         return Math.Min(
-            CompactMaximumHeight,
+            WidgetPageLayout.CompactMaximumHeight,
             CompactBaseHeight + additionalRows * CompactLimitRowHeight);
     }
 
@@ -287,13 +271,14 @@ public partial class MainWindow : Window
     {
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Right - Width - 20 + WidgetSurface.Margin.Right;
-        Top = workArea.Bottom - Height - 20 + WidgetSurface.Margin.Bottom;
+        Top = Math.Max(workArea.Top, workArea.Bottom - Height - 20 + WidgetSurface.Margin.Bottom);
     }
 
     private void ShowWidget()
     {
         Show();
         WindowState = WindowState.Normal;
+        QueuePageFit();
         Activate();
         if (_settingsView is null && _density == WidgetDensity.Detailed)
         {
@@ -305,6 +290,13 @@ public partial class MainWindow : Window
     {
         CloseSettings();
         Hide();
+    }
+
+    private void ApplyScrollBarPreference(bool hidden)
+    {
+        CompactView.HideScrollBars = hidden;
+        DetailedView.HideScrollBars = hidden;
+        WidgetActivityDots.HideScrollBars = hidden;
     }
 
     private void ShowSettings()
@@ -321,7 +313,8 @@ public partial class MainWindow : Window
             _usage.DisplayedLimit,
             _usage.FiveHourAvailable,
             _startupRegistration.IsEnabled,
-            _activityHookSetupService,
+            _sessionActivity,
+            _sessionActivity.Hooks,
             _codexLauncher,
             _plugins.Options,
             _themeController.AccentPalette,
@@ -334,8 +327,7 @@ public partial class MainWindow : Window
         view.WidgetDensityChanged += SetDensity;
         view.HideScrollBarsChanged += hidden =>
         {
-            DetailedView.HideScrollBars = hidden;
-            WidgetActivityDots.HideScrollBars = hidden;
+            ApplyScrollBarPreference(hidden);
             _scrollBarStore.SaveHidden(hidden);
         };
         view.DisplayedLimitPreferenceChanged += _usage.SetDisplayedLimit;
@@ -353,6 +345,7 @@ public partial class MainWindow : Window
 
         _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
         _settingsView = view;
+        view.RefreshSessionMonitoring(_sessionActivity.Starting, _sessionActivity.StartFailed);
         RefreshAutomationSettings();
         OverviewHeader.Visibility = Visibility.Collapsed;
         OverviewFooter.Visibility = Visibility.Collapsed;
@@ -366,7 +359,7 @@ public partial class MainWindow : Window
             ShowWidget();
         }
 
-        ResizeForPage(Math.Max(SettingsMinimumHeight, Height));
+        ResizeForPage(WindowWorkAreaProvider.GetVerticalBoundsInDips(this), Top + Height, reposition: true);
         SettingsBackButton.Focus();
     }
 
@@ -392,14 +385,34 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ResizeForPage(double requestedHeight)
+    private void OnWorkAreaChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var bottom = Top + Height;
-        var workArea = WindowWorkAreaProvider.GetVerticalBoundsInDips(this);
-        var height = Math.Min(requestedHeight, workArea.Bottom - workArea.Top);
-        MinHeight = height;
-        Height = height;
-        Top = Math.Clamp(bottom - height, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
+        if (e.PropertyName == nameof(SystemParameters.WorkArea))
+            Dispatcher.InvokeAsync(QueuePageFit);
+    }
+
+    // Coalesce WPF move and DPI notifications. Wait until the native drag has
+    // finished so resizing cannot pull the window away from the pointer.
+    private void QueuePageFit()
+    {
+        if (_fitQueued || _moving || _shutdownStarted || !IsVisible || !IsLoaded) return;
+        _fitQueued = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _fitQueued = false;
+            if (_moving || _shutdownStarted || !IsVisible || !IsLoaded) return;
+            ResizeForPage(WindowWorkAreaProvider.GetVerticalBoundsInDips(this), Top + Height, reposition: true);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void ResizeForPage((double Top, double Bottom) workArea, double bottom, bool reposition)
+    {
+        var requestedHeight = WidgetPageLayout.RequestedHeight(workArea.Bottom - workArea.Top,
+            CalculateCompactHeight(), _density == WidgetDensity.Detailed, _settingsView != null);
+        var layout = WidgetPageLayout.Fit(workArea, bottom, requestedHeight);
+        MinHeight = layout.Height;
+        Height = layout.Height;
+        if (reposition && Math.Abs(Top - layout.Top) > 0.01) Top = layout.Top;
     }
 
     private void SettingsBackButton_OnClick(object sender, RoutedEventArgs e) => ReturnToOverview();
@@ -446,11 +459,6 @@ public partial class MainWindow : Window
 
     private void SetStartupRegistration(bool enabled)
     {
-        if (_startupRegistration.IsEnabled == enabled)
-        {
-            return;
-        }
-
         if (_startupRegistration.TrySetEnabled(enabled))
         {
             SetStartupRegistrationState(enabled);
@@ -604,7 +612,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        DragMove();
+        _moving = true;
+        try { DragMove(); }
+        finally
+        {
+            _moving = false;
+            QueuePageFit();
+        }
     }
 
     private static T? FindAncestor<T>(DependencyObject source) where T : DependencyObject
@@ -684,11 +698,12 @@ public partial class MainWindow : Window
         }
 
         _shutdownStarted = true;
+        SystemParameters.StaticPropertyChanged -= OnWorkAreaChanged;
         _taskbarLabel.HideLabel();
         _taskbarLabel.CloseLabel();
         _quotaSubscription.Dispose();
         DetailedView.Detach();
-        _activityMonitor.SessionsChanged -= ActivityMonitorOnSessionsChanged;
+        _sessionActivity.Changed -= ActivityPluginOnChanged;
         _autoReset.Changed -= AutoResetOnChanged;
         _updates.Changed -= UpdatesOnChanged;
         if (closeAction is MainWindowCloseAction.CloseAndShutdownApplication or MainWindowCloseAction.RestartApplication)

@@ -16,6 +16,10 @@ namespace StellaTide.Views.Controls;
 
 public partial class SettingsView : System.Windows.Controls.UserControl
 {
+    private readonly ISessionActivityPlugin _sessionActivity;
+    private readonly IActivityHookSetupService _hookSetup;
+    private readonly ICodexLauncher _launcher;
+    private bool _changingActivity;
     private bool _suppressChangeEvents;
     private AutoResetState? _autoReset;
     private UpdateAction _updateAction;
@@ -27,6 +31,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         DisplayedLimitPreference displayedLimitPreference,
         bool fiveHourLimitAvailable,
         bool startWithWindowsEnabled,
+        ISessionActivityPlugin sessionActivity,
         IActivityHookSetupService activityHookSetupService,
         ICodexLauncher codexLauncher,
         IReadOnlyList<PluginOption> plugins,
@@ -44,10 +49,11 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         AboutIcon.Source = icon.Frames.MaxBy(frame => frame.PixelWidth);
         AboutVersion.Text = typeof(SettingsView).Assembly.GetName().Version?.ToString(3);
-        ActivityDotsHost.Content = new ActivityHookSetupControl(
-            activityHookSetupService,
-            codexLauncher);
-        InterfaceCategory.IsChecked = true;
+        _sessionActivity = sessionActivity;
+        _hookSetup = activityHookSetupService;
+        _launcher = codexLauncher;
+        RefreshSessionMonitoring();
+        GeneralCategory.IsChecked = true;
         SetSelectedTheme(themePreference);
         SetSelectedAccentPalette(accentPalette);
         SetWidgetDensity(widgetDensity);
@@ -106,6 +112,62 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     internal PluginSelection Selection { get; private set; }
 
     internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
+
+    private void ManageActivity_OnClick(object sender, RoutedEventArgs e)
+    {
+        CloseOpenPicker();
+        RuntimeCategory.IsChecked = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || RuntimeCategory.IsChecked != true) return;
+            SessionMonitoringOption.BringIntoView();
+            SessionMonitoringOption.Focus();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    internal void RefreshSessionMonitoring(bool starting = false, bool startFailed = false)
+    {
+        if (_changingActivity) return;
+        var enabled = _sessionActivity.Enabled;
+        SessionMonitoringOption.IsChecked = enabled || starting;
+        ShowActivityTransition(starting);
+        if (startFailed) ActivityChangeError.Visibility = Visibility.Visible;
+        if (ActivityDotsHost.Content is not ActivityHookSetupControl current || current.Monitoring != enabled)
+            ActivityDotsHost.Content = new ActivityHookSetupControl(_hookSetup, _launcher, enabled);
+    }
+
+    private void ShowActivityTransition(bool busy)
+    {
+        SessionMonitoringOption.IsEnabled = HookDetailsToggle.IsEnabled = ActivityDotsHost.IsEnabled = !busy;
+        ActivityStarting.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        // The expanded details describe the previous listener until the
+        // transition finishes. Preserve the user's expansion choice.
+        ActivityStatus.Visibility = ActivityDotsHost.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private async void SessionMonitoring_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!SessionMonitoringOption.IsEnabled) return;
+        var enabled = SessionMonitoringOption.IsChecked == true;
+        _changingActivity = true;
+        ShowActivityTransition(true);
+        ActivitySaveWarning.Visibility = ActivityChangeError.Visibility = Visibility.Collapsed;
+        try
+        {
+            await _sessionActivity.SetEnabledAsync(enabled);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                                   or InvalidOperationException or OperationCanceledException or ArgumentException)
+        {
+            if (_sessionActivity.Enabled == enabled) ActivitySaveWarning.Visibility = Visibility.Visible;
+            else ActivityChangeError.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            _changingActivity = false;
+            RefreshSessionMonitoring();
+        }
+    }
 
     internal void ShowUpdatePage()
     {
@@ -269,7 +331,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void Category_OnChecked(object sender, RoutedEventArgs e)
     {
-        InterfaceSection.Visibility = InterfaceCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        GeneralSection.Visibility = GeneralCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PluginsSection.Visibility = PluginsCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         RuntimeSection.Visibility = RuntimeCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (RuntimeCategory.IsChecked != true) ClearUpdateToken();

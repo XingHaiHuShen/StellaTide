@@ -32,6 +32,14 @@ public sealed class ActivityHookSetupViewModel
 
     public static ActivityHookSetupViewModel Loading() => new();
 
+    public static ActivityHookSetupViewModel Disabled(bool removed = false, string? error = null) => new()
+    {
+        StatusLabel = Strings.Get("Activity_Off"),
+        Description = Strings.Get(error ?? (removed ? "Activity_NoHooks" : "Activity_OffDescription")),
+        StatusBrush = BrushFromHex("#8993A0"),
+        CanUninstall = !removed
+    };
+
     public static ActivityHookSetupViewModel FromStatus(ActivityHookSetupStatus status) =>
         status.State switch
         {

@@ -15,6 +15,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
     private readonly DisplayedLimitPreferenceStore _limitStore;
     private readonly TimeFormatPreferenceStore _timeStore;
     private readonly Action<Action> _post;
+    private DisplayedLimitPreference _preferredLimit;
     private UsageSnapshot? _snapshot;
     private UsageRefreshError? _error;
     private bool _disposed;
@@ -30,7 +31,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
         _limitStore = limitStore;
         _timeStore = timeStore;
         _post = post;
-        DisplayedLimit = limitStore.Load();
+        _preferredLimit = limitStore.Load();
         TimeFormat = timeStore.Load();
         Quota = new DataFeed<UsageWidgetViewModel>(Current, reportError);
         _monitor.RefreshStarted += OnSyncing;
@@ -40,7 +41,11 @@ internal sealed class UsagePresenter : IAsyncDisposable
 
     public DataFeed<UsageWidgetViewModel> Quota { get; }
     public UsageWidgetViewModel Current { get; private set; } = UsageWidgetViewModel.Loading();
-    public DisplayedLimitPreference DisplayedLimit { get; private set; }
+    // A different account may only report one window. Resolve the current
+    // display from each reading, keeping the user's choice for the next one.
+    public DisplayedLimitPreference DisplayedLimit => _snapshot is { } snapshot
+        ? DisplayedUsageSelector.ResolvePreference(snapshot, _preferredLimit)
+        : _preferredLimit;
     public TimeFormatPreference TimeFormat { get; private set; }
     public bool FiveHourAvailable => _snapshot is not null &&
         DisplayedUsageSelector.IsAvailable(_snapshot, DisplayedLimitPreference.FiveHour);
@@ -53,7 +58,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
 
     public void SetDisplayedLimit(DisplayedLimitPreference preference)
     {
-        DisplayedLimit = preference;
+        _preferredLimit = preference;
         _limitStore.Save(preference);
         Render();
     }
@@ -124,13 +129,6 @@ internal sealed class UsagePresenter : IAsyncDisposable
                 Publish(IsSyncing ? offline.Syncing() : offline);
             }
             return;
-        }
-
-        var resolved = DisplayedUsageSelector.ResolvePreference(snapshot, DisplayedLimit);
-        if (resolved != DisplayedLimit)
-        {
-            DisplayedLimit = resolved;
-            _limitStore.Save(resolved);
         }
 
         var displayed = DisplayedUsageSelector.Select(snapshot, DisplayedLimit);

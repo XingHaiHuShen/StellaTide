@@ -127,7 +127,7 @@
   <data name="AutoReset_Description" xml:space="preserve"><value>Use a reset 1 minute before it expires, for this account only.</value></data>
   <data name="AutoReset_ConfirmTitle" xml:space="preserve"><value>Automatically use expiring resets?</value></data>
   <data name="AutoReset_ConfirmBody" xml:space="preserve"><value>While running, StellaTide checks this account and its usage 1 minute before a reset expires. It uses an eligible reset automatically. This cannot be undone.&#10;&#10;This setting applies only to this account. StellaTide saves a hash of the account ID locally. The switch survives a normal exit or update. Turn it on again after a crash or a failed save.</value></data>
-  <data name="AutoReset_Paused" xml:space="preserve"><value>Automatic resets are paused. StellaTide could not update this account's permission. Restore write access to the settings folder, refresh usage and check the switch before restarting.</value></data>
+  <data name="AutoReset_Paused" xml:space="preserve"><value>Automatic resets are paused. Check locks and permissions on local reset and consent files. Refresh usage and check the switch before restarting.</value></data>
   <data name="AutoReset_Enable" xml:space="preserve"><value>Enable</value></data>
   <data name="AutoReset_Unavailable" xml:space="preserve"><value>Available when Codex provides an account ID.</value></data>
   <data name="AutoReset_Running" xml:space="preserve"><value>Checking the account and expiring reset…</value></data>
@@ -206,7 +206,16 @@
   <data name="Settings_Description" xml:space="preserve"><value>Choose how StellaTide looks and behaves.</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
   <data name="Settings_PageApplied" xml:space="preserve"><value>Changes apply immediately</value></data>
-  <data name="Settings_TabInterface" xml:space="preserve"><value>Interface</value></data>
+  <data name="Settings_TabGeneral" xml:space="preserve"><value>General</value></data>
+  <data name="Settings_SessionActivity" xml:space="preserve"><value>Session monitoring</value></data>
+  <data name="Settings_ManageActivity" xml:space="preserve"><value>Manage</value></data>
+  <data name="Settings_ActivityHint" xml:space="preserve"><value>Turning this off stops monitoring and keeps your hooks and unread reminders.</value></data>
+  <data name="Settings_ActivityUnsaved" xml:space="preserve"><value>The change applies now. Saving failed, so the previous setting may return on restart.</value></data>
+  <data name="Settings_ActivityFailed" xml:space="preserve"><value>Couldn’t change session monitoring. Please try again.</value></data>
+  <data name="Activity_Off" xml:space="preserve"><value>Monitoring off</value></data>
+  <data name="Activity_OffDescription" xml:space="preserve"><value>You can still review and remove StellaTide’s hooks. Enabling monitoring checks their trust again.</value></data>
+  <data name="Activity_NoHooks" xml:space="preserve"><value>No matching StellaTide hooks are installed.</value></data>
+  <data name="Activity_RemovalFailed" xml:space="preserve"><value>Couldn’t check or remove hooks. Check the configuration and try again.</value></data>
   <data name="Settings_TabPlugins" xml:space="preserve"><value>Plugins</value></data>
   <data name="Settings_TabRuntime" xml:space="preserve"><value>Run</value></data>
   <data name="Settings_GroupAppearance" xml:space="preserve"><value>APPEARANCE</value></data>

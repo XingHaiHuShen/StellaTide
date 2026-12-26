@@ -273,8 +273,8 @@
                 Background="{DynamicResource CardBackground}"
                 AutomationProperties.Name="{localization:Loc Common_Settings}">
             <UniformGrid Columns="3" KeyboardNavigation.DirectionalNavigation="Cycle">
-                <RadioButton x:Name="InterfaceCategory" GroupName="SettingsCategory"
-                             Content="{localization:Loc Settings_TabInterface}"
+                <RadioButton x:Name="GeneralCategory" GroupName="SettingsCategory"
+                             Content="{localization:Loc Settings_TabGeneral}"
                              Checked="Category_OnChecked" Style="{StaticResource SettingsSegment}" />
                 <RadioButton x:Name="PluginsCategory" GroupName="SettingsCategory"
                              Content="{localization:Loc Settings_TabPlugins}"
@@ -290,7 +290,7 @@
                       VerticalScrollBarVisibility="Auto"
                       Style="{StaticResource SlimScrollViewer}">
             <Grid>
-                <StackPanel x:Name="InterfaceSection">
+                <StackPanel x:Name="GeneralSection">
                     <TextBlock Text="{localization:Loc Settings_GroupAppearance}" Style="{StaticResource PreferenceHeading}" />
                     <Border Style="{StaticResource PreferenceCard}">
                         <StackPanel>
@@ -360,6 +360,33 @@
                                 <TextBlock Text="{localization:Loc Settings_Layout_Title}" Style="{StaticResource PreferenceLabel}" />
                             </DockPanel>
                             <Border Style="{StaticResource PreferenceDivider}" />
+                            <DockPanel Style="{StaticResource PreferenceRow}">
+                                <ComboBox x:Name="DisplayedLimitPicker" DockPanel.Dock="Right"
+                                          AutomationProperties.Name="{localization:Loc Settings_DisplayedLimit_Title}"
+                                          SelectionChanged="DisplayedLimitPicker_OnSelectionChanged"
+                                          Style="{StaticResource SettingsPicker}">
+                                    <ComboBoxItem x:Name="WeeklyLimitOption" Content="{localization:Loc Usage_WeeklyLimit}" />
+                                    <ComboBoxItem x:Name="FiveHourLimitOption"
+                                                  ToolTipService.ShowOnDisabled="True"
+                                                  ToolTip="{localization:Loc Settings_DisplayedLimit_FiveHourUnavailable}">
+                                        <ComboBoxItem.Style>
+                                            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource SettingsPickerItem}">
+                                                <Setter Property="Content" Value="{localization:Loc Usage_FiveHourLimit}" />
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Content" Value="{localization:Loc Settings_FiveHourUnavailableOption}" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ComboBoxItem.Style>
+                                    </ComboBoxItem>
+                                    <ComboBoxItem x:Name="MostConstrainedLimitOption" Content="{localization:Loc Settings_DisplayedLimit_MostConstrained}" />
+                                </ComboBox>
+                                <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Title}" Style="{StaticResource PreferenceLabel}" />
+                            </DockPanel>
+                            <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Description}"
+                                       Margin="0,0,0,8" TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
+                            <Border Style="{StaticResource PreferenceDivider}" />
                             <CheckBox x:Name="HideScrollBarsOption"
                                       Content="{localization:Loc Settings_HideScrollBars}"
                                       AutomationProperties.Name="{localization:Loc Settings_HideScrollBars}"
@@ -394,6 +421,16 @@
                             </DockPanel>
                         </StackPanel>
                     </Border>
+                    <TextBlock Text="{localization:Loc Settings_GroupStartup}" Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
+                    <Border Style="{StaticResource PreferenceCard}">
+                        <CheckBox x:Name="StartWithWindowsOption"
+                                  Content="{localization:Loc Settings_StartWithWindows}"
+                                  AutomationProperties.Name="{localization:Loc Settings_StartWithWindows}"
+                                  ToolTip="{localization:Loc Settings_StartWithWindowsDescription}"
+                                  Checked="StartWithWindowsOption_OnChanged"
+                                  Unchecked="StartWithWindowsOption_OnChanged"
+                                  Style="{StaticResource SettingsSwitch}" />
+                    </Border>
                 </StackPanel>
                 <StackPanel x:Name="PluginsSection" Visibility="Collapsed">
                     <TextBlock Text="{localization:Loc Settings_GroupDetailedModules}" Style="{StaticResource PreferenceHeading}" />
@@ -401,37 +438,21 @@
                         <StackPanel x:Name="DetailedSectionOptions" />
                     </Border>
 
+                    <TextBlock Text="{localization:Loc Settings_GroupCodex}"
+                               Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
+                    <Border Style="{StaticResource PreferenceCard}">
+                        <DockPanel Style="{StaticResource PreferenceRow}">
+                            <Button x:Name="ManageActivityButton" DockPanel.Dock="Right"
+                                    Content="{localization:Loc Settings_ManageActivity}"
+                                    AutomationProperties.Name="{localization:Loc Settings_SessionActivity}"
+                                    Click="ManageActivity_OnClick" Style="{StaticResource DialogButton}" />
+                            <TextBlock Text="{localization:Loc Settings_SessionActivity}" Style="{StaticResource PreferenceLabel}" />
+                        </DockPanel>
+                    </Border>
                     <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
                                Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
                     <Border Style="{StaticResource PreferenceCard}">
                         <StackPanel>
-                            <DockPanel Style="{StaticResource PreferenceRow}">
-                                <ComboBox x:Name="DisplayedLimitPicker" DockPanel.Dock="Right"
-                                          AutomationProperties.Name="{localization:Loc Settings_DisplayedLimit_Title}"
-                                          SelectionChanged="DisplayedLimitPicker_OnSelectionChanged"
-                                          Style="{StaticResource SettingsPicker}">
-                                    <ComboBoxItem x:Name="WeeklyLimitOption" Content="{localization:Loc Usage_WeeklyLimit}" />
-                                    <ComboBoxItem x:Name="FiveHourLimitOption"
-                                                  ToolTipService.ShowOnDisabled="True"
-                                                  ToolTip="{localization:Loc Settings_DisplayedLimit_FiveHourUnavailable}">
-                                        <ComboBoxItem.Style>
-                                            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource SettingsPickerItem}">
-                                                <Setter Property="Content" Value="{localization:Loc Usage_FiveHourLimit}" />
-                                                <Style.Triggers>
-                                                    <Trigger Property="IsEnabled" Value="False">
-                                                        <Setter Property="Content" Value="{localization:Loc Settings_FiveHourUnavailableOption}" />
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </ComboBoxItem.Style>
-                                    </ComboBoxItem>
-                                    <ComboBoxItem x:Name="MostConstrainedLimitOption" Content="{localization:Loc Settings_DisplayedLimit_MostConstrained}" />
-                                </ComboBox>
-                                <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Title}" Style="{StaticResource PreferenceLabel}" />
-                            </DockPanel>
-                            <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Description}"
-                                       Margin="0,0,0,8" TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
-                            <Border Style="{StaticResource PreferenceDivider}" />
                             <CheckBox x:Name="AutoResetOption" IsEnabled="False"
                                       Content="{localization:Loc AutoReset_Title}"
                                       AutomationProperties.Name="{localization:Loc AutoReset_Title}"
@@ -444,22 +465,29 @@
                 </StackPanel>
 
                 <StackPanel x:Name="RuntimeSection" Visibility="Collapsed">
-                    <TextBlock Text="{localization:Loc Settings_GroupStartup}" Style="{StaticResource PreferenceHeading}" />
-                    <Border Style="{StaticResource PreferenceCard}">
-                        <CheckBox x:Name="StartWithWindowsOption"
-                                  Content="{localization:Loc Settings_StartWithWindows}"
-                                  AutomationProperties.Name="{localization:Loc Settings_StartWithWindows}"
-                                  ToolTip="{localization:Loc Settings_StartWithWindowsDescription}"
-                                  Checked="StartWithWindowsOption_OnChanged"
-                                  Unchecked="StartWithWindowsOption_OnChanged"
-                                  Style="{StaticResource SettingsSwitch}" />
-                    </Border>
-                    <StackPanel x:Name="ActivityDotsSection" Margin="0,12,0,0">
+                    <StackPanel x:Name="ActivityDotsSection">
                         <TextBlock Text="{localization:Loc Settings_GroupCodex}" Style="{StaticResource PreferenceHeading}" />
                         <Border Style="{StaticResource PreferenceCard}">
                             <StackPanel>
+                                <CheckBox x:Name="SessionMonitoringOption"
+                                          Content="{localization:Loc Settings_SessionActivity}"
+                                          AutomationProperties.Name="{localization:Loc Settings_SessionActivity}"
+                                          AutomationProperties.HelpText="{localization:Loc Settings_ActivityHint}"
+                                          Click="SessionMonitoring_OnClick" Style="{StaticResource SettingsSwitch}" />
+                                <TextBlock Text="{localization:Loc Settings_ActivityHint}" Margin="0,-2,0,8"
+                                           TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
+                                <TextBlock x:Name="ActivitySaveWarning" Text="{localization:Loc Settings_ActivityUnsaved}"
+                                           Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite" Style="{StaticResource SupportingText}" />
+                                <TextBlock x:Name="ActivityChangeError" Text="{localization:Loc Settings_ActivityFailed}"
+                                           Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite" Style="{StaticResource SupportingText}" />
+                                <Border Style="{StaticResource PreferenceDivider}" />
                                 <DockPanel Style="{StaticResource PreferenceRow}">
-                                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Orientation="Horizontal"
+                                    <TextBlock x:Name="ActivityStarting" DockPanel.Dock="Right" Visibility="Collapsed"
+                                               Text="{localization:Loc Activity_Checking}" VerticalAlignment="Center"
+                                               Style="{StaticResource SupportingText}" />
+                                    <StackPanel x:Name="ActivityStatus" DockPanel.Dock="Right" VerticalAlignment="Center" Orientation="Horizontal"
                                                 DataContext="{Binding Content.DataContext, ElementName=ActivityDotsHost}">
                                         <Ellipse Width="6" Height="6" Margin="0,0,5,0" VerticalAlignment="Center"
                                                  Fill="{Binding StatusBrush}" />
@@ -474,9 +502,11 @@
                                               Style="{StaticResource HookDetailsToggleStyle}" />
                             </StackPanel>
                         </Border>
-                        <ContentControl x:Name="ActivityDotsHost" Margin="0,10,0,0">
-                            <ContentControl.Style>
-                                <Style TargetType="ContentControl">
+                        <!-- Load the control for its status summary even while details are closed. -->
+                        <ContentControl x:Name="ActivityDotsHost">
+                            <ContentControl.Resources>
+                                <Style TargetType="{x:Type controls:ActivityHookSetupControl}">
+                                    <Setter Property="Margin" Value="0,10,0,0" />
                                     <Setter Property="Visibility" Value="Collapsed" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsChecked, ElementName=HookDetailsToggle}" Value="True">
@@ -484,7 +514,7 @@
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </ContentControl.Style>
+                            </ContentControl.Resources>
                         </ContentControl>
                     </StackPanel>
                     <TextBlock Text="{localization:Loc Settings_GroupSoftwareUpdate}"

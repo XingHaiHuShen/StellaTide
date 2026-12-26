@@ -8,17 +8,30 @@ The taskbar shows how many sessions StellaTide is tracking. To find a specific s
 
 You can skip hook setup if you only want to see quota and token usage. Already set up? Jump to [session states](#session-states) or [troubleshooting](#troubleshooting).
 
+## Session monitoring
+
+Open **Settings → Run → Integration** to check the status and expand **View hook configuration**. If your first settings tab is **General**, you can also select **Settings → Plugins → Integration → Session monitoring → Manage** to jump to the same switch.
+
+**Session monitoring** is on by default on Windows. Turning it off hides the session dots and stops StellaTide from listening for events, checking session logs for tasks and polling for read receipts. Quota and Token Activity keep their own settings.
+
+StellaTide keeps saved unread reminders and installed hooks. Codex can still run those hooks and update local recovery records. To stop the commands too, [review and remove the hooks](#remove-the-hooks). Turning monitoring back on rechecks hook trust and the read status of saved reminders.
+
 ## First-time setup
 
 1. Click the gear on the main panel, or right-click the taskbar label and select **Settings**.
-2. Go to **Run → Integration**. Under **Codex activity**, expand **View hook configuration**.
+2. Open **Run → Integration**. If you see a **Session monitoring** switch, make sure it's on. Expand **View hook configuration** under **Codex activity**.
 3. Select **Review hooks**, check the proposed changes to `hooks.json`, then select **Install hooks**.
 4. Select **Approve in Codex**. In the Codex CLI window that opens, paste or type `/hooks`. Compare the commands with the preview and trust only the matching StellaTide entries.
 5. Return to StellaTide and look for **Activity dots are ready**. If the status hasn't refreshed, select **Check again**.
 
+<details>
+<summary>Hook setup in the earlier Windows layout without a monitoring switch</summary>
+
 <p align="center">
-  <img src="images/stella-hooks-demo-en.png" width="390" alt="Run settings with View hook configuration expanded. Select Review hooks when the status reads Setup required.">
+  <img src="images/stella-hooks-demo-en.png" width="390" alt="Earlier Run settings with View hook configuration expanded. Select Review hooks when the status reads Setup required.">
 </p>
+
+</details>
 
 StellaTide's hook commands contain `StellaTide.Activity.v1`. If you used Codex Usage Widget, you can keep its hooks and approve StellaTide's five entries separately.
 
@@ -105,10 +118,11 @@ If Codex marks the turn as interrupted but gives no end time, StellaTide checks 
 
 ### Why didn't a dot appear when I sent a message?
 
-Open **Settings → Run → Integration → View hook configuration** and check the status.
+Open **Settings → Run → Integration** and check **Codex activity**. Expand **View hook configuration** for details.
 
 | Status | What to do |
 | --- | --- |
+| Monitoring off | Turn on **Session monitoring**. If the change fails, try again. A save warning means the change took effect for now. Check the switch again after restarting StellaTide. |
 | Setup required | Follow [first-time setup](#first-time-setup). |
 | One step left / Review required | Select **Approve in Codex** or **Review in Codex**. Use `/hooks` to review untrusted or changed commands. |
 | Installed · status unavailable | Select **Open hooks in Codex**. Use `/hooks` to verify that StellaTide's hooks are enabled and trusted, then return and select **Check again**. |
@@ -120,7 +134,7 @@ The default directory is `%USERPROFILE%\.codex`. If you set `CODEX_HOME`, Stella
 
 ## Remove the hooks
 
-Open **Settings → Run → Integration → View hook configuration**. Select **Remove hooks**, check the proposed changes, then select **Remove hooks** again to confirm. StellaTide removes only exact matches for its own definitions and leaves other applications' hooks in place. You can disable the optional Bridge plugin separately in Obsidian.
+You can remove hooks while monitoring is off. Open **Settings → Run → Integration → View hook configuration** and select **Remove hooks**. If StellaTide finds matching entries, review the proposed changes to `hooks.json` and select **Remove hooks** again to confirm. StellaTide removes only exact matches for its own definitions and leaves other applications' hooks in place. You can disable the optional Bridge plugin separately in Obsidian.
 
 <details>
 <summary>Install or remove hooks in PowerShell</summary>
@@ -156,14 +170,14 @@ The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bri
 
 StellaTide keeps two kinds of recovery records under `%LOCALAPPDATA%\StellaTide`.
 
-- `activity-state` holds the latest lifecycle event for each session, including the session and turn IDs, event type and timestamp. StellaTide checks for changes every 500 ms.
-- `activity-reminders.json` holds the latest unread outcome per session. StellaTide rechecks read status on startup.
+- `activity-state` holds the latest lifecycle event for each session, including the session and turn IDs, event type and timestamp. While monitoring is on, StellaTide checks for changes every 500 ms.
+- `activity-reminders.json` holds the latest unread outcome per session. StellaTide rechecks read status when monitoring starts. If the file is busy, StellaTide retries on normal checks and on clean exit. If the file stays locked, reminders seen only in memory may be lost on exit.
 
-**Missed events.** With the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turning off Token Activity stops token counting while session monitoring continues. Disabling or removing the lifecycle hooks stops this log check.
+**Missed events.** With monitoring on and the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turning off Token Activity stops token counting without changing the monitoring switch. Disabling or removing the lifecycle hooks stops this log check. After you re-enable them, the reader starts from a new baseline. A temporary inability to verify trust pauses reading and preserves the previous position.
 
 The reader looks for starts (`task_started` or `turn_started`), progress (`item_completed`) and endings (`task_complete`, `turn_complete` or `turn_aborted`).
 
-On startup, the reader looks back ten minutes in recently updated logs. For older logs, it initially records only the filename, size and creation time in memory. Later growth triggers a check even if Windows has yet to update the modification time. The reader checks the first ID in the filename against the session ID in the log header. An optional second ID never creates a separate dot.
+When monitoring starts, the reader looks back ten minutes in recently updated logs. For older logs, it initially records only the filename, size and creation time in memory. Later growth triggers a check even if Windows has yet to update the modification time. The reader checks the first ID in the filename against the session ID in the log header. An optional second ID never creates a separate dot.
 
 The reader skips subagent copies and reads up to 1 MiB of events per file within an 8 MiB budget per pass. Very long lines or missing events can leave gaps. A newer historical end can retire an older reminder without replaying past notifications.
 
@@ -171,10 +185,10 @@ The reader skips subagent copies and reads up to 1 MiB of events per file within
 
 **Approvals.** The hook provides no tool ID. StellaTide matches the thread and turn in a local `token_usage_record` to the following `token_count` event to detect the end of a batch, without reading any token values. A single parallel tool finishing cannot clear the wait. If the marker is missing, the dot may stay purple until the turn ends.
 
-**Outcomes.** StellaTide normally checks tracked turns every three seconds through `thread/turns/list`, with `itemsView` set to `notLoaded` and a five-second request timeout. A stop hides the running dot immediately and triggers a check. StellaTide retries briefly while Codex saves history. A confirmed outcome requires the exact turn ID, a status of `completed`, `failed` or `interrupted`, and a positive completion timestamp. A late stop cannot clear a newer turn.
+**Outcomes.** StellaTide normally checks tracked turns every three seconds through `thread/turns/list`, with `itemsView` set to `notLoaded` and a five-second request timeout. A stop hides the running dot immediately and triggers a check. StellaTide retries for up to eight seconds while Codex saves history. A confirmed outcome requires the exact turn ID, a status of `completed`, `failed` or `interrupted`, and a positive completion timestamp. If the start was missed, the existing reminder stays visible until Codex confirms a later result. A delayed stop alone cannot clear it.
 
-If Codex reports an unloaded thread for a recovered start, or repeatedly for a live start with no other evidence, StellaTide hides the unresolved dot and checks again once a minute. Fresh events can restore the dot.
+If Codex reports an unloaded thread for a recovered start, or repeatedly for a live start with no other evidence, StellaTide hides the unresolved dot and checks again once a minute. Fresh events can restore the dot. A confirmed completion or failure of an observed turn can still produce a reminder after this delay.
 
-**Read receipts.** StellaTide checks tracked thread IDs in the experimental `readStates` map from `thread/list`. If a tracked thread is missing from the list, StellaTide checks its ID with `thread/read` without loading turns. For an attached side chat it uses that chat's own `readState`. It ignores previews and requires a valid revision and a null `firstUnread` value to confirm a read. A Bridge receipt must match the thread, turn and confirmed outcome. Saved receipts never trigger a write to Codex.
+**Read receipts.** StellaTide checks tracked thread IDs in the experimental `readStates` map from `thread/list`. If a tracked thread is missing from the list, StellaTide checks its ID with `thread/read` without loading turns. For an attached side chat it uses that chat's own `readState`. It ignores previews and requires a valid revision and a null `firstUnread` value to confirm a read. A Bridge receipt must match the thread, turn and confirmed outcome. Saved receipts never trigger a write to Codex. A live Bridge wait for another turn can appear in place of the reminder without marking it read.
 
 </details>

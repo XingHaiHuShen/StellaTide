@@ -13,8 +13,13 @@ public static class WindowWorkAreaProvider
         var workArea = Forms.Screen.FromHandle(handle).WorkingArea;
         var origin = referenceWindow.PointToScreen(new System.Windows.Point(0, 0));
         var dpiScale = VisualTreeHelper.GetDpi(referenceWindow).DpiScaleY;
-        return (
-            referenceWindow.Top + (workArea.Top - origin.Y) / dpiScale,
-            referenceWindow.Top + (workArea.Bottom - origin.Y) / dpiScale);
+        return GetVerticalBoundsInDips(workArea, referenceWindow.Top, origin.Y, dpiScale);
     }
+
+    // Convert offsets from the same window. Different monitors need not share
+    // an origin in WPF coordinates and screen pixels.
+    internal static (double Top, double Bottom) GetVerticalBoundsInDips(
+        System.Drawing.Rectangle workArea, double windowTop, double originY, double dpiScale) =>
+        (windowTop + (workArea.Top - originY) / dpiScale,
+         windowTop + (workArea.Bottom - originY) / dpiScale);
 }
