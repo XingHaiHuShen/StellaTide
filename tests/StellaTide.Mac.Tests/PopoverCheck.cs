@@ -17,9 +17,6 @@ namespace StellaTide.Mac.Tests;
 internal static class PopoverCheck
 {
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern Rect ReadFrame(nint view, nint selector);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
     private static extern Pair ReadSize(nint view, nint selector);
 
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
@@ -57,13 +54,15 @@ internal static class PopoverCheck
             Send(button, "setTitle:", Str("ST"));
             // Exercise NSButton's actual checkbox action without touching the user's preferences.
             (int Id, bool Enabled)? clicked = null;
+            var credits = new NativeCreditsChecks();
             var targetClass = NativeClass.Create("STTestPanelDelegate", "NSObject", cls =>
             {
                 NativeClass.Bind<NativeClass.ActionMethod>(cls, "togglePlugin:", (_, _, sender) =>
                     clicked = ((int)Get(sender, "tag"), Get(sender, "state") == 1), "v@:@");
+                NativeClass.Bind<NativeClass.ActionMethod>(cls, "performAction:", credits.RecordAction, "v@:@");
             });
             var target = Get(Get(targetClass, "new"), "autorelease");
-            var panel = new NativePanel(target);
+            var panel = new NativePanel(target, button);
             Set(panel.Popover, "setAnimates:", false);
             var host = Get(Get(panel.Popover, "contentViewController"), "view");
             var row = new QuotaRow("Weekly", 75, "Reset", new WeeklyUsage(25, 23));
@@ -118,17 +117,25 @@ internal static class PopoverCheck
                     CheckTokenPrompt(replacing: false);
                     CheckTokenPrompt(replacing: true);
                     pages.Add(PanelLayout.Build(quota, reading, true, null, false));
-                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
-                    plugins.SetEnabled(PluginOption.Overview.Id, false);
-                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
-                    plugins.SetEnabled(PluginOption.TokenActivity.Id, false);
-                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
-                    plugins.SetEnabled(PluginOption.TokenActivity.Id, true);
-                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
-                    pages.Add(PanelLayout.Build(quota, reading, true, null, false));
+                    var modules = PluginSettingsPanel.Build(plugins.Catalog, handingOff: false);
+                    Assert.Collection(modules.Parts.OfType<PluginSwitch>(),
+                        item => Assert.Equal(PluginOption.Overview.Id, item.Id),
+                        item => Assert.Equal(PluginOption.CreditsAndLimits.Id, item.Id),
+                        item => Assert.Equal(PluginOption.TokenActivity.Id, item.Id));
+                    pages.Add(modules);
+                    foreach (var option in plugins.Catalog.Options)
+                    {
+                        plugins.SetEnabled(option.Id, false);
+                        pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
+                    }
                     var hidden = QuotaPanel.From(reading, MenuMode.Weekly, plugins.Overview(now));
+                    foreach (var option in plugins.Catalog.Options)
+                    {
+                        plugins.SetEnabled(option.Id, true);
+                        pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
+                    }
+                    pages.Add(PanelLayout.Build(quota, reading, true, null, false));
                     pages.Add(PanelLayout.Build(hidden, reading, false, null, false));
-                    plugins.SetEnabled(PluginOption.Overview.Id, true);
                     pages.Add(ActivitySetupPanel.Build(new(Status: new(ActivityHookSetupState.NotInstalled))));
                     pages.Add(ActivitySetupPanel.Build(new(true, new(ActivityHookSetupState.ApprovalRequired,
                         HasInstalledHandlers: true))));
@@ -156,7 +163,7 @@ internal static class PopoverCheck
                 Send(Get(Class("NSRunLoop"), "currentRunLoop"), "runUntilDate:",
                     DateAfter(Class("NSDate"), Sel("dateWithTimeIntervalSinceNow:"), 0.1));
                 Assert.True(panel.IsVisible);
-                return ReadFrame(host, Sel("frame"));
+                return GetRect(host, "frame");
             }
 
             panel.Display(weekly);
@@ -164,6 +171,7 @@ internal static class PopoverCheck
             var initial = Measure();
             Console.WriteLine($"AppKit initial content frame: {initial}");
             Assert.Equal((PanelLayout.Width, weekly.Height), ((int)initial.Width, (int)initial.Height));
+            credits.Run(panel, host, quota, reading, Measure);
             CheckTokenActivity(panel, host, quota, reading, Measure);
             nint downloadPage = 0;
             nint sessionPage = 0;
@@ -180,7 +188,7 @@ internal static class PopoverCheck
                 if (layout == advanced) Assert.Equal(downloadPage, page);
                 if (layout == first) sessionPage = page;
                 if (layout == tick) Assert.Equal(sessionPage, page);
-                Assert.Equal(new Rect(0, 0, PanelLayout.Width, layout.Height), ReadFrame(page, Sel("frame")));
+                Assert.Equal(new Rect(0, 0, PanelLayout.Width, layout.Height), GetRect(page, "frame"));
                 var children = Get(page, "subviews");
                 Assert.Equal(layout.Parts.Count, (int)Get(children, "count"));
                 for (int i = 0; i < layout.Parts.Count; ++i)
@@ -245,13 +253,13 @@ internal static class PopoverCheck
                             var dot = Enumerable.Range(0, (int)Get(layers, "count"))
                                 .Select(index => Get(layers, "objectAtIndex:", index))
                                 .Single(layer => Managed(Get(layer, "name")) == "StellaTideUpdateDot");
-                            Assert.Equal(7, ReadFrame(dot, Sel("frame")).Width);
+                            Assert.Equal(7, GetRect(dot, "frame").Width);
                             break;
                         case ScrollText notes:
                             var document = Get(child, "documentView");
                             Assert.False(Flag(document, "isEditable"));
                             Assert.Equal(notes.Text, Managed(Get(document, "string")));
-                            Assert.True(ReadFrame(document, Sel("frame")).Height > notes.Bounds.Height);
+                            Assert.True(GetRect(document, "frame").Height > notes.Bounds.Height);
                             break;
                     }
                 }

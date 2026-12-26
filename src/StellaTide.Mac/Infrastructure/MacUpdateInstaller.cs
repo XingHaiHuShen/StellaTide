@@ -15,7 +15,7 @@ internal interface IBundleSwap : IDisposable
 internal static class MacUpdateInstaller
 {
     internal static async Task<InstallResult> InstallAsync(UpdateRelease release, string zipPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action? beforeHandoff = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         MacGitHubUpdates.ValidateSource(release);
@@ -50,8 +50,14 @@ internal static class MacUpdateInstaller
             {
                 return Manual(InstallIssue.Location);
             }
+            void VerifyAndTransfer()
+            {
+                exchange.VerifyForHandoff();
+                cancellationToken.ThrowIfCancellationRequested();
+                beforeHandoff?.Invoke();
+            }
             var result = await ApplyBundleAsync(exchange, installed, zipPath, release,
-                (path, version, token) => MacRelaunch.OpenAsync(path, version, exchange.VerifyForHandoff, token),
+                (path, version, token) => MacRelaunch.OpenAsync(path, version, VerifyAndTransfer, token),
                 cancellationToken).ConfigureAwait(false);
             return result.Stage == UpdateStage.ManualInstall ? Manual(result.Issue) : result;
         }

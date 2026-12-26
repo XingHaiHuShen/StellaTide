@@ -8,6 +8,7 @@ namespace StellaTide.Mac.Views;
 internal sealed class NativePanel
 {
     private readonly nint _target;
+    private readonly nint _anchor;
     private readonly nint _logo;
     private readonly nint _meterClass;
     private readonly nint _host;
@@ -19,9 +20,24 @@ internal sealed class NativePanel
     internal nint Popover { get; }
     internal bool IsVisible => Flag(Popover, "isShown");
 
-    internal NativePanel(nint target)
+    internal int AvailableHeight
+    {
+        get
+        {
+            // The status item can move to another display while the popover is closed.
+            var screen = Get(Get(_anchor, "window"), "screen");
+            if (screen == 0) screen = Get(Get(_host, "window"), "screen");
+            if (screen == 0) screen = Get(Class("NSScreen"), "mainScreen");
+            if (screen == 0) return 600;
+            var height = GetRect(screen, "visibleFrame").Height - 24; // Popover arrow and border.
+            return double.IsFinite(height) && height >= 1 ? (int)Math.Min(600, height) : 600;
+        }
+    }
+
+    internal NativePanel(nint target, nint anchor)
     {
         _target = target;
+        _anchor = anchor;
         _logo = BrandIcon.Load(template: false);
         _meterClass = NativeClass.Create("STQuotaBar", "NSView", cls =>
             NativeClass.Bind<NativeClass.DrawMethod>(cls, "drawRect:", DrawMeter, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"));
@@ -38,6 +54,17 @@ internal sealed class NativePanel
 
     internal void Close() => Send(Popover, "performClose:", 0);
 
+    // A refresh can remove a button while AppKit is delivering its action.
+    // Resolve the exact retained control, never a card by row or deadline.
+    internal Control? ResetControl(nint sender)
+    {
+        if (_page == 0 || _layout is null || !IsVisible) return null;
+        var index = Get(Get(_page, "subviews"), "indexOfObjectIdenticalTo:", sender);
+        return index >= 0 && index < _layout.Parts.Count &&
+            _layout.Parts[(int)index] is Control { Enabled: true, Action: Command.UseReset or Command.ToggleAutoReset } control
+            ? control : null;
+    }
+
     internal void Clear()
     {
         _layout = null;
@@ -50,7 +77,21 @@ internal sealed class NativePanel
         _page = 0;
     }
 
-    internal void Display(PanelLayout layout)
+    internal void Display(PanelLayout layout, Command? focus = null)
+    {
+        DisplayPage(layout);
+        if (focus == null) return;
+        var window = Get(_host, "window");
+        if (window == 0) return;
+
+        int index = layout.FocusIndex(focus.Value);
+        if (index < 0) return;
+        var child = Get(Get(_page, "subviews"), "objectAtIndex:", index);
+        if (layout.Parts[index] is CreditLink) child = Get(Get(child, "subviews"), "lastObject");
+        Flag(window, "makeFirstResponder:", child);
+    }
+
+    private void DisplayPage(PanelLayout layout)
     {
         // Preserve keyboard focus, tooltips and scrolling while session ages,
         // optional names, module selections or download progress change.
@@ -65,9 +106,10 @@ internal sealed class NativePanel
                 {
                     Send(child, "setState:", toggle.Checked ? 1 : 0);
                 }
-                else if (layout.Parts[i] is Control { Action: Command.Refresh } refresh)
+                else if (layout.Parts[i] is Control { Action: Command.Refresh or Command.Credits } control)
                 {
-                    Set(child, "setEnabled:", refresh.Enabled);
+                    Set(child, "setEnabled:", control.Enabled);
+                    if (control.Action == Command.Credits) DescribeButton(child, control.Name);
                 }
                 else if (layout.Parts[i] is Meter meter)
                 {
@@ -78,10 +120,14 @@ internal sealed class NativePanel
                 {
                     _tokens.Update(tokens);
                 }
+                else if (layout.Parts[i] is CreditLink link)
+                {
+                    UpdateCreditLink(child, link);
+                }
                 else if (layout.Parts[i] is Caption caption)
                 {
                     Send(child, "setStringValue:", Str(caption.Value));
-                    if (caption.Style is LabelStyle.Path or LabelStyle.Session) Send(child, "setToolTip:", Str(caption.Value));
+                    FormatLabel(child, caption);
                 }
             }
             _layout = layout;
@@ -106,6 +152,7 @@ internal sealed class NativePanel
                 SessionDot dot => Dot(dot, frame),
                 Meter meter => Bar(meter, frame),
                 TokenPanel tokens => _tokens.Create(tokens, frame),
+                CreditLink link => CreditButton(link, frame),
                 Rule => Separator(),
                 Logo => Get(Class("NSImageView"), "imageViewWithImage:", _logo),
                 _ => throw new InvalidOperationException()
@@ -148,6 +195,7 @@ internal sealed class NativePanel
             LabelStyle.Heading => (16d, .23, "labelColor"),
             LabelStyle.Limit => (14d, .23, "labelColor"),
             LabelStyle.Session => (13d, .16, "labelColor"),
+            LabelStyle.Detail or LabelStyle.DetailValue => (13d, 0d, "labelColor"),
             LabelStyle.Value => (18d, .23, "labelColor"),
             LabelStyle.Plan or LabelStyle.Progress => (12d, .23, "secondaryLabelColor"),
             LabelStyle.Positive => (12d, .18, "systemGreenColor"),
@@ -158,19 +206,99 @@ internal sealed class NativePanel
         Send(label, "setTextColor:", Get(Class("NSColor"), color));
         // Apple silicon macOS uses the iOS ABI value for NSTextAlignmentRight.
         if (text.Right) Send(label, "setAlignment:", 2);
+        FormatLabel(label, text);
+        return label;
+    }
+
+    private static void FormatLabel(nint label, Caption text)
+    {
         if (text.Style is LabelStyle.Path or LabelStyle.Session)
         {
             Send(label, "setLineBreakMode:", text.Style == LabelStyle.Path ? 5 : 4);
             Send(label, "setToolTip:", Str(text.Value));
         }
-        return label;
+        else if (text.Style is LabelStyle.Detail or LabelStyle.DetailValue)
+        {
+            var value = Str(text.Value);
+            Send(label, "setToolTip:", value);
+            Send(label, "setAccessibilityLabel:", value);
+            // Keep both ends of long model names and amounts, including their units.
+            Send(label, "setLineBreakMode:", 5);
+            for (int size = 13; size >= 11; --size)
+            {
+                Send(label, "setFont:", Font(size, text.Style == LabelStyle.DetailValue ? .18 : 0));
+                if (IntrinsicSize(label).X <= text.Bounds.Width) break;
+            }
+        }
+    }
+
+    private nint CreditButton(CreditLink link, Rect frame)
+    {
+        var row = View(Class("NSView"), frame);
+        var title = Get(Class("NSTextField"), "labelWithString:", Str(""));
+        Send(title, "setFont:", Font(14, .23));
+        var value = Get(Class("NSTextField"), "labelWithString:", Str(""));
+        Send(value, "setFont:", Font(12, .18));
+        Send(value, "setAlignment:", 2);
+        Send(value, "setLineBreakMode:", 5);
+        var symbol = Get(Class("NSImage"), "imageWithSystemSymbolName:accessibilityDescription:",
+            Str("chevron.right"), 0);
+        var arrow = Get(Class("NSImageView"), "imageViewWithImage:", symbol);
+        Frame(arrow, new(frame.Width - 13, (frame.Height - 16) / 2, 13, 16));
+        foreach (var view in new[] { title, value, arrow })
+        {
+            Set(view, "setAccessibilityElement:", false);
+            Send(row, "addSubview:", view);
+        }
+
+        // The frontmost view is the only keyboard, pointer and VoiceOver target.
+        var button = Button(new Control(link.Bounds, "", Command.Credits));
+        Set(button, "setBordered:", false);
+        Frame(button, new(0, 0, frame.Width, frame.Height));
+        Send(row, "addSubview:", button);
+        UpdateCreditLink(row, link);
+        return row;
+    }
+
+    private static void UpdateCreditLink(nint row, CreditLink link)
+    {
+        var children = Get(row, "subviews");
+        var title = Get(children, "firstObject");
+        var value = Get(children, "objectAtIndex:", 1);
+        var arrow = Get(children, "objectAtIndex:", 2);
+        var button = Get(children, "lastObject");
+        var color = Get(Class("NSColor"), link.Enabled ? "systemBlueColor" : "disabledControlTextColor");
+        Send(title, "setTextColor:", link.Enabled ? Get(Class("NSColor"), "labelColor") : color);
+        Send(value, "setTextColor:", color);
+        Send(arrow, "setContentTintColor:", color);
+        Send(title, "setStringValue:", Str(link.Title));
+        var size = IntrinsicSize(title);
+        double width = Math.Ceiling(size.X);
+        double available = link.Bounds.Width - width - 8 - 18;
+        Send(value, "setStringValue:", Str(link.Value));
+        if (link.CompactDate != null && IntrinsicSize(value).X > available)
+            Send(value, "setStringValue:", Str(link.CompactDate));
+        if (IntrinsicSize(value).X > available) Send(value, "setStringValue:", Str(link.ShortValue));
+        if (IntrinsicSize(value).X > available) Send(value, "setStringValue:", Str(Text("查看详情", "View details")));
+        var height = IntrinsicSize(value).Y;
+        Frame(title, new(0, Math.Floor((link.Bounds.Height - size.Y) / 2), width, size.Y));
+        Frame(value, new(width + 8, Math.Floor((link.Bounds.Height - height) / 2), available, height));
+        DescribeButton(button, $"{link.Title} · {link.Value}");
+        Set(button, "setEnabled:", link.Enabled);
+    }
+
+    private static void DescribeButton(nint button, string description)
+    {
+        var text = Str(description);
+        Send(button, "setToolTip:", text);
+        Send(button, "setAccessibilityLabel:", text);
     }
 
     private nint Button(Control item)
     {
         var symbol = item.Symbol == null ? 0 : Get(Class("NSImage"),
             "imageWithSystemSymbolName:accessibilityDescription:", Str(item.Symbol), Str(item.Name));
-        string method = item.Action == Command.CheckOnLaunch ? "checkboxWithTitle:target:action:"
+        string method = item.Action is Command.CheckOnLaunch or Command.ToggleAutoReset ? "checkboxWithTitle:target:action:"
             : item.Checked.HasValue ? "radioButtonWithTitle:target:action:"
             : symbol != 0 ? "buttonWithImage:target:action:" : "buttonWithTitle:target:action:";
         nint button = Get(Class("NSButton"), method, symbol != 0 ? symbol : Str(item.Name), _target, Sel("performAction:"));
@@ -180,9 +308,9 @@ internal sealed class NativePanel
         if (symbol != 0)
         {
             Set(button, "setBordered:", false);
-            Send(button, "setToolTip:", Str(item.Name));
-            Send(button, "setAccessibilityLabel:", Str(item.Name));
+            DescribeButton(button, item.Name);
         }
+        if (item.AccessibleName is { } name) DescribeButton(button, name);
         return button;
     }
 

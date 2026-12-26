@@ -43,8 +43,10 @@ Windows introduced this separation in `7267e7d`. Both desktops now need
 the same switch identities, shared subscriptions and shutdown rules. Keep
 them in [Core](../src/StellaTide.Core/Application/Plugins/) under [D14](#d14-share-rules-in-one-net-library).
 Each host registers only the sections it implements and owns the native
-controls and local preferences. Mac reuses the shell's quota feed for
-Overview and starts optional workers only for Token Activity.
+controls and local preferences. Both hosts share the shell's quota feed
+between Overview and Credits & Limits. Only Token Activity starts optional
+workers. On Mac, binding the details to the same snapshot prevents an old
+account's data from being paired with a later quota response.
 
 The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
 exercises the same contract with a source unrelated to Codex. Revisit the
@@ -135,6 +137,19 @@ Cached quota can remain visible after a failed read. It cannot authorize a
 reset. Confirm the account again after the dialog and check for revocation
 before writing to Codex. Older clients with a count alone can still support
 manual use if they identify the account.
+
+Mac separates [display details](../src/StellaTide.Core/Domain/CreditDetails.cs)
+from [verified candidates](../src/StellaTide.Core/Domain/ResetCreditSelection.cs).
+Two cards may expire at the same instant. A date or row number cannot identify
+one. Keep the confirmation bound to its account and selection, and use the
+same short-lived connection for its fresh read and write. A new connection
+could pick up a different login.
+
+Both apps share the scheduler and confirmation rules. The Mac journal can
+reserve the retry budget before sending because it starts with a new format.
+Windows must also recognize pending requests from existing installations.
+Each host protects its own device. A local lock cannot coordinate two
+devices signed in to the same account, so advise enabling only one.
 
 Keeping an active opt-in on disk could revive a revoked permission after a
 failed save. Move it into memory before use and restore it only on clean exit.

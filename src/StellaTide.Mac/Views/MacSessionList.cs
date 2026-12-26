@@ -92,7 +92,9 @@ internal sealed class MacSessionList(Action changed) : IDisposable
         ClearTitles();
     }
 
-    private void ClearTitles()
+    // A temporary detail page releases names just like closing the popover,
+    // but keeps the first visible session for the trip back home.
+    internal void ClearTitles()
     {
         var old = _titles;
         _titles = null;

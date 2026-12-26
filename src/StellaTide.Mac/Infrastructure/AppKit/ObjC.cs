@@ -52,6 +52,8 @@ internal static class ObjC
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern Pair ReadPair(nint id, nint sel);
     [DllImport(Runtime, EntryPoint = Message)]
+    private static extern Rect ReadRect(nint id, nint sel);
+    [DllImport(Runtime, EntryPoint = Message)]
     private static extern Pair ConvertPoint(nint id, nint sel, Pair point, nint view);
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame, double rx, double ry);
@@ -96,6 +98,7 @@ internal static class ObjC
     internal static void Set(nint id, string method, bool value) => WriteBool(id, Sel(method), (byte)(value ? 1 : 0));
     internal static void Real(nint id, string method, double value) => WriteReal(id, Sel(method), value);
     internal static void Frame(nint id, Rect rect) => Write(id, Sel("setFrame:"), rect);
+    internal static Rect GetRect(nint id, string method) => ReadRect(id, Sel(method));
     internal static void SetPair(nint id, string method, double x, double y) => Write(id, Sel(method), new Pair(x, y));
 
     internal static nint Str(string value) => StringValue(Class("NSString"), Sel("stringWithUTF8String:"), value);
@@ -138,6 +141,10 @@ internal static class ObjC
     internal static void ObserveWake(nint center, nint target, nint appKit) =>
         Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("wake:"),
             Marshal.ReadIntPtr(NativeLibrary.GetExport(appKit, "NSWorkspaceDidWakeNotification")), 0);
+
+    internal static void ObserveClock(nint center, nint target) =>
+        Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("clockChanged:"),
+            Str("NSSystemClockDidChangeNotification"), 0);
 
     internal static void ObserveAppearance(nint view, nint target) =>
         Observe(view, Sel("addObserver:forKeyPath:options:context:"), target, Str("effectiveAppearance"), 0, 0);

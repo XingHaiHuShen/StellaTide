@@ -70,6 +70,35 @@ public sealed class ActivityPanelTests
     }
 
     [Fact]
+    public void TemporaryDetailsCancelNamesButReturnToTheSameSessionPage()
+    {
+        var reader = new Reader { Delayed = new() };
+        int renders = 0;
+        using var list = new MacSessionList(() => renders++);
+        list.Update(new() { Sessions = Sessions, Titles = reader }, Now);
+        list.Move(1);
+        var before = list.Page(Now, true)!;
+        Assert.Equal(["other"], Assert.Single(reader.Calls));
+        Assert.Equal(1, before.Index);
+        list.ClearTitles();
+        Assert.True(reader.Token.IsCancellationRequested);
+        reader.Delayed.SetResult(new Dictionary<string, CodexSessionMetadata> { ["other"] = new("Late", "Codex") });
+        Assert.Equal(0, renders);
+        Assert.Equal(before.Rows, list.Page(Now, false)!.Rows);
+        Assert.Single(reader.Calls);
+
+        var next = new Reader { Prefix = "Current" };
+        list.Update(new() { Sessions = Sessions, Titles = next }, Now);
+        var returned = list.Page(Now, true)!;
+        Assert.Equal(before.Index, returned.Index);
+        Assert.Equal(["other"], Assert.Single(next.Calls));
+        Assert.Equal("Current other", Assert.Single(returned.Rows).Details.Title);
+        list.ClearTitles();
+        list.Hide();
+        Assert.Equal(0, list.Page(Now, false)!.Index);
+    }
+
+    [Fact]
     public void ResizingTheTokenSectionReplacesTheTitleRequestAndKeepsTheCurrentSessionVisible()
     {
         var reader = new Reader { Delayed = new() };

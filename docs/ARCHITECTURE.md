@@ -32,10 +32,11 @@ The Windows widget, Mac menu bar app and standalone Mac check all reference
 [StellaTide.Core](../src/StellaTide.Core/). Each host publishes a self-contained
 executable with its own version. The library has no UI framework, platform
 launcher, credentials or release channel. Both apps use the same quota
-monitor, plugin catalog and feeds, session state machine, dot layout, JSON-RPC transport, parsers,
-localized resources and download checks. Each host owns its connections.
-Mac quota and account history each start a CLI for each read. The optional session
-monitor reuses a separate client while work is pending.
+monitor, [reset rules](#expiring-resets), plugin catalog and feeds, session state machine,
+dot layout, JSON-RPC transport, parsers, localized resources and download checks.
+Each host owns its connections. Mac quota and account history each start a CLI
+for each read. A reset can use its own quota connection for a single write.
+The optional session monitor reuses a separate client while work is pending.
 
 The diagram shows the flow within one running app. The hosts share code.
 Each process creates its own catalog, feeds and native controls.
@@ -49,7 +50,7 @@ flowchart TB
     quota --> feed["Quota feed"]
     subgraph modules["Built-in plugins"]
         overview["Overview"]
-        limits["Credits and Limits<br/>Windows only"]
+        limits["Credits and Limits"]
         tokens["Token Activity"]
     end
     feed --> overview
@@ -119,14 +120,38 @@ The shared `UsageMonitor` serializes reads and schedules refreshes. Only an
 open popover needs a countdown timer. Monitor events replace an immutable
 reading and request a render. On the AppKit main thread,
 [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) publishes the
-general windows when the snapshot changes, including an empty list on account
-loss. Overview derives reset text and weekly pace from the current clock.
+same quota snapshot to Overview and Credits & Limits. Account loss clears both.
+Overview derives reset text and weekly pace from the current clock.
 [PanelLayout](../src/StellaTide.Mac/Views/PanelLayout.cs) distinguishes a
 disabled section from one waiting for its first reading. The menu percentage,
 refresh, warnings and session list remain available in either case.
 
+[Credits & Limits](../src/StellaTide.Mac/Views/CreditPanel.cs) adds one row
+after Overview when a response has extra data. It moves to a header button
+if the row would displace the last visible session. Opening details releases
+session titles and preserves the list position and token selection. Reset
+dates and model windows have independent two-row pages. Only the home
+refresh also requests account history.
+
+The [read-only projection](../src/StellaTide.Core/Domain/CreditDetails.cs)
+keeps the reported count and sorted, verified dates. It drops card IDs,
+descriptions, fallback model identifiers and invalid amounts. Only an
+explicit null expiry means a credit never expires. A missing or conflicting
+date suppresses the earliest expiry in the summary. Once a known date passes, the
+clock replaces the count with a refresh prompt. On failure, even if the
+snapshot is unchanged, the module hides resets. Only an identified account
+can retain other details marked as stale. No details enter menu bar text,
+diagnostics or display preferences.
+
+[ResetCreditSelection](../src/StellaTide.Core/Domain/ResetCreditSelection.cs)
+builds a separate internal view of verified credits and general windows for the
+current account. A missing list allows a count-only manual request. A rejected
+list cannot authorize that fallback. Each button binds one credit from the
+current snapshot, including when dates coincide. Replacing the reading
+retires the old controls. Confirmation defaults to Cancel.
+
 The home panel places [Token Activity](../src/StellaTide.Mac/Views/NativeTokenPanel.cs)
-between Overview and sessions. A single slider handles the chart. Pointer
+above sessions. A single slider handles the chart. Pointer
 previews leave the selected date intact until release. Keeping the last day
 selected follows the local calendar across midnight. Time and count updates
 reuse native controls. The summary contains account metrics only.
@@ -139,18 +164,20 @@ After a successful quota read, a short-lived [account reader](../src/StellaTide.
 asks the selected CLI for `account/usage/read`. A switch of CLI or account,
 sign-out or a new quota reading without a stable account ID replaces the
 subscription before AppKit processes queued replies. An explicit identity
-conflict between the two responses clears account history. A manual refresh
+conflict between the two responses clears account history. A home refresh
 waits for quota success before querying account history.
 
 [MacUsageProvider](../src/StellaTide.Mac/Infrastructure/MacUsageProvider.cs)
 uses the same CLI locator, probe and diagnostic allowlist as
 [MacCheck](../tools/StellaTide.MacCheck/). Each read opens a short-lived
-app-server. Switching executable invalidates the previous reading and
-cancels outstanding work. User defaults persist the menu mode, disabled
+app-server. Changing the selected executable cancels outstanding work.
+If discovery selects a different path, the provider invalidates the previous
+reading before probing the replacement. User defaults persist the menu mode, disabled
 modules, update channel, startup check preference and session monitoring switch.
 Manual CLI selection, quota and the last diagnostic stay in memory. Export
 requires preview and a destination. The diagnostic excludes paths, raw
-messages, identities, balances and deadlines.
+messages, identities, balances, reset records and deadlines. The standalone
+probe and regular refreshes have no redemption path.
 
 [MacActivityController](../src/StellaTide.Mac/MacActivityController.cs)
 serializes preview, installation, trust checks and listener ownership. The
@@ -238,7 +265,7 @@ directories back. A failed verification offers a fresh download. For
 unsupported locations or a restored installation, Finder can reveal the
 verified ZIP. Uncertain recovery retains the working folder for inspection.
 
-This preview leaves token history, redemption and Bridge to Windows.
+Bridge remains a Windows feature.
 See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 [D13](DECISIONS.md#d13-ship-mac-previews-independently) and
 [hardware checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
@@ -356,7 +383,7 @@ feeds it uses. The native host attaches the actual subscribers.
 | Host | Registration and presentation | Local preference |
 | --- | --- | --- |
 | Windows | [BuiltInPlugins](../src/StellaTide/Views/Controls/BuiltInPlugins.cs) binds Overview, Credits & Limits and Token Activity to WPF sections. Credits & Limits has both an account section and a trailing model limits section. | `DetailedViewSectionsStore` in `detail-modules.txt` |
-| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) connects Overview to quota and Token Activity to its own feed. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists both under Plugins → Modules. | `DisabledPlugins` in `NSUserDefaults` |
+| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) shares quota between Overview and Credits & Limits. Token Activity has its own feed. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists all three under Plugins → Modules. Automatic permission lives under Plugins → Usage. | `DisabledPlugins` in `NSUserDefaults` |
 
 The standalone Mac check and Windows diagnostic mode start no plugins.
 Quota monitoring, session activity and updates follow their own lifetimes.
@@ -396,34 +423,51 @@ tab contains About, hook setup, software updates and StellaTide's Windows startu
 
 ## Expiring resets
 
-[`AutoResetService`](../src/StellaTide/Application/AutoResetService.cs) listens to quota
-snapshots independently of which sections are visible. It defaults to off. The Codex
-adapter hashes the account identifier locally. Only accounts explicitly enabled in
-Settings are eligible. A one-shot timer targets the last minute of the earliest eligible
-card. A resume or clock change recalculates the deadline.
+Both hosts run [AutoResetService](../src/StellaTide.Core/Application/AutoResetService.cs)
+independently of visible modules. Consent defaults to off per account. A one-shot
+timer targets the final minute of the earliest eligible card. Wake and clock
+changes recalculate the deadline. Each device manages its own grants and attempts.
+Enable automatic use on only one device per account.
 
 The service removes each saved permission before activating it in memory.
-Turning it off then requires no write. A locked preferences file can leave a
-per-account `.off` marker. A failed removal pauses that account and is retried
-on refresh or shutdown. Only a clean exit after worker shutdown saves active
-permissions for the next run. An orderly update follows this same path.
+Turning it off then requires no write. A failed removal pauses the account
+and is retried on refresh or shutdown. Windows can leave a per-account `.off`
+marker. Mac keeps a separate revocation list. Only a clean exit after worker
+shutdown saves active permissions for the next run.
 
-Manual confirmation and automatic checks reserve one `RateLimitResetUseCase`
+Manual confirmation and automatic checks reserve one
+[RateLimitResetUseCase](../src/StellaTide.Core/Application/RateLimitResetUseCase.cs)
 slot. Both need fresh limits for the displayed account. An account change
 invalidates confirmation even if the same account returns. A manual request
 can use a count alone. Automation requires a specific valid reset card, a
 deadline and positive usage in a general window. The transport rechecks the
 account generation and cancellation under the write lock. After writing, a
-missing response is an uncertain outcome.
+missing response is an uncertain outcome. A definitive response queues a fresh read.
 
-The [attempt store](../src/StellaTide/Infrastructure/Settings/RateLimitResetAttemptStore.cs)
-saves a key before sending. Retries retain that key and the original card.
-Confirmed redemptions leave a short guard against **automatic** use in an
-overlapping final minute, including after restart. The service checks manual
-resets at preflight and on confirmation, including details discovered later.
-Intervals are half-open. Deadlines exactly 60 seconds apart are independent.
-The next read prunes confirmed guards a minute after the protected deadline,
-or a minute after a manual result with no known deadline.
+The [journal](../src/StellaTide.Core/Infrastructure/Settings/ResetAttemptJournal.cs)
+saves an idempotency key before the [request](../src/StellaTide.Core/Infrastructure/Codex/ResetCreditRequest.cs).
+Retries retain that key and the original selection. A short guard prevents
+automatic use in an overlapping final minute, including after restart and
+when details arrive after a count-only reset. Deadlines exactly 60 seconds
+apart are independent. The [Windows store](../src/StellaTide/Infrastructure/Settings/RateLimitResetAttemptStore.cs)
+preserves its existing format and checks outstanding legacy requests.
+
+On Mac, [MacResetSession](../src/StellaTide.Mac/Infrastructure/MacResetSession.cs)
+keeps the preflight connection open for at most one write. A CLI change,
+account notification or superseding reading invalidates that write. An
+unconfirmed request blocks conflicting use for its account. An automatic
+attempt may retry twice before expiry, after delays of 5 and 20 seconds.
+The journal reserves each attempt before writing. Manual retries require
+confirmation and stop background retries. A confirmed dated card stays
+blocked by ID until expiry even if a stale response lists it again.
+
+[MacResetHost](../src/StellaTide.Mac/MacResetHost.cs) holds one per-user
+lease independent of session monitoring. [MacResetFiles](../src/StellaTide.Mac/Infrastructure/MacResetFiles.cs)
+stores account fingerprints, grants and request records under
+`~/Library/Application Support/StellaTide/Resets` (directory 0700, files 0600).
+An update stops reset work before installation and releases the lease just
+before accepting the verified candidate. A rollback reacquires ownership
+and requests a new reading before enabling actions.
 
 ## Software updates
 
@@ -673,9 +717,11 @@ without interrupting activity checks.
 
 | Change | Where to test it |
 | --- | --- |
-| Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Core.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
+| Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Core.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Core.Tests/RateLimitResetUseCaseTests.cs) |
 | Plugins | [Catalog](../tests/StellaTide.Core.Tests/PluginCatalogTests.cs), [shared feeds](../tests/StellaTide.Core.Tests/DataFeedTests.cs), [WPF sections](../tests/StellaTide.Tests/DetailedPluginChecks.cs), [Mac overview](../tests/StellaTide.Mac.Tests/QuotaPanelTests.cs) and [Mac Token Activity](../tests/StellaTide.Mac.Tests/TokenPanelTests.cs) |
-| Automatic resets | [Timer and consent](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [pending attempts](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
+| Read-only credits and limits | [Projection](../tests/StellaTide.Core.Tests/CreditDetailsTests.cs), [Mac CLI](../tests/StellaTide.Mac.Tests/MacUsageProviderTests.cs), [layout and navigation](../tests/StellaTide.Mac.Tests/CreditPanelTests.cs) and [AppKit](../tests/StellaTide.Mac.Tests/NativeCreditsChecks.cs) |
+| Automatic resets | [Timer and consent](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs), [journal](../tests/StellaTide.Core.Tests/ResetAttemptJournalTests.cs) and [Windows persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
+| Mac resets | [Selection](../tests/StellaTide.Core.Tests/ResetCreditSelectionTests.cs), [manual](../tests/StellaTide.Mac.Tests/MacManualResetTests.cs), [automatic](../tests/StellaTide.Mac.Tests/MacAutomaticResetTests.cs), [connection](../tests/StellaTide.Mac.Tests/MacResetSessionTests.cs) and [file access](../tests/StellaTide.Mac.Tests/MacResetFilesTests.cs) |
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [indexing](../tests/StellaTide.Core.Tests/LocalTokenIndexTests.cs), [calendar](../tests/StellaTide.Core.Tests/TokenActivityPresentationTests.cs), [Windows files](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs), [Mac files](../tests/StellaTide.Mac.Tests/MacLocalTokenUsageSourceTests.cs) and [account reads](../tests/StellaTide.Mac.Tests/MacAccountTokenSourceTests.cs) |
 | Shared activity | [Session transitions](../tests/StellaTide.Core.Tests/CodexActivityMonitorTests.cs), [dot patterns](../tests/StellaTide.Core.Tests/TaskbarActivityLayoutTests.cs) and [receipts](../tests/StellaTide.Core.Tests/CodexReadStateReaderTests.cs) |
