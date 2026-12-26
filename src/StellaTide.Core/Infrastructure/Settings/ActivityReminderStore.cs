@@ -12,29 +12,46 @@ public sealed class ActivityReminderStore(string path, Func<string, FileStream>?
     private const UnixFileMode PrivateDirectory = PrivateFile | UnixFileMode.UserExecute;
     private readonly string _path = Path.GetFullPath(path);
 
-    public IReadOnlyList<ActivityReminder> Load()
+    public IReadOnlyList<ActivityReminder> Load() => ReadSnapshot().Reminders;
+
+    ReminderSnapshot IActivityReminderStore.ReadSnapshot() => ReadSnapshot();
+
+    private ReminderSnapshot ReadSnapshot()
     {
         try
         {
-            if (!File.Exists(_path) || !IsRegularTarget())
+            if (!IsRegularTarget(out var exists))
             {
-                return [];
+                return new(ReminderReadStatus.Rejected, []);
             }
+            if (!exists) return new(ReminderReadStatus.Missing, []);
 
             using var stream = openRead is null
                 ? File.Open(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)
                 : openRead(_path);
-            return stream.Length > MaximumBytes
-                ? []
-                : LatestResults(JsonSerializer.Deserialize<ActivityReminder[]>(stream) ?? []);
+            if (stream.Length > MaximumBytes || JsonSerializer.Deserialize<ActivityReminder[]>(stream) is not { } entries)
+                return new(ReminderReadStatus.Invalid, []);
+            return new(ReminderReadStatus.Loaded, LatestResults(entries));
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or SecurityException)
+        catch (JsonException)
         {
-            return [];
+            return new(ReminderReadStatus.Invalid, []);
+        }
+        catch (IOException)
+        {
+            return new(ReminderReadStatus.Unavailable, []);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
+        {
+            return new(ReminderReadStatus.Rejected, []);
         }
     }
 
-    public void Save(IReadOnlyList<ActivityReminder> reminders)
+    public void Save(IReadOnlyList<ActivityReminder> reminders) => TrySave(reminders);
+
+    bool IActivityReminderStore.TrySave(IReadOnlyList<ActivityReminder> reminders) => TrySave(reminders);
+
+    private bool TrySave(IReadOnlyList<ActivityReminder> reminders)
     {
         ArgumentNullException.ThrowIfNull(reminders);
         try
@@ -42,15 +59,15 @@ public sealed class ActivityReminderStore(string path, Func<string, FileStream>?
             var directory = Path.GetDirectoryName(_path)!;
             if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
             else Directory.CreateDirectory(directory, PrivateDirectory);
-            if (!IsRegularTarget())
+            if (!IsRegularTarget(out var replace))
             {
-                return;
+                return false;
             }
 
             var bytes = JsonSerializer.SerializeToUtf8Bytes(LatestResults(reminders));
             if (bytes.Length > MaximumBytes)
             {
-                return;
+                return false;
             }
 
             var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
@@ -65,9 +82,9 @@ public sealed class ActivityReminderStore(string path, Func<string, FileStream>?
                 }
                 // Validate an existing destination through the same handle checks as Load.
                 // A new snapshot must not replace a file that appeared after this check.
-                var replace = openRead is null || Path.Exists(_path);
                 if (replace && openRead is not null) openRead(_path).Dispose();
                 File.Move(temporary, _path, overwrite: replace);
+                return true;
             }
             finally
             {
@@ -76,21 +93,33 @@ public sealed class ActivityReminderStore(string path, Func<string, FileStream>?
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
-            // The monitor can still manage the current session's reminders in memory.
+            return false;
         }
     }
 
-    private bool IsRegularTarget()
+    private bool IsRegularTarget(out bool exists)
     {
-        var directory = Path.GetDirectoryName(_path)!;
-        if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint) ||
-            !OperatingSystem.IsWindows() && File.GetUnixFileMode(directory) != PrivateDirectory)
+        // Exists() also returns false for access errors. Only a missing path
+        // permits starting a new snapshot without first loading its contents.
+        exists = false;
+        try
         {
-            return false;
+            var directory = Path.GetDirectoryName(_path)!;
+            if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint) ||
+                !OperatingSystem.IsWindows() && File.GetUnixFileMode(directory) != PrivateDirectory)
+            {
+                return false;
+            }
+            var attributes = File.GetAttributes(_path);
+            exists = true;
+            return (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0 &&
+                (OperatingSystem.IsWindows() || File.GetUnixFileMode(_path) == PrivateFile);
         }
-        return !Path.Exists(_path) ||
-            (File.GetAttributes(_path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0 &&
-            (OperatingSystem.IsWindows() || File.GetUnixFileMode(_path) == PrivateFile);
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            exists = false;
+            return true;
+        }
     }
 
     private static ActivityReminder[] LatestResults(IEnumerable<ActivityReminder> reminders)

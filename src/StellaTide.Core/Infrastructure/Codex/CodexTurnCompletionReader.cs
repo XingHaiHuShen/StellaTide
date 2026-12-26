@@ -99,13 +99,15 @@ public sealed class CodexTurnCompletionReader(ICodexAppServerSession session) : 
         }
 
         var completedAt = DateTimeOffset.FromUnixTimeSeconds(timestamp);
-        return status.GetString() switch
+        CodexTurnObservation result = status.GetString() switch
         {
             "completed" => new(CodexTurnStatus.Completed, completedAt),
             "interrupted" => new(CodexTurnStatus.Interrupted, completedAt),
             "failed" => new(CodexTurnStatus.Failed, completedAt),
             _ => new(CodexTurnStatus.Unknown)
         };
+        return result.Status == CodexTurnStatus.Unknown ? result :
+            result with { Superseded = StartedAt(turn) < latestStart };
     }
 }
 

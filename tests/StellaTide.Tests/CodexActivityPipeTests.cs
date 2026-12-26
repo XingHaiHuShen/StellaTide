@@ -270,6 +270,45 @@ public sealed class CodexActivityPipeTests
         await source.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FullPipeCanResumeOrShutDownWithoutRetainingClients(bool stopWhileFull)
+    {
+        var name = UniquePipeName();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var source = new CodexActivityPipeSignalSource(name, readTimeoutMilliseconds: 10_000);
+        var received = new TaskCompletionSource<CodexActivitySignal>(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.SignalReceived += signal => received.TrySetResult(signal);
+        // The first server sets the limit. Leave exactly one instance for the
+        // listener, then occupy it without sending a frame.
+        using (var reserved = new NamedPipeServerStream(name, PipeDirection.In, 2, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+        using (var occupied = CreateClient(name))
+        using (var stalled = CreateClient(name))
+        {
+            var accept = reserved.WaitForConnectionAsync(timeout.Token);
+            await occupied.ConnectAsync(timeout.Token);
+            await accept;
+            await source.StartAsync(timeout.Token);
+            await source.StartAsync(timeout.Token);
+            await stalled.ConnectAsync(timeout.Token);
+            Assert.False(await CodexActivityPipeClient.TrySendAsync(
+                new(CodexActivitySignalKind.TurnStarted, "session", "busy"), name, 100, timeout.Token));
+            if (stopWhileFull) await source.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        }
+
+        if (!stopWhileFull)
+        {
+            var expected = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "session", "new");
+            Assert.True(await CodexActivityPipeClient.TrySendAsync(expected, name, 3000, timeout.Token));
+            Assert.Equal(expected, await received.Task.WaitAsync(timeout.Token));
+        }
+        await source.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        // Windows rejects a different direction while an old instance remains.
+        using var released = new NamedPipeServerStream(name, PipeDirection.Out, 1);
+    }
+
     private static string UniquePipeName() => $"StellaTide.Tests.{Guid.NewGuid():N}";
 
     // Match the widget's 4 KiB buffers so a short-lived writer can leave a complete frame.
