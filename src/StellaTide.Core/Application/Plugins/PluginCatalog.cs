@@ -2,6 +2,14 @@ namespace StellaTide.Application.Plugins;
 
 internal sealed record PluginRegistration(PluginOption Option, params IDataFeed[] Feeds);
 
+// The listener works while every panel is closed. Its explicit preference and
+// hook review belong to the host, never to the default-on home section mask.
+internal interface ISessionActivityPlugin : IAsyncDisposable
+{
+    bool Enabled { get; }
+    Task SetEnabledAsync(bool enabled, bool remember = true);
+}
+
 // One catalog per host. Native sections subscribe when selected. The catalog
 // owns the feeds, not the controls or the quota monitor shared with the shell.
 internal class PluginCatalog : IAsyncDisposable
@@ -32,8 +40,16 @@ internal class PluginCatalog : IAsyncDisposable
     }
 
     public IReadOnlyList<PluginOption> Options { get; }
+    public ISessionActivityPlugin? SessionActivity { get; init; }
     public PluginSelection Selection { get; private set; }
     public event Action? SelectionChanged;
+
+    // Start only after the host owns the visible instance. Never persist a
+    // default or start the listener in a hidden update candidate.
+    public Task StartSessionActivityAsync(bool enabled) =>
+        enabled && SessionActivity is { } plugin
+            ? plugin.SetEnabledAsync(true, remember: false)
+            : Task.CompletedTask;
 
     public void Select(PluginSelection selection)
     {
@@ -56,6 +72,10 @@ internal class PluginCatalog : IAsyncDisposable
         foreach (var feed in _feeds) feed.Replay();
     }
 
-    public ValueTask DisposeAsync() =>
-        new(Task.WhenAll(_feeds.Select(feed => feed.DisposeAsync().AsTask())));
+    public ValueTask DisposeAsync()
+    {
+        var stops = _feeds.Select(feed => feed.DisposeAsync().AsTask());
+        if (SessionActivity is { } plugin) stops = stops.Append(plugin.DisposeAsync().AsTask());
+        return new(Task.WhenAll(stops));
+    }
 }

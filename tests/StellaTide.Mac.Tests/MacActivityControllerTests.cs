@@ -3,6 +3,7 @@ using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Mac.Infrastructure;
+using StellaTide.Mac.Views;
 
 namespace StellaTide.Mac.Tests;
 
@@ -16,6 +17,7 @@ public sealed class MacActivityControllerTests : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateDirectory(Path.Combine(
         OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), $"st-{Guid.NewGuid():N}"[..16]));
     private readonly List<string?> _clients = [];
+    private int _disposedClients;
     private volatile bool _trusted;
     private volatile bool _read;
     private volatile string _turn = "inProgress";
@@ -29,7 +31,7 @@ public sealed class MacActivityControllerTests : IDisposable
         _clients.Add(cli);
         var paths = Paths;
         if (_badSocket) paths = paths with { Directory = Path.Combine(paths.Directory, new string('x', 104)) };
-        return MacActivityRuntime.Create(paths, Executable, new Session(Reply));
+        return MacActivityRuntime.Create(paths, Executable, new Session(Reply, () => _disposedClients++));
     }, save, trustRetryDelay);
 
     private JsonElement Reply(string method)
@@ -101,6 +103,44 @@ public sealed class MacActivityControllerTests : IDisposable
         await controller.ApplyAsync(preview);
         Assert.True(controller.State.Enabled);
         Assert.True(File.Exists(Hooks));
+    }
+
+    [Fact]
+    public async Task CatalogOwnsTheListenerIndependentlyOfHomeModulesAndRechecksTrust()
+    {
+        var preferences = new List<bool>();
+        var controller = Controller(preferences.Add);
+        await using var plugins = new MacPanelPlugins(7, _ => Assert.Fail("Unexpected home change"),
+            _ => Assert.Fail(), controller);
+        var catalog = plugins.Catalog;
+        await catalog.StartSessionActivityAsync(false);
+        Assert.Empty(_clients);
+        Assert.Same(controller, catalog.SessionActivity);
+        _trusted = true;
+        await InstallAsync(controller);
+        await HookAsync("UserPromptSubmit");
+        await WaitForAsync(controller, CodexTurnStatus.Running);
+        _turn = "completed";
+        await HookAsync("Stop");
+        await WaitForAsync(controller, CodexTurnStatus.Completed);
+        await catalog.SessionActivity!.SetEnabledAsync(false);
+        Assert.Null(controller.State.Titles);
+        Assert.Empty(controller.State.Sessions);
+        Assert.True(File.Exists(Hooks));
+        Assert.Contains(TurnId, File.ReadAllText(Reminders));
+        _trusted = false;
+        int previous = _disposedClients;
+        await controller.RefreshAsync();
+        Assert.Equal(previous + 1, _disposedClients);
+        await catalog.SessionActivity.SetEnabledAsync(true);
+        Assert.Null(controller.State.Titles);
+        Assert.Equal(ActivityHookSetupState.ApprovalRequired, controller.State.Status?.State);
+        Assert.Empty(controller.State.Sessions);
+        _trusted = true;
+        await controller.RefreshAsync();
+        await WaitForAsync(controller, CodexTurnStatus.Completed);
+        Assert.Equal([true, false, true], preferences);
+        Assert.Equal(7, catalog.Selection.DisabledMask);
     }
 
     [Fact]
@@ -291,13 +331,18 @@ public sealed class MacActivityControllerTests : IDisposable
         Assert.Throws<IOException>(() => MacActivityPaths.Resolve(_root.FullName, "relative"));
     }
 
-    private sealed class Session(Func<string, JsonElement> reply) : ICodexAppServerSession
+    private sealed class Session(Func<string, JsonElement> reply, Action dispose) : ICodexAppServerSession
     {
+        private int _disposed;
         public event EventHandler<string>? NotificationReceived { add { } remove { } }
         public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
         public Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken)
             => Task.FromResult(reply(method));
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0) dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 
     public void Dispose() => _root.Delete(recursive: true);

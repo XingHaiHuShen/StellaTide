@@ -27,7 +27,8 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
 
     internal PluginCatalog Catalog { get; }
 
-    internal MacPanelPlugins(long disabledMask, Action<PluginSelection> save, Action<Exception> reportError)
+    internal MacPanelPlugins(long disabledMask, Action<PluginSelection> save, Action<Exception> reportError,
+        ISessionActivityPlugin? sessionActivity = null)
     {
         _quota = new(null, reportError);
         _tokens = new(() => _createTokens!(_accountScope != null), action =>
@@ -39,7 +40,10 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         Catalog = new(selection, save,
             new PluginRegistration(PluginOption.Overview, _quota),
             new PluginRegistration(PluginOption.CreditsAndLimits, _quota),
-            new PluginRegistration(PluginOption.TokenActivity, _tokens));
+            new PluginRegistration(PluginOption.TokenActivity, _tokens))
+        {
+            SessionActivity = sessionActivity
+        };
         Catalog.SelectionChanged += ApplySelection;
         ApplySelection();
     }
