@@ -97,7 +97,7 @@ internal static class PopoverCheck
                 var page = list.Page(now.AddSeconds(seconds), true)!;
                 if (named)
                     page.Rows[0] = new(page.Rows[0].Status, page.Rows[0].Details with { Title = new string('A', 180) });
-                return PanelLayout.Build(quota, reading, false, null, false, sessions: page);
+                return PanelLayout.Build(quota, reading, false, null, false, sessions: _ => page);
             }
             var first = Activity(0);
             var tick = Activity(1, true);
@@ -119,6 +119,10 @@ internal static class PopoverCheck
                     pages.Add(PanelLayout.Build(quota, reading, true, null, false));
                     pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
                     plugins.SetEnabled(PluginOption.Overview.Id, false);
+                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
+                    plugins.SetEnabled(PluginOption.TokenActivity.Id, false);
+                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
+                    plugins.SetEnabled(PluginOption.TokenActivity.Id, true);
                     pages.Add(PluginSettingsPanel.Build(plugins.Catalog, handingOff: false));
                     pages.Add(PanelLayout.Build(quota, reading, true, null, false));
                     var hidden = QuotaPanel.From(reading, MenuMode.Weekly, plugins.Overview(now));
@@ -159,11 +163,13 @@ internal static class PopoverCheck
             var initial = Measure();
             Console.WriteLine($"AppKit initial content frame: {initial}");
             Assert.Equal((PanelLayout.Width, weekly.Height), ((int)initial.Width, (int)initial.Height));
+            CheckTokenActivity(panel, host, quota, reading, Measure);
             nint downloadPage = 0;
             nint sessionPage = 0;
-            nint moduleButton = 0;
+            var moduleButtons = new Dictionary<int, nint>();
             foreach (var layout in pages)
             {
+                if (!layout.Parts.Any(part => part is PluginSwitch)) moduleButtons.Clear();
                 panel.Display(layout);
                 var current = Measure();
                 Console.WriteLine($"Content frame after redraw: {current}");
@@ -191,8 +197,7 @@ internal static class PopoverCheck
                             Assert.Equal(module.Name, Managed(Get(child, "title")));
                             Assert.Equal(module.Checked, Get(child, "state") == 1);
                             Assert.True(ReadSize(child, Sel("intrinsicContentSize")).X <= module.Bounds.Width);
-                            if (module.Checked) moduleButton = child;
-                            else Assert.Equal(moduleButton, child);
+                            if (!moduleButtons.TryAdd(module.Id, child)) Assert.Equal(moduleButtons[module.Id], child);
                             clicked = null;
                             Send(child, "performClick:", 0);
                             Assert.Equal((module.Id, !module.Checked), clicked);
@@ -266,6 +271,50 @@ internal static class PopoverCheck
             Send(pool, "drain");
         }
         return Task.FromResult(0);
+    }
+
+    private static void CheckTokenActivity(NativePanel panel, nint host, QuotaPanel quota, Reading reading,
+        Func<Rect> measure)
+    {
+        var previous = Strings.Current.Culture;
+        var today = new DateOnly(2027, 1, 3);
+        var summary = new TokenActivitySummary(long.MaxValue, 987654, 8280, 8, 21,
+            [new(today.AddDays(-27), long.MaxValue), new(today.AddDays(-2), 0), new(today, 12345)]);
+        try
+        {
+            foreach (var language in new[] { "en-US", "zh-CN" })
+            {
+                Strings.Current.SetCulture(CultureInfo.GetCultureInfo(language));
+                var selection = new TokenSelection();
+                nint Display(QuotaPanel view, TokenHistory history, bool refreshing = false)
+                {
+                    var layout = PanelLayout.Build(view, reading with { Refreshing = refreshing },
+                        false, null, false, tokens: (history, selection));
+                    panel.Display(layout);
+                    Assert.Equal(layout.Height, (int)measure().Height);
+                    var page = Get(Get(host, "subviews"), "lastObject");
+                    int button = layout.Parts.FindIndex(part => part is Control { Action: Command.Refresh });
+                    Assert.Equal(!refreshing, Flag(Get(Get(page, "subviews"), "objectAtIndex:", button), "isEnabled"));
+                    int index = layout.Parts.FindIndex(part => part is TokenPanel);
+                    return Get(Get(page, "subviews"), "objectAtIndex:", index);
+                }
+                var original = TokenHistory.From(summary, today);
+                var child = Display(quota, original);
+                NativeTokenPanelChecks.Check(child);
+                selection.Select(original, 14);
+                Assert.Equal(child, Display(quota, original, refreshing: true));
+                var tick = quota with { Rows = [quota.Rows![0] with { Weekly = new WeeklyUsage(25, 23.01) }] };
+                var updated = TokenHistory.From(summary with { LifetimeTokens = 76 }, today);
+                Assert.Equal(child, Display(tick, updated));
+                Assert.Equal(14, selection.Index(updated));
+                var nextDay = TokenHistory.From(null, today.AddDays(1));
+                Assert.Equal(child, Display(tick, nextDay));
+                Assert.Equal(13, selection.Index(nextDay));
+                NativeTokenPanelChecks.Check(child);
+                panel.Display(PanelLayout.Build(quota, reading, false, null, false));
+            }
+        }
+        finally { Strings.Current.SetCulture(previous); }
     }
 
     private static void CheckTokenInput()

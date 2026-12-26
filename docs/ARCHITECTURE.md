@@ -34,7 +34,7 @@ executable with its own version. The library has no UI framework, platform
 launcher, credentials or release channel. Both apps use the same quota
 monitor, plugin catalog and feeds, session state machine, dot layout, JSON-RPC transport, parsers,
 localized resources and download checks. Each host owns its connections.
-The Mac quota reader starts a CLI for each read. Its optional session
+Mac quota and account history each start a CLI for each read. The optional session
 monitor reuses a separate client while work is pending.
 
 The diagram shows the flow within one running app. The hosts share code.
@@ -50,7 +50,7 @@ flowchart TB
     subgraph modules["Built-in plugins"]
         overview["Overview"]
         limits["Credits and Limits<br/>Windows only"]
-        tokens["Token Activity<br/>Windows only"]
+        tokens["Token Activity"]
     end
     feed --> overview
     feed --> limits
@@ -71,7 +71,7 @@ src/StellaTide.Core/         Platform-neutral .NET library
 │   └── Plugins/             Source contract, typed feeds, catalog and selection
 ├── Diagnostics/             Check results, CLI version, quota checks and safe report I/O
 ├── Infrastructure/          JSON-RPC, hook rules, log recovery, reminder storage and downloads
-├── Views/                   Framework-free dot geometry, status order and session details
+├── Views/                   Dot geometry, session details, token calendar and summary formatting
 └── Localization/, Resources/ Shared strings and labels
 src/StellaTide.Mac/          AppKit, preferences, CLI lifetime, Unix sockets and installer
 └── Views/                   Native popover, module subscriptions and settings
@@ -103,9 +103,12 @@ reference. Keep the full precision for drawing. A missing or expired
 deadline has no comparison. A weekly-only response is valid.
 
 The [token monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
-accepts an account reader, a local daily-count reader and a clock. Only
-Windows starts it today. Log discovery, NTFS change times, cache paths and
-WPF chart rendering stay with the Windows host.
+accepts an optional account reader, a local daily-count reader and a clock.
+Both apps share [incremental log parsing](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenIndex.cs),
+the [daily merge](../src/StellaTide.Core/Domain/TokenActivitySummary.cs) and
+[28-day calendar and metrics](../src/StellaTide.Core/Views/ViewModels/TokenActivityPresentation.cs).
+Each host selects files, validates their identity and draws its own chart.
+Only Windows persists a rebuildable index.
 
 ## Apple silicon preview
 
@@ -121,6 +124,23 @@ loss. Overview derives reset text and weekly pace from the current clock.
 [PanelLayout](../src/StellaTide.Mac/Views/PanelLayout.cs) distinguishes a
 disabled section from one waiting for its first reading. The menu percentage,
 refresh, warnings and session list remain available in either case.
+
+The home panel places [Token Activity](../src/StellaTide.Mac/Views/NativeTokenPanel.cs)
+between Overview and sessions. A single slider handles the chart. Pointer
+previews leave the selected date intact until release. Keeping the last day
+selected follows the local calendar across midnight. Time and count updates
+reuse native controls. The summary contains account metrics only.
+
+Only normal startup or a completed update handoff can start token collection.
+[Local counts](../src/StellaTide.Mac/Infrastructure/MacLocalTokenUsageSource.cs)
+can run independently of quota and session hooks. The in-memory index uses
+Darwin device, inode and change time alongside the shared prefix samples.
+After a successful quota read, a short-lived [account reader](../src/StellaTide.Mac/Infrastructure/MacAccountTokenSource.cs)
+asks the selected CLI for `account/usage/read`. A switch of CLI or account,
+sign-out or a new quota reading without a stable account ID replaces the
+subscription before AppKit processes queued replies. An explicit identity
+conflict between the two responses clears account history. A manual refresh
+waits for quota success before querying account history.
 
 [MacUsageProvider](../src/StellaTide.Mac/Infrastructure/MacUsageProvider.cs)
 uses the same CLI locator, probe and diagnostic allowlist as
@@ -140,7 +160,7 @@ rechecks both configuration fingerprints before changing `hooks.json`.
 The user grants trust through Codex `/hooks`. All five user commands must
 match the selected configuration file, enabled state, timeout and trusted
 status. A CLI change, withdrawn trust or unverifiable status stops the
-listener, the log reader and the current display. Pending approval is
+listener, the session event reader and the current session display. Pending approval is
 rechecked automatically. Users can turn monitoring off and keep the commands.
 
 [MacActivityRuntime](../src/StellaTide.Mac/Infrastructure/MacActivityRuntime.cs)
@@ -336,14 +356,14 @@ feeds it uses. The native host attaches the actual subscribers.
 | Host | Registration and presentation | Local preference |
 | --- | --- | --- |
 | Windows | [BuiltInPlugins](../src/StellaTide/Views/Controls/BuiltInPlugins.cs) binds Overview, Credits & Limits and Token Activity to WPF sections. Credits & Limits has both an account section and a trailing model limits section. | `DetailedViewSectionsStore` in `detail-modules.txt` |
-| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) subscribes Overview to the quota windows. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists it under Plugins → Modules. | `DisabledPlugins` in `NSUserDefaults` |
+| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) connects Overview to quota and Token Activity to its own feed. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists both under Plugins → Modules. | `DisabledPlugins` in `NSUserDefaults` |
 
 The standalone Mac check and Windows diagnostic mode start no plugins.
 Quota monitoring, session activity and updates follow their own lifetimes.
 
 - **Enable.** The host subscribes each selected section to its typed
   `DataFeed<T>`. On Windows, `PluginSection.Bind` projects a reading into a WPF
-  data context. On Mac, the subscription keeps the windows for the next render.
+  data context. On Mac, subscriptions keep the latest readings for the next render.
 - **Share.** A feed initialized with a value, such as the quota feed, keeps its latest
   reading even with no subscribers. A feed created with a source factory, such as
   Token Activity, starts one `IDataSource<T>` when the first subscriber arrives.
@@ -358,7 +378,8 @@ Quota monitoring, session activity and updates follow their own lifetimes.
 - **Disable.** The host unsubscribes and clears the section. When the last subscriber
   leaves an optional feed, the feed clears its cached value and disposes the source.
   A quick re-enable waits for shutdown to finish. Queued results from the old run are
-  ignored. Disabling Token Activity stops both workers and retains its disk cache.
+  ignored. Disabling Token Activity stops collection. Windows retains its disk
+  cache and Mac retains only the process-local log index.
   Switching layouts or hiding the panel keeps enabled plugins subscribed.
 - **Exit.** Each host detaches subscriptions and drains the catalog alongside its
   monitors. Source shutdown must finish without waiting for a UI callback.
@@ -516,8 +537,9 @@ filling its six slots. Hovering over `+N` reveals the rest. On Mac, the
 [status image](../src/StellaTide.Mac/Views/MenuActivityIcon.cs) takes the
 place of the brand icon only while sessions are visible. It respects Reduce
 Motion. The [list](../src/StellaTide.Mac/Views/MacSessionList.cs) follows
-the pattern order in pages of six and requests existing names only after
-the popover opens. Leaving the page cancels pending reads and drops names.
+the pattern order in pages of up to six. Layout determines how many rows
+fit before requesting existing names for the visible rows. Leaving or
+resizing the page cancels outdated reads and drops their names.
 The menu bar tooltip contains counts and states only alongside quota.
 
 ### From a hook to a result
@@ -652,10 +674,10 @@ without interrupting activity checks.
 | Change | Where to test it |
 | --- | --- |
 | Quota, refresh timing or reset safety | [Usage monitor](../tests/StellaTide.Core.Tests/UsageMonitorTests.cs), [deadline checks](../tests/StellaTide.Tests/UsageResetRefreshTests.cs) and [redemption](../tests/StellaTide.Tests/RateLimitResetUseCaseTests.cs) |
-| Plugins | [Catalog](../tests/StellaTide.Core.Tests/PluginCatalogTests.cs), [shared feeds](../tests/StellaTide.Core.Tests/DataFeedTests.cs), [WPF sections](../tests/StellaTide.Tests/DetailedPluginChecks.cs) and [Mac overview](../tests/StellaTide.Mac.Tests/QuotaPanelTests.cs) |
+| Plugins | [Catalog](../tests/StellaTide.Core.Tests/PluginCatalogTests.cs), [shared feeds](../tests/StellaTide.Core.Tests/DataFeedTests.cs), [WPF sections](../tests/StellaTide.Tests/DetailedPluginChecks.cs), [Mac overview](../tests/StellaTide.Mac.Tests/QuotaPanelTests.cs) and [Mac Token Activity](../tests/StellaTide.Mac.Tests/TokenPanelTests.cs) |
 | Automatic resets | [Timer and consent](../tests/StellaTide.Tests/AutoResetServiceTests.cs) and [pending attempts](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs) |
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
-| Token history and caching | [Worker scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [log parsing](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache validation](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) |
+| Token history and caching | [Scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [indexing](../tests/StellaTide.Core.Tests/LocalTokenIndexTests.cs), [calendar](../tests/StellaTide.Core.Tests/TokenActivityPresentationTests.cs), [Windows files](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs), [Mac files](../tests/StellaTide.Mac.Tests/MacLocalTokenUsageSourceTests.cs) and [account reads](../tests/StellaTide.Mac.Tests/MacAccountTokenSourceTests.cs) |
 | Shared activity | [Session transitions](../tests/StellaTide.Core.Tests/CodexActivityMonitorTests.cs), [dot patterns](../tests/StellaTide.Core.Tests/TaskbarActivityLayoutTests.cs) and [receipts](../tests/StellaTide.Core.Tests/CodexReadStateReaderTests.cs) |
 | Mac activity | [Hook setup and lifetime](../tests/StellaTide.Mac.Tests/MacActivityControllerTests.cs), [Unix sockets](../tests/StellaTide.Mac.Tests/MacActivitySignalsTests.cs) and [visible titles](../tests/StellaTide.Mac.Tests/ActivityPanelTests.cs) |
 | Windows Bridge input | [Snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |

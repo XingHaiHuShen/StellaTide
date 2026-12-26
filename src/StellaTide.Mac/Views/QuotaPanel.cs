@@ -22,19 +22,35 @@ internal sealed record Reading(UsageSnapshot? Snapshot = null, CheckReport? Repo
 {
     internal bool Failed => Error.HasValue;
 
+    // A new scope invalidates queued history even when a CLI change or a
+    // sign-out and sign-in is coalesced into a single AppKit render.
+    internal object? AccountScope { get; private init; } = Snapshot is null ? null : new object();
+
+    internal Reading Success(UsageSnapshot snapshot, CheckReport? report) =>
+        this with
+        {
+            Snapshot = snapshot, Report = report, Refreshing = false, Error = null,
+            // A client without account IDs can still provide history. Two
+            // unidentified reads cannot establish that the same user is active.
+            AccountScope = snapshot.RateLimits.AccountKey is { } key && Snapshot?.RateLimits.AccountKey == key
+                ? AccountScope : new object()
+        };
+
     internal Reading Failure(CheckReport? report, UsageRefreshError? error = null)
     {
         // The monitor can cancel a read before the probe publishes its report.
         // Never export a previous attempt as evidence of the current failure.
         if (error?.ResourceKey == "Error_ResponseTimeout")
-            return new(Snapshot, null, Refreshing: false, CheckResult.TimedOut);
+            return this with { Report = null, Refreshing = false, Error = CheckResult.TimedOut };
         if (report?.Result == CheckResult.Ready || ReferenceEquals(report, Report)) report = null;
 
         // Keep a last-known value during a transient outage. A different CLI,
         // sign-out or an account without general quota invalidates it.
         bool transient = report?.Result is CheckResult.Network or CheckResult.TimedOut or
             CheckResult.Throttled or CheckResult.Disconnected;
-        return new(transient ? Snapshot : null, report, Refreshing: false, report?.Result ?? CheckResult.InvalidReply);
+        return transient
+            ? this with { Report = report, Refreshing = false, Error = report!.Result }
+            : new(null, report, Refreshing: false, report?.Result ?? CheckResult.InvalidReply);
     }
 }
 

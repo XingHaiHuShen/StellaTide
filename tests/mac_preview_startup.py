@@ -1,4 +1,4 @@
-"""Exercise the signed app's startup, activity hook and update handoff on a macOS runner."""
+"""Exercise the signed app's startup reads, activity hooks and update handoff on a macOS runner."""
 
 from contextlib import contextmanager, suppress
 import hashlib
@@ -54,27 +54,40 @@ def fake_cli():
         return
     if sys.argv[1:] != ["app-server"]:
         raise SystemExit(1)
+    # Count even a client that starts but never sends a request. Keep only its role.
+    client = work / f"client-{uuid.uuid4().hex}"
+    client.touch()
     for method, request_id in (("initialize", 1), ("initialized", None)):
         message = json.loads(input())
         if (message.get("method"), message.get("id")) != (method, request_id):
             raise SystemExit(1)
         if method == "initialize":
-            activity = message["params"].get("capabilities", {}).get("experimentalApi", False)
+            experimental = message["params"].get("capabilities", {}).get("experimentalApi", False)
             print('{"id":1,"result":{}}', flush=True)
-    # Only activity uses an experimental, reusable connection. Quota is a separate one-shot CLI.
-    if activity:
-        for line in sys.stdin:
-            request = json.loads(line)
-            print(json.dumps({"id": request["id"], "result": activity_reply(work, request)}), flush=True)
-        return
-    message = json.loads(input())
-    if (message.get("method"), message.get("id")) != ("account/rateLimits/read", 2):
-        raise SystemExit(1)
-    # The app can dispose its CLI as soon as it receives the reply.
-    (work / "quota-requested").touch()
-    print('{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":2,"windowDurationMins":300}}}}',
-          flush=True)
-    sys.stdin.readline()  # EOF also stops this child if the app exits early.
+    # Both history and activity use experimentalApi. Only activity may reuse its connection.
+    role = None
+    for line in sys.stdin:
+        request = json.loads(line)
+        first = role is None
+        if first and experimental is False and request == {"method": "account/rateLimits/read", "id": 2}:
+            role = "quota"
+            result = {"accountId": "synthetic",
+                      "rateLimits": {"primary": {"usedPercent": 2, "windowDurationMins": 300}}}
+        elif first and experimental is True and request == {"method": "account/usage/read", "id": 2}:
+            role = "tokens"
+            result = {"summary": {"lifetimeTokens": 123},
+                      "dailyUsageBuckets": [{"startDate": time.strftime("%Y-%m-%d"), "tokens": 12}]}
+        elif (role in (None, "activity") and experimental is True and
+              request["method"] in ("hooks/list", "thread/turns/list", "thread/list")):
+            role = "activity"
+            result = activity_reply(work, request)
+        else:
+            client.write_text("invalid")
+            raise SystemExit(1)
+        if first:
+            # The app can dispose its CLI as soon as it receives the reply.
+            client.write_text(role)
+        print(json.dumps({"id": request["id"], "result": result}), flush=True)
 
 
 def app_environment(work):
@@ -202,18 +215,35 @@ def check_activity_monitor(executable, work):
             raise SystemExit("Unexpected data in the saved activity reminder.")
         (work / "read").touch()
         wait_for("read receipt", lambda: json.loads(reminders.read_text()) == [])
-        check_quota(app, work)
+        check_startup_reads(app, work, monitor=True)
 
 
-def check_quota(app, work):
+def check_startup_reads(app, work, *, tokens=True, monitor=False):
+    expected = {"quota"}
+    if tokens:
+        expected.add("tokens")
+    if monitor:
+        expected.add("activity")
+
+    def missing():
+        clients = [path.read_text() for path in work.glob("client-*")]
+        roles = set(clients) - {""}  # A client may still be initializing.
+        if len(clients) > len(expected) or roles - expected:
+            raise SystemExit("Mac startup opened an unexpected client or shared a one-shot connection.")
+        return expected - roles
+
     deadline = time.monotonic() + 40
-    while not (work / "quota-requested").exists() and app.poll() is None:
+    while waiting := missing():
+        if app.poll() is not None:
+            break
         if time.monotonic() >= deadline:
-            raise SystemExit("Mac startup timed out before account/rateLimits/read.")
+            raise SystemExit(f"Mac startup timed out waiting for {', '.join(sorted(waiting))}.")
         time.sleep(0.1)
     try:
         status = app.wait(timeout=2)
     except subprocess.TimeoutExpired:
+        if missing():
+            raise SystemExit("Mac startup clients changed after the initial requests.")
         return
     reason = f"signal {-status}" if status < 0 else f"exit code {status}"
     raise SystemExit(f"Mac preview exited during startup ({reason}).")
@@ -289,7 +319,7 @@ def check_handoff(executable, work, decision):
                 if (work / "cli-started").exists():
                     raise SystemExit(f"Mac handoff {decision} must exit without starting Codex.")
                 return
-        check_quota(app, work)
+        check_startup_reads(app, work)
 
 
 def main():
@@ -306,8 +336,12 @@ def main():
         raise SystemExit("Expected an unpacked StellaTide.app under RUNNER_TEMP.")
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         with launch(executable, Path(work)) as (app, _):
-            check_quota(app, Path(work))
-    print("Mac preview requested synthetic quota and stayed running for two seconds.", flush=True)
+            check_startup_reads(app, Path(work))
+    print("Mac preview requested quota and token history on separate connections.", flush=True)
+    with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
+        with launch(executable, Path(work), "-DisabledPlugins", "4") as (app, _):
+            check_startup_reads(app, Path(work), tokens=False)
+    print("Mac preview requested only quota with Token Activity disabled.", flush=True)
     # Darwin's Unix socket path limit is 103 UTF-8 bytes. /tmp itself is a symlink.
     with TemporaryDirectory(dir="/private/tmp", prefix="st-hooks-", ignore_cleanup_errors=True) as work:
         check_activity_hooks(executable, Path(work))

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using StellaTide.Application.Plugins;
 using StellaTide.Domain;
 
@@ -8,8 +9,18 @@ namespace StellaTide.Mac.Views;
 internal sealed class MacPanelPlugins : IAsyncDisposable
 {
     private readonly DataFeed<IReadOnlyList<UsageWindow>> _quota;
-    private UsageSnapshot? _published;
-    private IDisposable? _subscription;
+    private readonly DataFeed<TokenActivitySummary?> _tokens;
+    private readonly ConcurrentQueue<Action> _pending = new();
+    private Func<bool, IDataSource<TokenActivitySummary?>>? _createTokens;
+    private Action? _changed;
+    private object? _accountScope;
+    private IDisposable? _tokenSubscription;
+    private TokenActivitySummary? _activity;
+    private TokenHistory? _history;
+    private TokenSelection _selection = new();
+    private bool _refreshRequested;
+    private Reading _reading = new();
+    private IDisposable? _overviewSubscription;
     private IReadOnlyList<UsageWindow>? _overview;
 
     internal PluginCatalog Catalog { get; }
@@ -17,9 +28,24 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     internal MacPanelPlugins(long disabledMask, Action<PluginSelection> save, Action<Exception> reportError)
     {
         _quota = new([], reportError);
+        _tokens = new(() => _createTokens!(_accountScope != null), action =>
+        {
+            _pending.Enqueue(action);
+            _changed!();
+        }, reportError);
         var selection = disabledMask is >= 0 and <= int.MaxValue ? new PluginSelection((int)disabledMask) : default;
-        Catalog = new(selection, save, new PluginRegistration(PluginOption.Overview, _quota));
+        Catalog = new(selection, save,
+            new PluginRegistration(PluginOption.Overview, _quota),
+            new PluginRegistration(PluginOption.TokenActivity, _tokens));
         Catalog.SelectionChanged += ApplySelection;
+        ApplySelection();
+    }
+
+    // A replacement app must finish its launch handshake before any optional reads.
+    internal void StartTokens(Func<bool, IDataSource<TokenActivitySummary?>> createTokens, Action changed)
+    {
+        _changed = changed;
+        _createTokens = createTokens;
         ApplySelection();
     }
 
@@ -33,21 +59,70 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     {
         if (Catalog.Selection.IsEnabled(PluginOption.Overview.Id))
         {
-            _subscription ??= _quota.Subscribe(windows => _overview = windows);
+            _overviewSubscription ??= _quota.Subscribe(windows => _overview = windows);
         }
         else
         {
-            _subscription?.Dispose();
-            _subscription = null;
+            _overviewSubscription?.Dispose();
+            _overviewSubscription = null;
             _overview = null;
+        }
+        if (Catalog.Selection.IsEnabled(PluginOption.TokenActivity.Id))
+        {
+            SubscribeTokens();
+        }
+        else
+        {
+            StopTokens();
+            _selection = new();
         }
     }
 
-    internal void Publish(UsageSnapshot? snapshot)
+    private void SubscribeTokens()
     {
-        if (ReferenceEquals(_published, snapshot)) return;
-        _published = snapshot;
-        _quota.Publish(snapshot?.GeneralWindows ?? []);
+        if (_createTokens == null) return;
+        // A transient failure may keep an existing subscription, but enabling
+        // during an outage must wait for fresh quota before opening a new one.
+        var scope = _reading.AccountScope;
+        if (!ReferenceEquals(scope, _accountScope) && (_reading.Failed || _reading.Refreshing)) scope = null;
+        if (_tokenSubscription != null && ReferenceEquals(scope, _accountScope)) return;
+        StopTokens();
+        _accountScope = scope;
+        _tokenSubscription = _tokens.Subscribe(activity =>
+        {
+            _activity = activity;
+            _history = null;
+        });
+    }
+
+    private void StopTokens()
+    {
+        _tokenSubscription?.Dispose();
+        _tokenSubscription = null;
+        _accountScope = null;
+        _activity = null;
+        _history = null;
+        _refreshRequested = false;
+    }
+
+    internal void RequestRefreshAfterQuota() => _refreshRequested = _tokenSubscription != null;
+
+    internal void Publish(Reading reading)
+    {
+        if (!ReferenceEquals(_reading.Snapshot, reading.Snapshot))
+            _quota.Publish(reading.Snapshot?.GeneralWindows ?? []);
+        _reading = reading;
+        // Invalidate the old subscription before draining the worker queue.
+        // DataFeed drops replies from that source and serializes the restart.
+        if (_tokenSubscription != null) SubscribeTokens();
+        while (_pending.TryDequeue(out var deliver)) deliver();
+        if (_refreshRequested && !reading.Refreshing)
+        {
+            _refreshRequested = false;
+            // A failed quota refresh can leave an old balance visible. Do
+            // not pair it with an unconfirmed new account's history.
+            if (!reading.Failed) Catalog.RequestRefresh();
+        }
     }
 
     // Project only for the visible home panel. Labels depend on the current
@@ -55,12 +130,21 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     internal QuotaRow[]? Overview(DateTimeOffset now) =>
         _overview?.Select(window => QuotaRow.From(window, now)).ToArray();
 
+    internal (TokenHistory History, TokenSelection Selection)? Tokens(DateTimeOffset now)
+    {
+        if (_tokenSubscription == null) return null;
+        var today = DateOnly.FromDateTime(now.DateTime);
+        if (_history?.Today != today) _history = TokenHistory.From(_activity, today);
+        return (_history, _selection);
+    }
+
     public ValueTask DisposeAsync()
     {
         Catalog.SelectionChanged -= ApplySelection;
-        _subscription?.Dispose();
-        _subscription = null;
-        _published = null;
+        StopTokens();
+        _overviewSubscription?.Dispose();
+        _overviewSubscription = null;
+        _reading = new();
         _overview = null;
         return Catalog.DisposeAsync();
     }

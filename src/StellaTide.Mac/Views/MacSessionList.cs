@@ -12,7 +12,8 @@ internal sealed record SessionPage(int Total, int Index, int Count, SessionRow[]
 // request. Replacing it also detaches replies that arrive after cancellation.
 internal sealed class MacSessionList(Action changed) : IDisposable
 {
-    internal const int PageSize = 6;
+    internal const int MaxPageSize = 6;
+    private int _pageSize = MaxPageSize;
     private readonly SessionActivityDetails _details = new();
     private IReadOnlyList<CodexSessionActivity>? _last;
     private CodexSessionActivity[] _ordered = [];
@@ -37,8 +38,8 @@ internal sealed class MacSessionList(Action changed) : IDisposable
             _ordered.GroupBy(s => s.Status).Select(g => $"{SessionActivityDetails.StateLabel(g.Key)} × {g.Count()}"));
     }
 
-    private int PageCount => (_ordered.Length + PageSize - 1) / PageSize;
-    private string[] VisibleIds() => _ordered.Skip(_page * PageSize).Take(PageSize).Select(s => s.SessionId).ToArray();
+    private int PageCount => (_ordered.Length + _pageSize - 1) / _pageSize;
+    private string[] VisibleIds() => _ordered.Skip(_page * _pageSize).Take(_pageSize).Select(s => s.SessionId).ToArray();
 
     internal void Move(int by)
     {
@@ -46,9 +47,16 @@ internal sealed class MacSessionList(Action changed) : IDisposable
         ClearTitles();
     }
 
-    internal SessionPage? Page(DateTimeOffset now, bool visible)
+    internal SessionPage? Page(DateTimeOffset now, bool visible, int size = MaxPageSize)
     {
         if (_ordered.Length == 0) return null;
+        if (size != _pageSize)
+        {
+            // Keep the first visible session on screen as other sections resize.
+            _page = _page * _pageSize / size;
+            _pageSize = size;
+            if (_titles != null && !VisibleIds().SequenceEqual(_titles.Ids)) ClearTitles();
+        }
         if (visible && _reader != null && _titles == null)
         {
             var request = new TitleRequest(VisibleIds());
@@ -56,7 +64,7 @@ internal sealed class MacSessionList(Action changed) : IDisposable
             _ = ReadTitlesAsync(request, _reader);
         }
         var titles = visible ? _titles?.Values : null;
-        var rows = _ordered.Skip(_page * PageSize).Take(PageSize)
+        var rows = _ordered.Skip(_page * _pageSize).Take(_pageSize)
             .Select(s => new SessionRow(s.Status, _details.Describe(s.SessionId,
                 titles?.GetValueOrDefault(s.SessionId), now))).ToArray();
         return new(_ordered.Length, _page, PageCount, rows);

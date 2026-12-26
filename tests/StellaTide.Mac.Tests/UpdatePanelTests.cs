@@ -18,7 +18,7 @@ public sealed class UpdatePanelTests
     {
         var panel = new QuotaPanel("50%", "", "Pro", "Updated", "", [], MenuMode.Weekly,
             [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
-        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup, sessions: sessions);
+        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup, sessions: _ => sessions);
     }
 
     [Theory]

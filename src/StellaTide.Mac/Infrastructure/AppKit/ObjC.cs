@@ -48,6 +48,12 @@ internal static class ObjC
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame, byte pullsDown);
     [DllImport(Runtime, EntryPoint = Message)]
+    private static extern nint Read(nint id, nint sel, Rect area, nuint options, nint owner, nint userInfo);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern Pair ReadPair(nint id, nint sel);
+    [DllImport(Runtime, EntryPoint = Message)]
+    private static extern Pair ConvertPoint(nint id, nint sel, Pair point, nint view);
+    [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame, double rx, double ry);
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, double a);
@@ -100,6 +106,20 @@ internal static class ObjC
         Get(Read(Get(cls, "alloc"), Sel("initWithFrame:"), frame), "autorelease");
     internal static nint PopUpButton(Rect frame) =>
         Get(Read(Get(Class("NSPopUpButton"), "alloc"), Sel("initWithFrame:pullsDown:"), frame, 0), "autorelease");
+    internal static Pair IntrinsicSize(nint view) => ReadPair(view, Sel("intrinsicContentSize"));
+    internal static Pair MousePosition(nint view, nint mouseEvent) =>
+        ConvertPoint(view, Sel("convertPoint:fromView:"), ReadPair(mouseEvent, Sel("locationInWindow")), 0);
+
+    internal static void TrackPointer(nint view)
+    {
+        // MouseEnteredAndExited | MouseMoved | ActiveInActiveApp | InVisibleRect.
+        // AppKit keeps the area in sync with the view as the popover resizes.
+        var area = Read(Get(Class("NSTrackingArea"), "alloc"), Sel("initWithRect:options:owner:userInfo:"),
+            default, 0x243, view, 0);
+        Send(view, "addTrackingArea:", area);
+        Send(area, "release");
+    }
+
     internal static nint Font(double size, double weight) =>
         Read(Class("NSFont"), Sel("systemFontOfSize:weight:"), size, weight);
     internal static nint Rounded(Rect rect, double radius) =>

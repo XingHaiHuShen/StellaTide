@@ -1,0 +1,266 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using StellaTide.Application;
+using StellaTide.Application.Plugins;
+using StellaTide.Domain;
+using StellaTide.Infrastructure.Codex;
+using StellaTide.Localization;
+using StellaTide.Mac.Infrastructure;
+using StellaTide.Mac.Infrastructure.AppKit;
+using StellaTide.Mac.Views;
+using StellaTide.MacCheck;
+using StellaTide.MacCheck.Tests;
+
+namespace StellaTide.Mac.Tests;
+
+public sealed class MacLocalTokenUsageSourceTests : IDisposable
+{
+    private static readonly DateOnly Day = new(2026, 12, 9);
+    private static readonly DateTime Written = new(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("stellatide-local-tokens-");
+    private string Home => MacBundleVerifierCheck.PhysicalPath(_root.FullName);
+
+    private sealed class Clock : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(2026, 2, 3, 10, 0, 0, TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task HomePanelCombinesRealWorkerResultsFromSyntheticCliAndLogsWithoutAFileCache()
+    {
+        var active = Write("sessions", "active", Count(55, 55, "2026-02-01T12:00:00Z") +
+            Count(67, 12, "2026-02-02T12:00:00Z"));
+        var archived = Write("archived_sessions", "archived", Count(99, 99, "2026-02-03T12:00:00Z"));
+        var local = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        var clock = new Clock();
+        var now = clock.GetUtcNow();
+        var changes = Channel.CreateUnbounded<bool>();
+        var reading = new Reading();
+        bool quota = true;
+        await using var provider = new MacUsageProvider(_ => new(CliSource.Path, "codex", true, false),
+            (_, argument) => quota ? FakeCli.Launch(argument == "--version" ? "version" : "normal")
+                : FakeCli.Launch("--token-cli", "normal"));
+        await using var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        plugins.StartTokens(allowed => new TokenActivityMonitor(allowed ? provider.CreateAccountTokenSource : null,
+            local.ReadRecent, clock, Timeout.InfiniteTimeSpan), () => changes.Writer.TryWrite(true));
+        async Task<TokenHistory> WaitForHistory(bool account)
+        {
+            while (true)
+            {
+                plugins.Publish(reading);
+                var history = plugins.Tokens(now)!.Value.History;
+                if (history.Days[^1].Fraction == 1 && (history.Metrics[0].Value != "—") == account) return history;
+                await changes.Reader.ReadAsync(timeout.Token);
+            }
+        }
+
+        var initial = await WaitForHistory(false);
+        Assert.Equal(Strings.Format("Token_Count", "55"), initial.Days[^3].Value);
+        var snapshot = await provider.ReadUsageAsync(timeout.Token);
+        quota = false;
+        reading = reading.Success(snapshot, provider.LastReport);
+        var merged = await WaitForHistory(true);
+        Assert.Equal(Strings.Format("Token_Count", "0"), merged.Days[^3].Value);
+        Assert.Equal(Strings.Format("Token_Count", "17"), merged.Days[^2].Value);
+        Assert.Equal(Strings.Format("Token_Count", "99"), merged.Days[^1].Value);
+        Assert.Equal(123456789.ToString("N0", CultureInfo.CurrentCulture), merged.Metrics[0].Value);
+        var panel = PanelLayout.Build(QuotaPanel.From(reading, MenuMode.FiveHours, plugins.Overview(now)),
+            reading, false, null, false, tokens: plugins.Tokens(now));
+        Assert.Same(merged, Assert.Single(panel.Parts.OfType<TokenPanel>()).History);
+        Assert.Single(panel.Parts.OfType<Meter>());
+        plugins.SetEnabled(PluginOption.TokenActivity.Id, false);
+        Assert.Null(plugins.Tokens(now));
+        Assert.NotNull(plugins.Overview(now));
+        Assert.Equal(new[] { active, archived }.Order(), Directory.GetFiles(Home, "*", SearchOption.AllDirectories).Order());
+    }
+
+    [Fact]
+    public void MissingLogsAndCancelledScansNeverCreateFilesOrNeedHooks()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        Assert.Empty(source.ReadRecent(Day, Day, default));
+        Assert.Empty(source.ReadRecent(Day.AddDays(1), Day, default));
+        Assert.Throws<OperationCanceledException>(() => source.ReadRecent(Day, Day, new(true)));
+        Assert.Empty(_root.EnumerateFileSystemInfos());
+    }
+
+    [Fact]
+    public void ResumesPartialEventsByLocalDayAndRebuildsWhenTheWindowExpands()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        var source = new MacLocalTokenUsageSource(Home, zone);
+        var yesterday = Day.AddDays(-1);
+        var next = Count(17, 7, "2026-12-08T16:00:00Z");
+        var path = Write("sessions/2026/11/01", "continued", Count(10, 10, "2026-12-08T15:59:59Z") + next[..55]);
+        Assert.Equal(new DailyTokenUsage(yesterday, 10), Assert.Single(source.ReadRecent(yesterday, Day, default)));
+        File.AppendAllText(path, next[55..] + next);
+        File.SetLastWriteTimeUtc(path, Written);
+        Assert.Equal(new DailyTokenUsage(Day, 7), Assert.Single(source.ReadRecent(Day, Day, default)));
+        Assert.Equal([new DailyTokenUsage(yesterday, 10), new DailyTokenUsage(Day, 7)],
+            source.ReadRecent(yesterday, Day, default));
+        Assert.Equal([path], Directory.GetFiles(Home, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void RechecksActiveAndArchivedCopiesAndDropsTheLastDeletedCopy()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        long Total() => Assert.Single(source.ReadRecent(Day, Day, default)).Tokens;
+        var active = Write("sessions", "moved", Count(10, 10));
+        Assert.Equal(10, Total());
+        var archive = Write("archived_sessions", "moved", Count(10, 10) + Count(13, 3));
+        Assert.Equal(13, Total());
+        File.SetLastWriteTimeUtc(active, Written.AddMinutes(1));
+        Assert.Equal(10, Total());
+        File.Delete(active);
+        Assert.Equal(13, Total());
+        File.Delete(archive);
+        Assert.Empty(source.ReadRecent(Day, Day, default));
+    }
+
+    [Fact]
+    public void AChangedPrefixOrTruncationReplacesPreviousTotals()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        long Total() => Assert.Single(source.ReadRecent(Day, Day, default)).Tokens;
+        Write("sessions", "live", Count(10, 10));
+        Assert.Equal(10, Total());
+        Write("sessions", "live", Count(20, 20) + Count(27, 7));
+        Assert.Equal(27, Total());
+        Write("sessions", "live", Count(3, 3));
+        Assert.Equal(3, Total());
+    }
+
+    [Fact]
+    public void UnchangedLargeRolloutContinuesAcrossThePerFileBudget()
+    {
+        var path = Write("sessions", "large", Count(10, 10));
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = LocalTokenIndex.RolloutByteLimit - 64;
+            stream.WriteByte((byte)'\n');
+            stream.Write(Encoding.UTF8.GetBytes(Count(13, 3)));
+        }
+        File.SetLastWriteTimeUtc(path, Written);
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        long Total() => Assert.Single(source.ReadRecent(Day, Day, default)).Tokens;
+        Assert.Equal(10, Total());
+        Assert.Equal(13, Total());
+        Assert.Equal(13, Total());
+    }
+
+    [Fact]
+    public void AFullPassDefersOlderLogsAndCancellationLeavesThemForTheNextPass()
+    {
+        const int filesPerPass = LocalTokenIndex.ScanByteLimit / LocalTokenIndex.RolloutByteLimit;
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        var original = Write("sessions", "older", Count(20, 20));
+        Assert.Equal(20, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        File.Delete(original);
+        for (int i = 0; i < filesPerPass; i++)
+        {
+            var path = Write("sessions", $"large-{i}", Count(1, 1));
+            using (var stream = File.OpenWrite(path)) stream.SetLength(LocalTokenIndex.RolloutByteLimit);
+            File.SetLastWriteTimeUtc(path, Written);
+        }
+        var older = Write("archived_sessions", "older", Count(50, 50));
+        File.SetLastWriteTimeUtc(older, Written.AddMinutes(-1));
+        Assert.Equal(filesPerPass, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        Assert.Throws<OperationCanceledException>(() => source.ReadRecent(Day, Day, new(true)));
+        Assert.Equal(filesPerPass + 50, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+    }
+
+    [Fact]
+    public void DiscoveryRejectsOtherRootsAndOldFilesButAllowsOneDayForTimeZoneDifferences()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        Write("outside", "unrelated", Count(10, 10));
+        var cutoff = Day.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(Write("sessions", "expired", Count(20, 20)), cutoff.AddMinutes(-1));
+        File.SetLastWriteTimeUtc(Write("sessions", "edge", Count(30, 30)), cutoff);
+        Assert.Equal(30, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        Assert.Empty(source.ReadRecent(Day.AddDays(1), Day.AddDays(1), default));
+    }
+
+    private sealed class DarwinFactAttribute : FactAttribute
+    {
+        public DarwinFactAttribute()
+        {
+            if (!OperatingSystem.IsMacOS()) Skip = "Requires native Darwin file metadata and permissions.";
+        }
+    }
+
+    [DarwinFact]
+    public void MacChangeTimeDetectsSameSizeEditsOutsideAllPrefixSamples()
+    {
+        string Log(int value) => new string('a', 500) + "\n" + Count(value, value) + new string('b', 5000) + "\n";
+        var path = Write("sessions", "rewritten", Log(12));
+        var before = DarwinFile.LStat(path);
+        using (var stream = MacActivityFiles.OpenRollout(path))
+        {
+            var opened = DarwinFile.Stat(stream.SafeFileHandle);
+            Assert.Equal((before.ChangeSeconds, before.ChangeNanoseconds),
+                (opened.ChangeSeconds, opened.ChangeNanoseconds));
+            Assert.InRange(opened.ChangeNanoseconds, 0, 999_999_999);
+            Assert.InRange(opened.ChangeSeconds, DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds(),
+                DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeSeconds());
+        }
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        Assert.Equal(12, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        Write("sessions", "rewritten", Log(42));
+        var after = DarwinFile.LStat(path);
+        Assert.Equal(before.Inode, after.Inode);
+        Assert.NotEqual((before.ChangeSeconds, before.ChangeNanoseconds), (after.ChangeSeconds, after.ChangeNanoseconds));
+        Assert.Equal(Written, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(42, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+    }
+
+    [DarwinFact]
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    public void MacRejectsLinkedOrNewlyWritableFilesAndDirectoriesWithoutHidingSafeLogs()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        long Total() => Assert.Single(source.ReadRecent(Day, Day, default)).Tokens;
+        Write("archived_sessions", "safe", Count(5, 5));
+        var privateFile = Write("sessions/2026", "live", Count(10, 10));
+        var unrelated = Write("elsewhere", "unrelated", Count(50, 50));
+        File.CreateSymbolicLink(Path.Combine(Home, "sessions", "rollout-link.jsonl"), unrelated);
+        Directory.CreateSymbolicLink(Path.Combine(Home, "sessions", "link"), Path.GetDirectoryName(unrelated)!);
+        Assert.Equal(15, Total());
+        var mode = File.GetUnixFileMode(privateFile);
+        File.SetUnixFileMode(privateFile, mode | UnixFileMode.GroupWrite);
+        Assert.Equal(5, Total());
+        File.SetUnixFileMode(privateFile, mode);
+        Assert.Equal(15, Total());
+        var folder = Path.GetDirectoryName(privateFile)!;
+        File.SetUnixFileMode(folder, File.GetUnixFileMode(folder) | UnixFileMode.OtherWrite);
+        Assert.Equal(5, Total());
+    }
+
+    private string Write(string folder, string name, string contents)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Home, folder));
+        var file = Path.Combine(directory.FullName, $"rollout-{name}.jsonl");
+        File.WriteAllText(file, contents);
+        File.SetLastWriteTimeUtc(file, Written);
+        return file;
+    }
+
+    private static string Count(long total, long last, string timestamp = "2026-12-09T00:00:00Z") =>
+        JsonSerializer.Serialize(new
+        {
+            timestamp,
+            type = "event_msg",
+            payload = new
+            {
+                type = "token_count",
+                info = new { total_token_usage = new { total_tokens = total }, last_token_usage = new { total_tokens = last } }
+            }
+        }) + "\n";
+
+    public void Dispose() => _root.Delete(recursive: true);
+}

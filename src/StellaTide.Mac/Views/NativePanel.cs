@@ -12,6 +12,7 @@ internal sealed class NativePanel
     private readonly nint _meterClass;
     private readonly nint _host;
     private readonly Dictionary<nint, Meter> _meters = [];
+    private readonly NativeTokenPanel _tokens = new();
     private nint _page;
     private PanelLayout? _layout;
 
@@ -41,6 +42,7 @@ internal sealed class NativePanel
     {
         _layout = null;
         _meters.Clear();
+        _tokens.Clear();
         if (_page == 0) return;
         // A control may still be dispatching its action from this page.
         Get(Get(_page, "retain"), "autorelease");
@@ -62,6 +64,19 @@ internal sealed class NativePanel
                 if (layout.Parts[i] is PluginSwitch toggle)
                 {
                     Send(child, "setState:", toggle.Checked ? 1 : 0);
+                }
+                else if (layout.Parts[i] is Control { Action: Command.Refresh } refresh)
+                {
+                    Set(child, "setEnabled:", refresh.Enabled);
+                }
+                else if (layout.Parts[i] is Meter meter)
+                {
+                    _meters[child] = meter;
+                    Set(child, "setNeedsDisplay:", true);
+                }
+                else if (layout.Parts[i] is TokenPanel tokens)
+                {
+                    _tokens.Update(tokens);
                 }
                 else if (layout.Parts[i] is Caption caption)
                 {
@@ -90,6 +105,7 @@ internal sealed class NativePanel
                 ScrollText notes => ScrollingNotes(notes),
                 SessionDot dot => Dot(dot, frame),
                 Meter meter => Bar(meter, frame),
+                TokenPanel tokens => _tokens.Create(tokens, frame),
                 Rule => Separator(),
                 Logo => Get(Class("NSImageView"), "imageViewWithImage:", _logo),
                 _ => throw new InvalidOperationException()
