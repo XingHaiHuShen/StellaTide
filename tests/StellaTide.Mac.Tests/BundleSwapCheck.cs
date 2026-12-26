@@ -25,6 +25,7 @@ internal static class BundleSwapCheck
             ChangedExecutable(Install("changed"));
             ReplacedParent(Install("parent"));
             RejectLinks(Install("links"));
+            ReadOnlyParent(Install("readonly"));
             PreserveBackup(Install("interrupted"), replace: false);
             PreserveBackup(Install("replaced"), replace: true);
             Console.WriteLine("Verified atomic app exchange, rollback, identity and backup safeguards.");
@@ -50,6 +51,8 @@ internal static class BundleSwapCheck
     private static void RoundTrip(string installed, bool rollback)
     {
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+        BundleSwap.CheckLocation(installed);
+        Assert.Equal(installed, Assert.Single(Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(installed)!)));
         using var swap = new BundleSwap(installed);
         var work = Path.GetDirectoryName(swap.StagedApp)!;
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(work));
@@ -110,12 +113,27 @@ internal static class BundleSwapCheck
     {
         string parent = Path.GetDirectoryName(installed)!;
         Directory.CreateSymbolicLink(parent + ".link", parent);
+        Assert.Throws<IOException>(() => BundleSwap.CheckLocation(Path.Combine(parent + ".link", "StellaTide.app")));
         Assert.Throws<IOException>(() => new BundleSwap(Path.Combine(parent + ".link", "StellaTide.app")));
         using var swap = new BundleSwap(installed);
         Directory.CreateSymbolicLink(swap.StagedApp, installed);
         Assert.Throws<IOException>(swap.Swap);
         swap.Dispose();
         Assert.Equal("old", Read(installed));
+    }
+
+    private static void ReadOnlyParent(string installed)
+    {
+        if (!OperatingSystem.IsMacOS() || DarwinFile.CurrentUid == 0) return;
+        var parent = Path.GetDirectoryName(installed)!;
+        var mode = File.GetUnixFileMode(parent);
+        try
+        {
+            File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            Assert.Throws<IOException>(() => BundleSwap.CheckLocation(installed));
+        }
+        finally { File.SetUnixFileMode(parent, mode); }
+        BundleSwap.CheckLocation(installed);
     }
 
     private static void PreserveBackup(string installed, bool replace)

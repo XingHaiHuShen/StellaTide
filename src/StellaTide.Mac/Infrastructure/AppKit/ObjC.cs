@@ -44,6 +44,8 @@ internal static class ObjC
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern byte Test(nint id, nint sel, nint a);
     [DllImport(Runtime, EntryPoint = Message)]
+    private static extern byte Test(nint id, nint sel, Rect rect);
+    [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame);
     [DllImport(Runtime, EntryPoint = Message)]
     private static extern nint Read(nint id, nint sel, Rect frame, byte pullsDown);
@@ -99,6 +101,10 @@ internal static class ObjC
     internal static void Real(nint id, string method, double value) => WriteReal(id, Sel(method), value);
     internal static void Frame(nint id, Rect rect) => Write(id, Sel("setFrame:"), rect);
     internal static Rect GetRect(nint id, string method) => ReadRect(id, Sel(method));
+    internal static void Reveal(nint view) =>
+        Test(view, Sel("scrollRectToVisible:"), GetRect(view, "bounds"));
+    internal static bool HighContrast(nint view) =>
+        Managed(Get(Get(view, "effectiveAppearance"), "name"))?.Contains("HighContrast", StringComparison.Ordinal) == true;
     internal static void SetPair(nint id, string method, double x, double y) => Write(id, Sel(method), new Pair(x, y));
 
     internal static nint Str(string value) => StringValue(Class("NSString"), Sel("stringWithUTF8String:"), value);
@@ -145,6 +151,22 @@ internal static class ObjC
     internal static void ObserveClock(nint center, nint target) =>
         Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("clockChanged:"),
             Str("NSSystemClockDidChangeNotification"), 0);
+
+    internal static void ObserveScreens(nint center, nint target) =>
+        Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("screensChanged:"),
+            Str("NSApplicationDidChangeScreenParametersNotification"), 0);
+
+    internal static void ObserveLocale(nint center, nint target)
+    {
+        // Foundation may use a Core Foundation notification name internally.
+        var foundation = NativeLibrary.Load("/System/Library/Frameworks/Foundation.framework/Foundation");
+        try
+        {
+            var name = Marshal.ReadIntPtr(NativeLibrary.GetExport(foundation, "NSCurrentLocaleDidChangeNotification"));
+            Observe(center, Sel("addObserver:selector:name:object:"), target, Sel("localeChanged:"), name, 0);
+        }
+        finally { NativeLibrary.Free(foundation); }
+    }
 
     internal static void ObserveAppearance(nint view, nint target) =>
         Observe(view, Sel("addObserver:forKeyPath:options:context:"), target, Str("effectiveAppearance"), 0, 0);

@@ -15,11 +15,26 @@ internal static class MacBundleVerifier
         Manifest, Executable, "Contents/Resources/StellaTide.icns", "Contents/_CodeSignature/CodeResources"
     });
 
+    // Classify the macOS apphost path without probing it. A translocated
+    // process cannot nominate an installation elsewhere on the machine.
+    internal static InstallIssue CheckLocation(string? executable)
+    {
+        if (string.IsNullOrEmpty(executable) || !executable.StartsWith('/') || executable.Contains('\0'))
+            return InstallIssue.Location;
+        if (IsTranslocated(executable)) return InstallIssue.Translocated;
+        return executable.EndsWith("/StellaTide.app/" + Executable, StringComparison.Ordinal) &&
+            !executable[1..].Split('/').Any(part => part is "" or "." or "..")
+            ? InstallIssue.None : InstallIssue.Location;
+    }
+
+    private static bool IsTranslocated(string path) =>
+        path.Contains("/AppTranslocation/", StringComparison.OrdinalIgnoreCase);
+
     internal static string CurrentApp()
     {
         // A single-file .NET app may extract its runtime elsewhere. Use the running apphost.
         var path = Environment.ProcessPath;
-        if (path is null || !path.EndsWith("/StellaTide.app/" + Executable, StringComparison.Ordinal))
+        if (path is null || CheckLocation(path) != InstallIssue.None)
             throw new IOException("Not running from the installed app.");
         var app = path[..^(Executable.Length + 1)];
         CheckRoot(app);
@@ -78,8 +93,7 @@ internal static class MacBundleVerifier
     private static void CheckRoot(string app)
     {
         if (!Path.IsPathFullyQualified(app) || Path.GetFullPath(app) != app ||
-            !app.EndsWith(".app", StringComparison.Ordinal) ||
-            app.Split(Path.DirectorySeparatorChar).Contains("AppTranslocation", StringComparer.OrdinalIgnoreCase))
+            !app.EndsWith(".app", StringComparison.Ordinal) || IsTranslocated(app))
             throw new IOException("Unsupported application location.");
         CheckNode(app, directory: true);
     }

@@ -528,6 +528,72 @@ public sealed partial class MacUpdaterTests : IDisposable
         Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnsupportedLocationValidatesForFinderWithoutStoppingTheRunningApp(bool translocated)
+    {
+        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        var location = translocated ? InstallIssue.Translocated : InstallIssue.Location;
+        int installs = 0, validations = 0;
+        await using var updater = new MacUpdater(new(handler), () => _folder.FullName,
+            (_, _, _) => { installs++; return Task.FromResult(new InstallResult(UpdateStage.Installed)); },
+            checkLocation: () => location, prepareForFinder: (offer, path, issue, token) =>
+            {
+                Assert.Equal(Newer, offer.Version);
+                Assert.Equal(Target, path);
+                Assert.Equal(location, issue);
+                token.ThrowIfCancellationRequested();
+                validations++;
+                if (!File.ReadAllBytes(path).SequenceEqual(Payload)) throw new InvalidDataException("private marker");
+                return new(UpdateStage.ManualInstall, Issue: issue);
+            });
+        await updater.CheckAsync();
+        await updater.DownloadAsync();
+        var ready = updater.State;
+        Assert.Equal(UpdateStage.Downloaded, ready.Stage);
+        Assert.Equal(location, ready.Issue);
+        Assert.Null(updater.FinderPath);
+        await updater.RestartAsync();
+        Assert.Same(ready, updater.State);
+        Assert.Equal(0, validations);
+        await updater.PrepareForFinderAsync();
+        Assert.Equal(UpdateStage.ManualInstall, updater.State.Stage);
+        Assert.Equal(Target, updater.FinderPath);
+        Assert.Equal(1, validations);
+        await File.WriteAllBytesAsync(Target, [0]);
+        await updater.PrepareForFinderAsync();
+        Assert.Equal(2, validations);
+        Assert.Equal(UpdateStage.VerificationFailed, updater.State.Stage);
+        Assert.DoesNotContain("private marker", updater.State.ToString());
+        Assert.Null(updater.FinderPath);
+        Assert.Equal(2, handler.Requests);
+        Assert.Equal(0, installs);
+    }
+
+    [Fact]
+    public async Task MovingAfterDownloadCannotStartAnUnsafeHandoff()
+    {
+        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        var location = InstallIssue.None;
+        int installs = 0;
+        await using var updater = new MacUpdater(new(handler), () => _folder.FullName,
+            (_, _, _) => { installs++; return Task.FromResult(new InstallResult(UpdateStage.Installed)); },
+            checkLocation: () => location);
+        await updater.CheckAsync();
+        await updater.DownloadAsync();
+        Assert.Equal(InstallIssue.None, updater.State.Issue);
+        await updater.PrepareForFinderAsync();
+        Assert.Null(updater.FinderPath);
+        location = InstallIssue.Location;
+        await updater.RestartAsync();
+        Assert.Equal(0, installs);
+        Assert.Equal(UpdateStage.Downloaded, updater.State.Stage);
+        Assert.Equal(InstallIssue.Location, updater.State.Issue);
+        Assert.Null(updater.FinderPath);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
+    }
+
     [Fact]
     public async Task QuitWaitsForInstallerCleanupAndRejectsALateManualFallback()
     {
