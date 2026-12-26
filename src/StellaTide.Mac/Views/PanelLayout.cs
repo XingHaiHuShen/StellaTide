@@ -11,7 +11,7 @@ internal enum Command
     FiveHours, Weekly, Lowest, Icon, CheckUpdates, CheckOnLaunch, Download, CancelDownload,
     RestartUpdate, ShowInFinder, BrowserDownload,
     ActivitySettings, ActivityBack, CheckActivity, ToggleActivity, PreviewHooks, PreviewRemoval,
-    ApplyHooks, CancelHooks, PreviousSessions, NextSessions
+    ApplyHooks, CancelHooks, PreviousSessions, NextSessions, PluginSettings
 }
 
 internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session }
@@ -22,6 +22,7 @@ internal sealed record ChannelPicker(Rect Box, bool Personal, bool HasToken, boo
 internal sealed record Caption(Rect Box, string Value, LabelStyle Style, bool Right = false) : Part(Box);
 internal sealed record Control(Rect Box, string Name, Command Action, string? Symbol = null,
     bool Enabled = true, bool? Checked = null, bool Badge = false) : Part(Box);
+internal sealed record PluginSwitch(Rect Box, int Id, string Name, bool Checked, bool Enabled) : Part(Box);
 internal sealed record ScrollText(Rect Box, string Text) : Part(Box);
 internal sealed record SessionDot(Rect Box, CodexTurnStatus Status) : Part(Box);
 internal sealed record Rule(Rect Box) : Part(Box);
@@ -54,12 +55,14 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     private const int Inset = 18;
     private const int Inner = Width - Inset * 2;
 
-    internal bool CanUpdateCaptions(PanelLayout previous)
+    internal bool CanUpdateInPlace(PanelLayout previous)
     {
         if (Height != previous.Height || Parts.Count != previous.Parts.Count) return false;
         for (int i = 0; i < Parts.Count; i++)
         {
             if (Parts[i] == previous.Parts[i]) continue;
+            if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
+                toggle == prior with { Checked = toggle.Checked }) continue;
             if (Parts[i] is not Caption label || previous.Parts[i] is not Caption old ||
                 label.Bounds != old.Bounds || label.Style != old.Style || label.Right != old.Right)
                 return false;
@@ -74,11 +77,13 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         var parts = new List<Part>
         {
             new Logo(new(Inset, 14, 26, 26)),
-            new Caption(new(52, 16, settings ? 192 : Program.Chinese ? 41 : 90, 23), settings ? Text("菜单栏设置", "Menu bar settings") :
+            new Caption(new(52, 16, settings ? 110 : Program.Chinese ? 41 : 90, 23), settings ? Text("设置", "Settings") :
                 Text("星汐", "StellaTide"), LabelStyle.Heading)
         };
         if (settings)
         {
+            parts.Add(new Control(new(171, 12, 87, 30), Localize("Settings_TabPlugins"), Command.PluginSettings,
+                Enabled: update?.HandingOff != true));
             parts.Add(new Control(new(261, 12, 76, 30), Text("完成", "Done"), Command.Settings));
             return Settings(parts, panel, reading, executable, manual, update ?? new(), checkOnLaunch, activity ?? new());
         }
@@ -100,13 +105,25 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             parts.Add(new Caption(new(Inset, y, Inner, 34), panel.Warning, LabelStyle.Warning));
             y += 42;
         }
-        else if (panel.Rows.Length == 0)
+        if (panel.Rows is { } rows) y = Overview(parts, y, rows, panel.Warning.Length == 0);
+        if (sessions != null) y = SessionRows(parts, y, sessions, update?.HandingOff != true);
+        parts.Add(new Rule(new(Inset, y, Inner, 1)));
+        parts.Add(new Caption(new(Inset, y + 13, 180, 18), panel.Sync, LabelStyle.Note));
+        parts.Add(new Caption(new(212, y + 13, 80, 18), "Codex", LabelStyle.Note, true));
+        parts.Add(new Control(new(302, y + 6, 34, 30), Text("退出星汐", "Quit StellaTide"), Command.Quit, "power",
+            Enabled: update?.HandingOff != true));
+        return new(y + 43, parts);
+    }
+
+    private static int Overview(List<Part> parts, int y, QuotaRow[] rows, bool showLoading)
+    {
+        if (rows.Length == 0 && showLoading)
         {
             parts.Add(new Caption(new(Inset, y + 3, Inner, 21),
                 Text("正在读取 Codex 额度…", "Checking Codex quota…"), LabelStyle.Note));
             y += 40;
         }
-        foreach (var row in panel.Rows)
+        foreach (var row in rows)
         {
             parts.Add(new Caption(new(Inset, y + 2, 166, 22), row.Name, LabelStyle.Limit));
             parts.Add(new Caption(new(190, y + 4, 76, 18), Text("剩余", "Remaining"), LabelStyle.Note, true));
@@ -121,13 +138,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             y += 76;
         }
 
-        if (sessions != null) y = SessionRows(parts, y, sessions, update?.HandingOff != true);
-        parts.Add(new Rule(new(Inset, y, Inner, 1)));
-        parts.Add(new Caption(new(Inset, y + 13, 180, 18), panel.Sync, LabelStyle.Note));
-        parts.Add(new Caption(new(212, y + 13, 80, 18), "Codex", LabelStyle.Note, true));
-        parts.Add(new Control(new(302, y + 6, 34, 30), Text("退出星汐", "Quit StellaTide"), Command.Quit, "power",
-            Enabled: update?.HandingOff != true));
-        return new(y + 43, parts);
+        return y;
     }
 
     private static int SessionRows(List<Part> parts, int y, SessionPage page, bool enabled)
@@ -165,7 +176,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
                 MenuMode.FiveHours => (Text("5 小时剩余", "5-hour remaining"), Command.FiveHours),
                 MenuMode.Weekly => (Text("每周剩余", "Weekly remaining"), Command.Weekly),
                 MenuMode.Icon => (Text("仅图标", "Icon only"), Command.Icon),
-                _ => (panel.Rows.Length < 2 ? Text("剩余百分比", "Remaining percentage")
+                _ => (reading.Snapshot?.GeneralWindows.Count is not > 1 ? Text("剩余百分比", "Remaining percentage")
                     : Text("剩余较少的额度", "Lowest remaining quota"), Command.Lowest)
             };
             parts.Add(new Control(new(Inset, y, Inner, 26), title, command, Enabled: !update.HandingOff,

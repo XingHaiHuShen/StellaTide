@@ -13,6 +13,10 @@ For Apple silicon Macs running macOS 15 or later. The preview includes .NET and 
 
 **If macOS blocks launch**, report `OPEN_BLOCKED`, the preview version, macOS version and alert text. This test build has an ad hoc signature covering the whole app. It has no Developer ID signature or Apple notarization. If the only issue is an unidentified developer, verify the source and checksum, understand the risk and consult [Apple’s instructions for a single app](https://support.apple.com/en-us/102445). Stop if the checksum differs or macOS reports damage or malware. Leave system protections enabled.
 
+## Home panel modules
+
+Starting with 0.3.2, open **Settings → Plugins → Modules** to manage **Overview**. It is on by default. Turn it off, then choose **Back → Done** to hide the quota bars, weekly margin and reset times. StellaTide remembers your choice. Your menu bar preference, quota checks, error messages and session list stay active. Turn Overview on again to see the latest reading.
+
 ## Session activity
 
 Monitoring is off by default. Skip this section if you only want quota.
@@ -72,6 +76,6 @@ After an upgrade, macOS may require fresh permission. Startup checks never promp
 
 StellaTide reads quota through your local Codex CLI. Codex handles sign-in and quota requests. StellaTide saves the menu bar preference, startup update setting and channel selection. The optional GitHub token is sent only to GitHub's releases list for the StellaTide repository. Downloads and redirects carry no token. Update requests carry no Codex data. Readings, the latest diagnostic and the manually selected path stay in memory until quit. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit tokens, paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
 
-StellaTide also remembers the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
+StellaTide also remembers module switches and the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
 
 History charts, credit redemption and Bridge are outside this preview. To uninstall, remove any saved GitHub token and StellaTide's hooks first, then quit and remove the app. Downloaded ZIPs, preferences, reminder files and the bundled runtime’s extraction cache may remain.

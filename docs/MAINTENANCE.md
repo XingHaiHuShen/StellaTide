@@ -136,6 +136,7 @@ The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
 It also checks the [menu image](../tests/StellaTide.Mac.Tests/MenuActivityIconTests.cs),
+the bilingual module switch, native checkbox action, shortest home panel,
 session paging, title changes without replacing the focused page, clearing
 the page on close, hook review, the gear dot, scrollable notes, bilingual update
 buttons, [quarantine](../tests/StellaTide.Mac.Tests/DownloadDestinationCheck.cs)
@@ -171,6 +172,11 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   and after returning from settings. The bar should retain equal side margins.
   Check both appearances, reopening when the menu bar is crowded, and the
   saved mode after relaunch.
+- In **Settings → Plugins → Modules**, turn off **Overview** and return with
+  **Back → Done**. Verify the menu quota, session paging, refresh and offline
+  warnings still work. Relaunch with the module off, then enable it. Check
+  the latest reading and countdown. Switch CLI or sign out while it is off
+  and confirm the previous account's rows never return.
 - Refresh offline and reconnect. Verify the warning and last success time,
   wake refresh, reset timing and idle impact with the popover closed.
   Quit during a read and check that the spawned CLI exits.
