@@ -116,6 +116,33 @@ public sealed class MacAutomaticResetTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task ACountOnlyResetRetainsALateWindowAcrossRestart()
+    {
+        _scenario = "reset-count";
+        await _monitor.RefreshAsync();
+        _clock.Advance(60);
+        Enable();
+        var next = Assert.IsType<ManualResetChoice>(State.Choice(null, 1));
+        Assert.Equal(RateLimitResetUseStatus.Reset, await _controller.UseAsync(next, _ => Task.FromResult(true)));
+
+        _clock.Advance(30);
+        _scenario = "reset-success";
+        await _monitor.RefreshAsync();
+        Assert.Null(Automatic.NextAttemptAt);
+        _clock.Advance(31);
+        // The original date has disappeared. Another final minute overlaps
+        // the one learned on refresh, while a date exactly 60 s later does not.
+        _scenario = "reset-shifted";
+        await RestartAsync();
+        Assert.True(Automatic.Enabled);
+        Assert.Null(Automatic.NextAttemptAt);
+        _scenario = "reset-adjacent";
+        await _monitor.RefreshAsync();
+        Assert.Equal(Expiry, Automatic.NextAttemptAt);
+        Assert.Single(File.ReadAllLines(Trace));
+    }
+
+    [Fact]
     public async Task LostRepliesKeepOneCardAndKeyAcrossRestartsAndStopAfterThreeSubmissions()
     {
         _scenario = "reset-disconnect";

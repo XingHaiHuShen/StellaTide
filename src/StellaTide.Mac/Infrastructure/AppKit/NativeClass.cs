@@ -12,7 +12,11 @@ internal static class NativeClass
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate byte ReopenMethod(nint self, nint command, nint application, byte visible);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate nuint TerminateMethod(nint self, nint command, nint application);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void DrawMethod(nint self, nint command, Rect dirty);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void Observer(nint self, nint command, nint key, nint source, nint changes, nint context);
 
     private static readonly List<Delegate> Methods = [];
 

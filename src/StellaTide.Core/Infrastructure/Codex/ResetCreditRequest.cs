@@ -32,13 +32,23 @@ internal static class ResetCreditRequest
         {
             context.BeforeSend?.Invoke();
             cancellationToken.ThrowIfCancellationRequested();
+            if (context.SelectedCredit is { } selected && !attemptStore.IsAvailableNow(selected))
+                throw new ResetCreditUnavailableException();
             sending = true;
         }
 
-        JsonElement result;
+        RateLimitResetOutcome outcome;
         try
         {
-            result = await send(method, parameters, BeforeSend, cancellationToken).ConfigureAwait(false);
+            var result = await send(method, parameters, BeforeSend, cancellationToken).ConfigureAwait(false);
+            outcome = result.GetProperty("outcome").GetString() switch
+            {
+                "reset" => RateLimitResetOutcome.Reset,
+                "alreadyRedeemed" => RateLimitResetOutcome.AlreadyRedeemed,
+                "nothingToReset" => RateLimitResetOutcome.NothingToReset,
+                "noCredit" => RateLimitResetOutcome.NoCredit,
+                _ => throw new InvalidOperationException("Unrecognized rate-limit reset outcome.")
+            };
         }
         catch when (created && !sending)
         {
@@ -46,15 +56,12 @@ internal static class ResetCreditRequest
             attemptStore.Complete(creditId, context, RateLimitResetOutcome.NoCredit);
             throw;
         }
-
-        var outcome = result.GetProperty("outcome").GetString() switch
+        catch when (sending)
         {
-            "reset" => RateLimitResetOutcome.Reset,
-            "alreadyRedeemed" => RateLimitResetOutcome.AlreadyRedeemed,
-            "nothingToReset" => RateLimitResetOutcome.NothingToReset,
-            "noCredit" => RateLimitResetOutcome.NoCredit,
-            _ => throw new InvalidOperationException("Unrecognized rate-limit reset outcome.")
-        };
+            attemptStore.DeferRetry(idempotencyKey, context);
+            throw;
+        }
+
         attemptStore.Complete(creditId, context, outcome);
         return outcome;
     }

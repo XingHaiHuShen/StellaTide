@@ -11,7 +11,7 @@ internal sealed record TokenPanel(Rect Box, TokenHistory History, TokenSelection
 
 internal sealed record TokenDay(string DateLabel, string Tick, string Value, string Tooltip, double Fraction);
 
-internal sealed record TokenHistory(DateOnly Today, TokenDay[] Days, (string Label, string Value)[] Metrics)
+internal sealed record TokenHistory(DateOnly Today, TokenDay[] Days, (string Label, string Value)[] Metrics, string Language)
 {
     internal static TokenHistory From(TokenActivitySummary? activity, DateOnly today)
     {
@@ -30,7 +30,7 @@ internal sealed record TokenHistory(DateOnly Today, TokenDay[] Days, (string Lab
         }).ToArray();
         var metrics = TokenActivityPresentation.Metrics(activity)
             .Select(metric => (metric.Label, metric.Value ?? "—")).ToArray();
-        return new(today, days, metrics);
+        return new(today, days, metrics, culture.Name);
     }
 }
 

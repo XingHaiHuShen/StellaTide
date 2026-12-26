@@ -26,21 +26,26 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
     private bool _refreshInProgress;
     private bool _refreshTrustOnActivation;
     private bool _stringsSubscribed;
+    private bool _hooksRemoved;
     private volatile bool _disposed;
 
     public ActivityHookSetupControl(
         IActivityHookSetupService setupService,
-        ICodexLauncher codexLauncher)
+        ICodexLauncher codexLauncher,
+        bool monitoring = true)
     {
         ArgumentNullException.ThrowIfNull(setupService);
         ArgumentNullException.ThrowIfNull(codexLauncher);
         _setupService = setupService;
         _codexLauncher = codexLauncher;
         InitializeComponent();
-        DataContext = ActivityHookSetupViewModel.Loading();
+        Monitoring = monitoring;
+        DataContext = Monitoring ? ActivityHookSetupViewModel.Loading() : ActivityHookSetupViewModel.Disabled();
         Loaded += ActivityHookSetupControlOnLoaded;
         Unloaded += ActivityHookSetupControlOnUnloaded;
     }
+
+    internal bool Monitoring { get; }
 
     private async void ActivityHookSetupControlOnLoaded(object sender, RoutedEventArgs e)
     {
@@ -107,7 +112,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
 
     private async Task RefreshStatusAsync()
     {
-        if (_refreshInProgress || _disposed)
+        if (!Monitoring || _refreshInProgress || _disposed)
         {
             return;
         }
@@ -161,30 +166,36 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
 
     private async Task ReviewAndApplyAsync(ActivityHookChangeKind kind)
     {
+        if (_disposed || (!Monitoring && kind != ActivityHookChangeKind.Uninstall)) return;
         try
         {
             var preview = _setupService.PrepareChange(kind);
-            if (!preview.HasChanges)
+            if (preview.HasChanges)
             {
-                await RefreshStatusAsync();
-                return;
+                var reviewWindow = new ActivityHookChangeReviewWindow(preview)
+                {
+                    Owner = Window.GetWindow(this)
+                };
+                if (reviewWindow.ShowDialog() != true || _disposed) return;
+                _setupService.ApplyChange(preview);
             }
 
-            var reviewWindow = new ActivityHookChangeReviewWindow(preview)
+            if (Monitoring) await RefreshStatusAsync();
+            else
             {
-                Owner = Window.GetWindow(this)
-            };
-            if (reviewWindow.ShowDialog() != true)
-            {
-                return;
+                _hooksRemoved = true;
+                _errorResourceKey = null;
+                DataContext = ActivityHookSetupViewModel.Disabled(removed: true);
             }
-
-            _setupService.ApplyChange(preview);
-            await RefreshStatusAsync();
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            SetError(message: ex.Message);
+            if (Monitoring) SetError(message: ex.Message);
+            else
+            {
+                _errorResourceKey = "Activity_RemovalFailed";
+                DataContext = ActivityHookSetupViewModel.Disabled(error: _errorResourceKey);
+            }
         }
     }
 
@@ -220,6 +231,12 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
                     () => StringsOnPropertyChanged(sender, e));
             }
 
+            return;
+        }
+
+        if (!Monitoring)
+        {
+            DataContext = ActivityHookSetupViewModel.Disabled(_hooksRemoved, _errorResourceKey);
             return;
         }
 

@@ -50,6 +50,12 @@ public sealed class MacActivitySignalsTests : IDisposable
         await using var source = Source();
         await source.StartAsync();
         await source.StartAsync();
+        // On Windows a pending Unix socket read can miss EOF after the full
+        // frame arrives. Queue the frames behind an empty connection so the
+        // listener reads them in order after the writers have closed.
+        using var lead = OperatingSystem.IsWindows() ? NewSocket() : null;
+        if (lead is not null) await lead.ConnectAsync(Endpoint).WaitAsync(TimeSpan.FromSeconds(2));
+
         await ReportAsync("PermissionRequest");
         await ReportAsync("UserPromptSubmit", permission: true);
         await ReportAsync("SessionStart");
@@ -60,6 +66,8 @@ public sealed class MacActivitySignalsTests : IDisposable
         await ReportAsync("Stop");
         await ReportAsync("Interrupt", turn: "turn-2");
         await ReportAsync("SessionEnd");
+        lead?.Shutdown(SocketShutdown.Send);
+
         foreach (var kind in new[]
         {
             CodexActivitySignalKind.TurnStarted, CodexActivitySignalKind.PermissionRequested,

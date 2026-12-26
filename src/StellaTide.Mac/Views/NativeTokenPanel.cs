@@ -82,6 +82,8 @@ internal sealed class NativeTokenPanel
         _chart = 0;
     }
 
+    internal void RefreshAppearance() => Set(_chart, "setNeedsDisplay:", true);
+
     internal void Update(TokenPanel panel)
     {
         if (_chart == 0) return;
@@ -260,18 +262,21 @@ internal sealed class NativeTokenPanel
         {
             if (!Active.TryGetValue(view, out var owner) || owner._panel is not { } panel) return;
             bool dark = ActivityImage.Dark(view);
+            bool highContrast = HighContrast(view);
             bool flipped = Flag(view, "isFlipped");
             var days = panel.History.Days;
             var index = panel.Selection.Index(panel.History);
             var step = Plot.Width / days.Length;
-            var fill = ActivityImage.Color(dark ? 0x548dce : 0x88bafa);
-            var accent = ActivityImage.Color(dark ? 0x8cc8ff : 0x076cdb);
-            Send(Get(Class("NSColor"), "separatorColor"), "setFill");
+            var colors = Class("NSColor");
+            var fill = highContrast ? Get(colors, "systemBlueColor") : ActivityImage.Color(dark ? 0x548dce : 0x88bafa);
+            var accent = highContrast ? Get(colors, "alternateSelectedControlTextColor") : ActivityImage.Color(dark ? 0x8cc8ff : 0x076cdb);
+            var selection = highContrast ? Get(colors, "selectedContentBackgroundColor") : ActivityImage.Color(dark ? 0x293f5d : 0xe0edff);
+            Send(Get(colors, highContrast ? "gridColor" : "separatorColor"), "setFill");
             Send(Rounded(new(0, 0, Plot.Width, 1), 0), "fill");
             Send(Rounded(new(0, Plot.Height - 1, Plot.Width, 1), 0), "fill");
             for (int x = 0; x + 3 <= Plot.Width; x += 6)
                 Send(Rounded(new(x, Math.Floor(Plot.Height / 2), 3, 1), 0), "fill");
-            Send(ActivityImage.Color(dark ? 0x293f5d : 0xe0edff), "setFill");
+            Send(selection, "setFill");
             Send(Rounded(new(index * step, 0, step, Plot.Height), 4), "fill");
             for (int i = 0; i < days.Length; i++)
             {

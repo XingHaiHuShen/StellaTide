@@ -18,10 +18,11 @@ public sealed class UsagePresenterTests : IDisposable
     private TimeFormatPreferenceStore Clock => new(Path.Combine(_root.FullName, "clock.txt"));
 
     [Fact]
-    public async Task MissingFiveHourWindowFallsBackToWeeklyForAllConsumersAndPersists()
+    public async Task TemporaryWeeklyFallbackKeepsTheFiveHourChoiceForEveryConsumer()
     {
         Limits.Save(DisplayedLimitPreference.FiveHour);
-        await using var presenter = Create(new Provider { WeeklyOnly = true });
+        var provider = new Provider { WeeklyOnly = true };
+        await using var presenter = Create(provider);
         UsageWidgetViewModel? published = null;
         using var subscription = presenter.Quota.Subscribe(value => published = value);
 
@@ -32,10 +33,40 @@ public sealed class UsagePresenterTests : IDisposable
         Assert.True(presenter.IsLive);
         Assert.False(presenter.FiveHourAvailable);
         Assert.Equal(DisplayedLimitPreference.Weekly, presenter.DisplayedLimit);
-        Assert.Equal(DisplayedLimitPreference.Weekly, Limits.Load());
+        Assert.Equal(DisplayedLimitPreference.FiveHour, Limits.Load());
         Assert.Equal("Weekly limit", presenter.TaskbarLabel);
         Assert.Equal(35d, presenter.Current.HeadlineRemainingPercent);
         Assert.Same(presenter.Current, published);
+
+        presenter.SetTimeFormat(TimeFormatPreference.TwelveHour);
+        presenter.UpdateLanguage();
+        Assert.Equal(DisplayedLimitPreference.FiveHour, Limits.Load());
+        provider.WeeklyOnly = false;
+        await presenter.RefreshAsync();
+        Dispatch();
+        Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.DisplayedLimit);
+        Assert.Equal("5h limit", presenter.TaskbarLabel);
+        Assert.Equal(80d, presenter.Current.HeadlineRemainingPercent);
+        Assert.Same(presenter.Current, published);
+    }
+
+    [Fact]
+    public async Task AnExplicitChoiceDuringFallbackSurvivesRecoveryAndRestart()
+    {
+        var provider = new Provider { WeeklyOnly = true };
+        await using (var presenter = Create(provider))
+        {
+            await presenter.StartAsync();
+            Dispatch();
+            Assert.False(File.Exists(Path.Combine(_root.FullName, "limit.txt")));
+            presenter.SetDisplayedLimit(DisplayedLimitPreference.MostConstrained);
+        }
+
+        await using var next = Create(new Provider());
+        await next.StartAsync();
+        Dispatch();
+        Assert.Equal(DisplayedLimitPreference.MostConstrained, next.DisplayedLimit);
+        Assert.Equal(35d, next.Current.HeadlineRemainingPercent);
     }
 
     [Theory]
@@ -196,7 +227,7 @@ public sealed class UsagePresenterTests : IDisposable
 
     private sealed class Provider : IUsageProvider
     {
-        public bool WeeklyOnly { get; init; }
+        public bool WeeklyOnly { get; set; }
         public bool EmptyLimits { get; set; }
         public bool Fail { get; set; }
         public int ReadCount { get; private set; }

@@ -71,7 +71,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             consumer.ConsumeAsync(requestedCredit, requested, CancellationToken.None));
         Assert.Null(session.IdempotencyKey);
-        Assert.Equal(key, store.GetOrCreate(previousCredit, previous));
+        Assert.Equal(key, store.GetOrCreate(previousCredit, manual));
         store.Complete(previousCredit);
         Assert.Equal(RateLimitResetOutcome.Reset,
             await consumer.ConsumeAsync(requestedCredit, requested, CancellationToken.None));
@@ -187,6 +187,84 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         Assert.Empty(File.ReadAllLines(preferences));
     }
 
+    [Theory]
+    [InlineData(45, false)]
+    [InlineData(61, false)]
+    [InlineData(61, true)]
+    public async Task LateDetailsProtectTheOverlapAfterTheFirstCardDisappearsAndTheAppRestarts(
+        int restartAt, bool lockReceipt)
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var preferences = Path.Combine(_directory, "accounts.txt");
+        var source = new ExpiringCards(clock) { Details = false };
+        await using var monitor = new UsageMonitor(source);
+        await using var session = new RecordingSession("reset");
+        AutoResetService Open(out RateLimitResetUseCase reset)
+        {
+            var consumer = new CodexRateLimitResetConsumer(session, new RateLimitResetAttemptStore(path, null, clock));
+            reset = new RateLimitResetUseCase(consumer, monitor);
+            return new AutoResetService(monitor, reset, new AutoResetPreferenceStore(preferences), clock);
+        }
+
+        await using (var first = Open(out var reset))
+        {
+            await monitor.RefreshAsync();
+            Assert.True(first.TrySetEnabled(true, first.Current));
+            Assert.Equal(RateLimitResetUseStatus.Reset, (await reset.UseAsync(null)).Status);
+            // Only the 60-second card was in its final minute at redemption.
+            // The 90-second card overlaps it. The 120-second one is independent.
+            using (lockReceipt ? File.OpenRead(path) : null)
+            {
+                clock.JumpWithoutFiring(30);
+                source.Details = true;
+                await monitor.RefreshAsync();
+                clock.JumpWithoutFiring(restartAt - 30);
+                source.FirstVisible = false;
+                await monitor.RefreshAsync();
+                Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(60), first.Current.NextAttemptAt);
+                Assert.True(first.Current.Enabled);
+            }
+            await first.DisposeAsync();
+            Assert.True(first.SaveForCleanExit());
+        }
+
+        await using var restarted = Open(out _);
+        await monitor.RefreshAsync();
+        Assert.True(restarted.Current.Enabled);
+        Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(60), restarted.Current.NextAttemptAt);
+        await FireAsync(restarted, clock, Math.Max(1, 60 - restartAt));
+        Assert.Equal([null, "independent"], session.RequestedCredits);
+    }
+
+    [Fact]
+    public async Task ABlockedGuardAtShutdownOnlyPreventsRearmingTheAffectedAccount()
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var preferences = new AutoResetPreferenceStore(Path.Combine(_directory, "accounts.txt"));
+        var source = new ExpiringCards(clock) { Details = false };
+        await using var monitor = new UsageMonitor(source);
+        await using var session = new RecordingSession("reset");
+        var consumer = new CodexRateLimitResetConsumer(session, new RateLimitResetAttemptStore(path, null, clock));
+        var reset = new RateLimitResetUseCase(consumer, monitor);
+        await using var service = new AutoResetService(monitor, reset, preferences, clock);
+        await monitor.StartAsync();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        Assert.Equal(RateLimitResetUseStatus.Reset, (await reset.UseAsync(null)).Status);
+        using var locked = File.OpenRead(path);
+        clock.JumpWithoutFiring(30);
+        source.Details = true;
+        await monitor.RefreshAsync();
+        Assert.True(service.Current.Enabled);
+        source.SwitchAccount();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        await service.DisposeAsync();
+        Assert.False(service.SaveForCleanExit());
+        Assert.False(preferences.IsEnabled(new string('A', 64)));
+        Assert.True(preferences.IsEnabled(new string('B', 64)));
+    }
+
     [Fact]
     public async Task CountOnlyReceiptProtectsDetailsFirstSeenAfterRestart()
     {
@@ -206,6 +284,123 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         Assert.True(service.TrySetEnabled(true, service.Current));
         Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(60), service.Current.NextAttemptAt);
         await FireAsync(service, clock, 30);
+        Assert.Equal([null, "independent"], session.RequestedCredits);
+    }
+
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(35, false)]
+    [InlineData(61, false)]
+    [InlineData(85, false)]
+    [InlineData(85, true)]
+    public async Task StartupReadLockKeepsTheOverlapSeenBeforeTheReceiptRecovers(int unlockAt, bool switchAccount)
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var manual = new ResetContext(new string('A', 64)) { ManualAt = clock.GetUtcNow() };
+        var seed = new RateLimitResetAttemptStore(path, null, clock);
+        seed.GetOrCreate(null, manual);
+        seed.Complete(null, manual, RateLimitResetOutcome.Reset);
+        var source = new ExpiringCards(clock);
+        await using var monitor = new UsageMonitor(source);
+        await using var session = new RecordingSession("reset");
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session,
+            new RateLimitResetAttemptStore(path, null, clock)), monitor);
+        clock.Advance(10);
+        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        await using var service = new AutoResetService(monitor, reset, null, clock);
+        foreach (var time in new[] { 10, 35, 61, 85 })
+        {
+            clock.JumpWithoutFiring(time - (int)clock.GetUtcNow().ToUnixTimeSeconds());
+            if (time == unlockAt) locked.Dispose();
+            if (time == 61)
+            {
+                source.FirstVisible = false;
+                if (switchAccount) source.SwitchAccount();
+            }
+            await monitor.RefreshAsync();
+            if (time >= 61 && time >= unlockAt) break;
+        }
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(switchAccount ? 30 : 60), service.Current.NextAttemptAt);
+        if (unlockAt >= 61)
+        {
+            var reopened = new RateLimitResetAttemptStore(path, null, clock);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(60), Assert.Single(reopened.RestoreWindows()).Expiry);
+        }
+        await FireAsync(service, clock, 1);
+        Assert.Equal(switchAccount ? "neighbor" : "independent", Assert.Single(session.RequestedCredits));
+    }
+
+    [Fact]
+    public async Task UnreadableStartupJournalDoesNotScheduleOrRearmAnUncheckedAccount()
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var account = new string('A', 64);
+        var preferences = new AutoResetPreferenceStore(Path.Combine(_directory, "accounts.txt"));
+        Assert.True(preferences.TrySetEnabled(account, true));
+        File.WriteAllText(path, "[]");
+        await using var monitor = new UsageMonitor(new ExpiringCards(clock));
+        await using var session = new RecordingSession("reset");
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session,
+            new RateLimitResetAttemptStore(path, null, clock)), monitor);
+        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        await using var service = new AutoResetService(monitor, reset, preferences, clock);
+        await monitor.RefreshAsync();
+        Assert.True(service.Current.PreferenceError);
+        Assert.Null(service.Current.NextAttemptAt);
+        clock.Advance(1);
+        Assert.False(service.Current.IsRunning);
+        await service.DisposeAsync();
+        Assert.False(service.SaveForCleanExit());
+        Assert.False(preferences.IsEnabled(account));
+        Assert.Empty(session.RequestedCredits);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task CleanExitFlushesManualProtectionEvenWhenOnlyAnotherAccountIsEnabledOrNoneIs(
+        bool blockInitialRead, bool enableOther)
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var preferences = new AutoResetPreferenceStore(Path.Combine(_directory, "accounts.txt"));
+        var source = new ExpiringCards(clock) { Details = false };
+        await using var monitor = new UsageMonitor(source);
+        await using var session = new RecordingSession("reset");
+        RateLimitResetUseCase Open() => new(new CodexRateLimitResetConsumer(session,
+            new RateLimitResetAttemptStore(path, null, clock)), monitor);
+        await monitor.RefreshAsync();
+        Assert.Equal(RateLimitResetUseStatus.Reset, (await Open().UseAsync(null)).Status);
+        clock.Advance(10);
+        source.Details = true;
+        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, blockInitialRead ? FileShare.None : FileShare.Read);
+        await using var first = new AutoResetService(monitor, Open(), preferences, clock);
+        await monitor.RefreshAsync();
+        if (enableOther)
+        {
+            source.SwitchAccount();
+            await monitor.RefreshAsync();
+            Assert.True(first.TrySetEnabled(true, first.Current));
+        }
+        locked.Dispose();
+        clock.JumpWithoutFiring(51);
+        await first.DisposeAsync();
+        Assert.True(first.SaveForCleanExit());
+        Assert.False(preferences.IsEnabled(new string('A', 64)));
+        Assert.Equal(enableOther, preferences.IsEnabled(new string('B', 64)));
+
+        await using var nextMonitor = new UsageMonitor(new ExpiringCards(clock) { FirstVisible = false });
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session,
+            new RateLimitResetAttemptStore(path, null, clock)), nextMonitor);
+        await using var next = new AutoResetService(nextMonitor, reset, preferences, clock);
+        await nextMonitor.RefreshAsync();
+        Assert.True(next.TrySetEnabled(true, next.Current));
+        await FireAsync(next, clock, 1);
         Assert.Equal([null, "independent"], session.RequestedCredits);
     }
 
@@ -265,8 +460,10 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         Assert.NotEmpty(reopened.GetOrCreate("independent", new ResetContext(account, DateTimeOffset.UnixEpoch.AddSeconds(120))));
     }
 
-    [Fact]
-    public async Task RestoredManualRetryKeepsTheSelectedCreditWhenANeighborExpiresLater()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestoredManualRetryKeepsTheSelectedCreditWhenANeighborExpiresLater(bool automaticAttempt)
     {
         var clock = new ResetTestClock();
         clock.Advance(30);
@@ -278,14 +475,20 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         await monitor.RefreshAsync();
         Assert.Equal(RateLimitResetUseStatus.Failed, (await manual.UseAsync("first")).Status);
 
+        if (automaticAttempt)
+        {
+            var pending = new RateLimitResetAttemptStore(path, null, clock);
+            Assert.Equal(lost.IdempotencyKey, pending.GetOrCreate("first",
+                new ResetContext(monitor.AccountKey, DateTimeOffset.UnixEpoch.AddSeconds(60))));
+        }
         await using var session = new RecordingSession("alreadyRedeemed");
         var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session,
             new RateLimitResetAttemptStore(path, null, clock)), monitor);
         await using var service = new AutoResetService(monitor, reset, null, clock);
         await monitor.RefreshAsync();
         Assert.True(service.TrySetEnabled(true, service.Current));
-        Assert.Equal(DateTimeOffset.UnixEpoch, service.Current.NextAttemptAt);
-        await FireAsync(service, clock, 1);
+        Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(automaticAttempt ? 35 : 0), service.Current.NextAttemptAt);
+        await FireAsync(service, clock, automaticAttempt ? 5 : 1, RateLimitResetUseStatus.AlreadyRedeemed);
         Assert.Equal("first", Assert.Single(session.RequestedCredits));
         Assert.Equal(lost.IdempotencyKey, session.IdempotencyKey);
     }
@@ -372,7 +575,8 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         var restarted = new RateLimitResetAttemptStore(path, null, clock);
         Assert.Throws<InvalidOperationException>(() =>
             restarted.GetOrCreate("neighbor", new ResetContext(account, expiry.AddSeconds(-1))));
-        Assert.Equal(new ResetWindow(account, expiry, "first"), Assert.Single(restarted.RestoreWindows()));
+        Assert.Equal(new ResetWindow(account, expiry, "first", null, 1, clock.GetUtcNow().AddSeconds(5)),
+            Assert.Single(restarted.RestoreWindows()));
 
         await using var monitor = new UsageMonitor(new ExpiringCards(clock) { EarlierId = true });
         await using var session = new RecordingSession("reset");
@@ -380,17 +584,70 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         await using var service = new AutoResetService(monitor, reset, null, clock);
         await monitor.RefreshAsync();
         Assert.True(service.TrySetEnabled(true, service.Current));
-        await FireAsync(service, clock, 1);
+        await FireAsync(service, clock, 5);
         Assert.Equal("first", Assert.Single(session.RequestedCredits));
         Assert.Equal(key, session.IdempotencyKey);
     }
 
-    private static async Task FireAsync(AutoResetService service, ResetTestClock clock, int seconds)
+    [Theory]
+    [InlineData(0, RateLimitResetUseStatus.Failed)]
+    [InlineData(7, RateLimitResetUseStatus.TimedOut)]
+    public async Task AutomaticRetriesKeepTheirDelayAndStopAfterThreeSubmissionsAcrossRestarts(
+        int responseDelay, RateLimitResetUseStatus expected)
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var preferences = Path.Combine(_directory, "accounts.txt");
+        await using var session = new RecordingSession(responseDelay == 0
+            ? new IOException("Lost response.") : new OperationCanceledException())
+            { BeforeResponse = () => clock.JumpWithoutFiring(responseDelay) };
+        await using var monitor = new UsageMonitor(new ExpiringCards(clock));
+        AutoResetService Open()
+        {
+            var store = new RateLimitResetAttemptStore(path, null, clock);
+            var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session, store), monitor);
+            return new AutoResetService(monitor, reset, new AutoResetPreferenceStore(preferences), clock);
+        }
+
+        string? key = null;
+        foreach (var delay in new[] { 0, 5, 20 })
+        {
+            await using var service = Open();
+            await monitor.RefreshAsync();
+            if (delay == 0) Assert.True(service.TrySetEnabled(true, service.Current));
+            Assert.True(service.Current.Enabled);
+            Assert.Equal(clock.GetUtcNow().AddSeconds(delay), service.Current.NextAttemptAt);
+            if (delay > 0)
+            {
+                clock.Advance(delay - 1);
+                clock.FireQueuedCallback();
+                Assert.False(service.Current.IsRunning);
+            }
+            await FireAsync(service, clock, 1, expected);
+            key ??= session.IdempotencyKey;
+            Assert.NotNull(key);
+            Assert.Equal(key, session.IdempotencyKey);
+            await service.DisposeAsync();
+            Assert.True(service.SaveForCleanExit());
+        }
+
+        await using var restarted = Open();
+        await monitor.RefreshAsync();
+        Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(60), restarted.Current.NextAttemptAt);
+        Assert.Equal(["first", "first", "first"], session.RequestedCredits);
+        var reopened = new RateLimitResetAttemptStore(path, null, clock);
+        var original = new ResetContext(monitor.AccountKey, DateTimeOffset.UnixEpoch.AddSeconds(60));
+        Assert.Throws<InvalidOperationException>(() => reopened.GetOrCreate("first", original));
+        Assert.Equal(key, reopened.GetOrCreate("first", new ResetContext(monitor.AccountKey)));
+    }
+
+    private static async Task FireAsync(AutoResetService service, ResetTestClock clock, int seconds,
+        RateLimitResetUseStatus expected = RateLimitResetUseStatus.Reset)
     {
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.Changed += state =>
         {
-            if (!state.IsRunning && state.LastResult is RateLimitResetUseStatus.Reset or RateLimitResetUseStatus.AlreadyRedeemed)
+            if (!state.IsRunning && state.LastResult == expected)
             {
                 completed.TrySetResult();
             }
@@ -426,12 +683,14 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         await Assert.ThrowsAsync<IOException>(() => consumer.ConsumeAsync("first", first, CancellationToken.None));
 
         var restarted = new RateLimitResetAttemptStore(path, null, clock);
+        Assert.Throws<InvalidOperationException>(() => restarted.GetOrCreate("first", first));
+        clock.Advance(5);
         Assert.Equal(session.IdempotencyKey, restarted.GetOrCreate("first", first));
         Assert.Throws<InvalidOperationException>(() => restarted.GetOrCreate("second", sibling));
         Assert.Throws<InvalidOperationException>(() => restarted.GetOrCreate(null, new ResetContext(account)));
         Assert.NotEmpty(restarted.GetOrCreate(null, other));
         restarted.Complete(null);
-        clock.Advance(58);
+        clock.Advance(53);
         Assert.Throws<InvalidOperationException>(() => restarted.GetOrCreate("second", sibling));
         Assert.NotEmpty(restarted.GetOrCreate(null, new ResetContext(account)));
         restarted.Complete(null);

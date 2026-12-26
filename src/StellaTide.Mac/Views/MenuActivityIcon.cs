@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using StellaTide.Application;
 using StellaTide.Mac.Infrastructure.AppKit;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
@@ -28,9 +27,6 @@ internal sealed class MenuActivityIcon : IDisposable
     private bool _motion;
     private bool _disposed;
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void Observer(nint self, nint command, nint key, nint source, nint changes, nint context);
-
     internal MenuActivityIcon(nint button)
     {
         _button = button;
@@ -40,7 +36,7 @@ internal sealed class MenuActivityIcon : IDisposable
         {
             NativeClass.Bind<NativeClass.ActionMethod>(c, "drawFrame:", (_, _, _) => Render(tick: true), "v@:@");
             NativeClass.Bind<NativeClass.ActionMethod>(c, "displayOptions:", (_, _, _) => Render(), "v@:@");
-            NativeClass.Bind<Observer>(c, "observeValueForKeyPath:ofObject:change:context:",
+            NativeClass.Bind<NativeClass.Observer>(c, "observeValueForKeyPath:ofObject:change:context:",
                 (_, _, _, _, _, _) => Render(), "v@:@@@^v");
         });
         _target = Get(cls, "new");

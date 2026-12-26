@@ -9,6 +9,7 @@ internal static class DiagnosticCli
 {
     public static int Main(string[] args)
     {
+        if (args is ["app-server"]) return WindowsResetConnectionRaceTests.RunSyntheticServer();
         if (args is not ["--diagnostic-cli"]) return 1;
 
         Console.InputEncoding = Encoding.UTF8;

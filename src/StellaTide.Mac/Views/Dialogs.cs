@@ -1,3 +1,4 @@
+using StellaTide.Infrastructure.Settings;
 using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.MacCheck;
@@ -8,11 +9,21 @@ namespace StellaTide.Mac.Views;
 
 internal static class Dialogs
 {
+    internal static ThemePreference Theme { get; set; }
+
+    private static nint NewAlert()
+    {
+        var alert = Get(New("NSAlert"), "autorelease");
+        if (MacGeneralPreferences.AppearanceName(Theme) is { } name)
+            Send(Get(alert, "window"), "setAppearance:", Get(Class("NSAppearance"), "appearanceNamed:", Str(name)));
+        return alert;
+    }
+
     internal static bool ConfirmReset(ResetPrompt prompt) => Get(ResetAlert(prompt), "runModal") == 1001;
 
     internal static nint ResetAlert(ResetPrompt prompt)
     {
-        var alert = Get(New("NSAlert"), "autorelease");
+        var alert = NewAlert();
         Send(alert, "setMessageText:", Str(prompt.Title));
         Send(alert, "setInformativeText:", Str(prompt.Explanation));
         // Return cancels. Never let Escape or a default key spend a reset.
@@ -25,7 +36,7 @@ internal static class Dialogs
 
     internal static int Alert(string title, string message, params string[] choices)
     {
-        nint alert = Get(New("NSAlert"), "autorelease");
+        nint alert = NewAlert();
         Send(alert, "setMessageText:", Str(title));
         Send(alert, "setInformativeText:", Str(message));
         foreach (var choice in choices) Get(alert, "addButtonWithTitle:", Str(choice));
@@ -66,7 +77,7 @@ internal static class Dialogs
 
     internal static (nint Alert, nint Menu) GitHubTokenPrompt(bool replacing)
     {
-        var alert = Get(New("NSAlert"), "autorelease");
+        var alert = NewAlert();
         var name = Str(Strings.Get("Update_TokenName"));
         Send(alert, "setMessageText:", replacing ? Str(Strings.Get("Update_ReplaceTokenTitle")) : name);
         Send(alert, "setInformativeText:", Str(Text(

@@ -54,8 +54,14 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
     {
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        _processTask ??= ProcessClientsAsync(_lifetime.Token);
-        _listenTask ??= ListenAsync(_lifetime.Token);
+        if (_listenTask is null)
+        {
+            // Open the first instance before starting any worker. A busy or
+            // inaccessible pipe must fail this enable request, not the next exit.
+            var first = CreateServer();
+            _processTask = ProcessClientsAsync(_lifetime.Token);
+            _listenTask = ListenAsync(first, _lifetime.Token);
+        }
         if (_stateDirectory is not null)
         {
             _recoveryTask ??= RecoverStateAsync(_lifetime.Token);
@@ -144,26 +150,26 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         }
     }
 
-    private async Task ListenAsync(CancellationToken cancellationToken)
+    private async Task ListenAsync(NamedPipeServerStream? pipe, CancellationToken cancellationToken)
     {
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                var pipe = CreateServer();
                 try
                 {
+                    pipe ??= CreateServer();
                     await WaitForClientAsync(pipe, cancellationToken).ConfigureAwait(false);
+                    if (!_acceptedClients.Writer.TryWrite(pipe)) break;
+                    pipe = null; // The ordered reader owns this instance now.
                 }
-                catch
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    pipe.Dispose();
-                    throw;
-                }
-
-                if (!_acceptedClients.Writer.TryWrite(pipe))
-                {
-                    pipe.Dispose();
+                    // An accepted client can temporarily occupy the last pipe
+                    // instance. Let the reader drain it before listening again.
+                    pipe?.Dispose();
+                    pipe = null;
+                    await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -172,6 +178,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         }
         finally
         {
+            pipe?.Dispose();
             _acceptedClients.Writer.TryComplete();
         }
     }
@@ -237,7 +244,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                     catch (OperationCanceledException) when (readTimeout.IsCancellationRequested)
                     {
                     }
-                    catch (IOException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // One disconnected hook must not terminate delivery for all future hooks.
                     }
@@ -246,13 +253,6 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-        }
-        finally
-        {
-            while (_acceptedClients.Reader.TryRead(out var pipe))
-            {
-                pipe.Dispose();
-            }
         }
     }
 
@@ -436,21 +436,17 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         }
 
         await _lifetime.CancelAsync().ConfigureAwait(false);
-        if (_listenTask is not null)
+        try
         {
-            await _listenTask.ConfigureAwait(false);
+            await Task.WhenAll(_listenTask ?? Task.CompletedTask, _processTask ?? Task.CompletedTask,
+                _recoveryTask ?? Task.CompletedTask).ConfigureAwait(false);
         }
-
-        if (_processTask is not null)
+        finally
         {
-            await _processTask.ConfigureAwait(false);
+            // Cancellation can stop the consumer just before the listener
+            // queues its last client. Drain only after both tasks have exited.
+            while (_acceptedClients.Reader.TryRead(out var pipe)) pipe.Dispose();
+            _lifetime.Dispose();
         }
-
-        if (_recoveryTask is not null)
-        {
-            await _recoveryTask.ConfigureAwait(false);
-        }
-
-        _lifetime.Dispose();
     }
 }

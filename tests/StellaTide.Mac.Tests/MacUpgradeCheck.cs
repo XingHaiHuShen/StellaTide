@@ -26,10 +26,18 @@ internal static class MacUpgradeCheck
         var version = Program.VersionNumber;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         MacBundleVerifier.Verify(app, version, deadline.Token);
-        var decline = new IOException("Simulated refusal at the commit point.");
-        var error = await Assert.ThrowsAsync<IOException>(() =>
-            MacRelaunch.OpenAsync(app, version, () => throw decline, deadline.Token));
-        Assert.Same(decline, error);
+        bool matched = false;
+        bool reachedCommit = false;
+        var error = await Assert.ThrowsAsync<MacRelaunchException>(() =>
+            MacRelaunch.OpenAsync(app, version, () => matched = true, deadline.Token, transfer: () =>
+            {
+                // Decline only after a second pass through the AppKit main loop.
+                reachedCommit = true;
+                throw new IOException("Simulated refusal at the commit point.");
+            }));
+        Assert.True(matched);
+        Assert.True(reachedCommit);
+        Assert.Equal(InstallIssue.Identity, error.Issue);
         Console.WriteLine("LaunchServices reached the expected app and version through the live AppKit event loop.");
         return 0;
     }
@@ -45,14 +53,22 @@ internal static class MacUpgradeCheck
         var release = new UpdateRelease(version, "", new FileInfo(zip).Length, Digest(zip),
             new Uri($"https://github.com/XingHaiHuShen/StellaTide/releases/download/mac-v{version}/{Path.GetFileName(zip)}"));
         MacGitHubUpdates.ValidateSource(release);
-        MacUpdateInstaller.VerifyForFinder(zip, release, CancellationToken.None);
-        Assert.Throws<InvalidDataException>(() => MacUpdateInstaller.VerifyForFinder(zip,
-            release with { Sha256 = new string('0', 64) }, CancellationToken.None));
-
         var temp = Directory.CreateTempSubdirectory("stellatide-upgrade-");
         try
         {
             var root = MacBundleVerifierCheck.PhysicalPath(temp.FullName);
+            // Exercise both states on a disposable ZIP without inheriting
+            // extended attributes from or modifying the published artifact.
+            var download = Path.Combine(root, Path.GetFileName(zip));
+            using (var input = File.OpenRead(zip))
+            using (var output = File.Create(download))
+                input.CopyTo(output);
+            Assert.Throws<IOException>(() => MacUpdateInstaller.VerifyForFinder(download, release, CancellationToken.None));
+            DownloadDestination.Quarantine(download);
+            MacUpdateInstaller.VerifyForFinder(download, release, CancellationToken.None);
+            Assert.Throws<InvalidDataException>(() => MacUpdateInstaller.VerifyForFinder(download,
+                release with { Sha256 = new string('0', 64) }, CancellationToken.None));
+
             var app = Path.Combine(root, "StellaTide.app");
             MacUpdateArchive.Extract(zip, release, app, CancellationToken.None);
             MacBundleVerifierCheck.Run(app, version);

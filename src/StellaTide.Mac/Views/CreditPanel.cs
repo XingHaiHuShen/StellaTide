@@ -59,7 +59,8 @@ internal static class CreditPanel
     private static bool Expired(ResetAvailability? resets, DateTimeOffset now) =>
         resets is { Expirations.Count: > 0 } && resets.Expirations[0] <= now;
 
-    internal static CreditLink Link(Rect box, CreditDetails credits, DateTimeOffset now, bool stale, bool enabled)
+    internal static CreditLink Link(Rect box, CreditDetails credits, DateTimeOffset now, bool stale, bool enabled,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         CreditLink Row(string value, string? compact = null) => new(box, Title, value, compact ?? value, enabled);
         if (stale) return Row(Text("上次读数", "Last reading"));
@@ -70,15 +71,15 @@ internal static class CreditPanel
             if (resets.UnknownExpiry > 0 || resets.Expirations.Count == 0) return Row(count);
             var date = resets.Expirations[0].ToLocalTime();
             var today = now.ToLocalTime().Date;
-            string day = (date.Date - today).Days switch
+            string shortDate = (date.Date - today).Days switch
             {
-                0 => Text("今天 ", "today ") + TimeTextFormatter.FormatTime(date),
+                0 => TimeTextFormatter.FormatTime(date, timeFormat),
                 1 => Text("明天", "tomorrow"),
                 _ => CalendarDate(date)
             };
+            string day = date.Date == today ? Text("今天 ", "today ") + shortDate : shortDate;
             string when = resets.Count > 1 ? Text($"最早{day}到期", $"first expires {day}")
                 : Text($"{day}到期", $"expires {day}");
-            string shortDate = date.Date == today ? TimeTextFormatter.FormatTime(date) : day;
             string compact = resets.Count > 1 ? Text($"最早{shortDate}", $"first {shortDate}") : shortDate;
             return new(box, Title, $"{count} · {when}", count, enabled, $"{count} · {compact}");
         }
@@ -99,12 +100,13 @@ internal static class CreditPanel
     private static string CalendarDate(DateTimeOffset local) =>
         local.ToString(Text("M月d日", "MMM d"), CultureInfo.InvariantCulture);
 
-    internal static string DateAndTime(DateTimeOffset instant, DateTimeOffset now)
+    internal static string DateAndTime(DateTimeOffset instant, DateTimeOffset now,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         var local = instant.ToLocalTime();
         string date = local.Year == now.ToLocalTime().Year ? CalendarDate(local)
             : local.ToString(Text("yyyy年M月d日", "MMM d, yyyy"), CultureInfo.InvariantCulture);
-        return $"{date} {TimeTextFormatter.FormatTime(local)}";
+        return $"{date} {TimeTextFormatter.FormatTime(local, timeFormat)}";
     }
 
     internal static PanelLayout Build(CreditDetails credits, QuotaPanel panel, DateTimeOffset now,
@@ -135,7 +137,7 @@ internal static class CreditPanel
                     Strings.FormatForCulture(CultureInfo.CurrentUICulture, "Usage_SpendLimitValue",
                         spend.Used, spend.Limit, spend.RemainingPercent));
                 y = Field(parts, y, Text("消费限制重置", "Spend limit resets"),
-                    spend.ResetsAt <= now ? Pending : DateAndTime(spend.ResetsAt, now));
+                    spend.ResetsAt <= now ? Pending : DateAndTime(spend.ResetsAt, now, panel.TimeFormat));
             }
             y += 9;
         }
@@ -160,8 +162,8 @@ internal static class CreditPanel
             y = Section(parts, y, pending ? Text("可用重置", "Available resets") + " · " + Pending : count,
                 rows, pages.Resets, enabled: !handingOff);
             y = byCount || cards is { Count: > 0 }
-                ? UseRows(parts, y, resets.Count, now, rows, pages.Resets, state!, byCount ? null : cards)
-                : ResetRows(parts, y, resets, now, rows, pages.Resets);
+                ? UseRows(parts, y, resets.Count, now, rows, pages.Resets, state!, byCount ? null : cards, panel.TimeFormat)
+                : ResetRows(parts, y, resets, now, rows, pages.Resets, panel.TimeFormat);
         }
         if (state is not null && ResetText.Status(state, resets, refreshing, pending) is { } status)
         {
@@ -172,7 +174,7 @@ internal static class CreditPanel
         {
             y = Section(parts, y, Text("模型专属限制", "Model limits"),
                 credits.Models.Count, pages.Models, models: true, enabled: !handingOff);
-            y = ModelRows(parts, y, credits.Models, now, pages.Models);
+            y = ModelRows(parts, y, credits.Models, now, pages.Models, panel.TimeFormat);
         }
         parts.Add(new Rule(new(18, y, 316, 1)));
         parts.Add(new Caption(new(18, y + 13, 246, 18), panel.Sync, LabelStyle.Note));
@@ -181,7 +183,7 @@ internal static class CreditPanel
     }
 
     private static int UseRows(List<Part> parts, int y, long count, DateTimeOffset now, int rows, int page,
-        MacResetState state, IReadOnlyList<RateLimitResetCredit>? cards)
+        MacResetState state, IReadOnlyList<RateLimitResetCredit>? cards, TimeFormatPreference timeFormat)
     {
         int bottom = y + Math.Min(CreditPages.PageSize, rows) * 31 + 9;
         int start = page * CreditPages.PageSize;
@@ -197,8 +199,8 @@ internal static class CreditPanel
             var card = cards?[i];
             var choice = state.Choice(card, i + 1);
             string name = card is null ? Text("由 Codex 选卡", "Codex chooses")
-                : card.ExpiresAt is { } end ? Text($"第 {i + 1} 张 · {DateAndTime(end, now)} 到期",
-                    $"#{i + 1} · Expires {DateAndTime(end, now)}")
+                : card.ExpiresAt is { } end ? Text($"第 {i + 1} 张 · {DateAndTime(end, now, timeFormat)} 到期",
+                    $"#{i + 1} · Expires {DateAndTime(end, now, timeFormat)}")
                 : Text($"第 {i + 1} 张 · 长期有效", $"#{i + 1} · Never expires");
             string action = choice?.RetryPending == true ? Text("重试…", "Retry…")
                 : card is null ? Text("使用下一次重置…", "Use next reset…") : Text("使用…", "Use…");
@@ -242,7 +244,7 @@ internal static class CreditPanel
     }
 
     private static int ResetRows(List<Part> parts, int y, ResetAvailability resets, DateTimeOffset now,
-        int rows, int page)
+        int rows, int page, TimeFormatPreference timeFormat)
     {
         if (rows == 0) return y;
         int bottom = y + Math.Min(CreditPages.PageSize, rows) * 27 + 9;
@@ -251,7 +253,7 @@ internal static class CreditPanel
         {
             if (i < resets.Expirations.Count)
                 y = Field(parts, y, Text($"第 {i + 1} 张到期时间", $"Reset {i + 1} expires"),
-                    DateAndTime(resets.Expirations[i], now));
+                    DateAndTime(resets.Expirations[i], now, timeFormat));
             else if (i == resets.Expirations.Count && resets.NonExpiring > 0)
             {
                 int count = resets.NonExpiring;
@@ -273,7 +275,7 @@ internal static class CreditPanel
     }
 
     private static int ModelRows(List<Part> parts, int y, IReadOnlyList<ModelLimit> models, DateTimeOffset now,
-        int page)
+        int page, TimeFormatPreference timeFormat)
     {
         int bottom = y + Math.Min(CreditPages.PageSize, models.Count) * 64;
         int start = page * CreditPages.PageSize;
@@ -292,7 +294,7 @@ internal static class CreditPanel
             };
             string reset = window.ResetsAt is not { } date ? Localize("Usage_ResetUnavailable")
                 : date <= now ? Localize("Usage_ResetAwaitingUpdate")
-                : Strings.FormatForCulture(CultureInfo.CurrentUICulture, "Usage_ResetsAt", DateAndTime(date, now));
+                : Strings.FormatForCulture(CultureInfo.CurrentUICulture, "Usage_ResetsAt", DateAndTime(date, now, timeFormat));
             var row = new QuotaRow($"{name} · {period}", window.RemainingPercent, reset, null);
             parts.Add(new Caption(new(18, y, 198, 20), row.Name, LabelStyle.Detail));
             parts.Add(new Caption(new(218, y, 63, 20), Text("剩余", "Left"), LabelStyle.Note, true));

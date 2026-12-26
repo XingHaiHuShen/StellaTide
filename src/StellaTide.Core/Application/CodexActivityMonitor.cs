@@ -26,7 +26,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly ITimer _expiry;
     private readonly Dictionary<string, TrackedTurn> _turns = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Queue<string>> _recentEnds = new(StringComparer.Ordinal);
+    private readonly ActivityStopHistory _stops = new();
     private readonly Dictionary<string, long> _sessionEnds = new(StringComparer.Ordinal);
     private Task? _reconciliationTask;
     private Task? _localTask;
@@ -34,26 +34,10 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     private bool _completionCheckFailed;
     private bool _readCheckFailed;
     private bool _remindersChanged;
+    private bool _retryReminderSave;
+    private Dictionary<string, RestoreActivity>? _restoreStops;
     private DateTime _startedAt;
     private long _nextOrder;
-
-    // A Stop hook also represents Interrupt. Keep the identity briefly for an exact
-    // result lookup, without counting it as running or reporting success prematurely.
-    private sealed record TrackedTurn(
-        CodexActivitySignal Origin, long Order, CodexTurnStatus Status, bool Observed,
-        bool FromHook, DateTimeOffset? Expires = null, bool Corroborated = false,
-        int Misses = 0, DateTimeOffset? RetryAt = null, long ProgressTicks = 0, long? ApprovalTicks = null,
-        long BatchCompletedTicks = 0, bool QuestionsPending = false, DateTimeOffset? ResultAt = null)
-    {
-        public bool Result => Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed;
-        public bool Pending => Expires is not null;
-        public bool Active => !Result && !Pending && RetryAt is null;
-        // A delayed Stop orders events within its turn, not the next turn's Start.
-        public long TurnOrderTicks => (Pending || Result) && Origin.Kind == CodexActivitySignalKind.TurnStarted &&
-            Origin.TimestampTicks > 0 ? Origin.TimestampTicks : ProgressTicks;
-        public CodexSessionActivity? Display => Pending || RetryAt is not null || Result && !Observed
-            ? null : new(Origin.SessionId, Origin.TurnId!, Status, ResultAt);
-    }
 
     public CodexActivityMonitor(
         ICodexActivitySignalSource source,
@@ -118,7 +102,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
     private IEnumerable<CodexSessionActivity> AdditionalWaits() =>
         _bridge.Interactions.Where(w => w.Wait.HasValue && !_turns.ContainsKey(w.SessionId) &&
-            !Ended(w.SessionId, w.TurnId)).DistinctBy(w => w.SessionId)
+            !_stops.Ended(w.SessionId, w.TurnId)).DistinctBy(w => w.SessionId)
             .Select(w => new CodexSessionActivity(w.SessionId, w.TurnId, w.Wait!.Value));
 
     private CodexTurnStatus? BridgeWait(CodexActivitySignal origin) =>
@@ -128,6 +112,11 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     {
         if (turn.Result || turn.Pending)
         {
+            // Another turn may have reached a prompt before its Start arrived.
+            // A transient wait can take priority without clearing a saved outcome.
+            var other = _bridge.Interactions.FirstOrDefault(w => w.SessionId == turn.Origin.SessionId &&
+                w.TurnId != turn.Origin.TurnId && w.Wait.HasValue && !_stops.Ended(w.SessionId, w.TurnId));
+            if (other is not null) return new(other.SessionId, other.TurnId, other.Wait!.Value);
             return turn.Display;
         }
         var wait = BridgeWait(turn.Origin);
@@ -152,26 +141,11 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         {
             _bridge = await Task.Run(_readBridge, cancellationToken).ConfigureAwait(false);
         }
-        if (_reminderStore is not null && _readStateReader is not null)
+        if (_reminderStore is not null)
         {
-            // Recheck the saved results before exposing them. Codex can mark a
-            // thread read while the widget is closed.
+            RestoreReminders();
             lock (_transitionLock)
             {
-                foreach (var reminder in _reminderStore.Load())
-                {
-                    var origin = new CodexActivitySignal(CodexActivitySignalKind.TurnStopped,
-                        reminder.SessionId, reminder.TurnId, reminder.TimestampTicks, Recovered: true);
-                    RememberEnd(reminder.SessionId, reminder.TurnId);
-                    if (_bridge.WasRead(reminder.SessionId, reminder.TurnId, reminder.Status))
-                    {
-                        _remindersChanged = true;
-                        continue;
-                    }
-                    _turns[reminder.SessionId] = new(origin, ++_nextOrder, reminder.Status,
-                        Observed: false, FromHook: false, ProgressTicks: reminder.TimestampTicks,
-                        ResultAt: new DateTimeOffset(reminder.TimestampTicks, TimeSpan.Zero));
-                }
                 if (_turns.Count > 0 || _remindersChanged)
                 {
                     Wake();
@@ -281,27 +255,6 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
     private void SourceOnSignalReceived(CodexActivitySignal signal) => ApplySignal(signal, fromHook: true);
 
-    // Retain a short history because the pipe and rollout can each deliver
-    // an older result after a new one has already replaced it.
-    private bool Ended(string id, string turnId) =>
-        _recentEnds.TryGetValue(id, out var ended) && ended.Contains(turnId);
-
-    private void RememberEnd(string id, string turnId)
-    {
-        if (!_recentEnds.TryGetValue(id, out var ended))
-        {
-            _recentEnds[id] = ended = new Queue<string>();
-        }
-        if (!ended.Contains(turnId))
-        {
-            ended.Enqueue(turnId);
-            if (ended.Count > 8)
-            {
-                ended.Dequeue();
-            }
-        }
-    }
-
     private void ApplySignal(CodexActivitySignal signal, bool fromHook)
     {
         lock (_transitionLock)
@@ -312,6 +265,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             }
 
             var id = signal.SessionId;
+            var live = signal.IsLive(fromHook, _startedAt);
             _turns.TryGetValue(id, out var current);
             if (signal.Kind == CodexActivitySignalKind.ToolBatchCompleted)
             {
@@ -335,85 +289,49 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             {
                 _sessionEnds[id] = Math.Max(_sessionEnds.GetValueOrDefault(id), signal.TimestampTicks);
             }
-            if (signal.Kind == CodexActivitySignalKind.SessionEnded && current is null &&
-                (!signal.Recovered || signal.TimestampTicks >= _startedAt.Ticks))
+            if (signal.Kind == CodexActivitySignalKind.SessionEnded && live &&
+                (current is null || current.Result || current.Pending))
             {
                 foreach (var wait in _bridge.Interactions.Where(w => w.SessionId == id && w.Wait.HasValue))
                 {
-                    RememberEnd(id, wait.TurnId);
+                    _stops.Remember(id, wait.TurnId);
                 }
                 PublishChanges();
                 return;
             }
             if (signal.Kind == CodexActivitySignalKind.TurnStopped && signal.TurnId is not null &&
-                (current is null || (current.Result || current.Pending) && signal.TimestampTicks > current.ProgressTicks))
+                (current is null || current.Result || current.Pending))
             {
-                if (Ended(id, signal.TurnId))
+                if (_stops.Ended(id, signal.TurnId)) return;
+                _stops.Remember(id, signal.TurnId);
+                if (!live) RememberStopForRestore(signal);
+                // A live stop may be a short turn between polls. Only a saved
+                // result can be retired by work that predates monitoring.
+                if (live || current is { Result: true, Origin.Recovered: true })
                 {
-                    return;
+                    ScheduleUnmatchedStop(signal, live);
                 }
-                RememberEnd(id, signal.TurnId);
-                // The bridge can replace a complete start/stop pair while the widget
-                // is closed. Its newer end supersedes a saved reminder without
-                // manufacturing a notification for work we did not observe.
-                if (signal.Recovered && signal.TimestampTicks < _startedAt.Ticks &&
-                    current is { Result: true, Origin: { Recovered: true, Kind: CodexActivitySignalKind.TurnStopped } })
-                {
-                    SetTurn(id, null);
-                    Wake();
-                    return;
-                }
-                if (_completionReader is null || signal.TimestampTicks < _startedAt.Ticks ||
-                    signal.TimestampTicks <= _sessionEnds.GetValueOrDefault(id))
-                {
-                    PublishChanges();
-                    return;
-                }
-                // A short turn may finish before the first log poll. Confirm this
-                // live stop without ever publishing a running or historical dot.
-                current = new(signal, ++_nextOrder, CodexTurnStatus.Unknown, true, fromHook,
-                    ProgressTicks: signal.TimestampTicks);
+                PublishChanges();
+                return;
             }
             if (signal.Kind is CodexActivitySignalKind.TurnStarted or CodexActivitySignalKind.PermissionRequested
                 or CodexActivitySignalKind.ToolCompleted && signal.TurnId is not null)
             {
-                if (Ended(id, signal.TurnId) ||
+                if (_stops.Ended(id, signal.TurnId) ||
                     signal.TimestampTicks > 0 && signal.TimestampTicks <= _sessionEnds.GetValueOrDefault(id))
                 {
                     return;
                 }
-                var live = !signal.Recovered || fromHook && signal.TimestampTicks >= _startedAt.Ticks;
                 var requesting = signal.Kind == CodexActivitySignalKind.PermissionRequested;
+                if (requesting && signal.TimestampTicks > 0 && _bridge.Interactions.Any(w =>
+                    w.SessionId == id && w.TurnId == signal.TurnId && !w.Approval &&
+                    w.ApprovalSettledTicks > signal.TimestampTicks))
+                {
+                    return;
+                }
                 if (current?.Origin.TurnId == signal.TurnId)
                 {
-                    // Preserve the bridge's exact timestamp for compare-before-write recovery.
-                    var useHook = fromHook && signal.Kind == CodexActivitySignalKind.TurnStarted && (!current.FromHook ||
-                        current.Origin.Kind != CodexActivitySignalKind.TurnStarted ||
-                        signal.TimestampTicks > current.Origin.TimestampTicks);
-                    if (!current.Pending && !current.Result && (useHook || live || signal.QuestionsPending.HasValue))
-                    {
-                        // Permission hooks have no tool ID. A parallel tool's
-                        // completion says nothing about a pending approval.
-                        var approval = current.ApprovalTicks;
-                        if (requesting && (signal.TimestampTicks > current.BatchCompletedTicks || signal.TimestampTicks == 0))
-                        {
-                            approval = Math.Max(approval ?? 0, signal.TimestampTicks);
-                        }
-                        SetTurn(id, current with
-                        {
-                            Origin = useHook ? signal : current.Origin,
-                            FromHook = current.FromHook || useHook,
-                            Status = approval is not null ? CodexTurnStatus.WaitingForApproval :
-                                live ? CodexTurnStatus.Running : current.Status,
-                            ApprovalTicks = approval,
-                            QuestionsPending = signal.QuestionsPending ?? current.QuestionsPending,
-                            Observed = current.Observed || live,
-                            Corroborated = current.Corroborated || !fromHook,
-                            ProgressTicks = Math.Max(signal.TimestampTicks, current.ProgressTicks),
-                            Misses = 0,
-                            RetryAt = null
-                        });
-                    }
+                    SetTurn(id, current.AfterProgress(signal, fromHook, live));
                     return;
                 }
                 if (current is not null && signal.TimestampTicks > 0 && signal.TimestampTicks < current.TurnOrderTicks)
@@ -423,8 +341,9 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 if (current?.Active == true)
                 {
                     DiagnosticMessage?.Invoke(this, "Recovered stale Codex activity state for one session.");
-                    RememberEnd(id, current.Origin.TurnId!);
+                    _stops.Remember(id, current.Origin.TurnId!);
                 }
+                _stops.CancelChecks(id);
                 SetTurn(id, new(signal, ++_nextOrder,
                     requesting ? CodexTurnStatus.WaitingForApproval :
                         live ? CodexTurnStatus.Running : CodexTurnStatus.Unknown, live, fromHook,
@@ -441,19 +360,10 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                  signal.Kind == CodexActivitySignalKind.SessionEnded &&
                  (signal.TimestampTicks == 0 || signal.TimestampTicks >= current.ProgressTicks)))
             {
-                RememberEnd(id, current.Origin.TurnId!);
+                _stops.Remember(id, current.Origin.TurnId!);
                 if (_completionReader is not null)
                 {
-                    SetTurn(id, current with
-                    {
-                        Status = CodexTurnStatus.Unknown,
-                        Observed = current.Observed || !signal.Recovered || signal.TimestampTicks >= _startedAt.Ticks,
-                        Expires = _clock.GetUtcNow() + StopConfirmationWindow,
-                        ProgressTicks = Math.Max(current.ProgressTicks, signal.TimestampTicks),
-                        ApprovalTicks = null,
-                        QuestionsPending = false,
-                        RetryAt = null
-                    });
+                    SetTurn(id, current.AwaitResult(signal, live, _clock.GetUtcNow() + StopConfirmationWindow));
                     Wake();
                 }
                 else
@@ -471,6 +381,37 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
     }
 
+    private void ScheduleUnmatchedStop(CodexActivitySignal signal, bool live)
+    {
+        var id = signal.SessionId;
+        var previous = _turns.GetValueOrDefault(id);
+        var priorTicks = previous?.StopCutoffTicks ?? 0;
+        if (_completionReader is null || signal.TimestampTicks <= priorTicks ||
+            signal.TimestampTicks <= _sessionEnds.GetValueOrDefault(id) ||
+            live && signal.TimestampTicks < _startedAt.Ticks)
+        {
+            return;
+        }
+        var check = new TrackedTurn(signal, ++_nextOrder, CodexTurnStatus.Unknown, live, FromHook: false,
+            Expires: _clock.GetUtcNow() + StopConfirmationWindow, ProgressTicks: signal.TimestampTicks);
+        _stops.Track(check, priorTicks);
+        ScheduleExpiry();
+        Wake();
+    }
+
+    private void ResolveUnmatchedStop(TrackedTurn check, CodexTurnObservation observation)
+    {
+        var id = check.Origin.SessionId;
+        var now = _clock.GetUtcNow();
+        if (_stops.ConfirmEnd(check, observation, _turns.GetValueOrDefault(id), now) is not { } end) return;
+        RememberConfirmedEnd(id, end);
+        var show = check.Observed && !observation.Superseded &&
+            end / TimeSpan.TicksPerSecond >= _startedAt.Ticks / TimeSpan.TicksPerSecond &&
+            observation.Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
+            !_bridge.WasRead(id, check.Origin.TurnId!, observation.Status);
+        SetTurn(id, show ? check.AsResult(observation, now) : null);
+    }
+
     // All state changes and event delivery are ordered by _transitionLock.
     private void SetTurn(string id, TrackedTurn? turn)
     {
@@ -479,6 +420,10 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         {
             return;
         }
+
+        // A live turn can finish and be read before the startup file unlocks.
+        if (_restoreStops is not null && turn is { Observed: true, Origin.Kind: not CodexActivitySignalKind.TurnStopped })
+            _restoreStops[id] = new(ObservedStart: true);
 
         if (turn is null)
         {
@@ -525,7 +470,8 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
     private void ScheduleExpiry()
     {
-        var next = _turns.Values.Min(t => t.Expires);
+        var next = _turns.Values.Select(t => t.Expires)
+            .Concat(_stops.Pending.Select(s => s.Expires)).Min();
         var delay = next - _clock.GetUtcNow();
         _expiry.Change(delay.HasValue ? TimeSpan.FromTicks(Math.Max(0, delay.Value.Ticks)) : Timeout.InfiniteTimeSpan,
             Timeout.InfiniteTimeSpan);
@@ -540,6 +486,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 return;
             }
             var now = _clock.GetUtcNow();
+            _stops.Expire(now);
             foreach (var pair in _turns.Where(p => p.Value.Expires <= now).ToArray())
             {
                 SetTurn(pair.Key, null);
@@ -564,7 +511,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             while (!cancellationToken.IsCancellationRequested)
             {
                 bool pending;
-                lock (_transitionLock) { pending = _turns.Values.Any(t => t.Pending); }
+                lock (_transitionLock) { pending = _stops.HasPending || _turns.Values.Any(t => t.Pending); }
                 var delay = nextCheck - _clock.GetUtcNow();
                 if (delay > TimeSpan.Zero)
                 {
@@ -601,13 +548,15 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         await _reconciliationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // Use the normal poll for retries. Urgent stop checks can run every 400 ms.
+            if (!urgentOnly && _restoreStops is not null) RestoreReminders();
             TrackedTurn[] turns;
             TrackedTurn[] resultsToCheck;
             lock (_transitionLock)
             {
                 var now = _clock.GetUtcNow();
                 turns = _turns.Values.Where(t => t.Pending || t.Active && (!urgentOnly || !t.Observed)
-                    || t.RetryAt <= now).ToArray();
+                    || t.RetryAt <= now).Concat(_stops.Pending).ToArray();
                 resultsToCheck = _readStateReader is null ? [] :
                     _turns.Values.Where(t => t.Result && (!urgentOnly || !t.Observed)).ToArray();
             }
@@ -627,7 +576,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
         finally
         {
-            SaveReminders();
+            SaveReminders(urgentOnly);
             _reconciliationGate.Release();
         }
     }
@@ -680,13 +629,88 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
     }
 
-    // Writes are serialized by the reconciliation gate, never under the signal lock.
-    private void SaveReminders()
+    // Only needed while the startup file is inaccessible. A new live turn
+    // supersedes an old result. A Stop alone needs evidence of a later end.
+    private readonly record struct RestoreActivity(
+        CodexActivitySignal? Stop = null, long ConfirmedEndTicks = 0, bool ObservedStart = false);
+
+    private void RememberStopForRestore(CodexActivitySignal signal)
     {
+        if (_restoreStops is null) return;
+        var prior = _restoreStops.GetValueOrDefault(signal.SessionId);
+        if (!prior.ObservedStart && (prior.Stop is null || signal.TimestampTicks > prior.Stop.TimestampTicks))
+            _restoreStops[signal.SessionId] = prior with { Stop = signal };
+    }
+
+    private void RememberConfirmedEnd(string id, long confirmedTicks)
+    {
+        if (_restoreStops is null) return;
+        var prior = _restoreStops.GetValueOrDefault(id);
+        if (confirmedTicks > prior.ConfirmedEndTicks)
+            _restoreStops[id] = prior with { ConfirmedEndTicks = confirmedTicks };
+    }
+
+    // A locked file can reverse startup order. Ignore the same historical
+    // starts as a normal load, unless a live check or a wait corroborated one.
+    private bool IsStaleReplay(TrackedTurn turn, ActivityReminder reminder) =>
+        turn is { Observed: false, ApprovalTicks: null, QuestionsPending: false,
+            Origin.Recovered: true, Origin.Kind: CodexActivitySignalKind.TurnStarted } &&
+        (turn.Origin.TurnId == reminder.TurnId || turn.TurnOrderTicks > 0 && turn.TurnOrderTicks < reminder.TimestampTicks) &&
+        BridgeWait(turn.Origin) is null;
+
+    private void RestoreReminders()
+    {
+        var snapshot = _reminderStore!.ReadSnapshot();
+        lock (_transitionLock)
+        {
+            if (snapshot.Status is ReminderReadStatus.Unavailable or ReminderReadStatus.Rejected)
+            {
+                _restoreStops ??= new(StringComparer.Ordinal);
+                return;
+            }
+
+            var pending = _restoreStops;
+            _restoreStops = null;
+            foreach (var reminder in snapshot.Reminders)
+            {
+                var id = reminder.SessionId;
+                var activity = pending?.GetValueOrDefault(id) ?? default;
+                if (_turns.TryGetValue(id, out var replay) && IsStaleReplay(replay, reminder)) _turns.Remove(id);
+                if (_turns.TryGetValue(id, out var current) || activity.ObservedStart ||
+                    activity.ConfirmedEndTicks > reminder.TimestampTicks ||
+                    _bridge.WasRead(id, reminder.TurnId, reminder.Status))
+                {
+                    if (current?.Origin.TurnId != reminder.TurnId) _stops.Remember(id, reminder.TurnId);
+                    _remindersChanged = true;
+                    continue;
+                }
+
+                // Recheck read state before showing a restored result, even after
+                // a delayed load. A replay of its own Stop is not a receipt.
+                _stops.Remember(id, reminder.TurnId);
+                var origin = new CodexActivitySignal(CodexActivitySignalKind.TurnStopped,
+                    id, reminder.TurnId, reminder.TimestampTicks, Recovered: true);
+                _turns[id] = new(origin, ++_nextOrder, reminder.Status, Observed: false, FromHook: false,
+                    ProgressTicks: reminder.TimestampTicks,
+                    ResultAt: new DateTimeOffset(reminder.TimestampTicks, TimeSpan.Zero));
+                if (_disposed == 0 && _completionReader is not null && activity.Stop is { } stop &&
+                    stop.TurnId != reminder.TurnId && stop.TimestampTicks > reminder.TimestampTicks)
+                {
+                    ScheduleUnmatchedStop(stop, live: false);
+                }
+            }
+            if (pending is not null && _disposed == 0) PublishChanges();
+        }
+    }
+
+    // File access is serialized by the reconciliation gate, never under the signal lock.
+    private void SaveReminders(bool urgentOnly = false)
+    {
+        if (_reminderStore is null || _restoreStops is not null || urgentOnly && _retryReminderSave) return;
         ActivityReminder[] reminders;
         lock (_transitionLock)
         {
-            if (!_remindersChanged || _reminderStore is null)
+            if (!_remindersChanged && !_retryReminderSave)
             {
                 return;
             }
@@ -696,7 +720,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                     t.ResultAt?.UtcTicks ?? t.ProgressTicks))
                 .ToArray();
         }
-        _reminderStore.Save(reminders);
+        _retryReminderSave = !_reminderStore.TrySave(reminders);
     }
 
     private async Task<string?> CheckTurnAsync(TrackedTurn turn, CancellationToken cancellationToken)
@@ -726,80 +750,34 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
         lock (_transitionLock)
         {
-            if (_disposed != 0 || !ReferenceEquals(_turns.GetValueOrDefault(start.SessionId), turn))
+            if (_disposed != 0) return null;
+            if (start.Kind == CodexActivitySignalKind.TurnStopped)
+            {
+                ResolveUnmatchedStop(turn, observation);
+                return failure;
+            }
+            if (!ReferenceEquals(_turns.GetValueOrDefault(start.SessionId), turn))
             {
                 return null;
             }
 
-            var status = observation.Status;
-            // An approval pauses a live turn. A separate app-server can report
-            // inProgress or notLoaded during the entire wait.
-            if (turn.ApprovalTicks is not null && status is
-                CodexTurnStatus.Running or CodexTurnStatus.Unknown or CodexTurnStatus.NotLoaded)
+            var now = _clock.GetUtcNow();
+            if (turn.Expires <= now)
             {
-                return failure;
-            }
-            if (status == CodexTurnStatus.NotLoaded)
-            {
-                // Ephemeral sessions can leave a lone start and no local history.
-                // Back off instead of declaring completion. A fresh event revives it.
-                if (!turn.Pending && !turn.Corroborated)
-                {
-                    var misses = turn.Misses + 1;
-                    SetTurn(start.SessionId, turn with
-                    {
-                        Status = CodexTurnStatus.Unknown,
-                        Misses = misses,
-                        RetryAt = !turn.Observed || misses >= 3 ? _clock.GetUtcNow().AddMinutes(1) : null
-                    });
-                }
+                SetTurn(start.SessionId, null);
                 return null;
             }
-
-            // Replayed hooks can also carry live events. Only retire an unobserved start,
-            // rechecking Bridge here because a wait can change without replacing the turn.
-            var superseded = observation.Superseded && turn.FromHook && !turn.Observed && !turn.Pending &&
-                start is { Recovered: true, Kind: CodexActivitySignalKind.TurnStarted } &&
-                !turn.QuestionsPending && BridgeWait(start) is null;
-            if (status == CodexTurnStatus.Running || status == CodexTurnStatus.Unknown && !superseded)
+            var next = turn.AfterObservation(observation, now, failure is not null,
+                BridgeWait(start) is not null);
+            if (next is { Result: false })
             {
-                // Missing history is inconclusive. A positive live result repairs an
-                // uncertain start, but cannot undo a later explicit Stop.
-                if (!turn.Pending && (status == CodexTurnStatus.Running || failure is not null || turn.Misses > 0))
-                {
-                    SetTurn(start.SessionId, turn with
-                    {
-                        Status = status,
-                        Observed = turn.Observed || status == CodexTurnStatus.Running,
-                        Corroborated = turn.Corroborated || status == CodexTurnStatus.Running,
-                        Misses = 0,
-                        RetryAt = null
-                    });
-                }
+                SetTurn(start.SessionId, next);
                 return failure;
             }
 
-            RememberEnd(start.SessionId, start.TurnId!);
-            var show = turn.Observed && turn.RetryAt is null &&
-                status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
-                !_bridge.WasRead(start.SessionId, start.TurnId!, status);
-            // Codex reports whole seconds. Keep the finer Stop timestamp only for
-            // that same second. Without Stop, progress may be the start of a long turn.
-            var resultAt = observation.CompletedAt;
-            if (turn.Pending && resultAt is { } end &&
-                turn.ProgressTicks - end.UtcTicks is >= 0 and < TimeSpan.TicksPerSecond)
-            {
-                resultAt = new DateTimeOffset(turn.ProgressTicks, TimeSpan.Zero);
-            }
-            SetTurn(start.SessionId, show ? turn with
-            {
-                Status = status,
-                ResultAt = resultAt,
-                Expires = null,
-                ApprovalTicks = null,
-                QuestionsPending = false,
-                ProgressTicks = turn.ProgressTicks > 0 ? turn.ProgressTicks : _clock.GetUtcNow().UtcTicks
-            } : null);
+            _stops.Remember(start.SessionId, start.TurnId!);
+            SetTurn(start.SessionId, next is not null && !_bridge.WasRead(start.SessionId, start.TurnId!, next.Status)
+                ? next : null);
         }
 
         if (turn.FromHook && start.Kind == CodexActivitySignalKind.TurnStarted)
@@ -823,6 +801,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             .ConfigureAwait(false);
         await _expiry.DisposeAsync().ConfigureAwait(false);
         await _reconciliationGate.WaitAsync().ConfigureAwait(false);
+        if (_restoreStops is not null) RestoreReminders();
         SaveReminders();
         _reconciliationGate.Release();
         await _source.DisposeAsync().ConfigureAwait(false);

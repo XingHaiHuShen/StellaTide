@@ -2,7 +2,7 @@ namespace StellaTide.Infrastructure.Settings;
 
 public enum LanguagePreference
 {
-    System,
-    English,
-    SimplifiedChinese
+    System = 0,
+    English = 1,
+    SimplifiedChinese = 2
 }

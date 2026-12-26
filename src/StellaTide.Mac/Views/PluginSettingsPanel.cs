@@ -27,7 +27,7 @@ internal static class PluginSettingsPanel
         return parts;
     }
 
-    internal static PanelLayout Build(PluginCatalog catalog, bool handingOff)
+    internal static PanelLayout Build(PluginCatalog catalog, bool handingOff, MacActivityState? activity = null)
     {
         var parts = Header(usage: false, handingOff);
         int y = 100;
@@ -36,6 +36,13 @@ internal static class PluginSettingsPanel
             parts.Add(new PluginSwitch(new(18, y, 316, 26), option.Id, Localize(option.TitleResourceKey),
                 catalog.Selection.IsEnabled(option.Id), !handingOff));
             y += 30;
+        }
+        if (catalog.SessionActivity is { } monitoring)
+        {
+            parts.Add(new Rule(new(18, y + 4, 316, 1)));
+            ActivitySetupPanel.AddEntry(parts, y + 12, activity ?? new(monitoring.Enabled), handingOff);
+            parts.Add(new Rule(new(18, y + 50, 316, 1)));
+            y += 60;
         }
         parts.Add(new Caption(new(18, y, 316, 48),
             Text("概览显示额度和重置时间。关闭后，菜单栏额度、错误提示和会话仍会显示。",
@@ -52,7 +59,8 @@ internal static class PluginSettingsPanel
         return new(y + 198, parts);
     }
 
-    internal static PanelLayout Usage(MacResetState state, bool handingOff)
+    internal static PanelLayout Usage(MacResetState state, bool handingOff,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         var parts = Header(usage: true, handingOff);
         var automatic = state.Automatic;
@@ -114,7 +122,7 @@ internal static class PluginSettingsPanel
                 var local = next.ToLocalTime();
                 var date = local.ToString(Text("yyyy年M月d日", "MMM d, yyyy"), CultureInfo.InvariantCulture);
                 var action = retry ? Text("下次自动重试", "Next automatic retry") : Text("下次检查", "Next check");
-                Message($"{action} · {date} {TimeTextFormatter.FormatTimeWithSeconds(local)}");
+                Message($"{action} · {date} {TimeTextFormatter.FormatTimeWithSeconds(local, timeFormat)}");
             }
         }
         else if (enabled && !state.Pending)

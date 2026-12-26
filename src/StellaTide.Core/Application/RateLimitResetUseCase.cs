@@ -2,6 +2,8 @@ using StellaTide.Domain;
 
 namespace StellaTide.Application;
 
+internal sealed class ResetCreditUnavailableException : Exception;
+
 public sealed class RateLimitResetUseCase
 {
     private readonly IRateLimitResetConsumer _consumer;
@@ -12,9 +14,22 @@ public sealed class RateLimitResetUseCase
     internal event Action? AvailabilityChanged;
     internal event Action<string?, ResetContext>? CreditRedeemed;
     internal bool IsBusy => Volatile.Read(ref _busy) != 0;
-    internal IReadOnlyList<ResetWindow> RestoreWindows() => _consumer.RestoreWindows();
+
+    internal IReadOnlyList<ResetWindow>? RestoreWindows(UsageRateLimits? reading)
+    {
+        try { return _consumer.RestoreWindows(reading); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            // An unreadable journal must not stop startup or look like an empty one.
+            return null;
+        }
+    }
+
     internal bool CanSchedule(string account, string creditId, DateTimeOffset expiry) =>
         _consumer.CanSchedule(account, creditId, expiry);
+    internal bool TrySaveResetGuards(string? account = null, IReadOnlyList<RateLimitResetCredit>? credits = null) =>
+        _consumer.TrySaveResetGuards(account, credits);
 
     public RateLimitResetUseCase(
         IRateLimitResetConsumer consumer,
@@ -67,6 +82,9 @@ public sealed class RateLimitResetUseCase
                 }
             }
             VerifyBeforeSend();
+            var offered = context.SelectedCredit;
+            if (offered is null && creditId is not null && !context.AutomaticExpiry.HasValue)
+                offered = _usageMonitor.CurrentResetLimits?.ResetCredits?.Credits?.FirstOrDefault(c => c.Id == creditId);
             if (confirm is not null && !await confirm(cancellationToken).ConfigureAwait(false))
             {
                 return null;
@@ -87,20 +105,23 @@ public sealed class RateLimitResetUseCase
                 {
                     if (fresh is null || fresh.ResetLimits.AccountKey != account)
                         return new RateLimitResetUseResult(RateLimitResetUseStatus.AccountUnverified);
-                    if (fresh.ResetLimits.ResetCredits is not { AvailableCount: > 0 } credits ||
-                        (creditId is not null && credits.Credits?.Any(credit =>
-                            credit.Id == creditId && string.Equals(credit.Status, "available", StringComparison.OrdinalIgnoreCase) &&
-                            credit.GrantedAt <= fresh.FetchedAt && (credit.ExpiresAt is null || credit.ExpiresAt > fresh.FetchedAt) &&
-                            (context.SelectedCredit is null || credit == context.SelectedCredit)) != true) ||
-                        (fresh.ResetSource is not null && creditId is null && credits.Credits is not null && !context.RetryPending))
+                    if (!TryConfirmCard(fresh, creditId, offered, context.RetryPending, out var selected))
                         return new RateLimitResetUseResult(RateLimitResetUseStatus.NoCredit);
-                    context = context with { ManualAt = fresh.FetchedAt, ManualCredits = credits.Credits };
+                    context = context with
+                    {
+                        ManualAt = fresh.FetchedAt, ManualCredits = fresh.ResetLimits.ResetCredits?.Credits,
+                        SelectedCredit = selected
+                    };
                 }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(_requestTimeout);
                 void CheckWrite()
                 {
                     VerifyBeforeSend();
+                    // A newer reading can invalidate the preflight while the request
+                    // key is saved, even if the account itself did not change.
+                    if (context.ManualAt.HasValue && !ReferenceEquals(fresh?.ResetLimits, _usageMonitor.CurrentResetLimits))
+                        throw new ResetCreditUnavailableException();
                     context.BeforeSend?.Invoke();
                 }
                 outcome = await _consumer.ConsumeAsync(creditId, context with { Session = session, BeforeSend = CheckWrite },
@@ -123,6 +144,10 @@ public sealed class RateLimitResetUseCase
                     $"Unknown rate-limit reset outcome: {outcome}.")
             });
         }
+        catch (ResetCreditUnavailableException)
+        {
+            return new RateLimitResetUseResult(RateLimitResetUseStatus.NoCredit);
+        }
         catch (ResetAccountChangedException)
         {
             return new RateLimitResetUseResult(RateLimitResetUseStatus.AccountUnverified);
@@ -142,5 +167,20 @@ public sealed class RateLimitResetUseCase
             Volatile.Write(ref _busy, 0);
             AvailabilityChanged?.Invoke();
         }
+    }
+
+    private static bool TryConfirmCard(UsageSnapshot fresh, string? creditId, RateLimitResetCredit? offered,
+        bool retryPending, out RateLimitResetCredit? selected)
+    {
+        selected = null;
+        if (fresh.ResetLimits.ResetCredits is not { AvailableCount: > 0 } credits) return false;
+        // Repeating a pending count-only request uses its original key even
+        // if a later response has started listing individual cards.
+        if (creditId is null) return offered is null && (fresh.CanUseNextReset || retryPending);
+
+        selected = credits.Credits?.FirstOrDefault(card => card.Id == creditId);
+        return selected is not null && string.Equals(selected.Status, "available", StringComparison.OrdinalIgnoreCase) &&
+            selected.GrantedAt <= fresh.FetchedAt && !(selected.ExpiresAt <= fresh.FetchedAt) &&
+            (offered is null || selected == offered);
     }
 }

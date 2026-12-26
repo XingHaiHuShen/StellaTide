@@ -14,7 +14,8 @@ public enum CodexTurnStatus
 
 public readonly record struct CodexTurnObservation(CodexTurnStatus Status, DateTimeOffset? CompletedAt = null)
 {
-    // A later turn can retire a recovered start without proving how the old turn ended.
+    // A strictly later start in the same history distinguishes an old Stop
+    // from a new result. It alone cannot disprove a live turn or a wait.
     internal bool Superseded { get; init; }
 }
 

@@ -18,9 +18,6 @@ internal sealed class NativeCreditsChecks
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
     private static extern double PointSize(nint font, nint selector);
 
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern Pair CellSize(nint cell, nint selector, Rect bounds);
-
     private Command? _action;
 
     internal void RecordAction(nint self, nint command, nint sender) => _action = (Command)(int)Get(sender, "tag");
@@ -33,7 +30,7 @@ internal sealed class NativeCreditsChecks
         {
             foreach (var locale in new[] { "en-US", "zh-CN" })
             {
-                Strings.Current.SetCulture(CultureInfo.GetCultureInfo(locale));
+                MacLocalization.Apply(CultureInfo.GetCultureInfo(locale), Strings.Current.WindowsRegionalCulture);
                 CheckPages(panel, host, quota, reading, measure);
             }
         }
@@ -55,12 +52,9 @@ internal sealed class NativeCreditsChecks
         nint Display(PanelLayout layout, Command? focus = null)
         {
             CheckBounds(layout);
-            panel.Display(layout, focus);
+            var page = panel.DisplayFullPage(layout, focus);
             Assert.Equal(layout.Height, (int)measure().Height);
-            var page = Get(Get(host, "subviews"), "lastObject");
-            var children = Get(page, "subviews");
-            Assert.Equal(layout.Parts.Count, (int)Get(children, "count"));
-            return children;
+            return Get(page, "subviews");
         }
 
         var initial = Display(home, Command.Credits);
@@ -285,9 +279,7 @@ internal sealed class NativeCreditsChecks
                 var view = Get(children, "objectAtIndex:", i);
                 if (layout.Parts[i] is Caption { Style: LabelStyle.Hint or LabelStyle.Warning } hint)
                 {
-                    var wrapped = CellSize(Get(view, "cell"), Sel("cellSizeForBounds:"),
-                        new(0, 0, hint.Bounds.Width, 1000));
-                    Assert.InRange(wrapped.Y, 1, hint.Bounds.Height);
+                    NativeViewportChecks.CheckCaption(view, hint);
                 }
                 else if (layout.Parts[i] is Control control)
                 {

@@ -1,3 +1,4 @@
+using StellaTide.Application;
 using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
@@ -11,10 +12,14 @@ internal sealed class NativePanel
     private readonly nint _anchor;
     private readonly nint _logo;
     private readonly nint _meterClass;
+    private readonly nint _pageClass;
     private readonly nint _host;
     private readonly Dictionary<nint, Meter> _meters = [];
     private readonly NativeTokenPanel _tokens = new();
     private nint _page;
+    private nint _scroll;
+    private int _pageKey;
+    private int _height;
     private PanelLayout? _layout;
 
     internal nint Popover { get; }
@@ -25,12 +30,12 @@ internal sealed class NativePanel
         get
         {
             // The status item can move to another display while the popover is closed.
-            var screen = Get(Get(_anchor, "window"), "screen");
+            var window = Get(_anchor, "window");
+            var screen = Get(window, "screen");
+            double? bottom = screen == 0 ? null : GetRect(window, "frame").Y;
             if (screen == 0) screen = Get(Get(_host, "window"), "screen");
             if (screen == 0) screen = Get(Class("NSScreen"), "mainScreen");
-            if (screen == 0) return 600;
-            var height = GetRect(screen, "visibleFrame").Height - 24; // Popover arrow and border.
-            return double.IsFinite(height) && height >= 1 ? (int)Math.Min(600, height) : 600;
+            return screen == 0 ? 600 : PanelViewport.AvailableHeight(GetRect(screen, "visibleFrame"), bottom);
         }
     }
 
@@ -41,6 +46,8 @@ internal sealed class NativePanel
         _logo = BrandIcon.Load(template: false);
         _meterClass = NativeClass.Create("STQuotaBar", "NSView", cls =>
             NativeClass.Bind<NativeClass.DrawMethod>(cls, "drawRect:", DrawMeter, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"));
+        _pageClass = NativeClass.Create("STPanelPage", "NSView", cls =>
+            NativeClass.Bind<NativeClass.DrawMethod>(cls, "drawRect:", DrawColors, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"));
 
         _host = View(Class("NSView"), new Rect(0, 0, PanelLayout.Width, 160));
         nint controller = New("NSViewController");
@@ -54,90 +61,152 @@ internal sealed class NativePanel
 
     internal void Close() => Send(Popover, "performClose:", 0);
 
-    // A refresh can remove a button while AppKit is delivering its action.
-    // Resolve the exact retained control, never a card by row or deadline.
-    internal Control? ResetControl(nint sender)
+    internal void SetAppearance(nint appearance)
+    {
+        // Override the popover only. The status item follows the menu bar,
+        // which can use a different appearance even in system mode.
+        if (appearance == 0) appearance = Get(Get(Class("NSApplication"), "sharedApplication"), "effectiveAppearance");
+        Send(Popover, "setAppearance:", appearance);
+        Send(_host, "setAppearance:", appearance);
+        Set(_page, "setNeedsDisplay:", true);
+        foreach (var meter in _meters.Keys) Set(meter, "setNeedsDisplay:", true);
+        _tokens.RefreshAppearance();
+    }
+
+    internal Part? CurrentPart(nint sender)
     {
         if (_page == 0 || _layout is null || !IsVisible) return null;
         var index = Get(Get(_page, "subviews"), "indexOfObjectIdenticalTo:", sender);
-        return index >= 0 && index < _layout.Parts.Count &&
-            _layout.Parts[(int)index] is Control { Enabled: true, Action: Command.UseReset or Command.ToggleAutoReset } control
-            ? control : null;
+        return index >= 0 && index < _layout.Parts.Count ? _layout.Parts[(int)index] : null;
     }
+
+    // A refresh can remove a button while AppKit is delivering its action.
+    // Resolve the exact retained control, never a card by row or deadline.
+    internal Control? ResetControl(nint sender) =>
+        CurrentPart(sender) is Control { Enabled: true, Action: Command.UseReset or Command.ToggleAutoReset } control
+            ? control : null;
 
     internal void Clear()
     {
         _layout = null;
         _meters.Clear();
         _tokens.Clear();
-        if (_page == 0) return;
-        // A control may still be dispatching its action from this page.
-        Get(Get(_page, "retain"), "autorelease");
-        Send(_page, "removeFromSuperview");
+        Detach();
         _page = 0;
     }
 
-    internal void Display(PanelLayout layout, Command? focus = null)
+    private void Detach()
     {
-        DisplayPage(layout);
-        if (focus == null) return;
-        var window = Get(_host, "window");
-        if (window == 0) return;
-
-        int index = layout.FocusIndex(focus.Value);
-        if (index < 0) return;
-        var child = Get(Get(_page, "subviews"), "objectAtIndex:", index);
-        if (layout.Parts[index] is CreditLink) child = Get(Get(child, "subviews"), "lastObject");
-        Flag(window, "makeFirstResponder:", child);
+        if (_page == 0) return;
+        // Keep a dispatching control alive and allow the same document to
+        // move between a plain host and a scroll view on a display change.
+        Get(Get(_page, "retain"), "autorelease");
+        if (_scroll != 0) Send(_scroll, "setDocumentView:", 0);
+        Send(_scroll == 0 ? _page : _scroll, "removeFromSuperview");
+        _scroll = 0;
     }
 
-    private void DisplayPage(PanelLayout layout)
+    internal void Display(PanelLayout layout, Command? focus = null, int pageKey = 0, int? availableHeight = null)
+    {
+        int height = PanelViewport.Height(layout.Height, availableHeight ?? AvailableHeight);
+        bool samePage = _layout != null && _pageKey == pageKey;
+        bool update = samePage && layout.CanUpdateInPlace(_layout!);
+        bool resize = !update || height != _height;
+        int index = focus is { } action ? layout.FocusIndex(action) : -1;
+        nint child = 0;
+        if (focus == null && samePage && resize)
+        {
+            var old = Get(Get(_host, "window"), "firstResponder");
+            if (Flag(old, "isKindOfClass:", Class("NSControl")) && Flag(old, "isDescendantOf:", _page)
+                && GetRect(old, "visibleRect").Height > 0)
+            {
+                if (update) child = old;
+                else if (FocusedPart(old) is { } previous) index = PanelViewport.RestoredFocus(layout, previous);
+            }
+        }
+        if (update) UpdatePage(layout);
+        if (resize)
+        {
+            double top = 0;
+            if (samePage && _scroll != 0)
+            {
+                var clip = GetRect(Get(_scroll, "contentView"), "bounds");
+                top = PanelViewport.OppositeOffset(_layout!.Height, clip.Height, clip.Y);
+            }
+            if (update) Detach();
+            else BuildPage(layout, samePage);
+            Mount(layout.Height, height, top);
+            _height = height;
+            _pageKey = pageKey;
+        }
+        if (index >= 0)
+        {
+            child = Get(Get(_page, "subviews"), "objectAtIndex:", index);
+            if (layout.Parts[index] is CreditLink) child = Get(Get(child, "subviews"), "lastObject");
+        }
+        if (child == 0 || !Flag(child, "isEnabled")) return;
+        var window = Get(_host, "window");
+        if (window != 0) Flag(window, "makeFirstResponder:", child);
+        if (_scroll != 0) Reveal(child);
+    }
+
+    private Part? FocusedPart(nint focus) =>
+        CurrentPart(focus) ?? CurrentPart(Get(focus, "superview")) as CreditLink;
+
+    private void UpdatePage(PanelLayout layout)
     {
         // Preserve keyboard focus, tooltips and scrolling while session ages,
         // optional names, module selections or download progress change.
-        if (_layout != null && layout.CanUpdateInPlace(_layout))
+        var children = Get(_page, "subviews");
+        for (int i = 0; i < layout.Parts.Count; ++i)
         {
-            var children = Get(_page, "subviews");
-            for (int i = 0; i < layout.Parts.Count; ++i)
+            if (layout.Parts[i] == _layout!.Parts[i]) continue;
+            var child = Get(children, "objectAtIndex:", i);
+            if (layout.Parts[i] is PluginSwitch toggle)
             {
-                if (layout.Parts[i] == _layout.Parts[i]) continue;
-                var child = Get(children, "objectAtIndex:", i);
-                if (layout.Parts[i] is PluginSwitch toggle)
-                {
-                    Send(child, "setState:", toggle.Checked ? 1 : 0);
-                }
-                else if (layout.Parts[i] is Control { Action: Command.Refresh or Command.Credits } control)
-                {
-                    Set(child, "setEnabled:", control.Enabled);
-                    if (control.Action == Command.Credits) DescribeButton(child, control.Name);
-                }
-                else if (layout.Parts[i] is Meter meter)
-                {
-                    _meters[child] = meter;
-                    Set(child, "setNeedsDisplay:", true);
-                }
-                else if (layout.Parts[i] is TokenPanel tokens)
-                {
-                    _tokens.Update(tokens);
-                }
-                else if (layout.Parts[i] is CreditLink link)
-                {
-                    UpdateCreditLink(child, link);
-                }
-                else if (layout.Parts[i] is Caption caption)
-                {
-                    Send(child, "setStringValue:", Str(caption.Value));
-                    FormatLabel(child, caption);
-                }
+                Send(child, "setState:", toggle.Checked ? 1 : 0);
             }
-            _layout = layout;
-            return;
+            else if (layout.Parts[i] is Control { Action: Command.Refresh or Command.Credits } control)
+            {
+                Set(child, "setEnabled:", control.Enabled);
+                if (control.Action == Command.Credits) DescribeButton(child, control.Name);
+            }
+            else if (layout.Parts[i] is Meter meter)
+            {
+                _meters[child] = meter;
+                Set(child, "setNeedsDisplay:", true);
+            }
+            else if (layout.Parts[i] is TokenPanel tokens)
+            {
+                _tokens.Update(tokens);
+            }
+            else if (layout.Parts[i] is CreditLink link)
+            {
+                UpdateCreditLink(child, link);
+            }
+            else if (layout.Parts[i] is Caption caption)
+            {
+                Send(child, "setStringValue:", Str(caption.Value));
+                FormatLabel(child, caption);
+            }
         }
+        _layout = layout;
+    }
 
+    private void BuildPage(PanelLayout layout, bool samePage)
+    {
+        // Starting a download changes the action row. Keep the reader's
+        // position in the release notes only while the text is unchanged.
+        nint reader = 0;
+        if (samePage && layout.Parts.Find(part => part is ScrollText) is ScrollText text)
+        {
+            int index = _layout!.Parts.FindIndex(part => part is ScrollText old && old.Text == text.Text);
+            if (index >= 0) reader = Get(Get(_page, "subviews"), "objectAtIndex:", index);
+        }
         // Swap only the page inside the controller. Replacing the whole popover
         // closes it and makes refreshing steal focus from the status button.
         Clear();
-        nint page = View(Class("NSView"), new Rect(0, 0, PanelLayout.Width, layout.Height));
+        nint page = View(_pageClass, new Rect(0, 0, PanelLayout.Width, layout.Height));
         foreach (var part in layout.Parts)
         {
             var frame = part.Bounds;
@@ -148,7 +217,8 @@ internal sealed class NativePanel
                 Control control => Button(control),
                 PluginSwitch toggle => ModuleCheckbox(toggle),
                 ChannelPicker picker => UpdateChannel(picker, frame),
-                ScrollText notes => ScrollingNotes(notes),
+                GeneralPicker picker => GeneralSettingsPanel.CreatePicker(picker, _target),
+                ScrollText notes => reader != 0 ? reader : ScrollingNotes(notes),
                 SessionDot dot => Dot(dot, frame),
                 Meter meter => Bar(meter, frame),
                 TokenPanel tokens => _tokens.Create(tokens, frame),
@@ -161,12 +231,41 @@ internal sealed class NativePanel
             Send(page, "addSubview:", child);
             if (part is Control { Badge: true }) AddUpdateDot(child, frame.Width, frame.Height);
         }
-        // AppKit positions the controller's root view inside the popover.
-        // Only the page uses a local (0, 0) origin, including on a live refresh.
-        SetPair(Popover, "setContentSize:", PanelLayout.Width, layout.Height);
-        Send(_host, "addSubview:", page);
         _page = page;
         _layout = layout;
+    }
+
+    private void Mount(int documentHeight, int height, double top)
+    {
+        // AppKit positions the controller's root view inside the popover.
+        // Only the page uses a local (0, 0) origin, including on a live refresh.
+        if (height == documentHeight)
+        {
+            SetPair(Popover, "setContentSize:", PanelLayout.Width, height);
+            Send(_host, "addSubview:", _page);
+            return;
+        }
+
+        var outer = new Rect(0, 0, PanelLayout.Width, height);
+        _scroll = View(Class("NSScrollView"), outer);
+        Set(_scroll, "setDrawsBackground:", false);
+        Set(_scroll, "setHasHorizontalScroller:", false);
+        Set(_scroll, "setHasVerticalScroller:", true);
+        Set(_scroll, "setAutohidesScrollers:", true);
+        Send(_scroll, "setDocumentView:", _page);
+        Send(_scroll, "tile");
+        var clip = Get(_scroll, "contentView");
+        // A permanently visible scroll bar takes space outside the document.
+        double width = GetRect(clip, "bounds").Width;
+        if (width > 0 && width < outer.Width)
+        {
+            outer = outer with { Width = outer.Width + (outer.Width - width) };
+            Frame(_scroll, outer);
+        }
+        SetPair(Popover, "setContentSize:", outer.Width, height);
+        Send(_host, "addSubview:", _scroll);
+        SetPair(clip, "scrollToPoint:", 0, PanelViewport.OppositeOffset(documentHeight, GetRect(clip, "bounds").Height, top));
+        Send(_scroll, "reflectScrolledClipView:", clip);
     }
 
     private nint Dot(SessionDot dot, Rect frame)
@@ -175,8 +274,52 @@ internal sealed class NativePanel
         Set(view, "setWantsLayer:", true);
         var layer = Get(view, "layer");
         Real(layer, "setCornerRadius:", frame.Width / 2);
-        Send(layer, "setBackgroundColor:", Get(MenuActivityIcon.Color(_host, dot.Status), "CGColor"));
+        Send(layer, "setBackgroundColor:", Get(DotColor(_host, dot.Status), "CGColor"));
         return view;
+    }
+
+    private static nint DotColor(nint view, CodexTurnStatus status) => !HighContrast(view)
+        ? MenuActivityIcon.Color(view, status) : Get(Class("NSColor"), status switch
+        {
+            CodexTurnStatus.Running => "systemBlueColor",
+            CodexTurnStatus.WaitingForApproval => "systemPurpleColor",
+            CodexTurnStatus.WaitingForAnswer => "systemTealColor",
+            CodexTurnStatus.Completed => "systemGreenColor",
+            CodexTurnStatus.Failed => "systemRedColor",
+            _ => "systemOrangeColor"
+        });
+
+    // CALayer stores a concrete CGColor. Resolve the semantic colors while
+    // AppKit has the page's drawing appearance active, including high contrast.
+    private void DrawColors(nint page, nint command, Rect dirty)
+    {
+        try
+        {
+            if (page != _page || _layout == null) return;
+            var children = Get(page, "subviews");
+            for (int i = 0; i < _layout.Parts.Count; i++)
+            {
+                if (_layout.Parts[i] is SessionDot dot)
+                {
+                    var layer = Get(Get(children, "objectAtIndex:", i), "layer");
+                    Send(layer, "setBackgroundColor:", Get(DotColor(page, dot.Status), "CGColor"));
+                }
+                else if (_layout.Parts[i] is Control { Badge: true })
+                {
+                    var layers = Get(Get(Get(children, "objectAtIndex:", i), "layer"), "sublayers");
+                    for (int j = 0; j < (int)Get(layers, "count"); j++)
+                    {
+                        var layer = Get(layers, "objectAtIndex:", j);
+                        if (Managed(Get(layer, "name")) == "StellaTideUpdateDot")
+                            Send(layer, "setBackgroundColor:", Get(Get(Class("NSColor"), "systemRedColor"), "CGColor"));
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            Console.Error.WriteLine("StellaTide · MAC_PANEL_COLORS_FAILED");
+        }
     }
 
     private static nint Separator()
@@ -298,8 +441,7 @@ internal sealed class NativePanel
     {
         var symbol = item.Symbol == null ? 0 : Get(Class("NSImage"),
             "imageWithSystemSymbolName:accessibilityDescription:", Str(item.Symbol), Str(item.Name));
-        string method = item.Action is Command.CheckOnLaunch or Command.ToggleAutoReset ? "checkboxWithTitle:target:action:"
-            : item.Checked.HasValue ? "radioButtonWithTitle:target:action:"
+        string method = item.Checked.HasValue ? "checkboxWithTitle:target:action:"
             : symbol != 0 ? "buttonWithImage:target:action:" : "buttonWithTitle:target:action:";
         nint button = Get(Class("NSButton"), method, symbol != 0 ? symbol : Str(item.Name), _target, Sel("performAction:"));
         Send(button, "setTag:", (nint)item.Action);

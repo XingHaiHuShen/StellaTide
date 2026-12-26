@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using StellaTide.Application;
 using StellaTide.Application.Plugins;
 using StellaTide.Domain;
+using StellaTide.Localization;
 
 namespace StellaTide.Mac.Views;
 
@@ -27,7 +29,8 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
 
     internal PluginCatalog Catalog { get; }
 
-    internal MacPanelPlugins(long disabledMask, Action<PluginSelection> save, Action<Exception> reportError)
+    internal MacPanelPlugins(long disabledMask, Action<PluginSelection> save, Action<Exception> reportError,
+        ISessionActivityPlugin? sessionActivity = null)
     {
         _quota = new(null, reportError);
         _tokens = new(() => _createTokens!(_accountScope != null), action =>
@@ -39,7 +42,10 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         Catalog = new(selection, save,
             new PluginRegistration(PluginOption.Overview, _quota),
             new PluginRegistration(PluginOption.CreditsAndLimits, _quota),
-            new PluginRegistration(PluginOption.TokenActivity, _tokens));
+            new PluginRegistration(PluginOption.TokenActivity, _tokens))
+        {
+            SessionActivity = sessionActivity
+        };
         Catalog.SelectionChanged += ApplySelection;
         ApplySelection();
     }
@@ -140,8 +146,8 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
 
     // Project only for the visible home panel. Labels depend on the current
     // clock even when the latest reading hasn't changed.
-    internal QuotaRow[]? Overview(DateTimeOffset now) =>
-        _overview?.Select(window => QuotaRow.From(window, now)).ToArray();
+    internal QuotaRow[]? Overview(DateTimeOffset now, TimeFormatPreference timeFormat = TimeFormatPreference.Automatic) =>
+        _overview?.Select(window => QuotaRow.From(window, now, timeFormat)).ToArray();
 
     // A failed refresh can keep the same snapshot. Never present its resets
     // as available, even when the user re-enables the module while offline.
@@ -161,7 +167,8 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     {
         if (_tokenSubscription == null) return null;
         var today = DateOnly.FromDateTime(now.DateTime);
-        if (_history?.Today != today) _history = TokenHistory.From(_activity, today);
+        if (_history?.Today != today || _history.Language != Strings.Current.Culture.Name)
+            _history = TokenHistory.From(_activity, today);
         return (_history, _selection);
     }
 

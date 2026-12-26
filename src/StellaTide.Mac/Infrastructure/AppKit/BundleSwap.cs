@@ -82,6 +82,11 @@ internal sealed class BundleSwap : IBundleSwap
     public string StagedApp { get; }
     public bool RecoveryRequired { get; private set; }
 
+    [DllImport("libc", EntryPoint = "faccessat", ExactSpelling = true, SetLastError = true,
+        BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    private static extern int CheckAccess(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
+        int mode, int flags);
+
     [DllImport("libc", EntryPoint = "mkdirat", ExactSpelling = true, SetLastError = true,
         BestFitMapping = false, ThrowOnUnmappableChar = true)]
     private static extern int MakeDirectory(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
@@ -96,15 +101,30 @@ internal sealed class BundleSwap : IBundleSwap
     private static extern int Rename(SafeFileHandle from, [MarshalAs(UnmanagedType.LPUTF8Str)] string source,
         SafeFileHandle to, [MarshalAs(UnmanagedType.LPUTF8Str)] string target, uint flags);
 
-    internal BundleSwap(string installedApp)
+    private static string ParentDirectory(string installedApp)
     {
         if (!OperatingSystem.IsMacOSVersionAtLeast(15) || RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
             throw new PlatformNotSupportedException();
         if (!Path.IsPathFullyQualified(installedApp) || Path.GetFullPath(installedApp) != installedApp ||
             Path.GetFileName(installedApp) != Name)
             throw new IOException("Invalid installation location.");
+        return Path.GetDirectoryName(installedApp)!;
+    }
 
-        _parent = Path.GetDirectoryName(installedApp)!;
+    // Advisory only. Don't create a staging folder before the user requests
+    // installation. The actual exchange reopens and checks both directories.
+    internal static void CheckLocation(string installedApp)
+    {
+        using var parent = OpenDirectory(ParentDirectory(installedApp));
+        const int writeAndSearch = 2 | 1; // W_OK | X_OK
+        if (Inspect(parent).Device != DarwinFile.Stat(parent).Device ||
+            CheckAccess(parent, ".", writeAndSearch, 0) != 0)
+            throw new IOException("Unsupported update directory.");
+    }
+
+    internal BundleSwap(string installedApp)
+    {
+        _parent = ParentDirectory(installedApp);
         var work = Path.Combine(_parent, _leaf);
         StagedApp = Path.Combine(work, Name);
         _parentHandle = OpenDirectory(_parent);

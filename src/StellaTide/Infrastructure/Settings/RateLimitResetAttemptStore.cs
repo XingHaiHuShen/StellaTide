@@ -2,6 +2,7 @@ using System.IO;
 using System.Security;
 using System.Text;
 using StellaTide.Application;
+using StellaTide.Domain;
 using StellaTide.Localization;
 
 namespace StellaTide.Infrastructure.Settings;
@@ -30,7 +31,7 @@ public sealed class RateLimitResetAttemptStore
 
     public string GetOrCreate(string? creditId) => GetOrCreate(creditId, default);
 
-    internal IReadOnlyList<ResetWindow> RestoreWindows() => Journal.RestoreWindows();
+    internal IReadOnlyList<ResetWindow> RestoreWindows(UsageRateLimits? reading = null) => Journal.RestoreWindows(reading);
 
     internal string GetOrCreate(string? creditId, ResetContext context) => GetOrCreate(creditId, context, out _);
 

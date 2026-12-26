@@ -59,7 +59,8 @@ public sealed class MacRelaunchTests
         firstFrame.SetResult();
         if (translocated || old || moved)
         {
-            await Assert.ThrowsAsync<IOException>(() => handoff);
+            var failure = await Assert.ThrowsAsync<MacRelaunchException>(() => handoff);
+            Assert.Equal(InstallIssue.Identity, failure.Issue);
             await Assert.ThrowsAnyAsync<IOException>(() => child!);
         }
         else
@@ -68,6 +69,101 @@ public sealed class MacRelaunchTests
             await child!;
         }
         Assert.Equal(translocated || old ? 0 : 1, verifications);
+    }
+
+    [Fact]
+    public async Task CommitWaitsForTheEventLoopAndDelegatesAnyGrantWarningToTheWinner()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool>? child = null;
+        bool transferred = false;
+        var server = MacRelaunch.WaitForStartAsync(Bundle, Version, (_, argument, _) =>
+        {
+            var id = MacRelaunch.Parse([argument])!.Value;
+            child = MacRelaunch.ConfirmAsync(id, Executable, Version, deadline.Token, token =>
+            {
+                checking.SetResult();
+                return ready.Task.WaitAsync(token);
+            });
+            return Task.CompletedTask;
+        }, () => { }, deadline.Token, transfer: () => transferred = true);
+        await checking.Task.WaitAsync(deadline.Token);
+        Assert.False(server.IsCompleted);
+        Assert.False(transferred);
+        ready.SetResult();
+        await server;
+        Assert.True(transferred);
+        Assert.True(await child!);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    public async Task OnlyAnExplicitAcceptCanBypassTheReadinessProbeForAnExistingInstaller(byte decision, bool accepted)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var id = Guid.NewGuid();
+        using var server = new NamedPipeServerStream(MacRelaunch.PipeName(id), PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        var candidate = MacRelaunch.ConfirmAsync(id, Executable, Version, deadline.Token);
+        await server.WaitForConnectionAsync(deadline.Token);
+        await server.ReadExactlyAsync(new byte[32], deadline.Token);
+        await server.WriteAsync(new[] { decision }, deadline.Token);
+        if (accepted) Assert.False(await candidate);
+        else await Assert.ThrowsAsync<IOException>(() => candidate);
+    }
+
+    [Fact]
+    public void AnOrdinaryQuitOrAnOldInstallerDoesNotWaitForAReadinessRequest()
+    {
+        var decision = new MacRelaunchDecision();
+        Assert.False(decision.DeferQuit());
+        Assert.False(decision.Finish());
+        Assert.False(decision.DeferQuit());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task QuitDuringTransferWaitsForTheFinalDecision(bool accept, bool quit)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var decision = new MacRelaunchDecision();
+        Task<bool>? candidate = null;
+        var installer = MacRelaunch.WaitForStartAsync(Bundle, Version, (_, argument, _) =>
+        {
+            var id = MacRelaunch.Parse([argument])!.Value;
+            candidate = MacRelaunch.ConfirmAsync(id, Executable, Version, deadline.Token, token =>
+            {
+                decision.MarkReady();
+                return decision.Ready.WaitAsync(token);
+            });
+            return Task.CompletedTask;
+        }, () => { }, deadline.Token, transfer: () =>
+        {
+            if (quit) Assert.True(decision.DeferQuit());
+            if (!accept) throw new IOException("Installation changed.");
+            return false;
+        });
+
+        if (accept)
+        {
+            await installer;
+            Assert.False(await candidate!);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<MacRelaunchException>(() => installer);
+            await Assert.ThrowsAnyAsync<IOException>(() => candidate!);
+        }
+        Assert.Equal(quit, decision.Finish());
+        Assert.False(decision.DeferQuit());
     }
 
     [Fact]
@@ -86,7 +182,21 @@ public sealed class MacRelaunchTests
             await candidate.ConnectAsync(deadline.Token);
             await candidate.WriteAsync(new byte[2], deadline.Token);
         }
-        await Assert.ThrowsAnyAsync<IOException>(() => handoff);
+        var failure = await Assert.ThrowsAsync<MacRelaunchException>(() => handoff);
+        Assert.Equal(InstallIssue.Connection, failure.Issue);
+    }
+
+    [Fact]
+    public async Task LaunchFailureDiscardsTheCommandAndSocketDetails()
+    {
+        var failure = await Assert.ThrowsAsync<MacRelaunchException>(() =>
+            MacRelaunch.WaitForStartAsync(Bundle, Version,
+                (path, argument, _) => throw new IOException($"Could not open {path} {argument}"),
+                () => Assert.Fail("No app launched."), CancellationToken.None));
+        Assert.Equal(InstallIssue.Launch, failure.Issue);
+        Assert.Null(failure.InnerException);
+        Assert.DoesNotContain(Bundle, failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("--stellatide-relaunch", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]

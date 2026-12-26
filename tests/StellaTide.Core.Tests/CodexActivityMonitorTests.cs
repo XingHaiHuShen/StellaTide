@@ -205,7 +205,7 @@ public sealed class CodexActivityMonitorTests
     {
         var clock = new ManualClock();
         await using var source = new FakeSignalSource();
-        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed));
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Completed), clock.GetUtcNow());
         await using var monitor = new CodexActivityMonitor(source, reader, clock: clock);
         var active = new List<bool>();
         monitor.ActivityChanged += active.Add;
@@ -238,10 +238,12 @@ public sealed class CodexActivityMonitorTests
         source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "old", ticks));
         await monitor.ReconcileAsync();
         Assert.Equal(CodexTurnStatus.Completed, Assert.Single(monitor.Sessions).Status);
-        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "new", ticks + 2));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        reader.CompletedAt = clock.GetUtcNow();
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "new", clock.GetUtcNow().UtcTicks));
         await monitor.ReconcileAsync();
         Assert.Equal(CodexTurnStatus.Failed, Assert.Single(monitor.Sessions).Status);
-        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "old", ticks + 3));
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "old", clock.GetUtcNow().UtcTicks + 1));
         await monitor.ReconcileAsync();
         Assert.Equal("new", Assert.Single(monitor.Sessions).TurnId);
     }
@@ -499,6 +501,7 @@ public sealed class CodexActivityMonitorTests
 
         var shown = new List<string>();
         monitor.SessionsChanged += sessions => shown.AddRange(sessions.Select(s => s.TurnId));
+        reader.CompletedAt = clock.GetUtcNow().AddTicks(-1);
         source.Publish(new(CodexActivitySignalKind.TurnStopped, "s", "newer", ticks - 1, Recovered: true));
         await monitor.ReconcileAsync();
         Assert.Empty(monitor.Sessions);
@@ -1471,11 +1474,13 @@ public sealed class CodexActivityMonitorTests
         Func<string, string, CancellationToken, Task<CodexTurnStatus>> read,
         DateTimeOffset? completedAt = null, bool superseded = false) : ICodexTurnCompletionReader
     {
+        internal DateTimeOffset? CompletedAt { get; set; } = completedAt;
+
         public async Task<CodexTurnObservation> ReadStatusAsync(
             string sessionId, string turnId, CancellationToken cancellationToken)
         {
             var status = await read(sessionId, turnId, cancellationToken);
-            return new(status, completedAt) { Superseded = superseded && status == CodexTurnStatus.Unknown };
+            return new(status, CompletedAt) { Superseded = superseded && status == CodexTurnStatus.Unknown };
         }
     }
 

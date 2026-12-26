@@ -127,7 +127,7 @@
   <data name="AutoReset_Description" xml:space="preserve"><value>在重置卡到期前 1 分钟自动使用，仅对当前账号生效。</value></data>
   <data name="AutoReset_ConfirmTitle" xml:space="preserve"><value>开启临期自动重置？</value></data>
   <data name="AutoReset_ConfirmBody" xml:space="preserve"><value>星汐运行时，会在重置卡到期前 1 分钟核对当前账号和已用额度，符合条件时自动使用该卡。用卡后无法撤销。&#10;&#10;此设置仅对当前账号生效，账号标识以摘要形式保存在本机。正常退出或更新后保留开关。异常退出或保存失败后，请重新开启。</value></data>
-  <data name="AutoReset_Paused" xml:space="preserve"><value>自动重置已暂停，无法更新此账号的授权记录。请恢复设置目录的写入权限并刷新额度，重启前核对开关状态。</value></data>
+  <data name="AutoReset_Paused" xml:space="preserve"><value>自动重置已暂停，无法读写本机用卡或授权记录。请解除文件占用、检查读写权限并刷新额度，重启前核对开关状态。</value></data>
   <data name="AutoReset_Enable" xml:space="preserve"><value>确认开启</value></data>
   <data name="AutoReset_Unavailable" xml:space="preserve"><value>等待 Codex 提供账号信息后即可开启。</value></data>
   <data name="AutoReset_Running" xml:space="preserve"><value>正在核对账号和临期重置卡…</value></data>
@@ -206,7 +206,16 @@
   <data name="Settings_Description" xml:space="preserve"><value>选择星汐的外观和行为。</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
   <data name="Settings_PageApplied" xml:space="preserve"><value>选项即时生效</value></data>
-  <data name="Settings_TabInterface" xml:space="preserve"><value>界面</value></data>
+  <data name="Settings_TabGeneral" xml:space="preserve"><value>通用</value></data>
+  <data name="Settings_SessionActivity" xml:space="preserve"><value>会话监测</value></data>
+  <data name="Settings_ManageActivity" xml:space="preserve"><value>管理</value></data>
+  <data name="Settings_ActivityHint" xml:space="preserve"><value>关闭后停止监测，保留已安装的钩子和未读提醒。</value></data>
+  <data name="Settings_ActivityUnsaved" xml:space="preserve"><value>本次更改已生效，但保存失败。重启后可能恢复原设置。</value></data>
+  <data name="Settings_ActivityFailed" xml:space="preserve"><value>无法切换会话监测，请重试。</value></data>
+  <data name="Activity_Off" xml:space="preserve"><value>监测已关闭</value></data>
+  <data name="Activity_OffDescription" xml:space="preserve"><value>仍可预览并移除星汐钩子。重新开启监测时会再次检查信任状态。</value></data>
+  <data name="Activity_NoHooks" xml:space="preserve"><value>未安装匹配的星汐钩子。</value></data>
+  <data name="Activity_RemovalFailed" xml:space="preserve"><value>无法检查或移除钩子，请核对配置后重试。</value></data>
   <data name="Settings_TabPlugins" xml:space="preserve"><value>插件</value></data>
   <data name="Settings_TabRuntime" xml:space="preserve"><value>运行</value></data>
   <data name="Settings_GroupAppearance" xml:space="preserve"><value>外观</value></data>

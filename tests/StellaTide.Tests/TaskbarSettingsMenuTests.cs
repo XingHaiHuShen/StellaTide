@@ -123,6 +123,7 @@ public sealed class TaskbarSettingsMenuTests
                         displayedLimitPreference: DisplayedLimitPreference.FiveHour,
                         fiveHourLimitAvailable: true,
                         startWithWindowsEnabled: false,
+                        sessionActivity: new StubActivityPlugin(),
                         activityHookSetupService: new StubActivityHookSetupService(),
                         codexLauncher: new StubCodexLauncher(),
                         plugins: []);
@@ -137,6 +138,7 @@ public sealed class TaskbarSettingsMenuTests
                     displayedLimitPreference: DisplayedLimitPreference.FiveHour,
                     fiveHourLimitAvailable: true,
                     startWithWindowsEnabled: false,
+                    sessionActivity: new StubActivityPlugin(),
                     activityHookSetupService: new StubActivityHookSetupService(),
                     codexLauncher: new StubCodexLauncher(),
                     plugins: []);
@@ -153,12 +155,14 @@ public sealed class TaskbarSettingsMenuTests
                 VerifyUpdateAndAutoReset(liveSettings);
                 DiagnosticsWindowChecks.Verify(liveSettings);
 
+                var activity = new StubActivityPlugin();
                 var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
                     displayedLimitPreference: DisplayedLimitPreference.Weekly,
                     fiveHourLimitAvailable: false,
                     startWithWindowsEnabled: true,
+                    sessionActivity: activity,
                     activityHookSetupService: new StubActivityHookSetupService(),
                     codexLauncher: new StubCodexLauncher(),
                     plugins:
@@ -176,6 +180,7 @@ public sealed class TaskbarSettingsMenuTests
                 Assert.Equal(ScrollBarVisibility.Hidden,
                     Assert.IsType<ScrollViewer>(usageSettings.FindName("SettingsScrollViewer")).VerticalScrollBarVisibility);
                 VerifyDetailedModuleOptions(usageSettings);
+                VerifyGeneralAndSessionMonitoring(usageSettings, activity);
                 DetailedPluginChecks.Verify(themeTestDirectory);
                 SessionActivityIndicatorChecks.Verify();
                 Assert.NotNull(usageSettings.FindName("ActivityDotsSection"));
@@ -378,18 +383,22 @@ public sealed class TaskbarSettingsMenuTests
         var option = Assert.IsType<CheckBox>(settings.FindName("HideScrollBarsOption"));
         Assert.False(option.IsChecked);
         Assert.Equal("Hide scroll bars", AutomationProperties.GetName(option));
+        var compact = new CompactUsageView();
+        var compactScroll = Assert.IsType<ScrollViewer>(compact.FindName("CompactScrollViewer"));
+        Assert.IsType<StackPanel>(compactScroll.Content).MinHeight = 230;
         var details = new DetailedUsageView();
         var settingsScroll = Assert.IsType<ScrollViewer>(settings.FindName("SettingsScrollViewer"));
         var detailsScroll = Assert.IsType<ScrollViewer>(details.FindName("DetailsScrollViewer"));
         Assert.IsType<StackPanel>(detailsScroll.Content).MinHeight = 650;
-        settings.HideScrollBarsChanged += hidden => details.HideScrollBars = hidden;
+        settings.HideScrollBarsChanged += hidden => compact.HideScrollBars = details.HideScrollBars = hidden;
 
         foreach (var hidden in new[] { false, true, false })
         {
             option.IsChecked = hidden;
             Assert.Equal(hidden, details.HideScrollBars);
             var size = new Size(350, 180);
-            foreach (var (root, viewer) in new (UserControl, ScrollViewer)[] { (settings, settingsScroll), (details, detailsScroll) })
+            foreach (var (root, viewer) in new (UserControl, ScrollViewer)[]
+                     { (settings, settingsScroll), (compact, compactScroll), (details, detailsScroll) })
             {
                 root.Measure(size);
                 root.Arrange(new Rect(size));
@@ -653,6 +662,80 @@ public sealed class TaskbarSettingsMenuTests
         Assert.Equal(settings.Selection, changes[^1]);
         extraOption.IsChecked = true;
         Assert.Equal(new PluginSelection(1 | 2 | 4 | 16), changes[^1]);
+    }
+
+    private static void VerifyGeneralAndSessionMonitoring(SettingsView settings, StubActivityPlugin activity)
+    {
+        var general = Assert.IsType<StackPanel>(settings.FindName("GeneralSection"));
+        var generalTab = Assert.IsType<RadioButton>(settings.FindName("GeneralCategory"));
+        Assert.Equal("General", generalTab.Content);
+        foreach (var name in new[] { "SystemThemeOption", "DisplayedLimitPicker", "LanguagePicker",
+                                      "TimeFormatPicker", "StartWithWindowsOption" })
+            Assert.True(general.IsAncestorOf(Assert.IsAssignableFrom<UIElement>(settings.FindName(name))));
+        var plugins = Assert.IsType<StackPanel>(settings.FindName("PluginsSection"));
+        Assert.True(plugins.IsAncestorOf(Assert.IsType<CheckBox>(settings.FindName("AutoResetOption"))));
+        var manage = Assert.IsType<Button>(settings.FindName("ManageActivityButton"));
+        Assert.True(plugins.IsAncestorOf(manage));
+        var selection = settings.Selection;
+        manage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(Assert.IsType<RadioButton>(settings.FindName("RuntimeCategory")).IsChecked);
+        var option = Assert.IsType<CheckBox>(settings.FindName("SessionMonitoringOption"));
+        var host = Assert.IsType<ContentControl>(settings.FindName("ActivityDotsHost"));
+        Assert.True(option.IsChecked);
+        Assert.True(Assert.IsType<StackPanel>(settings.FindName("ActivityDotsSection")).IsAncestorOf(option));
+        option.IsChecked = false;
+        Assert.True(activity.Enabled);
+        option.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Assert.False(activity.Enabled);
+        var disabled = Assert.IsType<ActivityHookSetupViewModel>(
+            Assert.IsType<ActivityHookSetupControl>(host.Content).DataContext);
+        Assert.False(disabled.CanRefresh);
+        Assert.False(disabled.CanInstall);
+        Assert.True(disabled.CanUninstall);
+        var details = Assert.IsType<System.Windows.Controls.Primitives.ToggleButton>(settings.FindName("HookDetailsToggle"));
+        details.IsChecked = true;
+        settings.RefreshSessionMonitoring(starting: true);
+        Assert.True(option.IsChecked);
+        Assert.False(option.IsEnabled);
+        Assert.Equal(Visibility.Visible, Assert.IsType<TextBlock>(settings.FindName("ActivityStarting")).Visibility);
+        Assert.Equal(Visibility.Collapsed, Assert.IsType<StackPanel>(settings.FindName("ActivityStatus")).Visibility);
+        Assert.Equal(Visibility.Collapsed, host.Visibility);
+        settings.RefreshSessionMonitoring(startFailed: true);
+        Assert.Equal(Visibility.Visible, host.Visibility);
+        Assert.True(details.IsChecked);
+        Assert.False(option.IsChecked);
+        Assert.True(option.IsEnabled);
+        Assert.Equal(Visibility.Visible, Assert.IsType<TextBlock>(settings.FindName("ActivityChangeError")).Visibility);
+        settings.ShowPluginPage();
+        manage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(option.IsChecked);
+        activity.FailSave = true;
+        option.IsChecked = true;
+        option.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Assert.True(activity.Enabled);
+        Assert.True(option.IsChecked);
+        Assert.True(Assert.IsType<ActivityHookSetupControl>(host.Content).Monitoring);
+        Assert.Equal(Visibility.Visible, host.Visibility);
+        Assert.True(details.IsChecked);
+        Assert.Equal(Visibility.Visible, Assert.IsType<TextBlock>(settings.FindName("ActivitySaveWarning")).Visibility);
+        Assert.Equal(Visibility.Collapsed, Assert.IsType<TextBlock>(settings.FindName("ActivityChangeError")).Visibility);
+        Assert.Equal(selection, settings.Selection);
+        Assert.Equal(2, activity.Changes);
+    }
+
+    private sealed class StubActivityPlugin : ISessionActivityPlugin
+    {
+        public bool Enabled { get; private set; } = true;
+        public bool FailSave { get; set; }
+        public int Changes { get; private set; }
+        public Task SetEnabledAsync(bool enabled, bool remember = true)
+        {
+            Enabled = enabled;
+            Changes++;
+            return FailSave ? Task.FromException(new IOException()) : Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private static Color GetButtonSurfaceColor(Button button)

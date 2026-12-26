@@ -91,17 +91,25 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
         }
     }
 
-    public ActivityHookChangePreview PrepareChange(ActivityHookChangeKind kind)
+    public ActivityHookChangePreview PrepareChange(ActivityHookChangeKind kind) =>
+        PrepareChange(_configurationManager, kind);
+
+    public void ApplyChange(ActivityHookChangePreview preview) => ApplyChange(_configurationManager, preview);
+
+    // Reviewing and removing installed commands must work with monitoring
+    // disabled, without opening the app-server used for trust checks.
+    internal static ActivityHookChangePreview PrepareChange(
+        CodexHookConfigurationManager configuration, ActivityHookChangeKind kind)
     {
-        var plan = CreatePlan(kind);
+        var plan = CreatePlan(configuration, kind);
         EnsureValid(plan);
         return new ActivityHookChangePreview(kind, plan.HasChanges, plan.ProposedContent);
     }
 
-    public void ApplyChange(ActivityHookChangePreview preview)
+    internal static void ApplyChange(CodexHookConfigurationManager configuration, ActivityHookChangePreview preview)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        var currentPlan = CreatePlan(preview.Kind);
+        var currentPlan = CreatePlan(configuration, preview.Kind);
         EnsureValid(currentPlan);
 
         if (currentPlan.HasChanges != preview.HasChanges ||
@@ -114,13 +122,14 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
                 "Codex hooks changed after the preview. Review the updated change and try again.");
         }
 
-        _configurationManager.Apply(currentPlan);
+        configuration.Apply(currentPlan);
     }
 
-    private CodexHookConfigurationPlan CreatePlan(ActivityHookChangeKind kind) =>
+    private static CodexHookConfigurationPlan CreatePlan(
+        CodexHookConfigurationManager configuration, ActivityHookChangeKind kind) =>
         kind == ActivityHookChangeKind.Install
-            ? _configurationManager.PlanInstall()
-            : _configurationManager.PlanUninstall();
+            ? configuration.PlanInstall()
+            : configuration.PlanUninstall();
 
     private static void EnsureValid(CodexHookConfigurationPlan plan)
     {

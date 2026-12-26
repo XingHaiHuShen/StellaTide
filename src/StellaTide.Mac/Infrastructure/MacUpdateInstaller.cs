@@ -14,12 +14,45 @@ internal interface IBundleSwap : IDisposable
 
 internal static class MacUpdateInstaller
 {
-    internal static async Task<InstallResult> InstallAsync(UpdateRelease release, string zipPath,
-        CancellationToken cancellationToken, Action? beforeHandoff = null)
+    internal static InstallIssue CheckLocation()
+    {
+        try
+        {
+            BundleSwap.CheckLocation(MacBundleVerifier.CurrentApp());
+            return InstallIssue.None;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+            return LocationIssue();
+        }
+    }
+
+    private static InstallIssue LocationIssue() =>
+        MacBundleVerifier.CheckLocation(Environment.ProcessPath) == InstallIssue.Translocated
+            ? InstallIssue.Translocated : InstallIssue.Location;
+
+    private static void ValidateUpgrade(UpdateRelease release, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         MacGitHubUpdates.ValidateSource(release);
         if (release.Version <= Program.VersionNumber) throw new InvalidDataException("Expected an upgrade.");
+    }
+
+    // Finder can be requested long after the original download or rollback.
+    // Never use a prior check or a remembered failure reason as proof of safety.
+    internal static InstallResult PrepareForFinder(UpdateRelease release, string zipPath, InstallIssue issue,
+        CancellationToken cancellationToken)
+    {
+        ValidateUpgrade(release, cancellationToken);
+        VerifyForFinder(zipPath, release, cancellationToken);
+        return new(UpdateStage.ManualInstall, Issue: issue);
+    }
+
+    internal static async Task<InstallResult> InstallAsync(UpdateRelease release, string zipPath,
+        CancellationToken cancellationToken, Func<bool>? transfer = null)
+    {
+        ValidateUpgrade(release, cancellationToken);
 
         string installed;
         BundleSwap exchange;
@@ -30,16 +63,7 @@ internal static class MacUpdateInstaller
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            return Manual(InstallIssue.Location);
-        }
-
-        InstallResult Manual(InstallIssue issue)
-        {
-            // The original download may have changed while macOS asked for confirmation.
-            if (issue == InstallIssue.Launch) MacUpdateArchive.VerifyDownload(zipPath, release, cancellationToken);
-            else VerifyForFinder(zipPath, release, cancellationToken);
-            DownloadDestination.RequireQuarantine(zipPath);
-            return new(UpdateStage.ManualInstall, Issue: issue);
+            return PrepareForFinder(release, zipPath, LocationIssue(), cancellationToken);
         }
 
         using (exchange)
@@ -48,18 +72,26 @@ internal static class MacUpdateInstaller
             try { MacBundleVerifier.Verify(installed, Program.VersionNumber, cancellationToken); }
             catch (Exception error) when (error is not OperationCanceledException)
             {
-                return Manual(InstallIssue.Location);
+                return PrepareForFinder(release, zipPath, InstallIssue.Location, cancellationToken);
             }
-            void VerifyAndTransfer()
+            bool VerifyAndTransfer()
             {
                 exchange.VerifyForHandoff();
                 cancellationToken.ThrowIfCancellationRequested();
-                beforeHandoff?.Invoke();
+                return transfer?.Invoke() == true;
             }
             var result = await ApplyBundleAsync(exchange, installed, zipPath, release,
-                (path, version, token) => MacRelaunch.OpenAsync(path, version, VerifyAndTransfer, token),
+                (path, version, token) => MacRelaunch.OpenAsync(path, version, exchange.VerifyForHandoff, token, VerifyAndTransfer),
                 cancellationToken).ConfigureAwait(false);
-            return result.Stage == UpdateStage.ManualInstall ? Manual(result.Issue) : result;
+            if (result.Stage != UpdateStage.ManualInstall) return result;
+            if (result.Issue == InstallIssue.Preparation)
+                return PrepareForFinder(release, zipPath, result.Issue, cancellationToken);
+
+            // A rolled-back launch already verified the extracted bundle. Check
+            // that the original ZIP is still intact after any system prompts.
+            MacUpdateArchive.VerifyDownload(zipPath, release, cancellationToken);
+            DownloadDestination.RequireQuarantine(zipPath);
+            return result;
         }
     }
 
@@ -73,6 +105,7 @@ internal static class MacUpdateInstaller
             var app = Path.Combine(scratch.FullName, "StellaTide.app");
             MacUpdateArchive.Extract(zipPath, release, app, cancellationToken);
             MacBundleVerifier.Verify(app, release.Version, cancellationToken);
+            DownloadDestination.RequireQuarantine(zipPath);
         }
         finally
         {
@@ -96,8 +129,16 @@ internal static class MacUpdateInstaller
 
         Task Launch()
         {
-            MacBundleVerifier.Verify(installed, release.Version, cancellationToken);
-            MacBundleVerifier.RequireQuarantine(installed);
+            try
+            {
+                MacBundleVerifier.Verify(installed, release.Version, cancellationToken);
+                MacBundleVerifier.RequireQuarantine(installed);
+            }
+            catch (IOException)
+            {
+                // Failure to verify the exchanged bundle precedes any launch request.
+                throw new MacRelaunchException(InstallIssue.Identity);
+            }
             return open(installed, release.Version, cancellationToken);
         }
 
@@ -128,7 +169,9 @@ internal static class MacUpdateInstaller
             if (exchange.RecoveryRequired) return Recovery(exchange);
             cancellationToken.ThrowIfCancellationRequested();
             if (error is InvalidDataException) return new(UpdateStage.VerificationFailed);
-            return new(UpdateStage.ManualInstall, Issue: swapped ? InstallIssue.Launch : InstallIssue.Preparation);
+            var issue = !swapped ? InstallIssue.Preparation :
+                error is MacRelaunchException relaunch ? relaunch.Issue : InstallIssue.Launch;
+            return new(UpdateStage.ManualInstall, Issue: issue);
         }
 
         // An acknowledged app now owns the installation. Cleanup failure must
@@ -139,5 +182,5 @@ internal static class MacUpdateInstaller
     }
 
     private static InstallResult Recovery(IBundleSwap exchange) =>
-        new(UpdateStage.RecoveryRequired, Path.GetDirectoryName(exchange.StagedApp), InstallIssue.Launch);
+        new(UpdateStage.RecoveryRequired, Path.GetDirectoryName(exchange.StagedApp), InstallIssue.Rollback);
 }

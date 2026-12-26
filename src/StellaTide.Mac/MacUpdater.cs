@@ -7,10 +7,13 @@ internal enum UpdateStage
 {
     Idle, Checking, VerifyingToken, RemovingToken, Current, Available, Downloading, Downloaded,
     NetworkError, RateLimited, Denied, InvalidRelease, VerificationFailed, SaveFailed,
-    Installing, Installed, ManualInstall, RecoveryRequired
+    Installing, Installed, VerifyingPackage, ManualInstall, RecoveryRequired
 }
 
-internal enum InstallIssue { None, Location, Preparation, Launch }
+internal enum InstallIssue
+{
+    None, Location, Translocated, Preparation, Launch, LaunchTimeout, Connection, Identity, Rollback
+}
 internal sealed record InstallResult(UpdateStage Stage, string? RecoveryFolder = null, InstallIssue Issue = InstallIssue.None);
 internal sealed record UpdateState(UpdateStage Stage = UpdateStage.Idle, UpdateRelease? Release = null, int? Percent = null,
     InstallIssue Issue = InstallIssue.None, bool Reconnecting = false)
@@ -22,14 +25,16 @@ internal sealed record UpdateState(UpdateStage Stage = UpdateStage.Idle, UpdateR
     internal bool HandingOff => Stage is UpdateStage.Installing or UpdateStage.Installed;
     internal bool CanChangeChannel => !HandingOff && Stage is not (UpdateStage.Checking or
         UpdateStage.VerifyingToken or UpdateStage.RemovingToken or UpdateStage.Downloading or
-        UpdateStage.Downloaded or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired);
+        UpdateStage.Downloaded or UpdateStage.VerifyingPackage or UpdateStage.ManualInstall or UpdateStage.RecoveryRequired);
 }
 
 // Check, download and restart are separate actions. A download can never start
 // an installation, and there is no persisted path to trust on the next launch.
 internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloadsFolder,
     Func<UpdateRelease, string, CancellationToken, Task<InstallResult>>? install = null,
-    MacUpdatePreferences? preferences = null) : IAsyncDisposable
+    MacUpdatePreferences? preferences = null,
+    Func<InstallIssue>? checkLocation = null,
+    Func<UpdateRelease, string, InstallIssue, CancellationToken, InstallResult>? prepareForFinder = null) : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private volatile UpdateState _state = preferences is null ? new() : new() { Access = preferences.InitialAccess };
@@ -51,6 +56,7 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
     internal Task RemoveTokenAsync() => Start(UpdateStage.RemovingToken);
     internal Task DownloadAsync() => Start(UpdateStage.Downloading);
     internal Task RestartAsync() => Start(UpdateStage.Installing);
+    internal Task PrepareForFinderAsync() => Start(UpdateStage.VerifyingPackage);
 
     internal void SelectChannel(UpdateChannel channel)
     {
@@ -80,13 +86,18 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
             if (operation == UpdateStage.Downloading && (release is null ||
                 _state.Stage is UpdateStage.Downloaded or UpdateStage.ManualInstall))
                 return Task.CompletedTask;
-            if (operation == UpdateStage.Installing && (install == null || _state.Stage != UpdateStage.Downloaded ||
-                release is null || _download is null)) return Task.CompletedTask;
+            if (operation == UpdateStage.Installing && (install == null || previous.Stage != UpdateStage.Downloaded ||
+                previous.Issue != InstallIssue.None || release is null || _download is null)) return Task.CompletedTask;
+            if (operation == UpdateStage.VerifyingPackage && (release is null ||
+                !(previous.Stage == UpdateStage.ManualInstall && _finderPath != null ||
+                  previous.Stage == UpdateStage.Downloaded && _download != null &&
+                      previous.Issue is InstallIssue.Translocated or InstallIssue.Location))) return Task.CompletedTask;
 
             _active = new();
             var token = _active.Token;
+            var package = operation is UpdateStage.Installing or UpdateStage.VerifyingPackage
+                ? _download ?? _finderPath : null;
             _finderPath = null;
-            var package = operation == UpdateStage.Installing ? _download : null;
             _download = null;
             _state = new(operation, release)
             {
@@ -106,6 +117,13 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
         {
             if (_state.Stage == UpdateStage.Downloading) _active?.Cancel();
         }
+    }
+
+    private InstallIssue Location()
+    {
+        // Location errors cannot invalidate an otherwise verified download.
+        try { return checkLocation?.Invoke() ?? InstallIssue.None; }
+        catch (Exception) { return InstallIssue.Location; }
     }
 
     private static UpdateState Checked(MacUpdateQuery query, UpdateAccess access)
@@ -213,14 +231,31 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
             else if (package != null)
             {
                 token.ThrowIfCancellationRequested();
-                var result = await install!(release, package, token).ConfigureAwait(false);
-                next = new(result.Stage, release, Issue: result.Issue);
-                finderPath = result.Stage switch
+                if (operation == UpdateStage.VerifyingPackage)
                 {
-                    UpdateStage.ManualInstall => package,
-                    UpdateStage.RecoveryRequired => result.RecoveryFolder,
-                    _ => null
-                };
+                    // The ZIP may have changed while waiting for a click, even after a rollback.
+                    var result = (prepareForFinder ?? MacUpdateInstaller.PrepareForFinder)(
+                        release, package, previous.Issue, token);
+                    next = new(result.Stage, release, Issue: result.Issue);
+                    if (result.Stage == UpdateStage.ManualInstall) finderPath = package;
+                }
+                else if (Location() is not InstallIssue.None and var issue)
+                {
+                    // The app can move between download and restart. Leave its workers running.
+                    verified = package;
+                    next = new(UpdateStage.Downloaded, release, Issue: issue);
+                }
+                else
+                {
+                    var result = await install!(release, package, token).ConfigureAwait(false);
+                    next = new(result.Stage, release, Issue: result.Issue);
+                    finderPath = result.Stage switch
+                    {
+                        UpdateStage.ManualInstall => package,
+                        UpdateStage.RecoveryRequired => result.RecoveryFolder,
+                        _ => null
+                    };
+                }
             }
             else
             {
@@ -235,7 +270,7 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
                 await source.DownloadAsync(release, path, progress, token, progress.Reconnect)
                     .ConfigureAwait(false);
                 verified = path;
-                next = new(UpdateStage.Downloaded, release);
+                next = new(UpdateStage.Downloaded, release, Issue: Location());
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -261,7 +296,7 @@ internal sealed class MacUpdater(MacGitHubUpdates source, Func<string> downloads
             if (_stopping) return;
             _download = verified;
             _finderPath = finderPath;
-            _state = operation is UpdateStage.Downloading or UpdateStage.Installing
+            _state = operation is UpdateStage.Downloading or UpdateStage.Installing or UpdateStage.VerifyingPackage
                 ? next with { Access = previous.Access, Quota = previous.Quota } : next;
             Changed?.Invoke();
         }

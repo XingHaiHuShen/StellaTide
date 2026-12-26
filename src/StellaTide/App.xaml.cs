@@ -26,7 +26,6 @@ public partial class App : System.Windows.Application, IDisposable
     private GlobalExceptionHandler? _exceptionHandler;
     private AppThemeController? _themeController;
     private TrayIconService? _trayIcon;
-    private CodexActivityMonitor? _activityMonitor;
     private UsagePresenter? _usage;
     private AutoResetService? _autoReset;
     private SystemClockMonitor? _clockMonitor;
@@ -120,23 +119,41 @@ public partial class App : System.Windows.Application, IDisposable
             var tokens = usagePreviewEnabled
                 ? new DataFeed<TokenActivitySummary?>(null, ReportError)
                 : new DataFeed<TokenActivitySummary?>(CreateTokenSource, Post, ReportError);
+
+            WindowsSessionActivityPlugin.Runtime CreateSessionActivity()
+            {
+                if (usagePreviewEnabled)
+                {
+                    var preview = new PreviewSessionActivity();
+                    return new(new CodexActivityMonitor(preview), preview);
+                }
+
+                var session = new CodexAppServerSession();
+                var hooks = new CodexActivityHookSetupService(new CodexHookConfigurationManager(), session);
+                var recovery = new LocalActivityRecovery(CodexHomeDirectory.Resolve(), hooks);
+                var monitor = new CodexActivityMonitor(
+                    new CodexActivityPipeSignalSource(),
+                    new CodexTurnCompletionReader(session),
+                    readLocalEvents: recovery.ReadAsync,
+                    readStateReader: new CodexReadStateReader(session),
+                    reminderStore: new ActivityReminderStore(
+                        System.IO.Path.Combine(AppPaths.LocalDataDirectory, "activity-reminders.json")),
+                    readBridge: new ActivityBridgeReader().Read);
+                monitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+                return new(monitor, hooks, new BridgeSessionMetadataReader(new CodexSessionMetadataReader(session)));
+            }
+
+            var activityPreference = usagePreviewEnabled ? null : new SessionActivityPreferenceStore();
+            var sessionActivity = new WindowsSessionActivityPlugin(
+                CreateSessionActivity,
+                activityPreference is null ? null : activityPreference.Save,
+                usagePreviewEnabled ? null : () => CodexActivityHookSetupService.PrepareChange(
+                    new CodexHookConfigurationManager(), ActivityHookChangeKind.Uninstall),
+                usagePreviewEnabled ? null : preview => CodexActivityHookSetupService.ApplyChange(
+                    new CodexHookConfigurationManager(), preview));
             _plugins = BuiltInPlugins.Create(
                 new DetailedViewSectionsStore(), _usage.Quota, tokens,
-                new RateLimitResetController(resetUseCase, () => _usage.TimeFormat), ReportError);
-
-            var activitySession = new CodexAppServerSession();
-            var activityHookSetupService = new CodexActivityHookSetupService(
-                new CodexHookConfigurationManager(), activitySession);
-            var recovery = new LocalActivityRecovery(CodexHomeDirectory.Resolve(), activityHookSetupService);
-            _activityMonitor = new CodexActivityMonitor(
-                new CodexActivityPipeSignalSource(),
-                new CodexTurnCompletionReader(activitySession),
-                readLocalEvents: usagePreviewEnabled ? null : recovery.ReadAsync,
-                readStateReader: usagePreviewEnabled ? null : new CodexReadStateReader(activitySession),
-                reminderStore: usagePreviewEnabled ? null : new ActivityReminderStore(
-                    System.IO.Path.Combine(AppPaths.LocalDataDirectory, "activity-reminders.json")),
-                readBridge: usagePreviewEnabled ? null : new ActivityBridgeReader().Read);
-            _activityMonitor.DiagnosticMessage += (_, message) => _logger.Info(message);
+                new RateLimitResetController(resetUseCase, () => _usage.TimeFormat), ReportError, sessionActivity);
             var processPath = Environment.ProcessPath ??
                 throw new InvalidOperationException("Cannot determine the widget executable path.");
             var startupRegistrationService = new StartupRegistrationService(
@@ -159,8 +176,7 @@ public partial class App : System.Windows.Application, IDisposable
                 _closeState,
                 _usage,
                 _plugins,
-                _activityMonitor,
-                activityHookSetupService,
+                sessionActivity,
                 new CodexCliLauncher(),
                 new DisplayModeStore(),
                 new WidgetDensityStore(),
@@ -171,11 +187,11 @@ public partial class App : System.Windows.Application, IDisposable
                 _languageController,
                 _autoReset,
                 _updates,
-                usagePreviewEnabled ? null : new UpdatePreferenceStore(),
-                usagePreviewEnabled ? null :
-                    new BridgeSessionMetadataReader(new CodexSessionMetadataReader(activitySession)));
+                usagePreviewEnabled ? null : new UpdatePreferenceStore());
             MainWindow = window;
-            _activityMonitor.StartAsync().GetAwaiter().GetResult();
+            // Loading reminders and Bridge snapshots can take longer than showing
+            // the window. The catalog owns cancellation if the app exits meanwhile.
+            _ = StartSessionActivityAsync(_plugins, activityPreference?.Load() ?? true);
             window.Show();
             if (window.StartsInTaskbarIndicatorMode)
             {
@@ -199,6 +215,18 @@ public partial class App : System.Windows.Application, IDisposable
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(-1);
+        }
+    }
+
+    private async Task StartSessionActivityAsync(DetailedPluginCatalog plugins, bool enabled)
+    {
+        try
+        {
+            await plugins.StartSessionActivityAsync(enabled).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError($"Session monitoring could not start ({ex.GetType().Name}).");
         }
     }
 
@@ -253,7 +281,6 @@ public partial class App : System.Windows.Application, IDisposable
         {
             Task.WhenAll(
                 _plugins?.DisposeAsync().AsTask() ?? Task.CompletedTask,
-                _activityMonitor?.DisposeAsync().AsTask() ?? Task.CompletedTask,
                 _usage?.DisposeAsync().AsTask() ?? Task.CompletedTask).GetAwaiter().GetResult();
         }
         catch (Exception ex)

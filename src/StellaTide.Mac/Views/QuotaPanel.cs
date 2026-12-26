@@ -15,7 +15,7 @@ internal static class MacText
 
 // These values belong to the Mac preference only. Resolve the displayed window
 // against the live response without replacing a preference when accounts change.
-internal enum MenuMode { FiveHours, Weekly, Lowest, Icon }
+internal enum MenuMode { FiveHours = 0, Weekly = 1, Lowest = 2, Icon = 3 }
 
 internal sealed record Reading(UsageSnapshot? Snapshot = null, CheckReport? Report = null,
     bool Refreshing = true, CheckResult? Error = null)
@@ -74,10 +74,11 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, Wee
         _ => UsageLabelLocalizer.Localize(window.Label)
     };
 
-    internal static QuotaRow From(UsageWindow window, DateTimeOffset now)
+    internal static QuotaRow From(UsageWindow window, DateTimeOffset now,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         string reset = window.ResetsAt is { } whenReset
-            ? UsageTextFormatter.FormatReset(whenReset.ToLocalTime(), now, preciseCountdown: true)
+            ? UsageTextFormatter.FormatReset(whenReset.ToLocalTime(), now, timeFormat, preciseCountdown: true)
             : Strings.Get("Usage_ResetUnavailable");
         return new(NameFor(window), window.RemainingPercent, reset, WeeklyUsage.From(window, now));
     }
@@ -86,9 +87,10 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, Wee
 // Null rows omit the overview. An empty array means it is waiting for quota.
 internal sealed record QuotaPanel(
     string Title, string Tooltip, string Plan, string Sync, string Warning,
-    QuotaRow[]? Rows, MenuMode Selected, MenuMode[] Options)
+    QuotaRow[]? Rows, MenuMode Selected, MenuMode[] Options, TimeFormatPreference TimeFormat = TimeFormatPreference.Automatic)
 {
-    internal static QuotaPanel From(Reading reading, MenuMode mode, QuotaRow[]? overview = null)
+    internal static QuotaPanel From(Reading reading, MenuMode mode, QuotaRow[]? overview = null,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         var snapshot = reading.Snapshot;
         bool five = snapshot != null && DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.FiveHour);
@@ -112,12 +114,12 @@ internal sealed record QuotaPanel(
         string sync = reading.Refreshing ? Text("正在刷新…", "Refreshing…")
             : snapshot is null ? Text("尚未更新", "No reading")
             : (reading.Failed ? Text("上次成功 ", "Last success ") : Text("更新于 ", "Updated "))
-                + TimeTextFormatter.FormatTime(snapshot.FetchedAt.ToLocalTime());
+                + TimeTextFormatter.FormatTime(snapshot.FetchedAt.ToLocalTime(), timeFormat);
         string summary = displayed is null ? sync :
             QuotaRow.NameFor(displayed) + Text("剩余 ", " left ") + value;
         return new(mode == MenuMode.Icon ? string.Empty : value + (reading.Failed ? " !" : string.Empty),
             "StellaTide · " + summary + (warning.Length == 0 ? "" : "\n" + warning),
-            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning, overview, selected, [.. options]);
+            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning, overview, selected, [.. options], timeFormat);
     }
 
     private static string PlanLabel(string? plan) => plan?.Trim().ToLowerInvariant() switch

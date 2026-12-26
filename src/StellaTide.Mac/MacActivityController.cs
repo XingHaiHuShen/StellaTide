@@ -1,4 +1,5 @@
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Mac.Infrastructure;
 
@@ -16,7 +17,7 @@ internal sealed record MacActivityState(
 
 // Configuration changes and listener ownership are serialized off the AppKit
 // thread. A monitor can concurrently post sessions from inside its own lock.
-internal sealed class MacActivityController : IAsyncDisposable
+internal sealed class MacActivityController : ISessionActivityPlugin
 {
     private readonly Lock _gate = new();
     private readonly Func<string?, MacActivityRuntime> _create;
@@ -45,7 +46,9 @@ internal sealed class MacActivityController : IAsyncDisposable
     internal event Action? Changed;
     internal MacActivityState State { get { lock (_gate) return _state; } }
 
-    internal Task SetEnabledAsync(bool enabled, bool remember = true)
+    public bool Enabled => State.Enabled;
+
+    public Task SetEnabledAsync(bool enabled, bool remember = true)
     {
         // Remember the user's choice before any slow trust check or shutdown.
         // The popover may be closed and the app may quit before the next render.
@@ -125,7 +128,9 @@ internal sealed class MacActivityController : IAsyncDisposable
         timeout.Token.ThrowIfCancellationRequested();
         if (!State.Enabled || status.State != ActivityHookSetupState.Active || !status.LifecycleHooksActive)
         {
-            if (_monitor != null) await StopAsync().ConfigureAwait(false);
+            // A deliberate setup check while disabled may need hooks/list,
+            // but the app-server connection must not outlive that check.
+            if (!State.Enabled || _monitor != null) await StopAsync().ConfigureAwait(false);
             Publish(state => state with { Status = status, Issue = ActivityIssue.None });
             return;
         }

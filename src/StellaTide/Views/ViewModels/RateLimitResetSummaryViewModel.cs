@@ -1,3 +1,5 @@
+using StellaTide.Domain;
+
 namespace StellaTide.Views.ViewModels;
 
 public sealed record RateLimitResetSummaryViewModel(
@@ -16,4 +18,5 @@ public sealed record RateLimitResetCreditViewModel(
 {
     // Preserve the identity of the displayed row while a new reading is queued.
     internal string? AccountKey { get; init; }
+    internal RateLimitResetCredit? SelectedCredit { get; init; }
 }

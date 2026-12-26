@@ -67,37 +67,20 @@
                    Visibility="Collapsed"
                    Style="{StaticResource SupportingText}" />
 
-        <Grid Margin="0,16,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal"
-                        HorizontalAlignment="Left">
-                <Button Content="{localization:Loc Common_CheckAgain}"
-                        IsEnabled="{Binding CanRefresh}"
-                        Click="RefreshButton_OnClick"
-                        Style="{StaticResource DialogButton}" />
-                <Button Content="{localization:Loc Activity_RemoveHooks}"
-                        Margin="8,0,0,0"
-                        Visibility="{Binding CanUninstall, Converter={StaticResource BooleanToVisibilityConverter}}"
-                        Click="UninstallButton_OnClick"
-                        Style="{StaticResource DangerDialogButton}" />
-            </StackPanel>
-            <StackPanel Grid.Column="1"
-                        Margin="12,0,0,0"
-                        Orientation="Horizontal"
-                        HorizontalAlignment="Right">
-                <controls:AccentButton Content="{Binding InstallActionLabel}"
-                                       Visibility="{Binding CanInstall, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                       Click="InstallButton_OnClick"
-                                       Style="{StaticResource PrimaryDialogButton}" />
-                <controls:AccentButton Content="{Binding CodexActionLabel}"
-                                       ToolTip="{localization:Loc Activity_CopyHooksTooltip}"
-                                       Visibility="{Binding CanOpenCodex, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                       Click="OpenCodexButton_OnClick"
-                                       Style="{StaticResource PrimaryDialogButton}" />
-            </StackPanel>
-        </Grid>
+        <WrapPanel Margin="0,8,-8,0">
+            <Button Content="{localization:Loc Common_CheckAgain}" Margin="0,8,8,0"
+                    Visibility="{Binding CanRefresh, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    Click="RefreshButton_OnClick" Style="{StaticResource DialogButton}" />
+            <Button Content="{localization:Loc Activity_RemoveHooks}" Margin="0,8,8,0"
+                    Visibility="{Binding CanUninstall, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    Click="UninstallButton_OnClick" Style="{StaticResource DangerDialogButton}" />
+            <controls:AccentButton Content="{Binding InstallActionLabel}" Margin="0,8,8,0"
+                                   Visibility="{Binding CanInstall, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                   Click="InstallButton_OnClick" Style="{StaticResource PrimaryDialogButton}" />
+            <controls:AccentButton Content="{Binding CodexActionLabel}" Margin="0,8,8,0"
+                                   ToolTip="{localization:Loc Activity_CopyHooksTooltip}"
+                                   Visibility="{Binding CanOpenCodex, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                   Click="OpenCodexButton_OnClick" Style="{StaticResource PrimaryDialogButton}" />
+        </WrapPanel>
     </StackPanel>
 </UserControl>

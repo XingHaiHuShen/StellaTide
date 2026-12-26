@@ -8,5 +8,9 @@ internal sealed class TokenAccountInvalidatedException(string code) : Exception(
 
 internal interface IAccountTokenSource : IAsyncDisposable
 {
+    // The monitor creates a fresh source for each read. A source that checks
+    // identity itself (Mac) need not expose the reply's fingerprint.
+    string? AccountKey => null;
+
     Task<TokenActivitySummary?> ReadAsync(CancellationToken cancellationToken = default);
 }

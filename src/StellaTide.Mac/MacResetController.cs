@@ -146,12 +146,6 @@ internal sealed class MacResetController : IAsyncDisposable
                 !ReferenceEquals(choice.Generation, _monitor.AccountGeneration) ||
                 _consumer.For(account) is not { Failed: false } check || !MatchesOffer(choice, check.Pending)) return null;
             _result = null;
-            void Guard()
-            {
-                var now = _clock.GetUtcNow();
-                if (card is not null && (card.GrantedAt > now || card.ExpiresAt <= now))
-                    throw new OperationCanceledException(_lifetime.Token);
-            }
             if (card?.ExpiresAt <= _clock.GetUtcNow())
             {
                 _result = new(choice.Generation, RateLimitResetUseStatus.NoCredit);
@@ -161,8 +155,7 @@ internal sealed class MacResetController : IAsyncDisposable
             {
                 AccountGeneration = choice.Generation,
                 SelectedCredit = card,
-                RetryPending = choice.RetryPending,
-                BeforeSend = Guard
+                RetryPending = choice.RetryPending
             };
             var result = await _reset.TryUseAsync(card?.Id, confirm, context, _lifetime.Token).ConfigureAwait(false);
             if (result is not null && ReferenceEquals(choice.Generation, _monitor.AccountGeneration))

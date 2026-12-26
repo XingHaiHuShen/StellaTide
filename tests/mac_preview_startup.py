@@ -101,6 +101,32 @@ def app_environment(work):
     }
 
 
+def check_localization(executable, work):
+    # Run the signed single-file app, not the test build with loose satellite assemblies.
+    env = app_environment(work)
+    for language in ("zh-CN", "en-US"):
+        zh = language == "zh-CN"
+        try:
+            result = subprocess.run([executable, "--check-localization", language], cwd=work, env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            panel = json.loads(result.stdout)
+        except (subprocess.TimeoutExpired, UnicodeDecodeError, json.JSONDecodeError):
+            raise SystemExit(f"Missing or invalid {language} localization sample.") from None
+        if result.returncode or (work / "cli-started").exists():
+            raise SystemExit(f"Unexpected launch during the {language} localization check.")
+        if panel != {
+            "Name": "每周额度" if zh else "Weekly quota",
+            "Reset": "周六 21:34 重置" if zh else "Resets Sat 21:34",
+            "Margin": "余量 0%" if zh else "Margin 0%",
+            "Labels": (["累计 Token", "单日 Token 峰值", "最长任务时长", "当前连续天数", "最长连续天数"] if zh else
+                       ["Lifetime tokens", "Peak daily tokens", "Longest turn", "Current streak", "Longest streak"]),
+            "Values": (["123", "12", "22 小时 48 分钟", "0 天", "4 天"] if zh else
+                       ["123", "12", "22h 48m", "0 days", "4 days"]),
+            "Today": "12 Token" if zh else "12 tokens",
+        }:
+            raise SystemExit(f"Unexpected {language} quota or token labels in the signed app.")
+
+
 @contextmanager
 def launch(executable, work, *arguments, monitor=False):
     env = app_environment(work)
@@ -249,6 +275,18 @@ def check_startup_reads(app, work, *, tokens=True, monitor=False):
     raise SystemExit(f"Mac preview exited during startup ({reason}).")
 
 
+def check_second_launch(executable, original, temp):
+    # A separate synthetic home makes even a premature CLI probe observable.
+    with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
+        with launch(executable, Path(work)) as (second, _):
+            try:
+                status = second.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                raise SystemExit("A second Mac menu app kept running.") from None
+            if status != 0 or original.poll() is not None or (Path(work) / "cli-started").exists():
+                raise SystemExit("A second Mac launch disturbed the original app or started Codex.")
+
+
 @contextmanager
 def handoff_server():
     # MacRelaunch uses an absolute Unix socket because LaunchServices can change TMPDIR.
@@ -304,14 +342,18 @@ def check_handoff(executable, work, decision):
                 raise SystemExit("Mac preview exited before the handoff decision.")
             if (work / "cli-started").exists():
                 raise SystemExit("Mac preview started Codex before the handoff decision.")
-            if decision == "accept":
+            if decision in ("accept", "reject-after-ready"):
+                peer.sendall(b"\x02")
+                if peer.recv(1) != b"\x03" or (work / "cli-started").exists():
+                    raise SystemExit("The candidate must confirm readiness without starting Codex.")
+            if decision in ("accept", "previous-installer"):
                 peer.sendall(b"\x01")
             else:
-                if decision == "reject":
+                if decision in ("reject", "reject-after-ready"):
                     peer.sendall(b"\x00")
                 try:
                     # Leave a silent peer connected through the client's ten-second deadline.
-                    status = app.wait(timeout=5 if decision == "reject" else 16)
+                    status = app.wait(timeout=16 if decision == "timeout" else 5)
                 except subprocess.TimeoutExpired:
                     raise SystemExit(f"Mac preview kept running after handoff {decision}.") from None
                 if status != 0:
@@ -335,9 +377,14 @@ def main():
             executable.resolve(strict=True) != executable):
         raise SystemExit("Expected an unpacked StellaTide.app under RUNNER_TEMP.")
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
+        check_localization(executable, Path(work))
+    print("Mac preview formatted quota and token text in Chinese and English.", flush=True)
+    with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         with launch(executable, Path(work)) as (app, _):
             check_startup_reads(app, Path(work))
+            check_second_launch(executable, app, temp)
     print("Mac preview requested quota and token history on separate connections.", flush=True)
+    print("A second ordinary launch exited without starting another CLI.", flush=True)
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         with launch(executable, Path(work), "-DisabledPlugins", "4") as (app, _):
             check_startup_reads(app, Path(work), tokens=False)
@@ -349,7 +396,7 @@ def main():
     with TemporaryDirectory(dir="/private/tmp", prefix="st-monitor-", ignore_cleanup_errors=True) as work:
         check_activity_monitor(executable, Path(work))
     print("Mac preview recorded a synthetic completion and cleared it on read.", flush=True)
-    for decision in ("accept", "reject", "timeout"):
+    for decision in ("accept", "previous-installer", "reject", "reject-after-ready", "timeout"):
         with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
             check_handoff(executable, Path(work), decision)
         print(f"Mac preview handoff passed ({decision}).", flush=True)

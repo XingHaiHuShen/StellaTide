@@ -162,7 +162,7 @@ public sealed class ActivityPanelTests
 
     [Theory]
     [InlineData("zh-CN", "会话监测", "确认安装并启用")]
-    [InlineData("en-US", "Session activity", "Install and enable")]
+    [InlineData("en-US", "Session monitoring", "Install and enable")]
     public void SetupAndAllSixStatusesFitInBothLanguages(string culture, string heading, string confirmation)
     {
         var previous = CultureInfo.CurrentUICulture;
@@ -206,7 +206,7 @@ public sealed class ActivityPanelTests
         finally { CultureInfo.CurrentUICulture = previous; }
     }
 
-    private sealed class Reader : ICodexSessionMetadataReader
+    internal sealed class Reader : ICodexSessionMetadataReader
     {
         internal List<string[]> Calls { get; } = [];
         internal string Prefix { get; set; } = "Title";

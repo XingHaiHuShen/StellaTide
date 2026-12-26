@@ -13,7 +13,8 @@ internal sealed class CodexReadSession(ICodexAppServerSession session) : IAsyncD
     private Task? _disposeTask;
     private bool _disposed;
 
-    public async Task<JsonElement> ReadAsync(string method, CancellationToken cancellationToken)
+    public async Task<JsonElement> ReadAsync(string method, CancellationToken cancellationToken,
+        Action<JsonRpcConnection>? bindReset = null)
     {
         CancellationTokenSource linked;
         lock (_gate)
@@ -25,6 +26,12 @@ internal sealed class CodexReadSession(ICodexAppServerSession session) : IAsyncD
 
         try
         {
+            if (bindReset != null && session is CodexAppServerSession server)
+            {
+                var (result, connection) = await server.ReadForResetAsync(method, linked.Token).ConfigureAwait(false);
+                bindReset(connection);
+                return result;
+            }
             return await session.RequestAsync(method, parameters: null, linked.Token).ConfigureAwait(false);
         }
         finally

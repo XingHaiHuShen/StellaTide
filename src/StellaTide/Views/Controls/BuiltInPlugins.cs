@@ -12,7 +12,8 @@ internal static class BuiltInPlugins
         DataFeed<UsageWidgetViewModel> quota,
         DataFeed<TokenActivitySummary?> tokens,
         RateLimitResetController resets,
-        Action<Exception> reportError) => new(
+        Action<Exception> reportError,
+        ISessionActivityPlugin? sessionActivity = null) => new(
             preferences.Load(),
             preferences.Save,
             reportError,
@@ -30,5 +31,8 @@ internal static class BuiltInPlugins
             new DetailedPluginDefinition(
                 PluginOption.TokenActivity,
                 PluginSection.Bind(tokens, () => new DetailedTokenActivitySection(),
-                    summary => summary is null ? null : new TokenActivityViewModel(summary))));
+                    summary => summary is null ? null : new TokenActivityViewModel(summary))))
+        {
+            SessionActivity = sessionActivity
+        };
 }

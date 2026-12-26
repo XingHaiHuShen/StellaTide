@@ -92,6 +92,57 @@ public sealed class PluginCatalogTests
             Assert.Equal((1, 1, 1), (feed.Refreshes, feed.Replays, feed.Stops)));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(7, true)]
+    [InlineData(8, true)]
+    [InlineData(15, false)]
+    public async Task SessionsFollowHostConsentIndependentlyOfHomeModules(int mask, bool enabled)
+    {
+        var sessions = new Sessions();
+        var saves = new List<PluginSelection>();
+        await using (var catalog = new PluginCatalog(new(mask), saves.Add,
+            new PluginRegistration(PluginOption.Overview, new Feed())) { SessionActivity = sessions })
+        {
+            Assert.False(sessions.Enabled);
+            Assert.Single(catalog.Options);
+            await catalog.StartSessionActivityAsync(enabled);
+            Assert.Equal(enabled, sessions.Enabled);
+            Assert.Equal(enabled ? 1 : 0, sessions.Calls);
+            Assert.Empty(sessions.Saved);
+            catalog.Select(new(~mask));
+            catalog.Replay();
+            catalog.RequestRefresh();
+            Assert.Equal(enabled, sessions.Enabled);
+            Assert.Equal(mask ^ 1, Assert.Single(saves).DisabledMask);
+            await catalog.SessionActivity.SetEnabledAsync(!enabled);
+            Assert.Equal(!enabled, Assert.Single(sessions.Saved));
+            Assert.Single(saves);
+            Assert.False(sessions.Closed);
+        }
+        Assert.True(sessions.Closed);
+    }
+
+    private sealed class Sessions : ISessionActivityPlugin
+    {
+        public bool Enabled { get; private set; }
+        internal int Calls { get; private set; }
+        internal List<bool> Saved { get; } = [];
+        internal bool Closed { get; private set; }
+        public Task SetEnabledAsync(bool enabled, bool remember = true)
+        {
+            Calls++;
+            Enabled = enabled;
+            if (remember) Saved.Add(enabled);
+            return Task.CompletedTask;
+        }
+        public ValueTask DisposeAsync()
+        {
+            Closed = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class Feed : IDataFeed
     {
         public int Refreshes, Replays, Stops;

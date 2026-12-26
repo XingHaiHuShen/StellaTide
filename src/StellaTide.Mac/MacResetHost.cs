@@ -15,6 +15,7 @@ internal sealed class MacResetHost(UsageMonitor monitor, Action changed, string?
     private int _grantWarning;
 
     internal MacResetController? Current => _current;
+    internal bool GrantWarningPending => Volatile.Read(ref _grantWarning) != 0;
     internal bool TakeGrantWarning() => Interlocked.Exchange(ref _grantWarning, 0) != 0;
 
     internal void Start()

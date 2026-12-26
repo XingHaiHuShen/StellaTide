@@ -15,7 +15,17 @@ internal sealed partial class MenuApplication
     private ResetDialog? _resetDialog;
 
     private Task<InstallResult> InstallUpdateAsync(UpdateRelease release, string zip, CancellationToken token) =>
-        _resets.DuringUpdateAsync(transfer => MacUpdateInstaller.InstallAsync(release, zip, token, transfer));
+        _resets.DuringUpdateAsync(transfer => MacUpdateInstaller.InstallAsync(release, zip, token, () =>
+        {
+            transfer();
+            return _resets.GrantWarningPending;
+        }));
+
+    private static void ShowGrantWarning() =>
+        Dialogs.Alert(Text("自动用卡授权未保存", "Automatic reset permission not saved"),
+            Text("请检查本机目录权限，为需要的账号重新开启自动用卡。",
+                "Check folder permissions and re-enable automatic resets for the affected accounts."),
+            Text("好", "OK"));
 
     private void HandleReset(nint sender)
     {
@@ -51,7 +61,7 @@ internal sealed partial class MenuApplication
         var status = await controller.UseAsync(choice, token =>
         {
             var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _resetDialog = new(ResetText.Manual(choice, DateTimeOffset.Now), Response: answer, Pages: _creditPages);
+            _resetDialog = new(ResetText.Manual(choice, DateTimeOffset.Now, _general.TimeFormat), Response: answer, Pages: _creditPages);
             _panel!.Close();
             return answer.Task.WaitAsync(token);
         }).ConfigureAwait(false);

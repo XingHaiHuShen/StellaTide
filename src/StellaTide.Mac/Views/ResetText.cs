@@ -17,13 +17,14 @@ internal static class ResetText
             "StellaTide will use a reset only in its last 60 seconds, when general quota has been used.\n\nTurn off automatic resets on your other devices first. StellaTide cannot check them.\n\nThis permission stays on this Mac after a normal quit or update. Enable it again after an unexpected exit."),
         Text("开启", "Enable"));
 
-    internal static ResetPrompt Manual(ManualResetChoice choice, DateTimeOffset now)
+    internal static ResetPrompt Manual(ManualResetChoice choice, DateTimeOffset now,
+        TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         string which = choice.Credit is null
             ? Text("Codex 将选择一张卡，可能不是最早到期的那张。", "Codex will choose a reset. It may expire later than other available resets.")
             : choice.Credit.ExpiresAt is { } end
-                ? Text($"第 {choice.Number} 张，{CreditPanel.DateAndTime(end, now)} 到期。",
-                    $"Reset #{choice.Number} expires {CreditPanel.DateAndTime(end, now)}.")
+                ? Text($"第 {choice.Number} 张，{CreditPanel.DateAndTime(end, now, timeFormat)} 到期。",
+                    $"Reset #{choice.Number} expires {CreditPanel.DateAndTime(end, now, timeFormat)}.")
                 : Text($"第 {choice.Number} 张，长期有效。", $"Reset #{choice.Number} never expires.");
         string description = choice.RetryPending
             ? Text("上次结果未确认。将用原请求编号重试，若上次未成功，这次可能消耗一次重置。",
