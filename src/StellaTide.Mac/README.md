@@ -38,7 +38,7 @@ Open **Settings → Plugins → MODULES** to control three home modules independ
 
 For each day, the account count takes priority, including an explicit zero. Local Codex logs fill missing dates and may include other accounts that share the same Codex folder. Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. Summary uses only account data and shows **—** for missing values.
 
-While enabled, Token Activity reads usage events in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`), even without session hooks. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
+While enabled, Token Activity reads usage events in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`), even without session hooks. When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
 
 If local counts are missing, check that `CODEX_HOME` uses an absolute path without symbolic links. StellaTide skips symbolic links, hard-linked logs and files owned by another user or writable by a group or others.
 

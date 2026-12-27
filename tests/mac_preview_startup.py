@@ -54,9 +54,15 @@ def fake_cli():
         return
     if sys.argv[1:] != ["app-server"]:
         raise SystemExit(1)
-    # Count even a client that starts but never sends a request. Keep only its role.
-    client = work / f"client-{uuid.uuid4().hex}"
-    client.touch()
+    # The kernel releases this lock even if the app stops the client abruptly.
+    # Count every launch, including a client that never sends a request.
+    import fcntl
+    with (work / f"client-{uuid.uuid4().hex}").open("x") as client:
+        fcntl.flock(client, fcntl.LOCK_EX)
+        serve_client(work, client)
+
+
+def serve_client(work, client):
     for method, request_id in (("initialize", 1), ("initialized", None)):
         message = json.loads(input())
         if (message.get("method"), message.get("id")) != (method, request_id):
@@ -82,11 +88,12 @@ def fake_cli():
             role = "activity"
             result = activity_reply(work, request)
         else:
-            client.write_text("invalid")
+            client.write("invalid")
             raise SystemExit(1)
         if first:
             # The app can dispose its CLI as soon as it receives the reply.
-            client.write_text(role)
+            client.write("trust" if request["method"] == "hooks/list" else role)
+            client.flush()
         print(json.dumps({"id": request["id"], "result": result}), flush=True)
 
 
@@ -203,6 +210,20 @@ def check_activity_hooks(executable, work):
         raise SystemExit("Running a hook launched a CLI.")
 
 
+def trust_client_exited(work):
+    import fcntl
+    for path in work.glob("client-*"):
+        with path.open() as client:
+            if client.read() != "trust":
+                continue
+            try:
+                fcntl.flock(client, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return True
+    return False
+
+
 def check_activity_monitor(executable, work):
     codex = work / ".codex"
     codex.mkdir(mode=0o700)
@@ -225,6 +246,9 @@ def check_activity_monitor(executable, work):
                 time.sleep(0.1)
 
         wait_for("trusted listener", (directory / "a.sock").is_socket)
+        # The first turn poll and trust-only idle timeout both take three seconds.
+        # Exercise a definite reconnect, then require one client for all turn and read checks.
+        wait_for("idle trust client exit", lambda: trust_client_exited(work))
         invoke_hook(executable, env, "UserPromptSubmit")
         wait_for("running turn", (work / "running").exists)
         invoke_hook(executable, env, "Stop")
@@ -249,7 +273,7 @@ def check_startup_reads(app, work, *, tokens=True, monitor=False):
     if tokens:
         expected.add("tokens")
     if monitor:
-        expected.add("activity")
+        expected.update(("trust", "activity"))
 
     def missing():
         clients = [path.read_text() for path in work.glob("client-*")]

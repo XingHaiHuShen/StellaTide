@@ -35,6 +35,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
         TimeFormat = timeStore.Load();
         Quota = new DataFeed<UsageWidgetViewModel>(Current, reportError);
         _monitor.RefreshStarted += OnSyncing;
+        _monitor.AccountChanged += OnAccountChanged;
         _monitor.SnapshotUpdated += OnSnapshot;
         _monitor.RefreshFailed += OnError;
     }
@@ -92,6 +93,22 @@ internal sealed class UsagePresenter : IAsyncDisposable
         IsSyncing = true;
         Publish(Current.Syncing());
     });
+
+    private void OnAccountChanged()
+    {
+        // A switch or sign-out invalidates the previous reading even if the
+        // next request fails. Other outages keep the last reading marked stale.
+        if (!_monitor.IsAccountPending) return;
+        _post(() =>
+        {
+            if (_disposed) return;
+            IsSyncing = false;
+            _snapshot = null;
+            _error = null;
+            TaskbarLabel = null;
+            Publish(UsageWidgetViewModel.Loading());
+        });
+    }
 
     private void OnSnapshot(UsageSnapshot snapshot) => _post(() =>
     {
@@ -159,6 +176,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
     {
         _disposed = true;
         _monitor.RefreshStarted -= OnSyncing;
+        _monitor.AccountChanged -= OnAccountChanged;
         _monitor.SnapshotUpdated -= OnSnapshot;
         _monitor.RefreshFailed -= OnError;
         return _monitor.DisposeAsync();

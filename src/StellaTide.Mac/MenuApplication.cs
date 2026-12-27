@@ -383,7 +383,7 @@ internal sealed partial class MenuApplication : IDisposable
         _sessions.Update(activity, now);
         Send(_button, "setTitle:", Str(view.Title));
         Send(_button, "setImagePosition:", view.Title.Length == 0 ? 1 : 2);
-        _activityIcon?.Update(_sessions.Sessions);
+        _activityIcon?.Update(_sessions.IconStates);
         var summary = Str(view.Tooltip + _sessions.Summary);
         Send(_button, "setToolTip:", summary);
         Send(_button, "setAccessibilityLabel:", summary);

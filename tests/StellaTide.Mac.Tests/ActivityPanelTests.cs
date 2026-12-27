@@ -28,6 +28,24 @@ public sealed class ActivityPanelTests
         PanelLayout.Build(Quota, new(), false, null, false, sessions: _ => page);
 
     [Fact]
+    public void ClockTicksReuseTheIconOrderUntilTheSessionSnapshotChanges()
+    {
+        using var list = new MacSessionList(() => { });
+        var state = new MacActivityState { Sessions = Sessions };
+        list.Update(state, Now);
+        var states = list.IconStates;
+        Assert.Equal(list.Sessions.Select(s => s.Status), states);
+        Assert.Equal(7, states.Length);
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, states[0]);
+        list.Update(state, Now.AddSeconds(1));
+        Assert.Same(states, list.IconStates);
+        list.Update(new() { Sessions = [Sessions[0]] }, Now.AddSeconds(2));
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(list.IconStates));
+        list.Update(new(), Now.AddSeconds(3));
+        Assert.Empty(list.IconStates);
+    }
+
+    [Fact]
     public void OnlyTheVisiblePageRequestsNamesAndCloseDropsThem()
     {
         var reader = new Reader();

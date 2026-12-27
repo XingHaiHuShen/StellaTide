@@ -211,8 +211,10 @@ listener and hook check peer user IDs. Darwin file reads reject links,
 non-regular files and unsafe permissions before consuming any data.
 [MacActivityConnection](../src/StellaTide.Mac/Infrastructure/MacActivityConnection.cs)
 allows only `hooks/list`, `thread/turns/list`, `thread/list` and `thread/read`.
-It closes the activity client after a minute of inactivity. Quota and
-update requests run independently.
+A thread query keeps the client available for a minute. A trust check alone
+keeps it for three seconds, enough to share startup checks. A trust check
+never shortens a pending thread query's lease. Quota and update requests
+run independently.
 
 [MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
 downloads and installation independently of quota refreshes. At launch (by
@@ -379,11 +381,16 @@ exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
 The quota and token readers each use a `CodexReadSession` to cancel and drain their own
 requests before disposing their session. `CodexAppServerSession` manages connection
 initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
-requests with replies. Endpoint-specific parsers convert payloads into domain records.
+requests with replies. It ignores malformed envelopes without a matching ID.
+A malformed error for a pending ID fails only that request. Endpoint-specific
+parsers convert payloads into domain records.
 
 `UsageMonitor` invalidates the current account on `account/updated` and queues
 a replacement read. Only the latest account can publish a quota result. The
 monitor also detects a changed or lost fingerprint on a successful read.
+An explicit sign-in failure invalidates the corresponding account data even
+before a fingerprint arrives. Temporary connection errors preserve the last
+reading. On Windows a pending account clears the panel, taskbar and tray.
 `TokenActivityMonitor` clears old totals immediately, rejects late replies
 and keeps machine-local counts available while the new account is pending.
 The Windows history and quota connections can finish in either order. If
@@ -395,6 +402,14 @@ For an auto-detected npm installation, `CodexNpmLauncher` checks the Windows shi
 JavaScript launcher and matching package layout before starting the bundled binary
 directly. A failed startup can retry through the original command before the first
 application request. Explicit CLI paths and interactive hook setup keep their normal launcher.
+
+[LocalTokenLogWindow](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenLogWindow.cs)
+filters both hosts' directory scans. For files older than the window and its
+one-day UTC margin, the first scan records only relative path, creation time
+and length in memory. Growth at the same path brings the log into the normal
+bounded scan. When a timestamp crosses the cutoff, carry over the indexed
+length and last relevant day. Active and archived copies have separate
+observations. Event dates still determine which counts appear.
 
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
 The reader matches the current Codex home, time zone and 28-day window, then checks
@@ -661,6 +676,10 @@ when at least one visible session is running, waiting or uncertain.
 | Observed, verified completion or failure awaiting review | Completed or failed | A matching read or newer turn clears the reminder. The result alone leaves `IsActive` false. |
 
 The taskbar and menu bar share [one pattern](../src/StellaTide.Core/Views/Controls/TaskbarActivityLayout.cs).
+Progress within the same visible state advances the tracked turn without
+rebuilding the displayed list. AppKit reuses the sorted list for its icon.
+Windows watches foreground and location changes only in taskbar mode,
+including when a fullscreen app temporarily hides the label.
 One approval and one question come first when present, followed by other
 non-running states and then running sessions. Above 25 the total includes
 unread results. The Windows panel reserves space for distinct states before
@@ -697,7 +716,9 @@ The menu bar tooltip contains counts and states only alongside quota.
    read from the observed boundary within the normal per-file and scan
    budgets. A locked file or exhausted budget leaves the change pending.
    Windows pauses the reader with its cursor intact during a temporary
-   trust failure. Mac stops monitoring until it can confirm all five hooks.
+   trust failure. An internal five-second timeout also starts the 15-second
+   pause. A configuration change permits an earlier check.
+   Mac stops monitoring until it can confirm all five hooks.
    After explicit disablement recovery resumes from a new baseline.
    A newer historical end can retire an older reminder without
    replaying past notifications.
@@ -752,6 +773,10 @@ requires a `thread/list` response with a `readStates` object. A listed thread
 without a receipt stays unresolved. Only an ID absent from both the receipts
 and the thread list qualifies for the attached-chat fallback. All extra
 `thread/read` calls share a one-second budget and set `includeTurns: false`.
+Each reader processes all ordinary batches before the optional lookups.
+If time runs out partway through a later query, that query gets the first
+attempt next time. If one query consumes the entire budget alone, the next
+chat goes first. Receipts and on-demand titles keep independent positions.
 The widget verifies the attachment and exact ID, uses the side chat's own
 `readState` and looks up its own title on demand. In either path Codex must
 return a revision and `firstUnread: null` to clear the reminder.
@@ -795,6 +820,9 @@ atomically replaces `bridge-v1/<vaultId>.json` under the widget's data directory
 The vault key uses the first 16 hex characters of the hash of the Obsidian app ID
 or vault path. [The reader](../src/StellaTide/Infrastructure/Settings/ActivityBridgeReader.cs)
 considers up to 32 files of at most 64 KiB each. A file can outlive its writer.
+It reuses the merged snapshot until a source changes, a wait or approval
+settlement expires, or the clock moves back. Every poll still checks file
+metadata and rejects snapshots too far in the future.
 
 | Field | Meaning |
 | --- | --- |

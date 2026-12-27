@@ -15,6 +15,16 @@ internal static class ActivityCli
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         var hello = JsonSerializer.Deserialize<JsonElement>(Console.ReadLine()!);
+        if (mode == "unpaired")
+        {
+            var other = JsonSerializer.Deserialize<JsonElement>(Console.ReadLine()!);
+            Console.WriteLine("""{"method":"\uD800"}""");
+            Console.WriteLine("{\"id\":" + hello.GetProperty("id").GetRawText() +
+                ",\"error\":{\"message\":\"\\uD800\"}}");
+            Reply(other.GetProperty("id").GetInt32(), new { ok = true });
+            Console.ReadLine();
+            return 0;
+        }
         var options = hello.GetProperty("params");
         if (hello.GetProperty("method").GetString() != "initialize" ||
             options.GetProperty("clientInfo").GetProperty("version").GetString() != Program.VersionNumber.ToString() ||
@@ -48,6 +58,29 @@ internal static class ActivityCli
                 continue;
             }
             if (mode == "close") return 1;
+            if (mode.StartsWith("noise-", StringComparison.Ordinal))
+            {
+                if (held.Count == 0)
+                {
+                    held.Add(id);
+                    continue;
+                }
+                Console.WriteLine("[]");
+                Console.WriteLine("null");
+                Console.WriteLine("42");
+                Console.WriteLine(JsonSerializer.Serialize(new { id = id.ToString(System.Globalization.CultureInfo.InvariantCulture), result = FakeCli.Marker }));
+                Console.WriteLine("""{"method":23}""");
+                int broken = held.Single();
+                Console.WriteLine(mode switch
+                {
+                    "noise-error" => JsonSerializer.Serialize(new { id = broken, error = FakeCli.Marker }),
+                    "noise-message" => JsonSerializer.Serialize(new { id = broken, error = new { message = 5 } }),
+                    _ => JsonSerializer.Serialize(new { id = broken })
+                });
+                Reply(id, ThreadList("unaffected"));
+                held.Clear();
+                continue;
+            }
             if (mode == "hold")
             {
                 held.Add(id);

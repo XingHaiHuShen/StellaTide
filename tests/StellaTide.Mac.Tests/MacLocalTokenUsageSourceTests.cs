@@ -175,6 +175,52 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
     }
 
     [Fact]
+    public void ContinuedActivitySurvivesTheDayItsFileTimestampAgesOutOfTheWindow()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        var firstDay = Day.AddDays(-27);
+        var cutoff = firstDay.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var path = Write("sessions", "edge", Count(3, 3, "2026-10-01T03:00:00Z"));
+        File.SetLastWriteTimeUtc(path, cutoff);
+        Assert.Empty(source.ReadRecent(firstDay, Day, default));
+        File.AppendAllText(path, Count(45, 42));
+        File.SetLastWriteTimeUtc(path, cutoff);
+        Assert.Equal(42, Assert.Single(source.ReadRecent(firstDay, Day, default)).Tokens);
+        Assert.Equal(42, Assert.Single(source.ReadRecent(firstDay.AddDays(1), Day.AddDays(1), default)).Tokens);
+        Assert.Empty(source.ReadRecent(Day.AddDays(1), Day.AddDays(28), default));
+    }
+
+    [Fact]
+    public void OldRolloutsRequireGrowthAtTheSamePathAndStillUseEventDates()
+    {
+        var old = Written.AddDays(-45);
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        var path = Write("sessions", "old", Count(500, 500, "2026-10-20T12:00:00Z"));
+        File.SetLastWriteTimeUtc(path, old);
+        File.SetLastWriteTimeUtc(Write("archived_sessions", "old", Count(980, 980) + Count(990, 10)), old);
+        Assert.Empty(source.ReadRecent(Day, Day, default));
+        Assert.Empty(source.ReadRecent(Day, Day, default));
+        File.AppendAllText(path, Count(542, 42));
+        File.SetLastWriteTimeUtc(path, old);
+        Assert.Equal(42, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        Assert.Equal(42, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        File.Delete(path);
+        Assert.Empty(source.ReadRecent(Day, Day, default));
+    }
+
+    [Fact]
+    public void ReusedNamesStillResolveTheCurrentDirectoryAndExactCase()
+    {
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);
+        var original = Write("sessions", "Same", Count(10, 10));
+        Assert.Equal(10, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        File.Delete(original);
+        Write("archived_sessions", "SAME", Count(20, 20));
+        Assert.Equal(20, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+        Assert.Equal(20, Assert.Single(source.ReadRecent(Day, Day, default)).Tokens);
+    }
+
+    [Fact]
     public void DiscoveryRejectsOtherRootsAndOldFilesButAllowsOneDayForTimeZoneDifferences()
     {
         var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc);

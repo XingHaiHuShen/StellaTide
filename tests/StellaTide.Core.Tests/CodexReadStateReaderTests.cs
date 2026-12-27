@@ -18,6 +18,7 @@ public sealed class CodexReadStateReaderTests
     [InlineData("""{"firstUnread":null}""", CodexReadState.Unavailable)]
     [InlineData("""{"revision":1,"firstUnread":null}""", CodexReadState.Unavailable)]
     [InlineData("""{"revision":" ","firstUnread":null}""", CodexReadState.Unavailable)]
+    [InlineData("""{"revision":"\uD800","firstUnread":null}""", CodexReadState.Unavailable)]
     [InlineData("""{"revision":"v1","firstUnread":false}""", CodexReadState.Unavailable)]
     [InlineData("""{"revision":"v1","firstUnread":{"type":"unknown"}}""", CodexReadState.Unavailable)]
     [InlineData("""{"revision":"v1","firstUnread":{"type":"turn"}}""", CodexReadState.Unavailable)]
@@ -53,6 +54,22 @@ public sealed class CodexReadStateReaderTests
         var reader = new CodexReadStateReader(session);
         var states = await reader.ReadAsync([Session], CancellationToken.None);
         Assert.Equal(CodexReadState.Unavailable, states[Session]);
+    }
+
+    [Fact]
+    public async Task BadStringInAListedIdDoesNotDiscardAValidReceipt()
+    {
+        const string other = "11112233-4455-7677-8899-aabbccddeeff";
+        await using var session = new FakeSession(_ => JsonSerializer.Deserialize<JsonElement>($$$"""
+            {
+              "data": [{"id":"\uD800"},{"id":"{{{other}}}"}],
+              "readStates": {"{{{Session}}}":{"firstUnread":null,"revision":"v1"}}
+            }
+            """));
+        var reader = new CodexReadStateReader(session);
+        var states = await reader.ReadAsync([Session, other], default);
+        Assert.Equal(CodexReadState.Read, states[Session]);
+        Assert.Equal(CodexReadState.Unavailable, states[other]);
     }
 
     [Fact]

@@ -239,6 +239,38 @@ public sealed class TokenActivityMonitorTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExplicitQuotaSignOutClearsHistoryEvenBeforeAnyIdentityArrives(bool quotaFirst)
+    {
+        var quota = new QuotaProvider { Account = null };
+        await using var usage = new UsageMonitor(quota);
+        if (quotaFirst) await usage.StartAsync();
+        var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
+        var reads = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var monitor = new TokenActivityMonitor(() => new AccountSource(_ =>
+            Task.FromResult<TokenActivitySummary?>(AccountSummary() with { LifetimeTokens = ++reads })),
+            (_, _, _) => [], usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        Assert.Equal(1, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
+        quota.SignedOut = true;
+        if (quotaFirst) await usage.RefreshAsync();
+        else await usage.StartAsync();
+        Assert.True(usage.IsAccountPending);
+        Assert.True(updates.Reader.TryRead(out var empty));
+        Assert.Null(empty);
+        var pending = usage.AccountGeneration;
+        await usage.RefreshAsync();
+        Assert.Same(pending, usage.AccountGeneration);
+
+        quota.SignedOut = false;
+        await usage.RefreshAsync();
+        Assert.False(usage.IsAccountPending);
+        Assert.Equal(2, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
+    }
+
+    [Theory]
     [InlineData("first")]
     [InlineData(null)]
     public async Task ChangingAccountsDropsOldTotalsEvenWhenNewHistoryFails(string? previousAccount)
@@ -445,10 +477,12 @@ public sealed class TokenActivityMonitorTests
     {
         public string? Account { get; set; } = "first";
         public bool Fail { get; set; }
+        public bool SignedOut { get; set; }
         public event EventHandler? RateLimitsChanged;
         public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
         public void NotifyAccountChange() => RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs());
         public Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default) =>
+            SignedOut ? Task.FromException<UsageSnapshot>(new UsageSignInRequiredException("SignIn")) :
             Fail ? Task.FromException<UsageSnapshot>(new InvalidOperationException("Quota unavailable")) :
                 Task.FromResult(new UsageSnapshot(new UsageRateLimits([], null, null) { AccountKey = Account },
                     DateTimeOffset.UtcNow));

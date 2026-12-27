@@ -512,6 +512,29 @@ public sealed class CodexActivityMonitorTests
         Assert.Empty(shown);
     }
 
+    [Fact]
+    public async Task SilentProgressStillOrdersLateEndsAndPublishesQuestionAndTurnChanges()
+    {
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source);
+        await monitor.StartAsync();
+        var changes = new List<(string Turn, CodexTurnStatus Status)>();
+        monitor.SessionsChanged += sessions =>
+        {
+            var session = Assert.Single(sessions);
+            changes.Add((session.TurnId, session.Status));
+        };
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 30));
+        source.Publish(new(CodexActivitySignalKind.SessionEnded, "s", null, 20));
+        Assert.Single(changes);
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 40) { QuestionsPending = true });
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 50) { QuestionsPending = false });
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "two", 60));
+        Assert.Equal([("one", CodexTurnStatus.Running), ("one", CodexTurnStatus.WaitingForAnswer),
+            ("one", CodexTurnStatus.Running), ("two", CodexTurnStatus.Running)], changes);
+    }
+
     [Theory]
     [InlineData(CodexTurnStatus.Completed, CodexTurnStatus.Failed)]
     [InlineData(CodexTurnStatus.Failed, CodexTurnStatus.Completed)]
@@ -1080,6 +1103,28 @@ public sealed class CodexActivityMonitorTests
     }
 
     [Fact]
+    public async Task FailedLocalReadDuringShutdownDoesNotLeakEitherClient()
+    {
+        var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.Unknown));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new IOException("local read failed");
+        var monitor = new CodexActivityMonitor(source, reader, readLocalEvents: async (_, token) =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) { throw failure; }
+            return [];
+        });
+        await monitor.StartAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => monitor.DisposeAsync().AsTask()));
+        await monitor.DisposeAsync();
+        Assert.True(source.IsDisposed);
+        Assert.True(reader.IsDisposed);
+    }
+
+    [Fact]
     public async Task DisposalDuringTimerTickStillDisposesSignalSource()
     {
         var source = new FakeSignalSource();
@@ -1472,9 +1517,16 @@ public sealed class CodexActivityMonitorTests
 
     private sealed class FakeCompletionReader(
         Func<string, string, CancellationToken, Task<CodexTurnStatus>> read,
-        DateTimeOffset? completedAt = null, bool superseded = false) : ICodexTurnCompletionReader
+        DateTimeOffset? completedAt = null, bool superseded = false) : ICodexTurnCompletionReader, IAsyncDisposable
     {
         internal DateTimeOffset? CompletedAt { get; set; } = completedAt;
+        internal bool IsDisposed { get; private set; }
+
+        public ValueTask DisposeAsync()
+        {
+            IsDisposed = true;
+            return ValueTask.CompletedTask;
+        }
 
         public async Task<CodexTurnObservation> ReadStatusAsync(
             string sessionId, string turnId, CancellationToken cancellationToken)

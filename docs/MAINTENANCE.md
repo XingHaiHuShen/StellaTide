@@ -162,9 +162,11 @@ query quota and token history. These use separate CLI processes. With the
 Token Activity switch off, expect quota alone. The same script invokes all five hook events with a disposable
 home. Check that only four metadata fields cross the socket, a permission
 request produces no output and hook mode opens no CLI. With all five hooks
-trusted in the synthetic CLI, follow one running turn through `Stop`, verify
-the private unread reminder, then confirm a matching read clears it while
-quota queries still work. A final runner-only check uses LaunchServices on
+trusted in the synthetic CLI, wait for the idle trust client to exit before
+starting a turn. A single new activity client must handle turn checks,
+`Stop` confirmation and the read receipt. Verify the private unread reminder
+and confirm a matching read clears it while quota queries still work.
+A final runner-only check uses LaunchServices on
 the local build and declines handoff after the hidden candidate confirms readiness.
 Verify cross-version launch of an Internet download and Gatekeeper separately.
 The trial has an ad hoc signature without Developer ID or notarization.
@@ -439,7 +441,14 @@ matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded
 passes and retains its progress in memory. It never enables a change journal.
 
-The five-second poll skips unchanged directory entries. The restart check
+Both hosts check directory metadata about every five seconds. An old log
+first seen with a stale timestamp needs observable growth or a timestamp
+change before it enters the scan. To reproduce, use a synthetic log older
+than 28 days, scan once, append a current token event, then restore the
+old timestamp. Check the event on the next scan and after midnight. A
+separate archived copy with the same name must not trigger growth.
+
+The Windows restart check
 covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
 while a handle remains open. Closing all handles before checking again lets
 NTFS finish the record. Growing files still use the append-only convention.

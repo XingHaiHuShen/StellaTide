@@ -129,6 +129,13 @@ query. This trades startup latency for fewer idle processes. Reuse validated
 local counts, defer hidden chart rendering and cap continuous breathing at
 24 fps. Quota and session checks keep their own schedules.
 
+The Mac activity client can serve both startup trust checks. Keeping it for
+the entire minute between trust checks would leave a child process running
+even with no sessions. A short grace period lets it exit early, while actual
+session queries retain the longer reuse period. On both hosts, keep enough
+directory metadata in memory to notice a resumed old log. This costs memory
+proportional to the number of files and avoids opening every historical log.
+
 Windows can reuse a large, closed log across restarts without rereading it
 in full. Equal timestamps and three matching samples can miss a same-size
 edit. Query the [open file's revision](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_file_usn_data)

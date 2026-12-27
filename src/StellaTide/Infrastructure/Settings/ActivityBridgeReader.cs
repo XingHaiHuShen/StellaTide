@@ -17,6 +17,12 @@ internal sealed class ActivityBridgeReader(string? directory = null, TimeProvide
     private readonly string _directory = directory ?? Path.Combine(AppPaths.LocalDataDirectory, "bridge-v1");
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Dictionary<string, Cached> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _available = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<FileState> _files = [];
+    private FileState[] _sources = [];
+    private ActivityBridgeSnapshot _snapshot = ActivityBridgeSnapshot.Empty;
+    private long _sampledAt;
+    private long _expiresAt;
 
     private sealed record Cached(DateTime Modified, long Size, FileState State);
     private sealed record FileState(int Version, long UpdatedAt, string[]? Receipts, Wait[]? Waits);
@@ -27,16 +33,30 @@ internal sealed class ActivityBridgeReader(string? directory = null, TimeProvide
     public ActivityBridgeSnapshot Read()
     {
         var now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        FindSnapshots(now);
+        // The monitor polls twice a second and uses reference identity to skip
+        // reconciliation. Rebuild only on a different set/order of files, a
+        // clock rollback or the first expiring wait or approval settlement.
+        if (now >= _sampledAt && now < _expiresAt && _files.SequenceEqual(_sources))
+            return _snapshot;
+
+        _sources = _files.ToArray();
+        _sampledAt = now;
+        _expiresAt = long.MaxValue;
+        return _snapshot = Merge(now);
+    }
+
+    private void FindSnapshots(long now)
+    {
+        _files.Clear();
+        _available.Clear();
         var directory = new DirectoryInfo(_directory);
-        var receipts = new HashSet<string>(StringComparer.Ordinal);
-        var waits = new Dictionary<(string Session, string Turn), BridgeInteraction>();
-        var available = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             if (!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
             {
                 _cache.Clear();
-                return ActivityBridgeSnapshot.Empty;
+                return;
             }
             foreach (var file in directory.EnumerateFiles("*.json").Take(MaximumFiles))
             {
@@ -45,47 +65,55 @@ internal sealed class ActivityBridgeReader(string? directory = null, TimeProvide
                 {
                     continue;
                 }
-                available.Add(file.Name);
+                _available.Add(file.Name);
                 var state = Load(file);
                 if (state is not { Version: 1, UpdatedAt: > 0, Receipts.Length: <= 256, Waits.Length: <= 64 } ||
                     state.UpdatedAt > now + 1000)
                 {
                     continue;
                 }
-                foreach (var hash in state.Receipts)
-                {
-                    if (hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower))
-                    {
-                        receipts.Add(hash);
-                    }
-                }
-                if (now - state.UpdatedAt >= LifetimeMilliseconds)
-                {
-                    continue;
-                }
-                foreach (var entry in state.Waits)
-                {
-                    if (entry is null || !IsIdentifier(entry.ThreadId) || !IsIdentifier(entry.TurnId))
-                    {
-                        continue;
-                    }
-                    var key = (entry.ThreadId, entry.TurnId);
-                    var existing = waits.GetValueOrDefault(key);
-                    var endedAt = entry.ApprovalEndedAt > 0 && entry.ApprovalEndedAt <= state.UpdatedAt &&
-                        now - entry.ApprovalEndedAt < LifetimeMilliseconds
-                        ? DateTimeOffset.FromUnixTimeMilliseconds(entry.ApprovalEndedAt).UtcTicks : 0;
-                    waits[key] = new(entry.ThreadId, entry.TurnId, entry.Approval || existing?.Approval == true,
-                        entry.Question || existing?.Question == true, Math.Max(endedAt, existing?.ApprovalSettledTicks ?? 0));
-                }
+                _files.Add(state);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
             // An unavailable companion must not block normal activity monitoring.
         }
-        foreach (var name in _cache.Keys.Where(name => !available.Contains(name)).ToArray())
+        foreach (var name in _cache.Keys)
         {
-            _cache.Remove(name);
+            if (!_available.Contains(name)) _cache.Remove(name);
+        }
+    }
+
+    private ActivityBridgeSnapshot Merge(long now)
+    {
+        if (_sources.Length == 0) return ActivityBridgeSnapshot.Empty;
+        var receipts = new HashSet<string>(StringComparer.Ordinal);
+        var waits = new Dictionary<(string Session, string Turn), BridgeInteraction>();
+        foreach (var state in _sources)
+        {
+            foreach (var hash in state.Receipts!)
+            {
+                if (hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower))
+                    receipts.Add(hash);
+            }
+            if (state.Waits!.Length == 0 || now - state.UpdatedAt >= LifetimeMilliseconds) continue;
+            _expiresAt = Math.Min(_expiresAt, state.UpdatedAt + LifetimeMilliseconds);
+            foreach (var entry in state.Waits)
+            {
+                if (entry is null || !IsIdentifier(entry.ThreadId) || !IsIdentifier(entry.TurnId)) continue;
+                var key = (entry.ThreadId, entry.TurnId);
+                var existing = waits.GetValueOrDefault(key);
+                long endedAt = 0;
+                if (entry.ApprovalEndedAt > 0 && entry.ApprovalEndedAt <= state.UpdatedAt &&
+                    now - entry.ApprovalEndedAt < LifetimeMilliseconds)
+                {
+                    _expiresAt = Math.Min(_expiresAt, entry.ApprovalEndedAt + LifetimeMilliseconds);
+                    endedAt = DateTimeOffset.FromUnixTimeMilliseconds(entry.ApprovalEndedAt).UtcTicks;
+                }
+                waits[key] = new(entry.ThreadId, entry.TurnId, entry.Approval || existing?.Approval == true,
+                    entry.Question || existing?.Question == true, Math.Max(endedAt, existing?.ApprovalSettledTicks ?? 0));
+            }
         }
         return receipts.Count == 0 && waits.Count == 0 ? ActivityBridgeSnapshot.Empty :
             new([.. waits.Values], (session, turn, result) => receipts.Count > 0 && result is

@@ -270,7 +270,7 @@ public sealed class UsageMonitor : IAsyncDisposable
                 if (ReferenceEquals(account, _account))
                 {
                     _currentResetLimits = null;
-                    if (ex is UsageSignInRequiredException && account?.Key != null)
+                    if (ex is UsageSignInRequiredException && account?.Pending != true)
                     {
                         // Wait for the next normal read. Retrying a known
                         // sign-out as a notification would create a read loop.

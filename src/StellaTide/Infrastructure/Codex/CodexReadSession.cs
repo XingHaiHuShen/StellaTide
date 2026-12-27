@@ -1,4 +1,6 @@
 using System.Text.Json;
+using StellaTide.Application;
+using StellaTide.Diagnostics;
 
 namespace StellaTide.Infrastructure.Codex;
 
@@ -33,6 +35,13 @@ internal sealed class CodexReadSession(ICodexAppServerSession session) : IAsyncD
                 return result;
             }
             return await session.RequestAsync(method, parameters: null, linked.Token).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException error) when (CodexCheck.Classify(error) == CheckResult.SignIn)
+        {
+            // Either connection may be the first to observe an expired login,
+            // even when Codex has sent no account/updated notification.
+            if (method == "account/usage/read") throw new TokenAccountInvalidatedException("TokenActivity.SignIn");
+            throw new UsageSignInRequiredException("SignIn");
         }
         finally
         {

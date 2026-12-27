@@ -93,10 +93,9 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             _accountQueued = false;
             _account = default;
             Publish();
-            if (_usage?.AccountKey is not null)
-            {
-                RequestAccount(Today);
-            }
+            // RequestAccount suppresses reads while sign-in is pending. A
+            // successful replacement quota may not include an account ID.
+            RequestAccount(Today);
         }
     }
 

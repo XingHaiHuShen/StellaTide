@@ -41,18 +41,46 @@ internal static class TaskbarActivityLayout
     internal static CodexSessionActivity[] DisplaySessions(IReadOnlyList<CodexSessionActivity> sessions)
     {
         ArgumentNullException.ThrowIfNull(sessions);
-        return sessions.Where(s => s.Status != CodexTurnStatus.Interrupted)
-            .DistinctBy(s => s.SessionId, StringComparer.Ordinal).ToArray();
+        if (sessions.Count == 0) return [];
+        var seen = new HashSet<string>(sessions.Count, StringComparer.Ordinal);
+        var visible = new CodexSessionActivity[sessions.Count];
+        int count = 0;
+        for (int i = 0; i < sessions.Count; i++)
+        {
+            var item = sessions[i];
+            if (item.Status != CodexTurnStatus.Interrupted && seen.Add(item.SessionId))
+                visible[count++] = item;
+        }
+        if (count != visible.Length) Array.Resize(ref visible, count);
+        return visible;
     }
 
-    internal static CodexTurnStatus[] Order(IReadOnlyList<CodexSessionActivity> sessions) =>
-        Array.ConvertAll(OrderedSessions(sessions), s => s.Status);
+    // The Windows tooltip keeps arrival order while the dots use priority
+    // order. Filter once and leave the tooltip's snapshot untouched.
+    internal static CodexTurnStatus[] Order(IReadOnlyList<CodexSessionActivity> sessions,
+        out CodexSessionActivity[] visible)
+    {
+        visible = DisplaySessions(sessions);
+        return Array.ConvertAll(OrderVisible(visible), s => s.Status);
+    }
+
+    internal static CodexSessionActivity[] OrderedSessions(IReadOnlyList<CodexSessionActivity> sessions) =>
+        OrderVisible(DisplaySessions(sessions));
 
     // Reserve the leading positions for one approval, then one question. Other non-running sessions
     // retain their order, then the running wave fills the rest of the pattern.
-    internal static CodexSessionActivity[] OrderedSessions(IReadOnlyList<CodexSessionActivity> sessions)
+    private static CodexSessionActivity[] OrderVisible(CodexSessionActivity[] visible)
     {
-        var ordered = DisplaySessions(sessions).OrderBy(s => s.Status == CodexTurnStatus.Running).ToArray();
+        var running = visible.Count(s => s.Status == CodexTurnStatus.Running);
+        if (running == visible.Length) return visible;
+
+        var ordered = new CodexSessionActivity[visible.Length];
+        int next = 0, wave = visible.Length - running;
+        foreach (var item in visible)
+        {
+            if (item.Status == CodexTurnStatus.Running) ordered[wave++] = item;
+            else ordered[next++] = item;
+        }
         MoveFirstToFront(CodexTurnStatus.WaitingForAnswer);
         MoveFirstToFront(CodexTurnStatus.WaitingForApproval);
         return ordered;

@@ -5,6 +5,8 @@ namespace StellaTide.Infrastructure.Codex;
 
 public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) : ICodexSessionMetadataReader
 {
+    private readonly CodexThreadLookup _lookup = new(session);
+
     public async Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadAsync(
         IReadOnlyList<string> sessionIds, CancellationToken cancellationToken)
     {
@@ -13,7 +15,7 @@ public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) :
         var metadata = new Dictionary<string, CodexSessionMetadata>(StringComparer.Ordinal);
         var validIds = sessionIds.Where(id => id is { Length: 36 } &&
             Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty).Distinct(StringComparer.Ordinal);
-        using var lookup = new CodexThreadLookup(session, cancellationToken);
+        List<string>? missing = null;
         foreach (var ids in validIds.Chunk(CodexThreadLookup.MaximumThreadIds))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -38,12 +40,13 @@ public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) :
             }
             foreach (var id in ids)
             {
-                if (!metadata.ContainsKey(id) &&
-                    await lookup.ReadAttachedAsync(id).ConfigureAwait(false) is { } attached)
-                {
-                    metadata.Add(id, ReadMetadata(attached.Thread));
-                }
+                if (!metadata.ContainsKey(id)) (missing ??= []).Add(id);
             }
+        }
+        if (missing is not null)
+        {
+            await _lookup.ReadAttachedAsync(missing, (id, thread, _) => metadata.Add(id, ReadMetadata(thread)),
+                cancellationToken).ConfigureAwait(false);
         }
         return metadata;
     }
@@ -70,6 +73,5 @@ public sealed class CodexSessionMetadataReader(ICodexAppServerSession session) :
     };
 
     private static string? Text(JsonElement thread, string key) =>
-        thread.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String
-            ? field.GetString() : null;
+        thread.TryGetProperty(key, out var field) ? field.TextOrNull() : null;
 }

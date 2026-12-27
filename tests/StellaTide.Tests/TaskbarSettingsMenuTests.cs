@@ -312,6 +312,7 @@ public sealed class TaskbarSettingsMenuTests
                     }
 
                 TaskbarWindowInteropTests.VerifyNativeResizeRecovery(window);
+                TaskbarWindowInteropTests.VerifyWatcherLifetime(window);
                 }
                 finally
                 {

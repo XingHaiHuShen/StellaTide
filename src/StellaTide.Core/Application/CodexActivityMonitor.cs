@@ -434,6 +434,16 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             _turns[id] = turn;
         }
 
+        // Progress can advance the timestamp or corroborate a turn without
+        // changing a single dot. Keep the new identity for in-flight checks,
+        // but avoid projecting every session again for each tool completion.
+        if (previous is { Active: true } && turn is { Active: true } &&
+            previous.Order == turn.Order && previous.Origin.TurnId == turn.Origin.TurnId &&
+            previous.Status == turn.Status && previous.QuestionsPending == turn.QuestionsPending)
+        {
+            return;
+        }
+
         if (previous?.Expires != turn?.Expires)
         {
             ScheduleExpiry();
@@ -795,22 +805,37 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         }
 
         _source.SignalReceived -= SourceOnSignalReceived;
-        await _lifetime.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(_reconciliationTask ?? Task.CompletedTask, _localTask ?? Task.CompletedTask,
-                _bridgeTask ?? Task.CompletedTask)
-            .ConfigureAwait(false);
-        await _expiry.DisposeAsync().ConfigureAwait(false);
-        await _reconciliationGate.WaitAsync().ConfigureAwait(false);
-        if (_restoreStops is not null) RestoreReminders();
-        SaveReminders();
-        _reconciliationGate.Release();
-        await _source.DisposeAsync().ConfigureAwait(false);
-        _lifetime.Dispose();
-        if (_completionReader is IAsyncDisposable disposableReader)
+        using var lifetime = _lifetime;
+        using var wake = _wake;
+        using var gate = _reconciliationGate;
+        try
         {
-            await disposableReader.DisposeAsync().ConfigureAwait(false);
+            await using var source = _source.ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(lifetime.CancelAsync(), _reconciliationTask ?? Task.CompletedTask,
+                    _localTask ?? Task.CompletedTask, _bridgeTask ?? Task.CompletedTask).ConfigureAwait(false);
+            }
+            finally
+            {
+                // A file read can fail while cancellation is in flight. Finish
+                // saving after all workers stop, even if one of them faulted.
+                await _expiry.DisposeAsync().ConfigureAwait(false);
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (_restoreStops is not null) RestoreReminders();
+                    SaveReminders();
+                }
+                finally { gate.Release(); }
+            }
         }
-        _reconciliationGate.Dispose();
-        _wake.Dispose();
+        finally
+        {
+            if (_completionReader is IAsyncDisposable reader)
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 }
