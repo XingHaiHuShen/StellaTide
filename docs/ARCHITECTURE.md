@@ -211,8 +211,10 @@ listener and hook check peer user IDs. Darwin file reads reject links,
 non-regular files and unsafe permissions before consuming any data.
 [MacActivityConnection](../src/StellaTide.Mac/Infrastructure/MacActivityConnection.cs)
 allows only `hooks/list`, `thread/turns/list`, `thread/list` and `thread/read`.
-It closes the activity client after a minute of inactivity. Quota and
-update requests run independently.
+A thread query keeps the client available for a minute. A trust check alone
+keeps it for three seconds, enough to share startup checks. A trust check
+never shortens a pending thread query's lease. Quota and update requests
+run independently.
 
 [MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
 downloads and installation independently of quota refreshes. At launch (by
@@ -709,7 +711,9 @@ The menu bar tooltip contains counts and states only alongside quota.
    read from the observed boundary within the normal per-file and scan
    budgets. A locked file or exhausted budget leaves the change pending.
    Windows pauses the reader with its cursor intact during a temporary
-   trust failure. Mac stops monitoring until it can confirm all five hooks.
+   trust failure. An internal five-second timeout also starts the 15-second
+   pause. A configuration change permits an earlier check.
+   Mac stops monitoring until it can confirm all five hooks.
    After explicit disablement recovery resumes from a new baseline.
    A newer historical end can retire an older reminder without
    replaying past notifications.

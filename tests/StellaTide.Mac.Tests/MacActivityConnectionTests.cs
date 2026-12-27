@@ -229,6 +229,20 @@ public sealed class MacActivityConnectionTests
     }
 
     [Fact]
+    public async Task TrustChecksShareStartupButReleaseTheProcessBeforeTheNextPeriodicCheck()
+    {
+        await using var session = new MacActivityConnection(Locate, (_, _) => Start());
+        using var first = await ChildAsync(session);
+        Assert.Equal(first.Id, (await ProbeAsync(session)).GetProperty("pid").GetInt32());
+        await first.WaitForExitAsync().WaitAsync(Deadline);
+        using var second = await ChildAsync(session);
+        await new CodexReadStateReader(session).ReadAsync([ThreadId], CancellationToken.None);
+        Assert.Equal(second.Id, (await ProbeAsync(session)).GetProperty("pid").GetInt32());
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        Assert.False(second.HasExited);
+    }
+
+    [Fact]
     public async Task IdleProcessClosesAndARequestCanReopenIt()
     {
         int starts = 0;

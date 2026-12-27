@@ -201,18 +201,48 @@ public sealed class LocalActivityEventReaderTests : IDisposable
         Assert.Empty(await ReadAsync());
     }
 
+    [Fact]
+    public async Task TrustCheckTimeoutPausesRecoveryWithoutDiscardingTheCursor()
+    {
+        var setup = new FakeSetup { State = ActivityHookSetupState.Active };
+        var path = Path.Combine(_home.FullName, "hooks.json");
+        File.WriteAllText(path, "{}");
+        var recovery = new LocalActivityRecovery(_home.FullName, setup);
+        var file = Create(_session);
+        Append(file, Event("task_started", "a", 1));
+        Assert.Single(await recovery.ReadAsync(_started, default));
+
+        setup.Stall = true;
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-10));
+        Append(file, Event("task_complete", "a", 2));
+        using (var cancel = new CancellationTokenSource())
+        {
+            var aborted = recovery.ReadAsync(_started, cancel.Token);
+            await cancel.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => aborted);
+        }
+        Assert.Empty(await recovery.ReadAsync(_started, default).WaitAsync(TimeSpan.FromSeconds(15)));
+        setup.Stall = false;
+        Assert.Empty(await recovery.ReadAsync(_started, default));
+        Assert.Equal(3, setup.Calls);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-5));
+        Assert.Equal("a", Assert.Single(await recovery.ReadAsync(_started, default)).TurnId);
+    }
+
     private sealed class FakeSetup : IActivityHookSetupService
     {
         public int Calls { get; private set; }
+        public bool Stall { get; set; }
         public bool BaseHooksTrusted { get; init; }
         public ActivityHookSetupState State { get; set; } = ActivityHookSetupState.ApprovalRequired;
-        public Task<ActivityHookSetupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+        public async Task<ActivityHookSetupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
         {
             Calls++;
-            return Task.FromResult(new ActivityHookSetupStatus(State)
+            if (Stall) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new ActivityHookSetupStatus(State)
             {
                 LifecycleHooksActive = BaseHooksTrusted || State == ActivityHookSetupState.Active
-            });
+            };
         }
 
         public ActivityHookChangePreview PrepareChange(ActivityHookChangeKind kind) => throw new NotSupportedException();

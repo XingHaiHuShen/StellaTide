@@ -39,10 +39,11 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
             {
                 status = await hooks.GetStatusAsync(timeout.Token).ConfigureAwait(false);
             }
-            catch (Exception) when (accessLost != null && !cancellationToken.IsCancellationRequested)
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+                (accessLost != null || error is OperationCanceledException && timeout.IsCancellationRequested))
             {
-                // The Mac listener also uses this trust check. An unverifiable
-                // configuration cannot keep receiving live events.
+                // Our own deadline must also enter the unavailable backoff on
+                // Windows. Caller cancellation still stops the poll immediately.
                 status = new(ActivityHookSetupState.InstalledStatusUnavailable, HasInstalledHandlers: true);
             }
             cancellationToken.ThrowIfCancellationRequested();

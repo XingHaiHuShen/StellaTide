@@ -16,7 +16,7 @@ internal sealed class MacActivityConnection(
 {
     private readonly Lock _gate = new();
     private readonly TimeSpan _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(10);
-    private readonly TimeSpan _idleTimeout = idleTimeout ?? TimeSpan.FromMinutes(1);
+    private readonly long _idleMilliseconds = (long)(idleTimeout ?? TimeSpan.FromMinutes(1)).TotalMilliseconds;
     private string? _selectedPath;
     private Client? _current;
     private Task _closing = Task.CompletedTask;
@@ -98,11 +98,15 @@ internal sealed class MacActivityConnection(
         {
             lock (_gate)
             {
+                // Coalesce startup trust checks without keeping a process alive
+                // between minute polls. Preserve any longer lease from a session read.
+                var idle = method == "hooks/list" ? Math.Min(3000, _idleMilliseconds) : _idleMilliseconds;
+                client.IdleUntil = Math.Max(client.IdleUntil, Environment.TickCount64 + idle);
                 if (--client.Readers == 0)
                 {
                     if (_current != client) client.Drained.SetResult();
                     else if (reconnect || !client.Ready.IsCompletedSuccessfully) CloseClient();
-                    else client.Idle.Change(_idleTimeout, Timeout.InfiniteTimeSpan);
+                    else ScheduleIdle(client);
                 }
                 else if (_current == client && reconnect && !optional) CloseClient();
             }
@@ -133,9 +137,15 @@ internal sealed class MacActivityConnection(
     {
         lock (_gate)
         {
-            if (_current == client && client.Readers == 0) CloseClient();
+            if (_current != client || client.Readers != 0) return;
+            // A previous callback may already be queued when a new read starts.
+            if (Environment.TickCount64 >= client.IdleUntil) CloseClient();
+            else ScheduleIdle(client);
         }
     }
+
+    private static void ScheduleIdle(Client client) =>
+        client.Idle.Change(Math.Max(0, client.IdleUntil - Environment.TickCount64), Timeout.Infinite);
 
     private void CloseClient()
     {
@@ -162,6 +172,7 @@ internal sealed class MacActivityConnection(
         internal readonly TaskCompletionSource Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly Timer Idle;
         internal readonly Task Ready;
+        internal long IdleUntil;
         internal int Readers;
 
         internal Client(Task closing, Func<JsonRpcConnection, CancellationToken, Task> initialize, Action<Client> expire)
