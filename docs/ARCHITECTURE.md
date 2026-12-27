@@ -381,7 +381,9 @@ exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
 The quota and token readers each use a `CodexReadSession` to cancel and drain their own
 requests before disposing their session. `CodexAppServerSession` manages connection
 initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
-requests with replies. Endpoint-specific parsers convert payloads into domain records.
+requests with replies. It ignores malformed envelopes without a matching ID.
+A malformed error for a pending ID fails only that request. Endpoint-specific
+parsers convert payloads into domain records.
 
 `UsageMonitor` invalidates the current account on `account/updated` and queues
 a replacement read. Only the latest account can publish a quota result. The
@@ -768,6 +770,10 @@ requires a `thread/list` response with a `readStates` object. A listed thread
 without a receipt stays unresolved. Only an ID absent from both the receipts
 and the thread list qualifies for the attached-chat fallback. All extra
 `thread/read` calls share a one-second budget and set `includeTurns: false`.
+Each reader processes all ordinary batches before the optional lookups.
+If time runs out partway through a later query, that query gets the first
+attempt next time. If one query consumes the entire budget alone, the next
+chat goes first. Receipts and on-demand titles keep independent positions.
 The widget verifies the attachment and exact ID, uses the side chat's own
 `readState` and looks up its own title on demand. In either path Codex must
 return a revision and `firstUnread: null` to clear the reminder.

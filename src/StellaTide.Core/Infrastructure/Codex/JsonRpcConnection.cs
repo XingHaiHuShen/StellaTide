@@ -147,39 +147,47 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
         }
         catch (JsonException)
         {
-            // Neither stream is safe to log verbatim. Report each kind of noise once per connection.
-            if (!_reportedInvalidOutput)
-            {
-                _reportedInvalidOutput = true;
-                DiagnosticMessage?.Invoke(this, "Ignored invalid JSON on Codex app-server stdout.");
-            }
+            ReportInvalidOutput();
             return;
         }
 
         using (document)
         {
             var root = document.RootElement;
-            if (TryCompletePendingRequest(root))
+            if (root.ValueKind != JsonValueKind.Object)
             {
+                ReportInvalidOutput();
                 return;
             }
-
-            if (root.TryGetProperty("method", out var methodElement) &&
-                methodElement.GetString() is { } method)
+            // A server request may use the same ID as one of our pending reads.
+            // Only notifications carry a method without an ID.
+            if (root.TryGetProperty("method", out var method))
             {
-                NotificationReceived?.Invoke(this, method);
+                if (method.TextOrNull() is not { } name) ReportInvalidOutput();
+                else if (!root.TryGetProperty("id", out _)) NotificationReceived?.Invoke(this, name);
+                return;
             }
+            CompletePendingRequest(root);
         }
     }
 
-    private bool TryCompletePendingRequest(JsonElement root)
+    private void ReportInvalidOutput()
     {
-        if (!root.TryGetProperty("id", out var idElement) ||
-            !idElement.TryGetInt64(out var id) ||
-            !_pending.TryGetValue(id, out var completion))
+        // Neither stream is safe to log verbatim. Report noise once per connection.
+        if (_reportedInvalidOutput) return;
+        _reportedInvalidOutput = true;
+        DiagnosticMessage?.Invoke(this, "Ignored invalid JSON on Codex app-server stdout.");
+    }
+
+    private void CompletePendingRequest(JsonElement root)
+    {
+        if (!root.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.Number ||
+            !idElement.TryGetInt64(out var id))
         {
-            return false;
+            ReportInvalidOutput();
+            return;
         }
+        if (!_pending.TryGetValue(id, out var completion)) return;
 
         if (root.TryGetProperty("error", out var error))
         {
@@ -189,8 +197,10 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
         {
             completion.TrySetResult(result.Clone());
         }
-
-        return true;
+        else
+        {
+            completion.TrySetException(new InvalidOperationException("Invalid Codex reply."));
+        }
     }
 
     private async Task ReadDiagnosticsAsync(StreamReader reader, CancellationToken cancellationToken)
@@ -233,11 +243,14 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
 
     private static string FormatRpcError(JsonElement error)
     {
-        var code = error.TryGetProperty("code", out var codeElement) ? codeElement.ToString() : "unknown";
-        var message = error.TryGetProperty("message", out var messageElement)
-            ? messageElement.GetString()
-            : error.ToString();
-        return $"Codex app-server error {code}: {message}";
+        if (error.ValueKind != JsonValueKind.Object ||
+            !error.TryGetProperty("message", out var message) || message.TextOrNull() is not { } detail)
+        {
+            return "Invalid Codex reply.";
+        }
+        var code = error.TryGetProperty("code", out var value) && value.ValueKind == JsonValueKind.Number
+            ? value.GetRawText() : "unknown";
+        return $"Codex app-server error {code}: {detail}";
     }
 
     private void FailPending(Exception exception)

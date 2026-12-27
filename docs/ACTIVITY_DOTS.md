@@ -102,6 +102,8 @@ Hover over the dot to check the title and source. Open the latest reply in the c
 
 StellaTide clears the reminder when it receives a read receipt. Side chats in Codex Desktop have their own titles and read receipts. Open the side chat itself to review its reply. Reading the main chat alone leaves the side chat's reminder in place.
 
+If several side chats respond slowly, StellaTide takes turns checking their receipts in the background. Hover again to request missing titles. Each hover reads the current names.
+
 Some temporary sessions have no receipts. In that case the next turn in the same session clears the reminder. If you read the reply in Claudian, check that [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) is connected and open the reply with Obsidian in the foreground.
 
 ### Why hasn't the color changed after I approved a request or answered a question?

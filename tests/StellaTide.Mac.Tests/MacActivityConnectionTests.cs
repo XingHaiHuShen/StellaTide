@@ -32,6 +32,37 @@ public sealed class MacActivityConnectionTests
         Process.GetProcessById((await ProbeAsync(connection)).GetProperty("pid").GetInt32());
 
     [Fact]
+    public async Task UndecodableRpcStringsDoNotStopConcurrentReadsOrReachSubscribers()
+    {
+        await using var connection = new JsonRpcConnection();
+        var methods = new ConcurrentQueue<string>();
+        connection.NotificationReceived += (_, method) => methods.Enqueue(method);
+        connection.Start(Start("unpaired"));
+        using var deadline = new CancellationTokenSource(Deadline);
+        var broken = connection.RequestAsync("thread/list", null, deadline.Token);
+        var good = connection.RequestAsync("hooks/list", null, deadline.Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => broken);
+        Assert.True((await good).GetProperty("ok").GetBoolean());
+        Assert.Empty(methods);
+    }
+
+    [Fact]
+    public async Task MalformedOutputOnlyFailsTheMatchingRequest()
+    {
+        foreach (var mode in new[] { "noise-error", "noise-message", "noise-missing" })
+        {
+            await using var session = new MacActivityConnection(Locate, (_, _) => Start(mode));
+            using var child = await ChildAsync(session);
+            var broken = session.RequestAsync("thread/list", null, default);
+            var good = session.RequestAsync("thread/list", null, default);
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => broken.WaitAsync(Deadline));
+            Assert.DoesNotContain(FakeCli.Marker, failure.ToString());
+            Assert.Equal("unaffected", (await good.WaitAsync(Deadline)).GetProperty("data")[0].GetProperty("name").GetString());
+            Assert.Equal(child.Id, (await ProbeAsync(session)).GetProperty("pid").GetInt32());
+        }
+    }
+
+    [Fact]
     public async Task ConcurrentReadsAndTrustChecksShareOneLazyClientAndHoverAlwaysGetsTheLatestTitle()
     {
         var launches = new ConcurrentQueue<(string, string)>();
