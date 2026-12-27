@@ -2,24 +2,49 @@
 
 [简体中文](README.zh-CN.md) · English
 
-For Apple silicon Macs running macOS 15 or later. The preview includes .NET and uses your signed-in local Codex CLI. The home panel shows quota and 28 days of token activity by default. Turn on [session activity](#session-activity) to see session status in the menu bar.
+For Apple silicon Macs running macOS 15 or later. The preview includes .NET. With your signed-in Codex CLI, the home panel shows quota and 28 days of token activity by default. Turn on [session activity](#session-activity) to see session status in the menu bar. [Development builds](#data-sources-in-development-builds) also support read-only Google Antigravity quota, with or without Codex.
 
 This guide follows the Mac preview source. Some controls may be newer than the latest downloadable build. Check your version under **Settings → Software update**.
 
 ## First launch
 
 1. Choose a Mac preview tagged `mac-v0.` on the [releases page](https://github.com/XingHaiHuShen/StellaTide/releases) and download its `-arm64.zip` file. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 shown next to the asset or supplied with your test build.
-2. Extract the ZIP. In Finder, move **StellaTide.app** to a permanent folder you can write to, such as your own Applications folder (`~/Applications`). Keep the original name and open it from there to allow future updates in place. Look for the menu bar icon and give the first quota check a few seconds to replace `--%`. The app has no main window or Dock icon.
+2. Extract the ZIP. In Finder, move **StellaTide.app** to a permanent folder you can write to, such as your own Applications folder (`~/Applications`). Keep the original name and open it from there to allow future updates in place. Look for the menu bar icon. If you see [Choose data sources](#data-sources-in-development-builds), make your selection before waiting for the first reading. The app has no main window or Dock icon.
 3. Click the icon to check the remaining percentage and reset time. A weekly limit alone is valid. The plan label appears only when recognized in the reply. **Margin −1%** means you have one percentage point less quota left than you would at an even pace throughout the week. For small differences, the bar shows your actual balance. Larger differences also appear as stripes on the bar.
-4. Click the gear to open **Settings**. Use **General → Displayed limit** to choose a quota or **Icon only**, then **Back → Done**. Scroll inside the panel if space is limited. If the camera housing hides the item, double-click the installed app again to choose **Icon only** or quit. The power button at the bottom of the home panel quits StellaTide.
+4. Click the gear and open **Settings → General** to choose what appears in the menu bar, then **Back → Done**. Scroll inside the panel if space is limited. If the camera housing hides the item, double-click the installed app again to choose **Icon only** or quit. The power button at the bottom of the home panel quits StellaTide.
 
 **If macOS blocks launch**, report `OPEN_BLOCKED`, the preview version, macOS version and alert text. This test build has an ad hoc signature covering the whole app. It has no Developer ID signature or Apple notarization. If the only issue is an unidentified developer, verify the source and checksum, understand the risk and consult [Apple’s instructions for a single app](https://support.apple.com/en-us/102445). Stop if the checksum differs or macOS reports damage or malware. Leave system protections enabled.
 
+## Data sources in development builds
+
+On a fresh installation, select **Codex**, **Antigravity** or both under **Choose data sources**. StellaTide connects only after you click **Done**. **Set up later** saves both sources as off. StellaTide keeps Codex enabled when it detects settings from a Codex-only version or an update handoff. Otherwise, it shows the selection page. StellaTide starts looking for Google's `agy` tool only when you enable Antigravity.
+
+Change your choices in **Settings → Plugins → Data sources**. Disabling the pinned source switches the menu bar to the other enabled source. With both off, Settings and updates remain available.
+
+**Session dots, Token Activity and resets belong to Codex.** Disabling Codex revokes automatic reset permission for every account. StellaTide keeps unread reminders and records of requests already sent to prevent duplicate use. If you want automatic resets again, re-enable them for each account.
+
+Codex can still run installed hooks while the source is off. To stop these commands, [remove the hooks](#session-activity) before disabling the source.
+
+### Connect Google Antigravity
+
+1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. This build checks the code signature and SHA-512 of the executable and accepts only Google's original **agy 1.6.4 for Apple silicon**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
+2. Enable **Antigravity**. StellaTide checks `~/.local/bin/agy`, then local directories on `PATH`. For a custom installation, click **Choose agy…** and press ⌘⇧G to enter its folder. Select the executable directly, avoiding symbolic links. A manual choice limits checks to that file. If it moves, select it again or click **Automatic** to resume discovery.
+3. Click **Recheck** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. It doesn't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
+
+### Pin a quota to the menu bar
+
+With both sources enabled, switching tabs on the home panel leaves the menu bar unchanged. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Source**. For Antigravity, choose **Model group** and **Period** when available.
+
+- Expand **Gemini** or **Third-party models** in **Overview** to see 5-hour and weekly balances as percentages or counts. Gemini opens by default. If only the third-party group is available, it opens instead. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
+- **Lowest remaining quota** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable.
+- StellaTide checks pinned Antigravity quota about every five minutes or at an earlier reset. Otherwise, it checks on demand. A failed check clears the old reading. Repeated failures space out automatic retries.
+
 ## General settings
 
-Open **Settings → General**. Theme, language and time format default to **System**. Changes to the four menus take effect immediately and persist across launches.
+Open **Settings → General**. Theme, language and time format default to **System**. Changes take effect immediately and persist across launches.
 
-- **Displayed limit.** Choose **5-hour remaining** (the default), **Weekly remaining**, **Lowest remaining quota** or **Icon only**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference.
+- **Displayed limit.** For Codex, choose **5-hour remaining** (the default), **Weekly remaining** or **Lowest remaining quota**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference.
+- **Show only the menu bar icon.** In development builds, this checkbox hides the number while keeping your quota selection. In earlier previews, choose **Displayed limit → Icon only**.
 - **Theme.** Choose **System**, **Light** or **Dark** for the panel and StellaTide alerts. The menu bar icon follows macOS.
 - **Language.** **System** uses the language macOS selects for StellaTide. Choose **简体中文** or **English** to override it in the app. Check the reset labels, weekly margin and **Token Activity → Summary** if the panel previously mixed languages.
 - **Time format.** **System** uses the Mac’s regional clock settings independently of the app language. Choose **24-hour** or **12-hour** to change how local times appear.
@@ -30,10 +55,10 @@ If the status is unavailable or the button fails, check **System Settings → Ge
 
 ## Home panel modules
 
-Open **Settings → Plugins → MODULES** to control three home modules independently. All three start enabled. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. The switches leave menu bar quota, errors and [session monitoring](#session-activity) unchanged.
+Open **Settings → Plugins → MODULES** to control three Codex home modules independently. All three start enabled. Antigravity uses only **Overview**. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. The switches leave menu bar quota, errors and [session monitoring](#session-activity) unchanged.
 
 - **Overview** shows quota bars, the weekly margin and reset times. Quota checks continue when you hide it.
-- **Credits & Limits** shows one line when Codex supplies extra information. Click the line, or the card icon on a short screen, for ChatGPT credits, personal spending limits, available resets and model limits. Each model period counts as one limit. Use the two sets of arrows to page through resets and models independently. **Back** returns to your token selection and session list.
+- **Credits & Limits** shows one line when Codex supplies extra information. Click the line, or the card icon on a short screen, for ChatGPT credits, personal spending limits, available resets and model limits. Each model period counts as one limit. Use the two sets of arrows to page through resets and models independently. **Back** returns to your selected day on the Codex tab.
 - **Token Activity** starts on today. Hover over a day to preview its count. Move the pointer away to return to your selection. Click or drag and release to select a day, or use the date menu and arrows. Choose **Summary** for lifetime tokens, peak daily tokens, the longest turn and usage streaks. The home refresh button checks for new data. Turning off this module stops collection.
 
 For each day, the account count takes priority, including an explicit zero. Local Codex logs fill missing dates and may include other accounts that share the same Codex folder. Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. Summary uses only account data and shows **—** for missing values.
@@ -67,7 +92,7 @@ During activity the menu bar icon turns into the same pattern of dots as the Win
 | Amber | Unconfirmed. StellaTide is checking the turn. |
 | Green or red | Completed or failed, respectively. Open the conversation to review the outcome. |
 
-Click StellaTide to see sessions. The list adjusts to the available space, with up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder. A late stop needs a verified end time to replace an earlier result. If the reminder file is busy, StellaTide retries on normal checks and on clean exit. A persistent lock may prevent it from saving new reminders.
+Open StellaTide from the menu bar. In development builds, click the dots at the top left of either tab to see Codex sessions. Choose **Back** to return to the same tab. The list adjusts to the available height, with up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder. A late stop needs a verified end time to replace an earlier result. If the reminder file is busy, StellaTide retries on normal checks and on clean exit. A persistent lock may prevent it from saving new reminders.
 
 - **Stop monitoring.** Open **On · Manage** or **View status** and choose **Turn off and keep hooks**. To remove the commands, choose **Review removal…** and confirm after checking the preview. If you move the app, review the hook update and check trust again.
 - **No dots.** Check the monitoring status first. Make sure Finder and Terminal use the same CLI and the same absolute `CODEX_HOME` path without symbolic links. Check folder access, configuration and whether a second copy is listening. Changing CLI triggers a fresh check. Include the status, error code and versions in feedback. Keep previews, session names, paths and raw logs private.
@@ -104,16 +129,18 @@ After an upgrade, macOS may require fresh permission. Startup checks never promp
 
 ## Things to try
 
-- **Refresh.** Click the refresh icon. StellaTide also checks about every two minutes, at quota resets and when the Mac wakes. The panel remains accessible during an offline refresh. A temporary outage keeps the last reading with an exclamation mark and the last successful time. Refresh again after reconnecting.
+- **Codex refresh.** Click the refresh icon. StellaTide also checks Codex about every two minutes, at quota resets and when the Mac wakes. The panel remains accessible during an offline refresh. A temporary outage keeps the last reading with an exclamation mark and the last successful time. Refresh again after reconnecting.
 - **CLI discovery.** If `codex --version` works in Terminal but the app cannot find Codex, open the gear and select **Choose Codex…**. Only choose a trusted executable. Use ⌘⇧G to enter its folder. For npm installations also check `node --version`. Select **Use automatic path** or relaunch to revert.
 - **Feedback.** Describe the step, expected result and observed behavior. Open the gear and choose **Export report…**. Review the preview and pick a folder. Finder reveals the new `StellaTide-MacCheck-*.json`. Share just the file or the result code in settings. If the panel never opens, report `MAC_START_FAILED` if shown, or the displayed error code and your major macOS version. Keep full Terminal output and screenshots containing personal paths private.
 
 ## Local data
 
-StellaTide reads quota through your local Codex CLI. Codex handles sign-in and quota requests. StellaTide saves your menu bar display preference, theme, language, time format, startup update setting and channel selection. macOS manages the login item. The optional GitHub token is sent only to GitHub's releases list for the StellaTide repository. Downloads and redirects carry no token. Update requests carry no Codex data. Readings, the latest diagnostic and the manually selected path stay in memory until quit. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit tokens, paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
+Each enabled CLI handles its own sign-in and quota requests. Development builds save setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy` path in macOS preferences. Readings, the latest diagnostic and a manually selected **Codex** path stay in memory until quit.
+
+StellaTide saves your menu bar display preference, theme, language, time format, startup update setting and channel selection. macOS manages the login item. The optional GitHub token is sent only to GitHub's releases list for the StellaTide repository. Downloads and redirects carry no token. Update requests carry no account or quota data from either source. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit tokens, paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
 
 StellaTide also remembers module switches and the monitoring switch. Once enabled and trusted, it checks local task events and read status. It keeps existing titles in memory for the visible page and drops them when you leave the list. To restore unread results it stores session and turn IDs, status and time under `~/.stellatide/`, separately for each Codex configuration directory. Approval requests, conversations and titles stay out of reminders and diagnostic reports.
 
 The private folder `~/Library/Application Support/StellaTide/Resets` holds account fingerprints, automatic permissions and records to prevent duplicate use (credit and request IDs, deadlines and retry progress). Another running copy or a folder permission issue can restrict redemption. Reset records, balances, dates and model names stay out of the menu bar and diagnostic reports.
 
-Bridge is outside this preview. To uninstall, turn off **Open StellaTide at login** or cancel a pending request, disable automatic resets, check any outstanding requests and remove saved GitHub tokens and StellaTide's hooks. Then quit and remove the app. Downloaded ZIPs, preferences, reset records, reminders and the bundled runtime’s extraction cache may remain.
+Bridge is outside this preview. To uninstall, turn off **Open StellaTide at login** or cancel a pending request, disable automatic resets, check any outstanding requests and remove saved GitHub tokens and StellaTide's hooks. If you already disabled the Codex source, re-enable it to access [Session activity](#session-activity) and choose **Review removal…**. Then quit and remove the app. Downloaded ZIPs, preferences, reset records, reminders and the bundled runtime’s extraction cache may remain.

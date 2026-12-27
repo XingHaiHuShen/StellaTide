@@ -3,8 +3,9 @@
 StellaTide has two native hosts, [WPF on Windows](../src/StellaTide/App.xaml.cs)
 and [AppKit on Mac](../src/StellaTide.Mac/MenuApplication.cs). Each assembles
 its own monitors and [built-in plugins](#built-in-plugins) from the same Core
-library. Each owns its display, preferences and recovery data. The local Codex
-CLI owns sign-in and account requests. The optional Obsidian companion runs
+library. Each owns its display, preferences and recovery data. The local
+Codex and Google Antigravity CLIs own their respective sign-ins and requests.
+The optional Obsidian companion runs
 in a separate process.
 
 See [design decisions](DECISIONS.md) for the reasons behind these boundaries,
@@ -13,8 +14,10 @@ to find a regression suite.
 
 ## Terms
 
-- **Displayed limit** is the general Codex window used by the panel, taskbar, tray or menu bar.
-  Choose the 5-hour window, weekly window or the available window with the least
+- **Pinned source** supplies the taskbar, tray or menu bar. The open panel can
+  temporarily show another source. Closing the panel restores the pinned view.
+- **Displayed limit** is the selected window within one source. For Codex,
+  choose the 5-hour window, weekly window or the available window with the least
   remaining allowance. Use this term consistently. “Taskbar limit” suggests a
   separate setting and “primary limit” can be confused with a Codex response field.
   [DisplayedUsageSelector](../src/StellaTide.Core/Application/DisplayedUsageSelector.cs)
@@ -32,7 +35,7 @@ to find a regression suite.
 The Windows widget, Mac menu bar app and standalone Mac check all reference
 [StellaTide.Core](../src/StellaTide.Core/). Each host publishes a self-contained
 executable with its own version. The library has no UI framework, platform
-launcher, credentials or release channel. Both apps use the same quota
+launcher, credentials or release channel. Both apps use the same Codex quota
 monitor, [reset rules](#expiring-resets), plugin catalog and feeds, session state machine,
 dot layout, JSON-RPC transport, parsers, localized resources and download checks.
 Each host owns its connections. Mac quota and account history each start a CLI
@@ -45,7 +48,9 @@ Each process creates its own catalog, feeds and native controls.
 ```mermaid
 flowchart TB
     activity --> shell["Windows widget<br/>or Mac menu bar"]
-    quota["Quota monitor"] --> shell
+    quota["Codex quota monitor"] --> shell
+    agy["Antigravity quota monitor"] --> shell
+    agy --> overview
     history["Token monitor<br/>on demand"] --> lazy["Token feed"]
     settings["Native settings"] --> catalog["Plugin catalog"]
     quota --> feed["Quota feed"]
@@ -63,7 +68,7 @@ flowchart TB
 ```
 
 On Windows, Bridge supplies three kinds of data to the widget. Waits and receipts arrive
-through local files. Title lookups use a separate pipe on hover. Claudian
+through local files. Title lookups use a separate pipe on demand. Claudian
 handles Codex read status independently.
 
 ## Project layout
@@ -74,7 +79,7 @@ src/StellaTide.Core/         Platform-neutral .NET library
 ├── Application/             Display selection, formatting, quota, session and token monitors
 │   └── Plugins/             Source contract, typed feeds, catalog and selection
 ├── Diagnostics/             Check results, CLI version, quota checks and safe report I/O
-├── Infrastructure/          JSON-RPC, hook rules, log recovery, reminder storage and downloads
+├── Infrastructure/          Codex integration, agy commands and parsing, local storage and downloads
 ├── Views/                   Dot geometry, session details, token calendar and summary formatting
 └── Localization/, Resources/ Shared strings and labels
 src/StellaTide.Mac/          AppKit, preferences, CLI lifetime, Unix sockets and installer
@@ -85,6 +90,7 @@ src/StellaTide/              Windows host
 ├── Application/             Windows scheduling, integration and use cases
 │   └── Updates/             Release checks, download state and installer handoff
 ├── Infrastructure/
+│   ├── Antigravity/         Official Windows agy discovery and file verification
 │   ├── Codex/               App-server processes, PowerShell hooks and named pipes
 │   ├── Logging/             Local file diagnostics
 │   ├── Settings/            Preferences, pending resets and Bridge readers
@@ -124,7 +130,8 @@ a per-user named handle for the menu's lifetime. A second ordinary launch also
 checks for an older running bundle with the same identifier. Only an update
 candidate can join an existing instance and it stays hidden until acceptance.
 Hook commands and the localization check run before this gate.
-The shared `UsageMonitor` serializes reads and schedules refreshes. Only an
+After acceptance the app resolves [data sources](#data-sources). For Codex
+the shared `UsageMonitor` serializes reads and schedules refreshes. Only an
 open popover needs a countdown timer. Monitor events replace an immutable
 reading and request a render. On the AppKit main thread,
 [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) publishes the
@@ -187,7 +194,7 @@ If discovery selects a different path, the provider invalidates the previous
 reading before probing the replacement. User defaults persist the
 [display preferences](#general-settings), disabled home modules, update
 channel, startup check preference and session monitoring switch.
-Manual CLI selection, quota and the last diagnostic stay in memory. Export
+Manual Codex CLI selection, quota and the last diagnostic stay in memory. Export
 requires preview and a destination. The diagnostic excludes paths, raw
 messages, identities, balances, reset records and deadlines. The standalone
 probe and regular refreshes have no redemption path.
@@ -307,9 +314,69 @@ See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 before normal WPF startup. A normal launch from a temporary
 ZIP location copies the executable and embedded license to
 `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
-`LegacyPreferenceMigration` fills missing preferences from the eight supported settings
-in `%LOCALAPPDATA%\CodexUsageWidget`. `App` acquires StellaTide's single-instance mutex
-and wires the following independent paths.
+`App` acquires the single-instance mutex and records the source choice before
+`LegacyPreferenceMigration` fills missing preferences from the eight supported
+settings in `%LOCALAPPDATA%\CodexUsageWidget`. An imported theme cannot enable a CLI.
+
+## Data sources
+
+[SourcePreferences](../src/StellaTide.Core/Application/SourcePreferences.cs)
+separates first-run setup, enabled sources, the pin, each source's window,
+the Antigravity group and an optional local `agy` path. A pin saves the
+source and window together. Until the first explicit Codex choice the old
+platform preference still applies. Windows replaces `data-sources.json`
+atomically. Mac uses `QuotaSources` in the app's persistent defaults domain.
+The local path stays out of reports, logs and update requests.
+
+Without a saved choice, a previous installation or accepted upgrade
+preserves Codex only. A new installation records unfinished setup before
+other preferences can be mistaken for migration evidence. Skipping setup
+records a completed, empty selection. Invalid settings keep both sources off
+and surface a recovery prompt. Viewing a tab, hovering, changing languages
+or opening settings grants no access. Only the pin is persistent. The panel's
+refresh uses the viewed source and the taskbar's refresh uses the pin.
+
+The hosts [on Windows](../src/StellaTide/WindowsSources.cs) and
+[on Mac](../src/StellaTide.Mac/MenuApplication.Sources.cs) create a Codex
+run only when enabled. This run owns quota, Token Activity, session
+monitoring, platform-specific integrations and credit redemption. Disabling
+Codex blocks new sends before the preferences write. Failure reopens the
+existing schedule. Success detaches the run, drains its workers and revokes
+automatic grants across accounts. The next enable must finish revocation
+before granting access to resets. Hooks, reminder state and request journals
+survive. Updates and the shell remain available with both sources off.
+
+### Antigravity quota
+
+The [Windows](../src/StellaTide/Infrastructure/Antigravity/WindowsAntigravityLocator.cs)
+and [Mac](../src/StellaTide.Mac/Infrastructure/Antigravity/MacAntigravityLocator.cs)
+locators validate a manually selected executable exclusively, or search the
+official default location followed by eligible local `PATH` entries. Each read
+holds a verified file handle and checks identity before each launch.
+[Read-only commands](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityUsageProvider.cs)
+run with closed input, a private working directory and a filtered environment.
+The first query checks `agy login --status`. Subsequent reads use
+`agy usage --json` and recheck login on a command failure. The entire read
+has a 20-second budget, with 1 MiB stdout and 64 KiB stderr per command.
+Only the typed result or a localized error category reaches the UI.
+
+[AntigravityMonitor](../src/StellaTide.Core/Application/AntigravityMonitor.cs)
+queries on enable and path changes. A pinned source refreshes every five
+minutes or at an earlier reset. A read spanning a reset gets one short
+recheck. Waking or adjusting the system clock rechecks a due reading
+only if pinned or visible on the home panel. Other reads are on demand.
+Automatic failures back off to 40
+minutes and clear the old result. Concurrent requests coalesce, and retiring
+a reader cancels and drains it before a replacement can launch.
+
+The [parser](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityQuotaParser.cs)
+maps named groups and explicit periods independently of array order.
+Gemini and the shared third-party allowance remain separate. Duplicate or
+conflicting rows cannot supply a pin. A confirmed weekly-only group may
+temporarily supply its own missing 5-hour choice. Counts remain counts,
+zero is valid, and a missing reset suppresses countdown and weekly pace.
+Overview consumes the same reading as the pin. Session dots, history and
+credits continue to use only Codex.
 
 ## Local diagnostics
 
@@ -338,7 +405,7 @@ continue to use `StellaTide.MacCheck/arm64/1`.
 
 ## Data flow
 
-The Windows host follows three independent paths. The Token Activity section
+The Windows Codex run follows three independent paths. The Token Activity section
 owns its feed subscription. The session plugin owns the background listener.
 
 ```mermaid
@@ -373,7 +440,7 @@ proposed file changes for review. `CodexHomeDirectory` resolves `CODEX_HOME` (de
 
 The [local file inventory](USAGE.md#local-data-and-privacy) lists the data under
 `%LOCALAPPDATA%\StellaTide`. Settings, pending requests and reminders survive an
-in-place upgrade. The token cache is rebuildable from retained logs. Hover titles
+in-place upgrade. The token cache is rebuildable from retained logs. Session titles
 and question IDs live in memory. The transport reports stderr and malformed
 stdout once per category per connection. The file logger keeps the stage and
 exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
@@ -496,7 +563,7 @@ explicit action on a new installation.
   units. The window recalculates its height after a move, DPI change or work
   area change. Compact, Detailed and Settings can each scroll on short screens.
 - Mac [user defaults](../src/StellaTide.Mac/MacGeneralPreferences.cs) store
-  `MenuDisplayMode` (including icon only), `PanelTheme`, `InterfaceLanguage`
+  `MenuIconOnly` (migrated from `MenuDisplayMode`), `PanelTheme`, `InterfaceLanguage`
   and `TimeFormat`. AppKit applies the panel theme to the popover and local
   alerts. The status image follows the system. [Language selection](../src/StellaTide.Mac/MacLocalization.cs)
   uses the app's preferred localization separately from the regional clock.
@@ -683,7 +750,10 @@ including when a fullscreen app temporarily hides the label.
 One approval and one question come first when present, followed by other
 non-running states and then running sessions. Above 25 the total includes
 unread results. The Windows panel reserves space for distinct states before
-filling its six slots. Hovering over `+N` reveals the rest. On Mac, the
+filling its six slots. Hovering over `+N` reveals the rest. Clicking the
+top-left group or activating it from the keyboard opens all tracked rows
+in the same popup. Closing the popup cancels its title request and drops
+its metadata. On Mac, the
 [status image](../src/StellaTide.Mac/Views/MenuActivityIcon.cs) takes the
 place of the brand icon only while sessions are visible. It respects Reduce
 Motion. The [list](../src/StellaTide.Mac/Views/MacSessionList.cs) follows
@@ -757,7 +827,8 @@ owns the clock, serialization, receipts and delivery.
 
 An observed completion or failure can leave a green or red dot. The eight-second
 confirmation window has no effect on the lifetime of that dot. `SessionEnd`,
-opening the panel and hovering over the dot all leave a pending reminder intact.
+opening the panel, hovering over a dot and viewing the session list all leave
+a pending reminder intact.
 
 `IActivityReminderStore` saves at most one pending outcome per session in
 `activity-reminders.json`. Restart preserves the result time. The monitor
@@ -830,7 +901,7 @@ metadata and rejects snapshots too far in the future.
 | `receipts` | Up to 256 digests of `threadId + LF + turnId + LF + outcome`, where outcome is `completed` or `failed`. A receipt survives restarts until evicted or removed. |
 | `waits` | Up to 64 entries with native `threadId`, `turnId`, `approval`, `question` and optional `approvalEndedAt`. Nonempty waits refresh about every two seconds. At eight seconds the reader ignores stale waits and still accepts receipts. |
 
-**Hover titles.** For confirmed Claudian threads, [the widget](../src/StellaTide/Infrastructure/Settings/BridgeSessionMetadataReader.cs)
+**Titles on demand.** For confirmed Claudian threads, [the widget](../src/StellaTide/Infrastructure/Settings/BridgeSessionMetadataReader.cs)
 queries [each vault](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/titles.js) over
 `StellaTide.Titles.v1.<vaultId>` with a 500 ms budget per vault per batch.
 One connection carries one request and reply. Each frame starts with a
@@ -848,6 +919,7 @@ without interrupting activity checks.
 
 | Change | Where to test it |
 | --- | --- |
+| Data sources | [Preferences](../tests/StellaTide.Core.Tests/SourcePreferencesTests.cs), [Windows lifecycle](../tests/StellaTide.Tests/WindowsSourceTests.cs), [Mac lifecycle](../tests/StellaTide.Mac.Tests/MacSourceTests.cs), [CLI](../tests/StellaTide.Core.Tests/AntigravityUsageProviderTests.cs), [parsing](../tests/StellaTide.Core.Tests/AntigravityQuotaParserTests.cs), [scheduling](../tests/StellaTide.Core.Tests/AntigravityMonitorTests.cs) and [display](../tests/StellaTide.Core.Tests/AntigravityDisplayTests.cs) |
 | General and screen changes | [Windows settings](../tests/StellaTide.Tests/TaskbarSettingsMenuTests.cs), [quota fallback](../tests/StellaTide.Tests/UsagePresenterTests.cs), [Windows placement](../tests/StellaTide.Tests/WidgetPageLayoutTests.cs), [Mac settings](../tests/StellaTide.Mac.Tests/GeneralSettingsTests.cs), [login items](../tests/StellaTide.Mac.Tests/MacLoginItemTests.cs), [localization](../tests/StellaTide.Mac.Tests/MacLocalizationTests.cs) and [viewport](../tests/StellaTide.Mac.Tests/PanelViewportTests.cs) |
 | Mac update handoff | [Location and recovery](../tests/StellaTide.Mac.Tests/MacUpdateInstallerTests.cs), [single instance](../tests/StellaTide.Mac.Tests/MacMenuInstanceTests.cs), [readiness](../tests/StellaTide.Mac.Tests/MacRelaunchTests.cs) and [signed startup](../tests/mac_preview_startup.py) |
 | Session plugin | [Windows lifecycle](../tests/StellaTide.Tests/WindowsSessionActivityPluginTests.cs), [Mac lifecycle](../tests/StellaTide.Mac.Tests/MacActivityControllerTests.cs), [out-of-order stops](../tests/StellaTide.Core.Tests/ActivityReconciliationTests.cs) and [reminder recovery](../tests/StellaTide.Core.Tests/ActivityReminderRecoveryTests.cs) |
