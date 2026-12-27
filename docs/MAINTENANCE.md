@@ -162,9 +162,11 @@ query quota and token history. These use separate CLI processes. With the
 Token Activity switch off, expect quota alone. The same script invokes all five hook events with a disposable
 home. Check that only four metadata fields cross the socket, a permission
 request produces no output and hook mode opens no CLI. With all five hooks
-trusted in the synthetic CLI, follow one running turn through `Stop`, verify
-the private unread reminder, then confirm a matching read clears it while
-quota queries still work. A final runner-only check uses LaunchServices on
+trusted in the synthetic CLI, wait for the idle trust client to exit before
+starting a turn. A single new activity client must handle turn checks,
+`Stop` confirmation and the read receipt. Verify the private unread reminder
+and confirm a matching read clears it while quota queries still work.
+A final runner-only check uses LaunchServices on
 the local build and declines handoff after the hidden candidate confirms readiness.
 Verify cross-version launch of an Internet download and Gatekeeper separately.
 The trial has an ad hoc signature without Developer ID or notarization.
