@@ -73,6 +73,24 @@ internal sealed class MenuActivityIcon : IDisposable
         ? Get(Class("NSColor"), "systemBlueColor")
         : ActivityImage.Color(Layout.Color(status, ActivityImage.Dark(view)));
 
+    // A static copy uses the panel's appearance and the same session order as
+    // the menu bar. The popover does not start a second animation clock.
+    internal static nint PanelImage(nint view, CodexTurnStatus[] states) =>
+        Get(ActivityImage.Create(Size, () =>
+        {
+            if (states.Length > Layout.MaximumDots)
+            {
+                ActivityImage.DrawNumber(states.Length.ToString(CultureInfo.CurrentCulture), Size, Color(view, states[0]));
+                return;
+            }
+            int index = 0;
+            foreach (var dot in Layout.Create(states.Length))
+            {
+                Send(Color(view, states[index++]), "setFill");
+                Send(Rounded(Bounds(dot), dot.Diameter / 2), "fill");
+            }
+        }), "autorelease");
+
     private void Render(bool tick = false)
     {
         if (_disposed) return;

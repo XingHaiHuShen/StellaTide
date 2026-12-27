@@ -71,6 +71,9 @@ internal sealed class NativePanel
         Set(_page, "setNeedsDisplay:", true);
         foreach (var meter in _meters.Keys) Set(meter, "setNeedsDisplay:", true);
         _tokens.RefreshAppearance();
+        int index = _layout?.Parts.FindIndex(part => part is Control { SessionStates: not null }) ?? -1;
+        if (index >= 0 && _layout!.Parts[index] is Control { SessionStates: { } states })
+            Send(Get(Get(_page, "subviews"), "objectAtIndex:", index), "setImage:", MenuActivityIcon.PanelImage(_host, states));
     }
 
     internal Part? CurrentPart(nint sender)
@@ -89,6 +92,7 @@ internal sealed class NativePanel
     internal void Clear()
     {
         _layout = null;
+        NativePin.Clear();
         _meters.Clear();
         _tokens.Clear();
         Detach();
@@ -166,6 +170,28 @@ internal sealed class NativePanel
             {
                 Send(child, "setState:", toggle.Checked ? 1 : 0);
             }
+            else if (layout.Parts[i] is Control { SessionStates: { } states } icon &&
+                _layout.Parts[i] is Control { SessionStates: { } oldStates })
+            {
+                if (!states.AsSpan().SequenceEqual(oldStates))
+                    Send(child, "setImage:", MenuActivityIcon.PanelImage(_host, states));
+                DescribeButton(child, icon.Name);
+            }
+            else if (layout.Parts[i] is Control { PinArea: not null, Symbol: { } symbol } pin)
+            {
+                // Keep the same tracking area and first responder while the
+                // pin fills under the pointer or changes from the keyboard.
+                var position = Get(child, "imagePosition");
+                Send(child, "setImage:", Get(Class("NSImage"), "imageWithSystemSymbolName:accessibilityDescription:",
+                    Str(symbol), Str(pin.Name)));
+                Send(child, "setImagePosition:", position);
+                DescribeButton(child, pin.Name);
+            }
+            else if (layout.Parts[i] is Control { Action: Command.GeneralSettings } footer)
+            {
+                Send(child, "setTitle:", Str(footer.Name));
+                if (footer.Bounds.Width > 200) FitSummary(child, footer);
+            }
             else if (layout.Parts[i] is Control { Action: Command.Refresh or Command.Credits } control)
             {
                 Set(child, "setEnabled:", control.Enabled);
@@ -207,6 +233,7 @@ internal sealed class NativePanel
         // closes it and makes refreshing steal focus from the status button.
         Clear();
         nint page = View(_pageClass, new Rect(0, 0, PanelLayout.Width, layout.Height));
+        nint centeredLogo = 0;
         foreach (var part in layout.Parts)
         {
             var frame = part.Bounds;
@@ -214,7 +241,7 @@ internal sealed class NativePanel
             var child = part switch
             {
                 Caption caption => Label(caption),
-                Control control => Button(control),
+                Control control => Button(control, page, layout.Height),
                 PluginSwitch toggle => ModuleCheckbox(toggle),
                 ChannelPicker picker => UpdateChannel(picker, frame),
                 GeneralPicker picker => GeneralSettingsPanel.CreatePicker(picker, _target),
@@ -227,6 +254,18 @@ internal sealed class NativePanel
                 Logo => Get(Class("NSImageView"), "imageViewWithImage:", _logo),
                 _ => throw new InvalidOperationException()
             };
+            if (part is Logo { CenterWithTitle: true }) centeredLogo = child;
+            else if (centeredLogo != 0 && part is Caption { Style: LabelStyle.Heading })
+            {
+                // The layout reserves the widest title. Center the actual
+                // AppKit text and logo together, keeping their gap constant.
+                double width = Math.Min(frame.Width, Math.Ceiling(IntrinsicSize(child).X));
+                double shift = (frame.Width - width) / 2;
+                var icon = GetRect(centeredLogo, "frame");
+                Frame(centeredLogo, icon with { X = icon.X + shift });
+                frame = frame with { X = frame.X + shift, Width = width };
+                centeredLogo = 0;
+            }
             Frame(child, frame);
             Send(page, "addSubview:", child);
             if (part is Control { Badge: true }) AddUpdateDot(child, frame.Width, frame.Height);
@@ -340,6 +379,7 @@ internal sealed class NativePanel
             LabelStyle.Session => (13d, .16, "labelColor"),
             LabelStyle.Detail or LabelStyle.DetailValue => (13d, 0d, "labelColor"),
             LabelStyle.Value => (18d, .23, "labelColor"),
+            LabelStyle.QuotaAmount => (24d, .23, "labelColor"),
             LabelStyle.Plan or LabelStyle.Progress => (12d, .23, "secondaryLabelColor"),
             LabelStyle.Positive => (12d, .18, "systemGreenColor"),
             LabelStyle.Negative or LabelStyle.Warning => (12d, .18, "systemOrangeColor"),
@@ -360,16 +400,17 @@ internal sealed class NativePanel
             Send(label, "setLineBreakMode:", text.Style == LabelStyle.Path ? 5 : 4);
             Send(label, "setToolTip:", Str(text.Value));
         }
-        else if (text.Style is LabelStyle.Detail or LabelStyle.DetailValue)
+        else if (text.Style is LabelStyle.Detail or LabelStyle.DetailValue or LabelStyle.QuotaAmount)
         {
             var value = Str(text.Value);
             Send(label, "setToolTip:", value);
             Send(label, "setAccessibilityLabel:", value);
             // Keep both ends of long model names and amounts, including their units.
             Send(label, "setLineBreakMode:", 5);
-            for (int size = 13; size >= 11; --size)
+            double weight = text.Style == LabelStyle.QuotaAmount ? .23 : text.Style == LabelStyle.DetailValue ? .18 : 0;
+            for (int size = text.Style == LabelStyle.QuotaAmount ? 24 : 13; size >= 11; --size)
             {
-                Send(label, "setFont:", Font(size, text.Style == LabelStyle.DetailValue ? .18 : 0));
+                Send(label, "setFont:", Font(size, weight));
                 if (IntrinsicSize(label).X <= text.Bounds.Width) break;
             }
         }
@@ -437,16 +478,48 @@ internal sealed class NativePanel
         Send(button, "setAccessibilityLabel:", text);
     }
 
-    private nint Button(Control item)
+    // System padding varies with the macOS release. Keep regular controls
+    // when they fit and use AppKit's small size for wider localized labels.
+    internal static void FitControl(nint control, double width)
     {
-        var symbol = item.Symbol == null ? 0 : Get(Class("NSImage"),
+        if (IntrinsicSize(control).X <= width) return;
+        Send(control, "setControlSize:", 1);
+        Send(control, "setFont:", Font(11, 0));
+    }
+
+    private static void FitSummary(nint button, Control summary)
+    {
+        Send(button, "setFont:", Font(13, .18));
+        if (IntrinsicSize(button).X > summary.Bounds.Width) Send(button, "setFont:", Font(11, .18));
+    }
+
+    private nint Button(Control item, nint page = 0, int height = 0)
+    {
+        var symbol = item.SessionStates is { } states ? MenuActivityIcon.PanelImage(_host, states) :
+            item.Symbol == null ? 0 : Get(Class("NSImage"),
             "imageWithSystemSymbolName:accessibilityDescription:", Str(item.Symbol), Str(item.Name));
         string method = item.Checked.HasValue ? "checkboxWithTitle:target:action:"
             : symbol != 0 ? "buttonWithImage:target:action:" : "buttonWithTitle:target:action:";
-        nint button = Get(Class("NSButton"), method, symbol != 0 ? symbol : Str(item.Name), _target, Sel("performAction:"));
+        nint button = item.PinArea is { } area
+            ? NativePin.Create(page, area with { Y = height - area.Y - area.Height }, _target, symbol)
+            : Get(Class("NSButton"), method, symbol != 0 ? symbol : Str(item.Name), _target, Sel("performAction:"));
         Send(button, "setTag:", (nint)item.Action);
         Set(button, "setEnabled:", item.Enabled);
         if (item.Checked is { } selected) Send(button, "setState:", selected ? 1 : 0);
+        if (item.Selected)
+        {
+            Send(button, "setBezelColor:", Get(Class("NSColor"), "controlAccentColor"));
+            DescribeButton(button, item.Name + Text("，已选择", ", selected"));
+        }
+        if (item.Action is Command.ToggleGemini or Command.ToggleThirdParty ||
+            item is { Action: Command.GeneralSettings, Bounds.Width: > 200 })
+        {
+            Set(button, "setBordered:", false);
+            Send(button, "setAlignment:", 0);
+            FitSummary(button, item);
+        }
+        if (item.Action is Command.ChooseAgy or Command.AutomaticAgy or Command.RetryAgy)
+            FitControl(button, item.Bounds.Width);
         if (symbol != 0)
         {
             Set(button, "setBordered:", false);

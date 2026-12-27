@@ -1,17 +1,19 @@
 using StellaTide.Application;
+using StellaTide.Domain;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Mac.Infrastructure.AppKit;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 using static StellaTide.Mac.Views.MacText;
 
 namespace StellaTide.Mac.Views;
 
-internal readonly record struct GeneralChoice(int Value, string Title);
+internal readonly record struct GeneralChoice(int Value, string Title, bool Enabled = true);
 
 internal sealed record GeneralPicker(Rect Box, GeneralOption Option, string Label, int Selected,
     GeneralChoice[] Choices, bool Enabled) : Part(Box)
 {
-    internal bool Allows(long value) => Enabled && Choices.Any(choice => choice.Value == value);
+    internal bool Allows(long value) => Enabled && Choices.Any(choice => choice.Enabled && choice.Value == value);
 }
 
 internal static class GeneralSettingsPanel
@@ -25,8 +27,12 @@ internal static class GeneralSettingsPanel
     };
 
     internal static PanelLayout Build(QuotaPanel quota, MacGeneralPreferences preferences, MacLoginState login,
-        bool handingOff, bool settingsUnavailable = false)
+        bool handingOff, bool settingsUnavailable = false, SourcePanelState? sources = null)
     {
+        sources ??= new(SourcePreferences.Legacy, new(), QuotaSource.Codex,
+            IconOnly: preferences.Mode == MenuMode.Icon, CodexMode: preferences.Mode);
+        var saved = sources.Preferences;
+        bool edit = !handingOff && !sources.Busy;
         var parts = new List<Part>
         {
             new Logo(new(18, 14, 26, 26)),
@@ -38,13 +44,73 @@ internal static class GeneralSettingsPanel
         void Picker(GeneralOption option, string label, int selected, params GeneralChoice[] choices)
         {
             parts.Add(new Caption(new(18, y + 6, 106, 20), label, LabelStyle.Limit));
-            parts.Add(new GeneralPicker(new(128, y, 210, 30), option, label, selected, choices, !handingOff));
+            parts.Add(new GeneralPicker(new(128, y, 210, 30), option, label, selected, choices, edit));
+            y += 38;
+        }
+
+        if (saved.BothEnabled)
+            Picker(GeneralOption.Source, Text("常显来源", "Source"), (int)saved.Pinned,
+                new((int)QuotaSource.Codex, "Codex"), new((int)QuotaSource.Antigravity, "Antigravity"));
+        if (saved.HasAny)
+        {
+            if (saved.Pinned == QuotaSource.Codex)
+            {
+                var options = quota.Options.Where(mode => mode != MenuMode.Icon).ToArray();
+                if (options.Length > 0)
+                    Picker(GeneralOption.Quota, Localize("Settings_DisplayedLimit_Title"),
+                        (int)(quota.Selected == MenuMode.Icon ? options[0] : quota.Selected),
+                        options.Select(mode => new GeneralChoice((int)mode, ModeTitle(mode, options.Length > 1))).ToArray());
+            }
+            else
+            {
+                var quotaGroups = sources.Antigravity.Error == null ? sources.Antigravity.Quota : null;
+                bool Available(AntigravityGroup group) => quotaGroups?.GetBuckets(group).Any(bucket => bucket.Available) == true;
+                var groups = Enum.GetValues<AntigravityGroup>().Where(group =>
+                    saved.Group == group || Available(group)).ToArray();
+                if (groups.Length > 1)
+                    Picker(GeneralOption.Group, Text("模型组", "Model group"), (int)saved.Group,
+                        groups.Select(group => new GeneralChoice((int)group, group == AntigravityGroup.Gemini
+                            ? "Gemini" : Text("第三方模型共享额度", "Shared third-party quota"), Available(group))).ToArray());
+                var windows = quotaGroups?.GetBuckets(saved.Group).Where(b => b.Available).ToArray() ?? [];
+                var choices = new List<GeneralChoice>();
+                foreach (var bucket in windows.OrderBy(bucket => bucket.Period))
+                {
+                    var mode = bucket.Period == AntigravityPeriod.Weekly
+                        ? DisplayedLimitPreference.Weekly : DisplayedLimitPreference.FiveHour;
+                    choices.Add(new((int)mode, AntigravityDisplay.PeriodName(bucket.Period)));
+                }
+                if (windows.Count(bucket => bucket.RemainingFraction != null) > 1)
+                    choices.Add(new((int)DisplayedLimitPreference.MostConstrained, ModeTitle(MenuMode.Lowest, true)));
+                // Retain the picker for a lone substitute so it can also be
+                // chosen permanently when the home overview is hidden.
+                if (choices.Count > 1 || choices.Count == 1 && choices[0].Value != (int)saved.Window)
+                {
+                    // A missing window may be substituted temporarily. Preserve
+                    // the preference until a selection is explicitly committed.
+                    int selected = (int)saved.Window;
+                    if (!choices.Any(choice => choice.Value == selected))
+                    {
+                        if (AntigravityDisplay.Selected(sources.Antigravity, saved) is { } actual)
+                            selected = (int)(actual.Period == AntigravityPeriod.Weekly
+                                ? DisplayedLimitPreference.Weekly : DisplayedLimitPreference.FiveHour);
+                        else choices.Insert(0, new(selected, Text("暂无读数", "Unavailable"), Enabled: false));
+                    }
+                    Picker(GeneralOption.Period, Text("周期", "Period"), selected, [.. choices]);
+                }
+            }
+            parts.Add(new Caption(new(18, y, 316, 21), sources.Footer(quota), LabelStyle.Detail));
+            y += 23;
+            parts.Add(new Control(new(18, y, 316, 26), Text("菜单栏仅显示图标", "Show only the menu bar icon"),
+                Command.ToggleIconOnly, Enabled: edit, Checked: sources.IconOnly));
+            y += 34;
+        }
+        else
+        {
+            parts.Add(new Control(new(14, y, 324, 30), SourceSettingsPanel.Choose, Command.Sources, Enabled: edit));
             y += 38;
         }
 
         var system = Localize("Settings_FollowSystem");
-        Picker(GeneralOption.Quota, Localize("Settings_DisplayedLimit_Title"), (int)quota.Selected,
-            quota.Options.Select(mode => new GeneralChoice((int)mode, ModeTitle(mode, quota.Options.Length > 2))).ToArray());
         Picker(GeneralOption.Theme, Localize("Settings_Theme_Title"), (int)preferences.Theme,
             new((int)ThemePreference.System, system),
             new((int)ThemePreference.Light, Localize("Settings_Theme_Light")),
@@ -110,16 +176,19 @@ internal static class GeneralSettingsPanel
     {
         var button = PopUpButton(picker.Bounds);
         Send(button, "setTag:", (nint)picker.Option);
+        Set(Get(button, "menu"), "setAutoenablesItems:", false);
         foreach (var choice in picker.Choices)
         {
             Send(button, "addItemWithTitle:", Str(choice.Title));
             Send(Get(button, "lastItem"), "setTag:", choice.Value);
+            Set(Get(button, "lastItem"), "setEnabled:", choice.Enabled);
         }
         Flag(button, "selectItemWithTag:", picker.Selected);
         Send(button, "setAccessibilityLabel:", Str(picker.Label));
         Send(button, "setTarget:", target);
         Send(button, "setAction:", Sel("selectGeneral:"));
         Set(button, "setEnabled:", picker.Enabled);
+        NativePanel.FitControl(button, picker.Bounds.Width);
         return button;
     }
 }

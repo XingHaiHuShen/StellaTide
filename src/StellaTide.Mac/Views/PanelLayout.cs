@@ -14,10 +14,13 @@ internal enum Command
     ActivitySettings, ActivityBack, CheckActivity, ToggleActivity, PreviewHooks, PreviewRemoval,
     ApplyHooks, CancelHooks, PreviousSessions, NextSessions, PluginSettings,
     Credits, CreditsBack, PreviousCredits, NextCredits, PreviousModels, NextModels,
-    UseReset, UsageSettings, ToggleAutoReset
+    UseReset, UsageSettings, ToggleAutoReset,
+    Sources, ToggleCodex, ToggleAntigravity, FinishSources, SkipSources, ChooseAgy, AutomaticAgy, RetryAgy,
+    ViewCodex, ViewAntigravity, ToggleGemini, ToggleThirdParty, ToggleIconOnly, Sessions, SessionsBack,
+    PinCodexFiveHour, PinCodexWeekly, PinGeminiFiveHour, PinGeminiWeekly, PinThirdPartyFiveHour, PinThirdPartyWeekly
 }
 
-internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session, Detail, DetailValue }
+internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session, Detail, DetailValue, QuotaAmount }
 internal enum ChannelAction { Anonymous = 1, Personal, Replace, Remove }
 
 internal abstract record Part(Rect Bounds);
@@ -29,6 +32,9 @@ internal sealed record Control(Rect Box, string Name, Command Action, string? Sy
     internal ManualResetChoice? ResetChoice { get; init; }
     internal AutoResetState? AutoReset { get; init; }
     internal string? AccessibleName { get; init; }
+    internal Rect? PinArea { get; init; }
+    internal CodexTurnStatus[]? SessionStates { get; init; }
+    internal bool Selected { get; init; }
 }
 internal sealed record PluginSwitch(Rect Box, int Id, string Name, bool Checked, bool Enabled) : Part(Box);
 internal sealed record CreditLink(Rect Box, string Title, string Value, string ShortValue, bool Enabled,
@@ -36,7 +42,7 @@ internal sealed record CreditLink(Rect Box, string Title, string Value, string S
 internal sealed record ScrollText(Rect Box, string Text) : Part(Box);
 internal sealed record SessionDot(Rect Box, CodexTurnStatus Status) : Part(Box);
 internal sealed record Rule(Rect Box) : Part(Box);
-internal sealed record Logo(Rect Box) : Part(Box);
+internal sealed record Logo(Rect Box, bool CenterWithTitle = false) : Part(Box);
 
 internal sealed record Meter(Rect Box, QuotaRow Row) : Part(Box)
 {
@@ -59,12 +65,12 @@ internal sealed record Meter(Rect Box, QuotaRow Row) : Part(Box)
 
 // All dimensions are points from the top left. The native renderer converts to
 // AppKit coordinates once the number of available quota windows is known.
-internal sealed record PanelLayout(int Height, List<Part> Parts)
+internal sealed partial record PanelLayout(int Height, List<Part> Parts)
 {
     internal const int Width = 352;
     private const int Inset = 18;
     private const int Inner = Width - Inset * 2;
-    private const int FooterHeight = 43;
+    private const int FooterHeight = 60;
     private const int SessionHeaderHeight = 40;
     private const int SessionRowHeight = 43;
     private const int TokenHeight = 184;
@@ -87,9 +93,16 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             Command.NextCredits => Find(Command.PreviousCredits),
             Command.PreviousModels => Find(Command.NextModels),
             Command.NextModels => Find(Command.PreviousModels),
+            Command.NextSessions => Find(Command.PreviousSessions),
+            Command.PreviousSessions => Find(Command.NextSessions),
             _ => -1
         };
-        return index >= 0 ? index : Find(requested == Command.Credits ? Command.Settings : Command.CreditsBack);
+        return index >= 0 ? index : Find(requested switch
+        {
+            Command.Credits or Command.Sessions => Command.Settings,
+            Command.PreviousSessions or Command.NextSessions => Command.SessionsBack,
+            _ => Command.CreditsBack
+        });
     }
 
     internal bool CanUpdateInPlace(PanelLayout previous)
@@ -98,10 +111,17 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
         for (int i = 0; i < Parts.Count; i++)
         {
             if (Parts[i] == previous.Parts[i]) continue;
+            if (Parts[i] is Control { SessionStates: not null } icon &&
+                previous.Parts[i] is Control { SessionStates: not null } priorIcon &&
+                icon == priorIcon with { Name = icon.Name, SessionStates = icon.SessionStates }) continue;
             if (Parts[i].Bounds == previous.Parts[i].Bounds &&
                 (Parts[i], previous.Parts[i]) is (Meter, Meter) or (TokenPanel, TokenPanel) or (CreditLink, CreditLink)) continue;
             if (Parts[i] is Control { Action: Command.Refresh } refresh && previous.Parts[i] is Control oldRefresh &&
                 refresh == oldRefresh with { Enabled = refresh.Enabled }) continue;
+            if (Parts[i] is Control { PinArea: not null } pin && previous.Parts[i] is Control oldPin &&
+                pin == oldPin with { Name = pin.Name, Symbol = pin.Symbol }) continue;
+            if (Parts[i] is Control { Action: Command.GeneralSettings } footer && previous.Parts[i] is Control oldFooter &&
+                footer == oldFooter with { Name = footer.Name }) continue;
             if (Parts[i] is Control { Action: Command.Credits } entry && previous.Parts[i] is Control oldEntry &&
                 entry == oldEntry with { Name = entry.Name, Enabled = entry.Enabled }) continue;
             if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
@@ -118,104 +138,44 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
 
     internal static PanelLayout Build(QuotaPanel panel, Reading reading, bool settings,
         string? executable, bool manual, UpdateState? update = null, bool checkOnLaunch = true,
-        MacActivityState? activity = null, Func<int, SessionPage?>? sessions = null,
-        (TokenHistory History, TokenSelection Selection)? tokens = null,
-        CreditDetails? credits = null, DateTimeOffset? now = null, int availableHeight = 600)
+        MacActivityState? activity = null, (TokenHistory History, TokenSelection Selection)? tokens = null,
+        CreditDetails? credits = null, DateTimeOffset? now = null, int availableHeight = 600,
+        SourcePanelState? sources = null)
     {
+        sources ??= new(SourcePreferences.Legacy, new(), QuotaSource.Codex,
+            IconOnly: panel.Selected == MenuMode.Icon, CodexMode: panel.Selected);
+        if (!settings)
+            return Home(panel, reading, sources, update ?? new(), activity, tokens, credits,
+                now ?? DateTimeOffset.Now, availableHeight);
+
         var parts = new List<Part>
         {
             new Logo(new(Inset, 14, 26, 26)),
-            new Caption(new(52, 16, settings ? 110 : Program.Chinese ? 41 : 90, 23), settings ? Text("设置", "Settings") :
-                Text("星汐", "StellaTide"), LabelStyle.Heading)
+            new Caption(new(52, 16, 110, 23), Text("设置", "Settings"), LabelStyle.Heading),
+            new Control(new(171, 12, 87, 30), Localize("Settings_TabPlugins"), Command.PluginSettings,
+                Enabled: update?.HandingOff != true),
+            new Control(new(261, 12, 76, 30), Text("完成", "Done"), Command.Settings)
         };
-        if (settings)
-        {
-            parts.Add(new Control(new(171, 12, 87, 30), Localize("Settings_TabPlugins"), Command.PluginSettings,
-                Enabled: update?.HandingOff != true));
-            parts.Add(new Control(new(261, 12, 76, 30), Text("完成", "Done"), Command.Settings));
-            return Settings(parts, panel, reading, executable, manual, update ?? new(), checkOnLaunch, activity ?? new());
-        }
-
-        if (panel.Plan.Length != 0)
-        {
-            parts.Add(new Caption(new(Program.Chinese ? 94 : 143, 17, 81, 20), panel.Plan, LabelStyle.Plan));
-        }
-        parts.Add(new Control(new(271, 11, 32, 32), tokens == null ? Text("刷新额度", "Refresh quota")
-            : Text("刷新额度和 Token 活动", "Refresh quota and token activity"),
-            Command.Refresh, "arrow.clockwise", !reading.Refreshing && update?.HandingOff != true));
-        bool available = update?.Release != null;
-        parts.Add(new Control(new(304, 11, 32, 32), available
-            ? Text("设置，有可用更新", "Settings, update available") : Text("设置", "Settings"),
-            Command.Settings, "gearshape", Badge: available));
-
-        int y = 55;
-        if (panel.Warning.Length != 0)
-        {
-            parts.Add(new Caption(new(Inset, y, Inner, 34), panel.Warning, LabelStyle.Warning));
-            y += 42;
-        }
-        if (panel.Rows is { } rows) y = Overview(parts, y, rows, panel.Warning.Length == 0);
-        int budget = Math.Min(600, availableHeight);
-        if (credits != null)
-        {
-            var link = CreditPanel.Link(new(Inset, y + 2, Inner, CreditHeight - 4), credits,
-                now ?? DateTimeOffset.Now, panel.Warning.Length != 0, update?.HandingOff != true, panel.TimeFormat);
-            int reserve = sessions != null && activity?.Sessions.Count != 0 ? SessionHeaderHeight + SessionRowHeight : 0;
-            // A short screen must still leave space for the first waiting session.
-            if (y + CreditHeight + (tokens == null ? 0 : TokenHeight) + reserve + FooterHeight > budget)
-            {
-                parts.Add(new Control(new(238, 11, 32, 32), $"{link.Title} · {link.Value}",
-                    Command.Credits, "creditcard", link.Enabled));
-            }
-            else
-            {
-                parts.Add(new Rule(new(Inset, y, Inner, 1)));
-                parts.Add(link);
-                y += CreditHeight;
-            }
-        }
-        if (tokens is { } section)
-        {
-            parts.Add(new Rule(new(Inset, y, Inner, 1)));
-            parts.Add(new TokenPanel(new(Inset, y + 1, Inner, TokenHeight - 1), section.History, section.Selection));
-            y += TokenHeight;
-        }
-        // Request titles only after computing the number of rows that actually fit.
-        int capacity = Math.Clamp((budget - y - FooterHeight - SessionHeaderHeight) / SessionRowHeight,
-            1, MacSessionList.MaxPageSize);
-        if (sessions?.Invoke(capacity) is { } page) y = SessionRows(parts, y, page, update?.HandingOff != true);
-        parts.Add(new Rule(new(Inset, y, Inner, 1)));
-        parts.Add(new Caption(new(Inset, y + 13, 180, 18), panel.Sync, LabelStyle.Note));
-        parts.Add(new Caption(new(212, y + 13, 80, 18), "Codex", LabelStyle.Note, true));
-        parts.Add(new Control(new(302, y + 6, 34, 30), Text("退出星汐", "Quit StellaTide"), Command.Quit, "power",
-            Enabled: update?.HandingOff != true));
-        return new(y + FooterHeight, parts);
+        return Settings(parts, panel, reading, executable, manual, update ?? new(), checkOnLaunch, activity ?? new(), sources);
     }
 
-    private static int Overview(List<Part> parts, int y, QuotaRow[] rows, bool showLoading)
+    internal static PanelLayout Sessions(Func<int, SessionPage?> read, int availableHeight, bool handingOff)
     {
-        if (rows.Length == 0 && showLoading)
+        var parts = new List<Part>
         {
-            parts.Add(new Caption(new(Inset, y + 3, Inner, 21),
-                Text("正在读取 Codex 额度…", "Checking Codex quota…"), LabelStyle.Note));
-            y += 40;
-        }
-        foreach (var row in rows)
-        {
-            parts.Add(new Caption(new(Inset, y + 2, 166, 22), row.Name, LabelStyle.Limit));
-            parts.Add(new Caption(new(190, y + 4, 76, 18), Text("剩余", "Remaining"), LabelStyle.Note, true));
-            parts.Add(new Caption(new(267, y - 1, 67, 25), row.Percent, LabelStyle.Value, true));
-            parts.Add(new Meter(new(Inset, y + 29, Inner, 7), row));
-            parts.Add(new Caption(new(Inset, y + 43, row.Pace.HasValue ? 214 : Inner, 18), row.Reset, LabelStyle.Note));
-            if (row.Pace is { } pace)
-            {
-                parts.Add(new Caption(new(233, y + 43, 101, 18), row.Margin,
-                    row.Remaining >= pace ? LabelStyle.Positive : LabelStyle.Negative, true));
-            }
-            y += 76;
-        }
-
-        return y;
+            new Control(new(14, 12, 90, 30), Text("返回", "Back"), Command.SessionsBack, Enabled: !handingOff),
+            new Control(new(114, 12, 224, 30), Text("管理会话监测", "Manage monitoring"),
+                Command.ActivitySettings, Enabled: !handingOff)
+        };
+        // Do not ask for titles until the user has opened the session list.
+        const int top = 53;
+        int capacity = Math.Clamp((availableHeight - top - SessionHeaderHeight - 12) / SessionRowHeight,
+            1, MacSessionList.MaxPageSize);
+        if (read(capacity) is { } page)
+            return new(SessionRows(parts, top, page, !handingOff) + 12, parts);
+        parts.Add(new Caption(new(Inset, 60, Inner, 36),
+            Text("暂无运行或等待查看的会话。", "No active sessions or results to review."), LabelStyle.Hint));
+        return new(108, parts);
     }
 
     private static int SessionRows(List<Part> parts, int y, SessionPage page, bool enabled)
@@ -243,15 +203,24 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
     }
 
     private static PanelLayout Settings(List<Part> parts, QuotaPanel panel, Reading reading, string? executable, bool manual,
-        UpdateState update, bool checkOnLaunch, MacActivityState activity)
+        UpdateState update, bool checkOnLaunch, MacActivityState activity, SourcePanelState sources)
     {
         parts.Add(new Rule(new(Inset, 53, Inner, 1)));
-        parts.Add(new Caption(new(Inset, 68, 204, 21), GeneralSettingsPanel.ModeTitle(panel.Selected,
-            panel.Options.Length > 2), LabelStyle.Limit));
+        bool codexOnly = sources.Preferences is { CodexEnabled: true, AntigravityEnabled: false };
+        var display = sources.IconOnly ? MenuMode.Icon : panel.Selected;
+        parts.Add(new Caption(new(Inset, 68, 204, 21), codexOnly
+            ? GeneralSettingsPanel.ModeTitle(display, panel.Options.Length > 2)
+            : sources.Selection, codexOnly ? LabelStyle.Limit : LabelStyle.Detail));
         parts.Add(new Control(new(226, 62, 112, 30), Localize("Settings_TabGeneral"),
             Command.GeneralSettings, Enabled: !update.HandingOff));
         const int y = 101;
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
+        if (!sources.Preferences.CodexEnabled)
+        {
+            parts.Add(new Control(new(14, y + 9, 324, 30), SourceSettingsPanel.Title,
+                Command.Sources, Enabled: !update.HandingOff && !sources.Busy));
+            return SoftwareUpdate(parts, y + 49, update, checkOnLaunch, panel.TimeFormat);
+        }
         parts.Add(new Caption(new(Inset, y + 13, Inner, 21),
             ("Codex CLI " + reading.Report?.CliVersion).TrimEnd(), LabelStyle.Limit));
         parts.Add(new Caption(new(Inset, y + 39, Inner, 19), executable ??

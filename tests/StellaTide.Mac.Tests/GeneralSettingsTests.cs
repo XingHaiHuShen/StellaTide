@@ -38,8 +38,8 @@ public sealed class GeneralSettingsTests
     }
 
     [Theory]
-    [InlineData("zh-CN", "通用", "登录时打开星汐", "取消申请", "仅图标")]
-    [InlineData("en-US", "General", "Open StellaTide at login", "Cancel request", "Icon only")]
+    [InlineData("zh-CN", "通用", "登录时打开星汐", "取消申请", "菜单栏仅显示图标")]
+    [InlineData("en-US", "General", "Open StellaTide at login", "Cancel request", "Show only the menu bar icon")]
     public void BothLanguagesCoverEveryLoginStateAndDisableEditsDuringHandoff(string culture, string title,
         string launch, string cancel, string icon)
     {
@@ -72,10 +72,13 @@ public sealed class GeneralSettingsTests
                     Assert.Equal(status == MacLoginStatus.Enabled, action.Checked);
                 }
                 var pickers = page.Parts.OfType<GeneralPicker>().ToArray();
-                Assert.Equal(Enum.GetValues<GeneralOption>(), pickers.Select(picker => picker.Option));
+                Assert.Equal([GeneralOption.Quota, GeneralOption.Theme, GeneralOption.Language, GeneralOption.Time],
+                    pickers.Select(picker => picker.Option));
                 Assert.Equal([(int)MenuMode.Weekly, (int)preferences.Theme, (int)preferences.Language,
                     (int)preferences.TimeFormat], pickers.Select(picker => picker.Selected));
-                Assert.Equal(icon, pickers[0].Choices[^1].Title);
+                Assert.DoesNotContain(pickers[0].Choices, choice => choice.Value == (int)MenuMode.Icon);
+                Assert.Equal(icon, Button(page, Command.ToggleIconOnly).Name);
+                Assert.Equal(!locked, Button(page, Command.ToggleIconOnly).Enabled);
                 foreach (var picker in pickers)
                 {
                     Assert.NotEmpty(picker.Label);

@@ -1,6 +1,6 @@
 """Exercise the signed app's startup reads, activity hooks and update handoff on a macOS runner."""
 
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 import hashlib
 import json
 import os
@@ -18,6 +18,7 @@ import uuid
 
 SESSION, TURN = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
 EVENTS = {"UserPromptSubmit": 0, "PermissionRequest": 3, "Stop": 1, "Interrupt": 1, "SessionEnd": 2}
+DOMAIN = "com.xinghaihushen.stellatide.mac.preview"
 
 
 def activity_reply(work, request):
@@ -134,14 +135,92 @@ def check_localization(executable, work):
             raise SystemExit(f"Unexpected {language} quota or token labels in the signed app.")
 
 
+def source_settings(work, mode):
+    if mode == "damaged":
+        return '{"CodexEnabled":true}'
+    agy = mode == "antigravity"
+    return json.dumps({
+        "CodexEnabled": mode == "codex", "AntigravityEnabled": agy,
+        "Pinned": int(agy), "Group": 0, "Window": 0, "SetupComplete": mode != "setup", "CodexWindow": None,
+        # An explicit missing path keeps the check independent of installed software.
+        "AgyPath": str(work / "missing" / "agy") if agy else None,
+    })
+
+
 @contextmanager
-def launch(executable, work, *arguments, monitor=False):
+def saved_sources(executable, env, work, mode, monitor):
+    # macOS preferences can be served by a per-user daemon even with a private
+    # HOME. Exercise the signed app's own domain only on a clean Actions runner.
+    root = os.environ.get("RUNNER_TEMP")
+    if (sys.platform != "darwin" or os.environ.get("GITHUB_ACTIONS") != "true" or not root or
+            not executable.resolve(strict=True).is_relative_to(Path(root).resolve(strict=True)) or
+            plistlib.loads((executable.parents[1] / "Info.plist").read_bytes())["CFBundleIdentifier"] != DOMAIN):
+        raise SystemExit("Source setup requires the signed preview in a temporary GitHub Actions runner.")
+
+    def defaults(*args):
+        result = subprocess.run(["/usr/bin/defaults", *args], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=10)
+        if result.returncode:
+            raise SystemExit("Unable to prepare or restore the Mac preview test preferences.")
+        return result.stdout
+
+    def read():
+        domains = {item.strip() for item in defaults("domains").decode().split(",")}
+        return plistlib.loads(defaults("export", DOMAIN, "-")) if DOMAIN in domains else {}
+
+    keys = {"QuotaSources", "MonitorCodexSessions", "DisabledPlugins", "DisableUpdateCheckOnLaunch",
+            "GitHubUpdateChannel", "MenuDisplayMode", "PanelTheme", "InterfaceLanguage", "TimeFormat",
+            "MenuIconOnly", "CodexResetReauthorizationRequired"}
+    if keys.intersection(read()):
+        raise SystemExit("Mac preview preferences already exist. Use a clean runner to avoid overwriting them.")
+
+    # The first launch and an accepted legacy handoff persist their own initial
+    # source record. A legacy preference whose value is zero still counts.
+    expected = {}
+    if mode == "legacy":
+        expected["MonitorCodexSessions"] = 0
+    else:
+        initial = {"fresh": "setup", "upgrade": "codex"}.get(mode, mode)
+        expected["QuotaSources"] = source_settings(work, initial)
+        if monitor:
+            expected["MonitorCodexSessions"] = 1
+    try:
+        for key, value in expected.items():
+            if key == "QuotaSources" and mode in ("fresh", "upgrade"):
+                continue
+            defaults("write", DOMAIN, key, "-int" if isinstance(value, int) else "-string", str(value))
+        yield
+    finally:
+        stored = read()
+        for key, value in expected.items():
+            if key not in stored:
+                continue
+            if mode in ("fresh", "upgrade") and key == "QuotaSources":
+                matches = json.loads(stored[key]) == json.loads(value)
+            else:
+                matches = stored[key] == value
+            if not matches:
+                raise SystemExit("Unexpected Mac preview preferences. Leaving the changed key untouched.")
+            defaults("delete", DOMAIN, key)
+        if keys.intersection(read()):
+            raise SystemExit("Mac preview test preferences were not restored.")
+    if not expected.keys() <= stored.keys():
+        raise SystemExit("Mac preview did not retain the expected source settings.")
+
+
+@contextmanager
+def launch(executable, work, *arguments, monitor=False, sources=None):
     env = app_environment(work)
-    # Override NSUserDefaults in this process only. GitHub responses are simulated in unit tests.
-    with subprocess.Popen([executable, "-DisableUpdateCheckOnLaunch", "1",
-                           "-MonitorCodexSessions", "1" if monitor else "0", *arguments],
-                          cwd=work, env=env, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as app:
+    # A second launch shares the first instance's already prepared domain.
+    preferences = saved_sources(executable, env, work, sources, monitor) if sources else nullcontext()
+    # Transient arguments must never override an explicit opt-out or establish
+    # an old installation. GitHub responses are simulated in unit tests.
+    if sources == "disabled":
+        arguments = (*arguments, "-QuotaSources", source_settings(work, "codex"))
+    with preferences, subprocess.Popen([executable, "-DisableUpdateCheckOnLaunch", "1",
+                                        "-MonitorCodexSessions", "0", *arguments],
+                                       cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as app:
         try:
             yield app, env
         finally:
@@ -237,7 +316,7 @@ def check_activity_monitor(executable, work):
     hooks.chmod(0o600)
     directory = activity_directory(work, codex)
     reminders = directory / "activity-reminders.json"
-    with launch(executable, work, monitor=True) as (app, env):
+    with launch(executable, work, monitor=True, sources="codex") as (app, env):
         def wait_for(stage, ready):
             deadline = time.monotonic() + 15
             while not ready():
@@ -299,6 +378,19 @@ def check_startup_reads(app, work, *, tokens=True, monitor=False):
     raise SystemExit(f"Mac preview exited during startup ({reason}).")
 
 
+def assert_codex_inactive(work):
+    paths = (work / "cli-started", work / ".stellatide", work / "Library/Application Support/StellaTide/Resets")
+    if any(path.exists() for path in paths):
+        raise SystemExit("Mac preview started a disabled Codex client, activity monitor or reset service.")
+
+
+def check_inactive_startup(app, work):
+    with suppress(subprocess.TimeoutExpired):
+        app.wait(timeout=3)
+        raise SystemExit("Mac preview exited while Codex was disabled.")
+    assert_codex_inactive(work)
+
+
 def check_second_launch(executable, original, temp):
     # A separate synthetic home makes even a premature CLI probe observable.
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
@@ -342,7 +434,10 @@ def check_handoff(executable, work, decision):
     version = info["CFBundleShortVersionString"]
     name = unicodedata.normalize("NFC", str(executable))
     expected = hashlib.sha256(f"StellaTide/1\n{version}\n{name}".encode()).digest()
-    with handoff_server() as (server, argument), launch(executable, work, argument) as (app, _):
+    inactive = decision == "accept-disabled"
+    mode = "disabled" if inactive else "upgrade" if decision == "previous-installer" else "codex"
+    with handoff_server() as (server, argument), launch(
+            executable, work, argument, monitor=inactive, sources=mode) as (app, _):
         try:
             peer, _ = server.accept()
         except TimeoutError:
@@ -364,13 +459,13 @@ def check_handoff(executable, work, decision):
             with suppress(subprocess.TimeoutExpired):
                 app.wait(timeout=0.5)
                 raise SystemExit("Mac preview exited before the handoff decision.")
-            if (work / "cli-started").exists():
-                raise SystemExit("Mac preview started Codex before the handoff decision.")
-            if decision in ("accept", "reject-after-ready"):
+            assert_codex_inactive(work)
+            if decision in ("accept", "accept-disabled", "reject-after-ready"):
                 peer.sendall(b"\x02")
-                if peer.recv(1) != b"\x03" or (work / "cli-started").exists():
+                if peer.recv(1) != b"\x03":
                     raise SystemExit("The candidate must confirm readiness without starting Codex.")
-            if decision in ("accept", "previous-installer"):
+                assert_codex_inactive(work)
+            if decision in ("accept", "accept-disabled", "previous-installer"):
                 peer.sendall(b"\x01")
             else:
                 if decision in ("reject", "reject-after-ready"):
@@ -382,10 +477,12 @@ def check_handoff(executable, work, decision):
                     raise SystemExit(f"Mac preview kept running after handoff {decision}.") from None
                 if status != 0:
                     raise SystemExit(f"Mac handoff {decision} exited abnormally ({status}).")
-                if (work / "cli-started").exists():
-                    raise SystemExit(f"Mac handoff {decision} must exit without starting Codex.")
+                assert_codex_inactive(work)
                 return
-        check_startup_reads(app, work)
+        if inactive:
+            check_inactive_startup(app, work)
+        else:
+            check_startup_reads(app, work)
 
 
 def main():
@@ -404,15 +501,25 @@ def main():
         check_localization(executable, Path(work))
     print("Mac preview formatted quota and token text in Chinese and English.", flush=True)
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
-        with launch(executable, Path(work)) as (app, _):
+        with launch(executable, Path(work), sources="codex") as (app, _):
             check_startup_reads(app, Path(work))
             check_second_launch(executable, app, temp)
     print("Mac preview requested quota and token history on separate connections.", flush=True)
     print("A second ordinary launch exited without starting another CLI.", flush=True)
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
-        with launch(executable, Path(work), "-DisabledPlugins", "4") as (app, _):
+        with launch(executable, Path(work), "-DisabledPlugins", "4", sources="codex") as (app, _):
             check_startup_reads(app, Path(work), tokens=False)
     print("Mac preview requested only quota with Token Activity disabled.", flush=True)
+    with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
+        with launch(executable, Path(work), sources="legacy") as (app, _):
+            check_startup_reads(app, Path(work))
+    print("Mac preview recognized a saved legacy preference set to zero.", flush=True)
+    for mode in ("fresh", "setup", "disabled", "damaged", "antigravity"):
+        # A legacy activity opt-in must not override the current source settings.
+        with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
+            with launch(executable, Path(work), monitor=mode != "fresh", sources=mode) as (app, _):
+                check_inactive_startup(app, Path(work))
+        print(f"Mac preview left Codex inactive ({mode}).", flush=True)
     # Darwin's Unix socket path limit is 103 UTF-8 bytes. /tmp itself is a symlink.
     with TemporaryDirectory(dir="/private/tmp", prefix="st-hooks-", ignore_cleanup_errors=True) as work:
         check_activity_hooks(executable, Path(work))
@@ -420,7 +527,7 @@ def main():
     with TemporaryDirectory(dir="/private/tmp", prefix="st-monitor-", ignore_cleanup_errors=True) as work:
         check_activity_monitor(executable, Path(work))
     print("Mac preview recorded a synthetic completion and cleared it on read.", flush=True)
-    for decision in ("accept", "previous-installer", "reject", "reject-after-ready", "timeout"):
+    for decision in ("accept", "accept-disabled", "previous-installer", "reject", "reject-after-ready", "timeout"):
         with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
             check_handoff(executable, Path(work), decision)
         print(f"Mac preview handoff passed ({decision}).", flush=True)

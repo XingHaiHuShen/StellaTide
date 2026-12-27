@@ -95,7 +95,7 @@ internal static class PopoverCheck
                 var page = list.Page(now.AddSeconds(seconds), true)!;
                 if (named)
                     page.Rows[0] = new(page.Rows[0].Status, page.Rows[0].Details with { Title = new string('A', 180) });
-                return PanelLayout.Build(quota, reading, false, null, false, sessions: _ => page);
+                return PanelLayout.Sessions(_ => page, 600, false);
             }
             var first = Activity(0);
             var tick = Activity(1, true);
@@ -112,7 +112,13 @@ internal static class PopoverCheck
                 {
                     MacLocalization.Apply(CultureInfo.GetCultureInfo(locale), Strings.Current.WindowsRegionalCulture);
                     shortPages.AddRange(PanelViewportTests.ShortScreenPages());
+                    var sourcePages = SourcePanelTests.BilingualPages();
+                    pages.AddRange(sourcePages);
+                    shortPages.AddRange(sourcePages.Where(layout => layout.Height > 160));
+                    var onlyAgy = SourcePanelTests.BothSources with { Preferences = new(false, true, QuotaSource.Antigravity) };
+                    pages.Add(PluginSettingsPanel.Build(plugins.Catalog, false, sources: onlyAgy));
                     CheckChannelControls(panel, quota, reading, locale == "zh-CN");
+                    CheckAgyPicker();
                     CheckTokenPrompt(replacing: false);
                     CheckTokenPrompt(replacing: true);
                     var allModes = quota with
@@ -218,6 +224,7 @@ internal static class PopoverCheck
             Assert.Equal((PanelLayout.Width, weekly.Height), ((int)initial.Width, (int)initial.Height));
             credits.Run(panel, host, quota, reading, Measure);
             CheckTokenActivity(panel, quota, reading, Measure);
+            CheckPins(panel, credits.Click, Measure);
             nint downloadPage = 0;
             nint sessionPage = 0;
             var moduleButtons = new Dictionary<int, nint>();
@@ -259,6 +266,13 @@ internal static class PopoverCheck
                             break;
                         case Caption caption:
                             NativeViewportChecks.CheckCaption(child, caption);
+                            if (i > 0 && layout.Parts[i - 1] is Logo { CenterWithTitle: true })
+                            {
+                                var logo = GetRect(Get(children, "objectAtIndex:", i - 1), "frame");
+                                var titleFrame = GetRect(child, "frame");
+                                Assert.Equal(PanelLayout.Width, logo.X + titleFrame.X + titleFrame.Width);
+                                Assert.Equal(6, titleFrame.X - logo.X - logo.Width);
+                            }
                             break;
                         case SessionDot:
                             Assert.NotEqual(0, Get(Get(child, "layer"), "backgroundColor"));
@@ -267,8 +281,9 @@ internal static class PopoverCheck
                             Assert.Equal((int)nav.Action, (int)Get(child, "tag"));
                             Assert.Equal(nav.Enabled, Flag(child, "isEnabled"));
                             break;
-                        case Control { Action: Command.CheckOnLaunch or Command.EnableLogin or Command.DisableLogin,
-                            Checked: not null } toggle:
+                        case Control { Checked: not null } toggle:
+                            Assert.Equal(toggle.Name, Managed(Get(child, "title")));
+                            Assert.Equal((int)toggle.Action, (int)Get(child, "tag"));
                             Assert.Equal(toggle.Checked == true, Get(child, "state") == 1);
                             Assert.Equal(toggle.Enabled, Flag(child, "isEnabled"));
                             Assert.True(IntrinsicSize(child).X <= toggle.Bounds.Width,
@@ -286,8 +301,13 @@ internal static class PopoverCheck
                             Assert.Equal(general.Selected, (int)Get(Get(child, "selectedItem"), "tag"));
                             Assert.Equal(general.Choices.Length, (int)Get(child, "numberOfItems"));
                             Assert.Equal(Sel("selectGeneral:"), Get(child, "action"));
-                            foreach (var choice in general.Choices)
+                            for (int j = 0; j < general.Choices.Length; j++)
                             {
+                                var choice = general.Choices[j];
+                                var option = Get(child, "itemAtIndex:", j);
+                                Assert.Equal(choice.Value, (int)Get(option, "tag"));
+                                Assert.Equal(choice.Enabled, Flag(option, "isEnabled"));
+                                if (!choice.Enabled) continue;
                                 Assert.True(Flag(child, "selectItemWithTag:", choice.Value));
                                 Assert.Equal(choice.Title, Managed(Get(Get(child, "selectedItem"), "title")));
                                 var size = IntrinsicSize(child);
@@ -340,6 +360,78 @@ internal static class PopoverCheck
             Send(pool, "drain");
         }
         return Task.FromResult(0);
+    }
+
+    private static void CheckAgyPicker()
+    {
+        // Inspect configuration without presenting the picker or opening files.
+        var picker = Dialogs.FilePicker(directory: false, agy: true);
+        Assert.True(Flag(picker, "treatsFilePackagesAsDirectories"));
+        Assert.True(Flag(picker, "showsHiddenFiles"));
+        Assert.True(Flag(picker, "canChooseFiles"));
+        Assert.False(Flag(picker, "canChooseDirectories"));
+        Assert.False(Flag(picker, "allowsMultipleSelection"));
+        Assert.Contains("⇧⌘G", Managed(Get(picker, "message")));
+        const string path = "/Applications/Example.app/Contents/Resources/agy";
+        var prompt = Dialogs.AgyPrompt(path);
+        Assert.EndsWith(path, Managed(Get(prompt, "informativeText")));
+        var buttons = Get(prompt, "buttons");
+        Assert.Equal("\r", Managed(Get(Get(buttons, "firstObject"), "keyEquivalent")));
+        Assert.Equal("", Managed(Get(Get(buttons, "lastObject"), "keyEquivalent")));
+        Assert.False(Flag(Dialogs.FilePicker(directory: false), "treatsFilePackagesAsDirectories"));
+    }
+
+    private static void CheckPins(NativePanel panel, Action<nint, Command> click, Func<Rect> measure)
+    {
+        var state = SourcePanelTests.BothSources;
+        var layout = SourcePanelTests.Home(state);
+        var page = panel.DisplayFullPage(layout, Command.Settings);
+        Assert.Equal(layout.Height, measure().Height);
+        nint Button(Control control) => Get(Get(page, "subviews"), "objectAtIndex:", layout.Parts.IndexOf(control));
+        var sessions = Button(PanelLayoutChecks.Button(layout, Command.Sessions));
+        Assert.NotEqual(0, Get(sessions, "image"));
+        click(sessions, Command.Sessions);
+
+        var control = PanelLayoutChecks.Button(layout, Command.PinGeminiFiveHour);
+        var pin = Button(control);
+        Assert.NotEqual(0, Get(pin, "image"));
+        Assert.Equal(control.Name, Managed(Get(pin, "accessibilityLabel")));
+        var areas = Get(page, "trackingAreas");
+        var area = Enumerable.Range(0, (int)Get(areas, "count"))
+            .Select(index => Get(areas, "objectAtIndex:", index)).Single(item => Get(item, "owner") == pin);
+        var row = control.PinArea!.Value;
+        Assert.Equal(row with { Y = layout.Height - row.Y - row.Height }, GetRect(area, "rect"));
+
+        // Drive the tracking callbacks directly. The real pointer can be
+        // anywhere on a desktop running the synthetic fixture.
+        var window = Get(pin, "window");
+        Flag(window, "makeFirstResponder:", 0);
+        Send(pin, "mouseExited:", 0);
+        Assert.Equal(0, (int)Get(pin, "imagePosition"));
+        Send(pin, "mouseEntered:", 0);
+        Assert.Equal(1, (int)Get(pin, "imagePosition"));
+        click(pin, control.Action);
+        var pinned = SourcePanelTests.Home(state with { Preferences = state.Preferences.Pin(QuotaSource.Antigravity) });
+        Assert.Equal(page, panel.DisplayFullPage(pinned));
+        Assert.Equal(pin, Button(control));
+        Assert.Equal(PanelLayoutChecks.Button(pinned, control.Action).Name, Managed(Get(pin, "accessibilityLabel")));
+        Assert.Equal(1, (int)Get(pin, "imagePosition"));
+        if (Flag(pin, "acceptsFirstResponder"))
+        {
+            panel.DisplayFullPage(pinned, control.Action);
+            Send(pin, "mouseExited:", 0);
+            Assert.Equal(pin, Get(window, "firstResponder"));
+            Assert.Equal(1, (int)Get(pin, "imagePosition"));
+        }
+        var more = SourcePanelTests.Home(state, activity: SourcePanelTests.ManySessions);
+        var dots = Get(sessions, "image");
+        Assert.Equal(page, panel.DisplayFullPage(more));
+        Assert.NotEqual(dots, Get(sessions, "image"));
+        Assert.Contains("26", Managed(Get(sessions, "accessibilityLabel")));
+        if (Flag(pin, "acceptsFirstResponder")) Assert.Equal(pin, Get(window, "firstResponder"));
+        Flag(window, "makeFirstResponder:", 0);
+        Send(pin, "mouseExited:", 0);
+        Assert.Equal(0, (int)Get(pin, "imagePosition"));
     }
 
     private static void CheckTokenActivity(NativePanel panel, QuotaPanel quota, Reading reading,

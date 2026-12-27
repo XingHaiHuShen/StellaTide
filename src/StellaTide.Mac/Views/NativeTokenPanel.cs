@@ -28,7 +28,7 @@ internal sealed class NativeTokenPanel
         Send(_sections, "setSegmentCount:", 2);
         Send(_sections, "setLabel:forSegment:", Str(Text("近 28 天", "28 days")), 0);
         Send(_sections, "setLabel:forSegment:", Str(Text("汇总", "Summary")), 1);
-        FitControl(_sections, 164);
+        NativePanel.FitControl(_sections, 164);
 
         _daily = View(Class("NSView"), new(0, 0, frame.Width, 143));
         _summary = View(Class("NSView"), new(0, 0, frame.Width, 143));
@@ -93,7 +93,7 @@ internal sealed class NativeTokenPanel
             panel.Selection.CancelPreview();
             Send(_picker, "removeAllItems");
             foreach (var day in history.Days) Send(_picker, "addItemWithTitle:", Str(day.DateLabel));
-            FitControl(_picker, 92);
+            NativePanel.FitControl(_picker, 92);
             for (int i = 0; i < Ticks.Length; i++)
                 Send(_ticks[i], "setStringValue:", Str(history.Days[Ticks[i]].Tick));
         }
@@ -148,15 +148,6 @@ internal sealed class NativeTokenPanel
         Frame(field, frame);
         Send(parent, "addSubview:", field);
         return field;
-    }
-
-    // System padding varies with the macOS release. Keep regular controls
-    // when they fit and use AppKit's small size for wider localized labels.
-    private static void FitControl(nint control, int width)
-    {
-        if (IntrinsicSize(control).X <= width) return;
-        Send(control, "setControlSize:", 1);
-        Send(control, "setFont:", Font(11, 0));
     }
 
     private static void FitValue(nint label, string text, int width, double size, string? tooltip = null)

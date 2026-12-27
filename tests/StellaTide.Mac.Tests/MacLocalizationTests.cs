@@ -10,10 +10,8 @@ namespace StellaTide.Mac.Tests;
 [CollectionDefinition(nameof(MacLocalizationTests), DisableParallelization = true)]
 public sealed class MacLocalizationIsolation;
 
-[Collection(nameof(MacLocalizationTests))]
-public sealed class MacLocalizationTests : IDisposable
+internal sealed class RestoreMacCulture : IDisposable
 {
-    private static readonly DateTimeOffset Now = new(new DateTime(2030, 1, 5, 21, 34, 47, DateTimeKind.Local));
     private readonly CultureInfo _original = Strings.Current.Culture;
     private readonly CultureInfo _region = Strings.Current.WindowsRegionalCulture;
     private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
@@ -29,6 +27,14 @@ public sealed class MacLocalizationTests : IDisposable
         CultureInfo.DefaultThreadCurrentCulture = _defaultCulture;
         CultureInfo.DefaultThreadCurrentUICulture = _defaultUi;
     }
+}
+
+[Collection(nameof(MacLocalizationTests))]
+public sealed class MacLocalizationTests : IDisposable
+{
+    private static readonly DateTimeOffset Now = new(new DateTime(2030, 1, 5, 21, 34, 47, DateTimeKind.Local));
+    private readonly RestoreMacCulture _restore = new();
+    public void Dispose() => _restore.Dispose();
 
     [Fact]
     public void ChineseLookupsWorkWithoutAnExactSatelliteAndSwitchBackToEnglish()

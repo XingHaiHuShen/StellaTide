@@ -119,12 +119,14 @@ internal static class ObjC
     internal static Pair MousePosition(nint view, nint mouseEvent) =>
         ConvertPoint(view, Sel("convertPoint:fromView:"), ReadPair(mouseEvent, Sel("locationInWindow")), 0);
 
-    internal static void TrackPointer(nint view)
+    // MouseEnteredAndExited | MouseMoved | ActiveInActiveApp | InVisibleRect.
+    // AppKit keeps the area in sync with the view as the popover resizes.
+    internal static void TrackPointer(nint view) => TrackPointer(view, view, default, 0x243);
+
+    internal static void TrackPointer(nint view, nint owner, Rect bounds, nuint options)
     {
-        // MouseEnteredAndExited | MouseMoved | ActiveInActiveApp | InVisibleRect.
-        // AppKit keeps the area in sync with the view as the popover resizes.
         var area = Read(Get(Class("NSTrackingArea"), "alloc"), Sel("initWithRect:options:owner:userInfo:"),
-            default, 0x243, view, 0);
+            bounds, options, owner, 0);
         Send(view, "addTrackingArea:", area);
         Send(area, "release");
     }

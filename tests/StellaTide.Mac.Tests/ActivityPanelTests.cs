@@ -8,9 +8,6 @@ namespace StellaTide.Mac.Tests;
 public sealed class ActivityPanelTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1);
-    private static readonly QuotaPanel Quota = new("63%", "", "Plus", "Updated", "",
-        [new("5-hour", 63, "Reset", null), new("Weekly", 78, "Reset", null)], MenuMode.FiveHours,
-        [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
     private static readonly CodexSessionActivity[] Sessions =
     [
         new("run", "t1", CodexTurnStatus.Running),
@@ -25,7 +22,7 @@ public sealed class ActivityPanelTests
     ];
 
     private static PanelLayout Main(SessionPage? page) =>
-        PanelLayout.Build(Quota, new(), false, null, false, sessions: _ => page);
+        PanelLayout.Sessions(_ => page, 600, false);
 
     [Fact]
     public void ClockTicksReuseTheIconOrderUntilTheSessionSnapshotChanges()
@@ -117,7 +114,23 @@ public sealed class ActivityPanelTests
     }
 
     [Fact]
-    public void ResizingTheTokenSectionReplacesTheTitleRequestAndKeepsTheCurrentSessionVisible()
+    public void AShortViewportOnlyReadsTheTitlesOnItsSingleVisibleRow()
+    {
+        using var list = new MacSessionList(() => { });
+        var reader = new Reader();
+        list.Update(new() { Sessions = Sessions, Titles = reader }, Now);
+        var page = PanelLayout.Sessions(size => list.Page(Now, true, size), 160, false);
+        Assert.InRange(page.Height, 1, 160);
+        Assert.Equal(["approve"], Assert.Single(reader.Calls));
+        Assert.Single(page.Parts.OfType<SessionDot>());
+        Assert.True(Button(page, Command.NextSessions).Enabled);
+        Assert.False(Button(page, Command.PreviousSessions).Enabled);
+        var locked = PanelLayout.Sessions(size => list.Page(Now, true, size), 160, true);
+        Assert.All(locked.Parts.OfType<Control>(), control => Assert.False(control.Enabled));
+    }
+
+    [Fact]
+    public void ResizingTheSessionPageReplacesTheTitleRequestAndKeepsTheCurrentSessionVisible()
     {
         var reader = new Reader { Delayed = new() };
         using var list = new MacSessionList(() => { });

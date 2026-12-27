@@ -4,7 +4,7 @@ using StellaTide.Mac.Views;
 
 namespace StellaTide.Mac;
 
-internal enum GeneralOption { Quota, Theme, Language, Time }
+internal enum GeneralOption { Quota, Theme, Language, Time, Source, Group, Period }
 
 // These integer values are local to NSUserDefaults. Login belongs to macOS,
 // and the live quota fallback must never replace a saved menu preference.
@@ -35,10 +35,30 @@ internal readonly record struct MacGeneralPreferences(
     internal static MacGeneralPreferences Load(Func<string, long> read)
     {
         MacGeneralPreferences result = new();
-        foreach (var option in Enum.GetValues<GeneralOption>())
+        // The three source pickers share one validated SourcePreferences value.
+        foreach (var option in new[] { GeneralOption.Quota, GeneralOption.Theme, GeneralOption.Language, GeneralOption.Time })
             result = result.With(option, read(Key(option)));
         return result;
     }
+
+    internal (MacGeneralPreferences Preferences, bool IconOnly) MigrateIcon(bool? saved, Action saveIconOnly)
+    {
+        if (Mode != MenuMode.Icon) return (this, saved == true);
+        // Preserve this independently before a pin can replace the legacy mode.
+        if (saved == null) saveIconOnly();
+        return (this with { Mode = MenuMode.FiveHours }, saved ?? true);
+    }
+
+    internal MacGeneralPreferences WithPin(SourcePreferences sources) => this with
+    {
+        Mode = sources.CodexWindow switch
+        {
+            DisplayedLimitPreference.FiveHour => MenuMode.FiveHours,
+            DisplayedLimitPreference.Weekly => MenuMode.Weekly,
+            DisplayedLimitPreference.MostConstrained => MenuMode.Lowest,
+            _ => Mode
+        }
+    };
 
     internal MacGeneralPreferences With(GeneralOption option, long value)
     {

@@ -259,7 +259,7 @@ public sealed class CreditPanelTests
     [Theory]
     [InlineData("zh-CN")]
     [InlineData("en-US")]
-    public void AllModuleCombinationsLeaveRoomForWaitingSessions(string language)
+    public void AllModuleCombinationsKeepTheSessionEntrySeparateFromCreditsAndTokens(string language)
     {
         var before = CultureInfo.CurrentUICulture;
         try
@@ -282,30 +282,27 @@ public sealed class CreditPanelTests
                     Rows = !showOverview ? null : both ? Quota.Rows : [Quota.Rows![1]],
                     Warning = warning ? "Network" : ""
                 };
-                using var sessions = new MacSessionList(() => { });
                 var activity = new MacActivityState
                 {
                     Sessions = Enumerable.Range(0, total).Select(i =>
                         new CodexSessionActivity($"session-{i}", "turn", CodexTurnStatus.WaitingForAnswer)).ToArray()
                 };
-                sessions.Update(activity, Now);
                 var page = PanelLayout.Build(quota, reading, false, null, false, activity: activity,
-                    sessions: size => sessions.Page(Now, true, size), tokens: showTokens ? (chart, selection) : null,
+                    tokens: showTokens ? (chart, selection) : null,
                     credits: showCredits ? Full : null, now: Now);
                 CheckBounds(page);
                 Assert.Equal(showOverview ? both ? 2 : 1 : 0, page.Parts.OfType<Meter>().Count());
                 Assert.Equal(showCredits ? 1 : 0, page.Parts.OfType<CreditLink>().Count());
                 Assert.Equal(showTokens ? 1 : 0, page.Parts.OfType<TokenPanel>().Count());
-                int shown = page.Parts.OfType<SessionDot>().Count();
-                if (total <= 1) Assert.Equal(total, shown);
-                else Assert.InRange(shown, 1, 6);
+                Assert.Empty(page.Parts.OfType<SessionDot>());
+                var entry = page.Parts.OfType<Control>().SingleOrDefault(item => item.Action == Command.Sessions);
+                Assert.Equal(total, entry?.SessionStates?.Length ?? 0);
                 if (total == 14 && mask == 0)
                 {
                     var link = page.Parts.OfType<CreditLink>().Single();
                     Assert.True(page.Parts.OfType<Meter>().Last().Bounds.Y < link.Bounds.Y);
                     Assert.True(link.Bounds.Y < page.Parts.OfType<TokenPanel>().Single().Bounds.Y);
-                    Assert.Equal((both ? 2 : 3) - (warning ? 1 : 0), shown);
-                    if (both) Assert.Equal(warning ? 595 : 596, page.Height);
+                    Assert.True(entry!.Bounds.Y < link.Bounds.Y);
                 }
             }
         }
@@ -313,33 +310,32 @@ public sealed class CreditPanelTests
     }
 
     [Fact]
-    public void AShortScreenUsesAnAccessibleIconBeforeGivingUpTheLastSession()
+    public void AShortScreenUsesAnAccessibleCreditIconAndKeepsTheSessionEntry()
     {
         var reading = new Reading().Success(Snapshot(Full), null);
         var activity = new MacActivityState { Sessions = [new("request", "turn", CodexTurnStatus.WaitingForApproval)] };
-        using var sessions = new MacSessionList(() => { });
-        sessions.Update(activity, Now);
         var chart = TokenHistory.From(null, DateOnly.FromDateTime(Now.DateTime));
         var selection = new TokenSelection();
         PanelLayout Page(int budget, CreditDetails? details, bool busy = false) =>
             PanelLayout.Build(Quota, reading with { Refreshing = busy }, false, null, false, activity: activity,
-                sessions: size => sessions.Page(Now, true, size), tokens: (chart, selection),
+                tokens: (chart, selection),
                 credits: details, now: Now, availableHeight: budget);
-        var normal = Page(553, Full);
-        var compact = Page(552, Full);
+        var normal = Page(600, Full);
+        int budget = normal.Height - 1;
+        var compact = Page(budget, Full);
         CheckBounds(compact);
         Assert.Single(normal.Parts.OfType<CreditLink>());
         Assert.Empty(compact.Parts.OfType<CreditLink>());
-        Assert.Single(compact.Parts.OfType<SessionDot>());
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(Button(compact, Command.Sessions).SessionStates!));
         var icon = Button(compact, Command.Credits);
         Assert.Contains(Link(Full).Value, icon.Name);
         Assert.Equal("creditcard", icon.Symbol);
         Assert.Equal(36, normal.Height - compact.Height);
-        Assert.True(Page(552, Full with { Resets = null }).CanUpdateInPlace(compact));
+        Assert.True(Page(budget, Full with { Resets = null }).CanUpdateInPlace(compact));
         Assert.Equal(icon, compact.Parts[compact.FocusIndex(Command.Credits)]);
-        var absent = Page(552, null);
+        var absent = Page(budget, null);
         Assert.Equal(Button(absent, Command.Refresh), absent.Parts[absent.FocusIndex(Command.Credits)]);
-        var busy = Page(552, null, busy: true);
+        var busy = Page(budget, null, busy: true);
         Assert.Equal(Button(busy, Command.Settings), busy.Parts[busy.FocusIndex(Command.Credits)]);
     }
 
