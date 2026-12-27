@@ -22,6 +22,7 @@ internal sealed class LocalTokenUsageSource(
     private byte[]? _readBuffer;
     private readonly Dictionary<string, Rollout> _rollouts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RolloutFile> _files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LocalTokenLogWindow _window = new();
     private readonly EnumerationOptions _fileOptions = new()
     {
         RecurseSubdirectories = true,
@@ -45,7 +46,7 @@ internal sealed class LocalTokenUsageSource(
         var localZone = _timeZone ?? TimeZoneInfo.Local;
         var reset = firstDay < _firstScannedDay || !Equals(_scannedTimeZone, localZone);
         var prune = !reset && firstDay > _firstScannedDay;
-        FindRecentRollouts(firstDay, cancellationToken);
+        FindRecentRollouts(firstDay, lastDay, cancellationToken);
         if (reset)
         {
             _rollouts.Clear();
@@ -167,12 +168,18 @@ internal sealed class LocalTokenUsageSource(
         public string FullName => Path.Combine(Directory, Name);
     }
 
-    private void FindRecentRollouts(DateOnly firstDay, CancellationToken cancellationToken)
+    private void FindRecentRollouts(DateOnly firstDay, DateOnly lastDay, CancellationToken cancellationToken)
     {
-        // A one-day margin covers the UTC offset without treating a rollout's file date as a usage date.
-        var cutoff = firstDay == DateOnly.MinValue
-            ? DateTime.MinValue
-            : firstDay.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        _window.Begin(codexHome, firstDay, lastDay);
+        if (firstDay > _firstScannedDay)
+        {
+            foreach (var (name, prior) in _rollouts)
+            {
+                if (prior.LastWriteTimeUtc < _window.CutoffUtc && prior.Directory is not null)
+                    _window.Remember(Path.Combine(prior.Directory, name), prior.CreationTimeUtc,
+                        prior.Observed.Length, prior.Index);
+            }
+        }
         _files.Clear();
         // Reuse indexed names and one directory string per folder. Only files we open need a full path.
         var names = _rollouts.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -205,9 +212,7 @@ internal sealed class LocalTokenUsageSource(
                     ShouldIncludePredicate = (ref FileSystemEntry entry) =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        return !entry.IsDirectory && entry.LastWriteTimeUtc.UtcDateTime >= cutoff &&
-                            entry.FileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) &&
-                            entry.FileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase);
+                        return _window.Includes(ref entry);
                     }
                 };
                 foreach (var file in recent)
@@ -228,6 +233,7 @@ internal sealed class LocalTokenUsageSource(
             {
             }
         }
+        _window.End();
     }
 
     private int ReadRollout(

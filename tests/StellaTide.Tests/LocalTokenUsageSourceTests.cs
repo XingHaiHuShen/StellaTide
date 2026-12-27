@@ -15,6 +15,42 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
     private readonly string _directory = Directory.CreateTempSubdirectory("StellaTide.Tests.TokenUsage.").FullName;
 
     [Fact]
+    public void ContinuedActivitySurvivesTheDayItsFileTimestampAgesOutOfTheWindow()
+    {
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        var cutoff = December8.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var first = WriteRollout("sessions", "before", Count("2026-12-09T03:00:00Z", 17, 17));
+        var second = WriteRollout("sessions", "after", Count("2026-11-01T03:00:00Z", 3, 3));
+        File.SetLastWriteTimeUtc(first, cutoff);
+        File.SetLastWriteTimeUtc(second, cutoff);
+        Assert.Equal(17, Assert.Single(source.ReadRecent(December8, December9, default)).Tokens);
+        File.AppendAllText(second, Count("2026-12-09T04:00:00Z", 45, 42) + "\n");
+        File.SetLastWriteTimeUtc(second, cutoff);
+        Assert.Equal(59, Assert.Single(source.ReadRecent(December9, December9.AddDays(1), default)).Tokens);
+        Assert.Equal(59, Assert.Single(source.ReadRecent(December9, December9.AddDays(1), default)).Tokens);
+    }
+
+    [Fact]
+    public void GrowthReactivatesOnlyTheOldLogThatChangedEvenWhenItsTimestampStaysOld()
+    {
+        var old = FixtureLastWrite.AddDays(-45);
+        var path = WriteRollout("sessions", "old", Count("2026-10-20T12:00:00Z", 500, 500));
+        File.SetLastWriteTimeUtc(path, old);
+        File.SetLastWriteTimeUtc(WriteRollout("archived_sessions", "ignored",
+            Count("2026-12-09T05:00:00Z", 750, 750)), old);
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        Assert.Empty(source.ReadRecent(December8, December9, default));
+        Assert.Empty(source.ReadRecent(December8, December9, default));
+
+        File.AppendAllText(path, Count("2026-12-09T04:00:00Z", 517, 17) + "\n");
+        File.SetLastWriteTimeUtc(path, old);
+        Assert.Equal(new DailyTokenUsage(December9, 17), Assert.Single(source.ReadRecent(December8, December9, default)));
+        Assert.Equal(17, Assert.Single(source.ReadRecent(December9, December9, default)).Tokens);
+        File.SetLastWriteTimeUtc(path, FixtureLastWrite);
+        Assert.Equal(17, Assert.Single(source.ReadRecent(December9, December9, default)).Tokens);
+    }
+
+    [Fact]
     public void UsesEventDateForContinuedRolloutsAndCountsEachResponseOnce()
     {
         WriteRollout(Path.Combine("sessions", "2026", "11", "01"), "old",

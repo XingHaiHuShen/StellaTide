@@ -396,6 +396,14 @@ JavaScript launcher and matching package layout before starting the bundled bina
 directly. A failed startup can retry through the original command before the first
 application request. Explicit CLI paths and interactive hook setup keep their normal launcher.
 
+[LocalTokenLogWindow](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenLogWindow.cs)
+filters both hosts' directory scans. For files older than the window and its
+one-day UTC margin, the first scan records only relative path, creation time
+and length in memory. Growth at the same path brings the log into the normal
+bounded scan. When a timestamp crosses the cutoff, carry over the indexed
+length and last relevant day. Active and archived copies have separate
+observations. Event dates still determine which counts appear.
+
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
 The reader matches the current Codex home, time zone and 28-day window, then checks
 each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)

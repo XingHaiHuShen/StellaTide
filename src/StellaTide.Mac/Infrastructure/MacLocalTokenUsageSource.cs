@@ -9,6 +9,12 @@ namespace StellaTide.Mac.Infrastructure;
 internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZoneInfo? timeZone = null)
 {
     private readonly Dictionary<string, Indexed> _indexes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Rollout> _files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LocalTokenLogWindow _window = new();
+    private readonly EnumerationOptions _options = new()
+    {
+        RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint
+    };
     private DateOnly _firstDay = DateOnly.MaxValue;
     private TimeZoneInfo? _zone;
     private string? _home;
@@ -37,13 +43,23 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
 
         var zone = timeZone ?? TimeZoneInfo.Local;
         var home = codexHome ?? MacActivityPaths.Current().CodexHome;
-        var files = FindRollouts(home, firstDay, token);
         if (home != _home || firstDay < _firstDay || !Equals(_zone, zone)) _indexes.Clear();
+        _window.Begin(home, firstDay, lastDay);
+        if (firstDay > _firstDay)
+        {
+            foreach (var (file, index) in _indexes.Values)
+            {
+                if (file.Written < _window.CutoffUtc)
+                    _window.Remember(file.Path, file.Created, file.Length, index);
+            }
+        }
+        FindRollouts(home, token);
+        _window.End();
         foreach (var (name, entry) in _indexes)
         {
             token.ThrowIfCancellationRequested();
             // Do not show an obsolete copy while a fresh scan waits for its byte budget.
-            if (!files.TryGetValue(name, out var file) || !file.CanResume(entry.File)) _indexes.Remove(name);
+            if (!_files.TryGetValue(name, out var file) || !file.CanResume(entry.File)) _indexes.Remove(name);
             else if (firstDay > _firstDay) entry.Index.Prune(firstDay);
         }
         _firstDay = firstDay;
@@ -54,7 +70,7 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
         byte[]? buffer = null;
         try
         {
-            var pending = files.Where(item => !_indexes.TryGetValue(item.Key, out var entry) ||
+            var pending = _files.Where(item => !_indexes.TryGetValue(item.Key, out var entry) ||
                 entry.File != item.Value || entry.Index.Position != item.Value.Length);
             foreach (var (name, file) in pending.OrderByDescending(item => item.Value.Written))
             {
@@ -67,6 +83,7 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
         finally
         {
             if (buffer != null) Array.Clear(buffer);
+            _files.Clear();
         }
         token.ThrowIfCancellationRequested();
         return LocalTokenIndex.Summarize(_indexes.Values.Select(entry => entry.Index), firstDay, lastDay);
@@ -106,61 +123,66 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
         }
     }
 
-    private static Dictionary<string, Rollout> FindRollouts(string home, DateOnly firstDay, CancellationToken token)
+    private void FindRollouts(string home, CancellationToken token)
     {
-        var files = new Dictionary<string, Rollout>(StringComparer.OrdinalIgnoreCase);
-        if (!SafeDirectory(home)) return files;
-        var cutoff = firstDay == DateOnly.MinValue ? DateTime.MinValue :
-            firstDay.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint
-        };
+        _files.Clear();
+        if (!SafeDirectory(home)) return;
         foreach (var root in new[] { "sessions", "archived_sessions" })
         {
             var path = Path.Combine(home, root);
             if (!SafeDirectory(path)) continue;
             try
             {
-                var candidates = new FileSystemEnumerable<FileInfo>(path,
-                    static (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), options)
+                var candidates = new FileSystemEnumerable<(string Name, Rollout File)?>(path, Describe, _options)
                 {
                     ShouldRecursePredicate = (ref FileSystemEntry entry) => SafeDirectory(entry.ToFullPath()),
                     ShouldIncludePredicate = (ref FileSystemEntry entry) =>
                     {
                         token.ThrowIfCancellationRequested();
-                        return !entry.IsDirectory &&
-                            entry.FileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) &&
-                            entry.FileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) &&
-                            entry.LastWriteTimeUtc.UtcDateTime >= cutoff;
+                        return _window.Includes(ref entry);
                     }
                 };
-                foreach (var file in candidates)
+                foreach (var candidate in candidates)
                 {
-                    if (Describe(file) is not { } candidate) continue;
-                    if (!files.TryGetValue(file.Name, out var prior) || candidate.Written > prior.Written ||
-                        candidate.Written == prior.Written && candidate.Length > prior.Length)
-                        files[file.Name] = candidate;
+                    if (candidate is not { } current) continue;
+                    var (name, file) = current;
+                    if (!_files.TryGetValue(name, out var prior) || file.Written > prior.Written ||
+                        file.Written == prior.Written && file.Length > prior.Length)
+                        _files[name] = file;
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        return files;
     }
 
-    private static Rollout? Describe(FileInfo file)
+    private (string Name, Rollout File)? Describe(ref FileSystemEntry entry)
     {
         try
         {
+            // Reuse only the strings. The active and archived copies can have
+            // the same name, and the volume can be case-sensitive.
+            var names = _indexes.GetAlternateLookup<ReadOnlySpan<char>>();
+            string path;
+            if (names.TryGetValue(entry.FileName, out var name, out var prior) &&
+                entry.FileName.SequenceEqual(name) &&
+                entry.Directory.SequenceEqual(Path.GetDirectoryName(prior.File.Path.AsSpan())))
+            {
+                path = prior.File.Path;
+            }
+            else
+            {
+                name = entry.FileName.ToString();
+                path = entry.ToFullPath();
+            }
             Stamp stamp = default;
             if (OperatingSystem.IsMacOS())
             {
-                var info = DarwinFile.LStat(file.FullName);
+                var info = DarwinFile.LStat(path);
                 // Even a warm index must be dropped if the file is no longer safe to read.
                 if (!MacActivityFiles.IsRegularUserFile(info)) return null;
                 stamp = Stamp.From(info);
             }
-            return new(file.FullName, file.CreationTimeUtc, file.LastWriteTimeUtc, file.Length, stamp);
+            return (name, new(path, entry.CreationTimeUtc.UtcDateTime, entry.LastWriteTimeUtc.UtcDateTime, entry.Length, stamp));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }

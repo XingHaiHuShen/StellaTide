@@ -439,7 +439,14 @@ matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded
 passes and retains its progress in memory. It never enables a change journal.
 
-The five-second poll skips unchanged directory entries. The restart check
+Both hosts check directory metadata about every five seconds. An old log
+first seen with a stale timestamp needs observable growth or a timestamp
+change before it enters the scan. To reproduce, use a synthetic log older
+than 28 days, scan once, append a current token event, then restore the
+old timestamp. Check the event on the next scan and after midnight. A
+separate archived copy with the same name must not trigger growth.
+
+The Windows restart check
 covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
 while a handle remains open. Closing all handles before checking again lets
 NTFS finish the record. Growing files still use the append-only convention.
