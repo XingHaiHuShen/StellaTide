@@ -512,6 +512,29 @@ public sealed class CodexActivityMonitorTests
         Assert.Empty(shown);
     }
 
+    [Fact]
+    public async Task SilentProgressStillOrdersLateEndsAndPublishesQuestionAndTurnChanges()
+    {
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source);
+        await monitor.StartAsync();
+        var changes = new List<(string Turn, CodexTurnStatus Status)>();
+        monitor.SessionsChanged += sessions =>
+        {
+            var session = Assert.Single(sessions);
+            changes.Add((session.TurnId, session.Status));
+        };
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "one", 10));
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 30));
+        source.Publish(new(CodexActivitySignalKind.SessionEnded, "s", null, 20));
+        Assert.Single(changes);
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 40) { QuestionsPending = true });
+        source.Publish(new(CodexActivitySignalKind.ToolCompleted, "s", "one", 50) { QuestionsPending = false });
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "s", "two", 60));
+        Assert.Equal([("one", CodexTurnStatus.Running), ("one", CodexTurnStatus.WaitingForAnswer),
+            ("one", CodexTurnStatus.Running), ("two", CodexTurnStatus.Running)], changes);
+    }
+
     [Theory]
     [InlineData(CodexTurnStatus.Completed, CodexTurnStatus.Failed)]
     [InlineData(CodexTurnStatus.Failed, CodexTurnStatus.Completed)]

@@ -45,11 +45,9 @@ internal sealed class MenuActivityIcon : IDisposable
         ObserveDisplayOptions(_workspaceEvents, _target);
     }
 
-    internal void Update(IReadOnlyList<CodexSessionActivity> sessions)
+    internal void Update(CodexTurnStatus[] states)
     {
-        if (_disposed || (sessions.Count == 0 && _states.Length == 0)) return;
-        var states = Layout.Order(sessions);
-        if (_states.AsSpan().SequenceEqual(states)) return;
+        if (_disposed || _states.AsSpan().SequenceEqual(states)) return;
         var now = Environment.TickCount64;
         if (states.Length != _states.Length)
         {

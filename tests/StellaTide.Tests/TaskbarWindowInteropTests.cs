@@ -8,6 +8,22 @@ namespace StellaTide.Tests;
 
 public sealed class TaskbarWindowInteropTests
 {
+    internal static void VerifyWatcherLifetime(TaskbarLabelWindow label)
+    {
+        Assert.False(label.IsWatchingWindows);
+        label.Opacity = 0;
+        label.IsHitTestVisible = false;
+        for (int i = 0; i < 2; i++)
+        {
+            label.ShowLabel();
+            Assert.True(label.IsWatchingWindows);
+            label.Hide(); // Temporary fullscreen suppression must still observe foreground changes.
+            Assert.True(label.IsWatchingWindows);
+            label.HideLabel();
+            Assert.False(label.IsWatchingWindows);
+        }
+    }
+
     // Use the existing STA fixture and real, hidden HWNDs. No Explorer or monitor
     // reconfiguration is needed to reproduce the WPF size write-back.
     internal static void VerifyNativeResizeRecovery(TaskbarLabelWindow label)

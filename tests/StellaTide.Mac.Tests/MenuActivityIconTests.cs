@@ -58,8 +58,7 @@ internal static class MenuActivityIconCheck
         var idle = Get(button, "image");
         Assert.True(Flag(idle, "isTemplate"));
         Send(button, "setTitle:", Str("75%"));
-        CodexSessionActivity[] rows = Enumerable.Range(0, 100)
-            .Select(i => new CodexSessionActivity($"fixture-{i}", "a", CodexTurnStatus.WaitingForApproval)).ToArray();
+        var rows = Enumerable.Repeat(CodexTurnStatus.WaitingForApproval, 100).ToArray();
         foreach (var count in new[] { 1, 3, 9, 25, 26, 100 })
         {
             icon.Update(rows[..count]);
@@ -79,7 +78,7 @@ internal static class MenuActivityIconCheck
             icon.Update([]);
             Assert.Equal(idle, Get(button, "image"));
         }
-        rows[0] = rows[0] with { Status = CodexTurnStatus.Running };
+        rows[0] = CodexTurnStatus.Running;
         icon.Update(rows[..1]);
         var start = Get(Get(button, "image"), "retain");
         Send(Get(Class("NSRunLoop"), "currentRunLoop"), "runUntilDate:",

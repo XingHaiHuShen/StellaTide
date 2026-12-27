@@ -72,13 +72,68 @@ public sealed class ActivityBridgeReaderTests : IDisposable
     }
 
     [Fact]
+    public void PollingReusesAnUnchangedReceiptSetAndReplacesItWhenFilesChange()
+    {
+        File.WriteAllText(SnapshotPath, Snapshot());
+        _clock.Now += 9000;
+        var first = _reader.Read();
+        _clock.Now += 500;
+        Assert.Same(first, _reader.Read());
+
+        var other = Path.Combine(_directory.FullName, "fedcba9876543210.json");
+        File.WriteAllText(other, Snapshot(approval: true));
+        Assert.True(Assert.Single(_reader.Read().Interactions).Approval);
+        File.Delete(other);
+        Assert.Empty(_reader.Read().Interactions);
+        File.WriteAllText(SnapshotPath, Snapshot().Replace(Digest, "invalid", StringComparison.Ordinal));
+        Assert.False(_reader.Read().WasRead(Session, Turn, CodexTurnStatus.Completed));
+        Assert.True(first.WasRead(Session, Turn, CodexTurnStatus.Completed));
+        File.Delete(SnapshotPath);
+        Assert.Same(ActivityBridgeSnapshot.Empty, _reader.Read());
+    }
+
+    [Fact]
+    public void SameFileBecomesValidAndExpiresInStagesEvenIfTheClockMovesBack()
+    {
+        var created = _clock.Now;
+        File.WriteAllText(SnapshotPath, Snapshot(ended: created - 2000));
+        _clock.Now = created - 1001;
+        Assert.Same(ActivityBridgeSnapshot.Empty, _reader.Read());
+        _clock.Now++;
+        var active = _reader.Read();
+        Assert.NotEqual(0, Assert.Single(active.Interactions).ApprovalSettledTicks);
+        _clock.Now = created + 5999;
+        Assert.Same(active, _reader.Read());
+        _clock.Now++;
+        var withoutSettlement = _reader.Read();
+        Assert.Equal(0, Assert.Single(withoutSettlement.Interactions).ApprovalSettledTicks);
+        _clock.Now = created + 8000;
+        Assert.Empty(_reader.Read().Interactions);
+        _clock.Now = created;
+        Assert.NotEqual(0, Assert.Single(_reader.Read().Interactions).ApprovalSettledTicks);
+        _clock.Now = created - 1001;
+        Assert.Same(ActivityBridgeSnapshot.Empty, _reader.Read());
+    }
+
+    [Fact]
     public void DifferentVaultsCanReportTheSameTurnWithoutDuplicatingIt()
     {
         File.WriteAllText(SnapshotPath, Snapshot(approval: true, question: false));
+        _clock.Now += 2000;
         File.WriteAllText(Path.Combine(_directory.FullName, "fedcba9876543210.json"), Snapshot());
-        var merged = Assert.Single(_reader.Read().Interactions);
+        var first = _reader.Read();
+        var merged = Assert.Single(first.Interactions);
         Assert.True(merged.Approval);
         Assert.True(merged.Question);
         Assert.Equal(CodexTurnStatus.WaitingForApproval, merged.Wait);
+
+        _clock.Now += 5999;
+        Assert.Same(first, _reader.Read());
+        _clock.Now++;
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(_reader.Read().Interactions).Wait);
+        _clock.Now += 2000;
+        Assert.Empty(_reader.Read().Interactions);
+        Assert.True(_reader.Read().WasRead(Session, Turn, CodexTurnStatus.Completed));
+        Assert.True(Assert.Single(first.Interactions).Approval);
     }
 }

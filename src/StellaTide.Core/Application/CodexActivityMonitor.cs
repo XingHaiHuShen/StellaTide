@@ -434,6 +434,16 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             _turns[id] = turn;
         }
 
+        // Progress can advance the timestamp or corroborate a turn without
+        // changing a single dot. Keep the new identity for in-flight checks,
+        // but avoid projecting every session again for each tool completion.
+        if (previous is { Active: true } && turn is { Active: true } &&
+            previous.Order == turn.Order && previous.Origin.TurnId == turn.Origin.TurnId &&
+            previous.Status == turn.Status && previous.QuestionsPending == turn.QuestionsPending)
+        {
+            return;
+        }
+
         if (previous?.Expires != turn?.Expires)
         {
             ScheduleExpiry();

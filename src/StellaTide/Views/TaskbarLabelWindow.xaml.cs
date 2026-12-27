@@ -18,7 +18,7 @@ namespace StellaTide.Views;
 public partial class TaskbarLabelWindow : Window
 {
     private readonly System.Windows.Threading.DispatcherTimer _positionTimer;
-    private readonly WindowChangeWatcher _windowChangeWatcher;
+    private WindowChangeWatcher? _windowChangeWatcher;
     private readonly System.Windows.Size _designSize;
     private ExternalMouseDownWatcher? _contextMenuDismissWatcher;
     private IntPtr _windowHandle;
@@ -26,7 +26,6 @@ public partial class TaskbarLabelWindow : Window
     private double? _remainingPercent;
     private DateTimeOffset? _resetsAt;
     private TimeFormatPreference _timeFormatPreference;
-    private bool _labelRequested;
     private bool _isClosed;
     private bool _resetMenuPlacementOnClose;
     private int _visibilityUpdateQueued;
@@ -56,15 +55,12 @@ public partial class TaskbarLabelWindow : Window
         };
         _positionTimer.Tick += (_, _) => UpdateVisibilityAndPosition();
 
-        _windowChangeWatcher = new WindowChangeWatcher(QueueVisibilityUpdate);
         Closed += (_, _) =>
         {
             _isClosed = true;
-            _labelRequested = false;
-            _positionTimer.Stop();
+            HideLabel();
             _contextMenuDismissWatcher?.Dispose();
             _contextMenuDismissWatcher = null;
-            _windowChangeWatcher.Dispose();
             Strings.Current.PropertyChanged -= StringsOnPropertyChanged;
         };
     }
@@ -111,18 +107,24 @@ public partial class TaskbarLabelWindow : Window
         TaskbarMenu.IsOpen = true;
     }
 
+    // A fullscreen app only hides the surface. Keep watching for its exit
+    // until the user actually switches away from taskbar mode.
+    internal bool IsWatchingWindows => _windowChangeWatcher is not null;
+
     public void ShowLabel()
     {
-        _labelRequested = true;
+        if (_isClosed) return;
         new WindowInteropHelper(this).EnsureHandle();
+        _windowChangeWatcher ??= new WindowChangeWatcher(QueueVisibilityUpdate);
         _positionTimer.Start();
         UpdateVisibilityAndPosition();
     }
 
     public void HideLabel()
     {
-        _labelRequested = false;
         _positionTimer.Stop();
+        _windowChangeWatcher?.Dispose();
+        _windowChangeWatcher = null;
         if (!_isClosed)
         {
             Hide();
@@ -222,7 +224,7 @@ public partial class TaskbarLabelWindow : Window
 
     private void UpdateVisibilityAndPosition()
     {
-        if (_isClosed || !_labelRequested || _windowHandle == IntPtr.Zero)
+        if (_isClosed || !IsWatchingWindows || _windowHandle == IntPtr.Zero)
         {
             return;
         }

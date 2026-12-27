@@ -41,8 +41,7 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
     internal void Update(IReadOnlyList<CodexSessionActivity> sessions)
     {
         var previousCount = _sessions.Length;
-        _sessions = TaskbarActivityLayout.DisplaySessions(sessions);
-        _states = TaskbarActivityLayout.Order(_sessions);
+        _states = TaskbarActivityLayout.Order(sessions, out _sessions);
         RefreshLabels();
         if (_states.Length > TaskbarActivityLayout.MaximumDots)
         {

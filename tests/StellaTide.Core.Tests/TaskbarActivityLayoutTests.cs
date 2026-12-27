@@ -103,7 +103,8 @@ public sealed class TaskbarActivityLayoutTests
         ];
         var ordered = TaskbarActivityLayout.OrderedSessions(sessions);
         Assert.Equal(["a1", "q1", "f", "q2", "a2", "r1", "r2"], ordered.Select(s => s.SessionId));
-        Assert.Equal(ordered.Select(s => s.Status), TaskbarActivityLayout.Order(sessions));
+        Assert.Equal(ordered.Select(s => s.Status), TaskbarActivityLayout.Order(sessions, out var visible));
+        Assert.Equal(["r1", "f", "q1", "a1", "q2", "r2", "a2"], visible.Select(s => s.SessionId));
         Assert.Equal("r1", sessions[0].SessionId);
     }
 
@@ -166,7 +167,7 @@ public sealed class TaskbarActivityLayoutTests
             new("d", "1", CodexTurnStatus.WaitingForApproval),
             new("e", "1", CodexTurnStatus.Unknown),
             new("f", "1", CodexTurnStatus.WaitingForApproval)
-        ]);
+        ], out _);
         Assert.Equal([
             CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Failed, CodexTurnStatus.Completed,
             CodexTurnStatus.Unknown, CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Running
@@ -189,10 +190,10 @@ public sealed class TaskbarActivityLayoutTests
             CodexTurnStatus.WaitingForApproval, CodexTurnStatus.WaitingForAnswer,
             CodexTurnStatus.Completed, CodexTurnStatus.Failed, CodexTurnStatus.WaitingForAnswer,
             CodexTurnStatus.WaitingForApproval, CodexTurnStatus.Running
-        ], TaskbarActivityLayout.Order(sessions));
+        ], TaskbarActivityLayout.Order(sessions, out _));
         Assert.Equal([
             CodexTurnStatus.WaitingForAnswer, CodexTurnStatus.Completed, CodexTurnStatus.Failed,
             CodexTurnStatus.WaitingForAnswer, CodexTurnStatus.Running
-        ], TaskbarActivityLayout.Order(sessions[..5]));
+        ], TaskbarActivityLayout.Order(sessions[..5], out _));
     }
 }

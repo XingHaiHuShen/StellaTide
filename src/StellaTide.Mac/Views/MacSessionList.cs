@@ -24,6 +24,7 @@ internal sealed class MacSessionList(Action changed) : IDisposable
     private string? _summaryLanguage;
 
     internal IReadOnlyList<CodexSessionActivity> Sessions => _ordered;
+    internal CodexTurnStatus[] IconStates { get; private set; } = [];
     internal string Summary { get; private set; } = "";
 
     internal void Update(MacActivityState state, DateTimeOffset now)
@@ -32,6 +33,9 @@ internal sealed class MacSessionList(Action changed) : IDisposable
         {
             _last = state.Sessions;
             _ordered = TaskbarActivityLayout.OrderedSessions(state.Sessions);
+            // The menu clock and download progress render much more often than
+            // the session order changes. Use this same ordering for the icon.
+            IconStates = Array.ConvertAll(_ordered, session => session.Status);
             _details.Update(_ordered, now);
             _page = Math.Min(_page, Math.Max(0, PageCount - 1));
             if (_reader != state.Titles || _titles != null && !VisibleIds().SequenceEqual(_titles.Ids))

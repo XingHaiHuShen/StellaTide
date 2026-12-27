@@ -669,6 +669,10 @@ when at least one visible session is running, waiting or uncertain.
 | Observed, verified completion or failure awaiting review | Completed or failed | A matching read or newer turn clears the reminder. The result alone leaves `IsActive` false. |
 
 The taskbar and menu bar share [one pattern](../src/StellaTide.Core/Views/Controls/TaskbarActivityLayout.cs).
+Progress within the same visible state advances the tracked turn without
+rebuilding the displayed list. AppKit reuses the sorted list for its icon.
+Windows watches foreground and location changes only in taskbar mode,
+including when a fullscreen app temporarily hides the label.
 One approval and one question come first when present, followed by other
 non-running states and then running sessions. Above 25 the total includes
 unread results. The Windows panel reserves space for distinct states before
@@ -803,6 +807,9 @@ atomically replaces `bridge-v1/<vaultId>.json` under the widget's data directory
 The vault key uses the first 16 hex characters of the hash of the Obsidian app ID
 or vault path. [The reader](../src/StellaTide/Infrastructure/Settings/ActivityBridgeReader.cs)
 considers up to 32 files of at most 64 KiB each. A file can outlive its writer.
+It reuses the merged snapshot until a source changes, a wait or approval
+settlement expires, or the clock moves back. Every poll still checks file
+metadata and rejects snapshots too far in the future.
 
 | Field | Meaning |
 | --- | --- |
