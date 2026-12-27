@@ -9,6 +9,30 @@ namespace StellaTide.Tests;
 public sealed class CodexUsageProviderTests
 {
     [Theory]
+    [InlineData("Codex app-server error 401: login required")]
+    [InlineData("Codex app-server error -32000: not logged in")]
+    public async Task ExplicitSignOutInvalidatesBothIndependentAccountReads(string message)
+    {
+        var error = new InvalidOperationException(message);
+        await using var usage = new CodexUsageProvider(new FakeCodexAppServerSession(error: error));
+        await using var tokens = new CodexAccountTokenSource(new FakeCodexAppServerSession(error: error));
+        await Assert.ThrowsAsync<UsageSignInRequiredException>(() => usage.ReadUsageAsync());
+        await Assert.ThrowsAsync<TokenAccountInvalidatedException>(() => tokens.ReadAsync());
+    }
+
+    [Theory]
+    [InlineData("launcher failed: login required")]
+    [InlineData("Codex app-server error 503: service unavailable")]
+    public async Task StartupOrNetworkFailureDoesNotInvalidateAnAccount(string message)
+    {
+        var error = new InvalidOperationException(message);
+        await using var usage = new CodexUsageProvider(new FakeCodexAppServerSession(error: error));
+        await using var tokens = new CodexAccountTokenSource(new FakeCodexAppServerSession(error: error));
+        Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => usage.ReadUsageAsync()));
+        Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() => tokens.ReadAsync()));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task OnlyMatchingHistoryRemainsAfterBothIndependentReadsFinish(bool quotaFirst)

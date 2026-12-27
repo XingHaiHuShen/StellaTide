@@ -18,6 +18,37 @@ public sealed class UsagePresenterTests : IDisposable
     private TimeFormatPreferenceStore Clock => new(Path.Combine(_root.FullName, "clock.txt"));
 
     [Fact]
+    public async Task ExplicitSignOutClearsTheReadingAndPreferencesCannotRestoreIt()
+    {
+        var provider = new Provider();
+        await using var presenter = Create(provider);
+        await presenter.StartAsync();
+        Dispatch();
+        Assert.True(presenter.IsLive);
+
+        provider.SignedOut = true;
+        await presenter.RefreshAsync();
+        // The tray and taskbar skip intermediate syncing updates. The moment
+        // the cached quota is invalidated must reach both, even before OnError.
+        _posts.Dequeue()();
+        Assert.True(presenter.IsSyncing);
+        _posts.Dequeue()();
+        Assert.False(presenter.IsSyncing);
+        Assert.Null(presenter.Current.HeadlineRemainingPercent);
+        Dispatch();
+        presenter.SetDisplayedLimit(DisplayedLimitPreference.Weekly);
+        Assert.Null(presenter.Current.HeadlineRemainingPercent);
+        Assert.Null(presenter.Current.ResetCredits);
+        Assert.Null(presenter.TaskbarLabel);
+        Assert.False(presenter.FiveHourAvailable);
+        provider.SignedOut = false;
+        await presenter.RefreshAsync();
+        Dispatch();
+        Assert.True(presenter.IsLive);
+        Assert.Equal(35, presenter.Current.HeadlineRemainingPercent);
+    }
+
+    [Fact]
     public async Task TemporaryWeeklyFallbackKeepsTheFiveHourChoiceForEveryConsumer()
     {
         Limits.Save(DisplayedLimitPreference.FiveHour);
@@ -230,6 +261,7 @@ public sealed class UsagePresenterTests : IDisposable
         public bool WeeklyOnly { get; set; }
         public bool EmptyLimits { get; set; }
         public bool Fail { get; set; }
+        public bool SignedOut { get; set; }
         public int ReadCount { get; private set; }
         public event EventHandler? RateLimitsChanged;
         public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
@@ -238,6 +270,7 @@ public sealed class UsagePresenterTests : IDisposable
         public Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
         {
             ReadCount++;
+            if (SignedOut) throw new UsageSignInRequiredException("SignIn");
             if (Fail)
             {
                 return Task.FromException<UsageSnapshot>(new InvalidOperationException("unavailable"));

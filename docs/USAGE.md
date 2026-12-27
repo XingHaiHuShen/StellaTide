@@ -108,7 +108,7 @@ The chart covers the last 28 local calendar days, with today on the right. Hover
 
 For example, if account history ends yesterday, today's bar initially shows the local count. The next time Codex returns a total for today, it replaces the local count. **Each day uses a single source. StellaTide never adds the two totals together.**
 
-- **Account statistics** refresh when the plugin starts, the local date changes, you refresh manually or StellaTide confirms an account switch. A failed query keeps the last reading for the same account. When the account changes or the quota and history responses identify different accounts, it clears the old account's statistics and shows available local data. Local counts can include several accounts on this computer.
+- **Account statistics** refresh when the plugin starts, the local date changes, you refresh manually or StellaTide confirms an account switch. A temporary network outage keeps the last reading. If Codex requires sign-in again, the account changes or the quota and history responses identify different accounts, StellaTide clears the old statistics and shows available local data. Local counts can include several accounts on this computer.
 - **Local statistics** update about every five seconds. When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Once the account reports a total for today, choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 
@@ -227,7 +227,7 @@ The text beside **Codex** shows the sync status of your limits. The dots above i
 
 1. Click **Refresh**. Check the sync status at the top of the panel and the update time at the bottom. If you see `Update failed · last reading`, check your network connection and refresh again when Codex is available.
 2. In PowerShell, run `codex --version`. If StellaTide can't find the CLI, set the user environment variable `STELLATIDE_CODEX_PATH` to the full path of `codex.cmd` or `codex.exe` and restart StellaTide. To check the custom path, open a new PowerShell window and run `& $env:STELLATIDE_CODEX_PATH --version`.
-3. If prompted to sign in, run `codex login` or, for a custom path, `& $env:STELLATIDE_CODEX_PATH login`. Return to the panel and refresh.
+3. If a quota check requires sign-in again, StellaTide clears the previous figures from the panel, taskbar and tray. Run `codex login` or, for a custom path, `& $env:STELLATIDE_CODEX_PATH login`. Return to the panel and refresh.
 
 ### Token Activity is missing
 
