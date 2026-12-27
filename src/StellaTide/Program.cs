@@ -51,11 +51,6 @@ internal static class Program
         }
 
         var usagePreview = IsUsagePreview(args);
-        if (!usagePreview)
-        {
-            LegacyPreferenceMigration.ImportOnce();
-        }
-
         var application = new App();
         application.InitializeComponent();
         var exitCode = application.Run();

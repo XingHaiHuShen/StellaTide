@@ -12,7 +12,6 @@ namespace StellaTide.Views;
 internal sealed class UsagePresenter : IAsyncDisposable
 {
     private readonly UsageMonitor _monitor;
-    private readonly DisplayedLimitPreferenceStore _limitStore;
     private readonly TimeFormatPreferenceStore _timeStore;
     private readonly Action<Action> _post;
     private DisplayedLimitPreference _preferredLimit;
@@ -28,7 +27,6 @@ internal sealed class UsagePresenter : IAsyncDisposable
         Action<Exception> reportError)
     {
         _monitor = monitor;
-        _limitStore = limitStore;
         _timeStore = timeStore;
         _post = post;
         _preferredLimit = limitStore.Load();
@@ -47,6 +45,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
     public DisplayedLimitPreference DisplayedLimit => _snapshot is { } snapshot
         ? DisplayedUsageSelector.ResolvePreference(snapshot, _preferredLimit)
         : _preferredLimit;
+    internal DisplayedLimitPreference PreferredLimit => _preferredLimit;
     public TimeFormatPreference TimeFormat { get; private set; }
     public bool FiveHourAvailable => _snapshot is not null &&
         DisplayedUsageSelector.IsAvailable(_snapshot, DisplayedLimitPreference.FiveHour);
@@ -57,10 +56,11 @@ internal sealed class UsagePresenter : IAsyncDisposable
     public Task StartAsync() => _monitor.StartAsync();
     public Task RefreshAsync() => _monitor.RefreshAsync();
 
+    // The source and its window are saved as one preference before rendering.
     public void SetDisplayedLimit(DisplayedLimitPreference preference)
     {
+        if (_preferredLimit == preference) return;
         _preferredLimit = preference;
-        _limitStore.Save(preference);
         Render();
     }
 
@@ -75,8 +75,8 @@ internal sealed class UsagePresenter : IAsyncDisposable
     {
         if (_snapshot is null && _error is null)
         {
-            Publish(UsageWidgetViewModel.Loading());
-            _ = RefreshAsync();
+            var loading = UsageWidgetViewModel.Loading();
+            Publish(IsSyncing ? loading.Syncing() : loading);
             return;
         }
 

@@ -1,0 +1,163 @@
+<UserControl x:Class="StellaTide.Views.Controls.AntigravityUsageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:StellaTide.Views.Controls"
+             xmlns:localization="clr-namespace:StellaTide.Views.Localization">
+    <UserControl.Resources>
+        <Style x:Key="QuotaGroup" TargetType="Expander">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton Content="{TemplateBinding Header}"
+                                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                          Foreground="{DynamicResource TextPrimary}"
+                                          MinHeight="34" Cursor="Hand">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <DockPanel Background="Transparent">
+                                            <Path x:Name="Chevron" DockPanel.Dock="Right"
+                                                  Data="M1,1 L5,5 L9,1" VerticalAlignment="Center" Margin="6,0,3,0"
+                                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  StrokeLineJoin="Round" RenderTransformOrigin="0.5,0.5">
+                                                <Path.RenderTransform>
+                                                    <RotateTransform Angle="-90" />
+                                                </Path.RenderTransform>
+                                            </Path>
+                                            <TextBlock Text="{TemplateBinding Content}"
+                                                       FontFamily="{StaticResource UiFont}"
+                                                       FontWeight="SemiBold" FontSize="13"
+                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        </DockPanel>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Chevron" Property="RenderTransform" Value="{x:Null}" />
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentDataBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentDataBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="Body" Visibility="Collapsed" Margin="-7,2,-7,9" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="Body" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="QuotaMeter">
+            <Grid Background="Transparent" Margin="7,0" VerticalAlignment="Top">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="34" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.ColumnSpan="2" Text="{Binding Period}" Style="{StaticResource SupportingText}" />
+                <Viewbox Grid.Row="1" HorizontalAlignment="Left" StretchDirection="DownOnly" Stretch="Uniform" Height="34">
+                    <TextBlock Text="{Binding Value}" FontFamily="{StaticResource UiFont}" FontSize="24"
+                               FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"
+                               Typography.NumeralAlignment="Tabular" />
+                </Viewbox>
+                <controls:UsagePinButton Grid.Row="1" Grid.Column="1" Label="{Binding Label}"
+                                         IsPinned="{Binding IsPinned}" Click="Pin_OnClick"
+                                         Visibility="{Binding CanPin, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="0,4,0,6"
+                      Visibility="{Binding HasPercentage, Converter={StaticResource BooleanToVisibilityConverter}}"
+                      ToolTip="{Binding Comparison}">
+                    <ProgressBar Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                                 AutomationProperties.Name="{Binding Remaining}"
+                                 Style="{StaticResource UsageProgress}" />
+                    <Grid IsHitTestVisible="False" Height="6" SizeChanged="Reference_OnSizeChanged"
+                          Visibility="{Binding HasComparison, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="{Binding GapLeading}" />
+                            <ColumnDefinition Width="{Binding GapWidth}" />
+                            <ColumnDefinition Width="{Binding GapTrailing}" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="1" CornerRadius="{StaticResource UsageProgressRadius}">
+                            <Border.Background>
+                                <DrawingBrush TileMode="Tile" Viewport="0,0,6,6" ViewportUnits="Absolute"
+                                              Viewbox="0,0,6,6" ViewboxUnits="Absolute">
+                                    <DrawingBrush.Drawing>
+                                        <GeometryDrawing Geometry="M -1,1 L 1,-1 M 0,6 L 6,0 M 5,7 L 7,5">
+                                            <GeometryDrawing.Pen>
+                                                <Pen Brush="{DynamicResource TextSecondary}" Thickness="1" />
+                                            </GeometryDrawing.Pen>
+                                        </GeometryDrawing>
+                                    </DrawingBrush.Drawing>
+                                </DrawingBrush>
+                            </Border.Background>
+                        </Border>
+                    </Grid>
+                </Grid>
+                <StackPanel Grid.Row="3" Grid.ColumnSpan="2">
+                    <TextBlock Text="{Binding Reset}" TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
+                    <TextBlock Text="{Binding MarginText}" Style="{StaticResource SupportingText}"
+                               ToolTip="{Binding Comparison}"
+                               Visibility="{Binding HasComparison, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="MeterHost" TargetType="ContentControl">
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="ContentTemplate" Value="{StaticResource QuotaMeter}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Style.Triggers>
+                <Trigger Property="Content" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="QuotaScrollViewer" Margin="16,4,10,8" Padding="0,0,4,0"
+                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  Style="{StaticResource SlimScrollViewer}">
+        <StackPanel>
+            <StackPanel x:Name="Notice" Visibility="Collapsed" Margin="2,8,2,12">
+                <TextBlock x:Name="Message" TextWrapping="Wrap" TextAlignment="Center"
+                           Style="{StaticResource SupportingText}" />
+                <Button x:Name="OpenSettings" Margin="0,8,0,0" HorizontalAlignment="Center"
+                        Style="{StaticResource DialogButton}" Click="Settings_OnClick"
+                        Content="{localization:Loc DetailPlugins_OpenSettings}" />
+            </StackPanel>
+            <Border x:Name="QuotaCard" Style="{StaticResource SectionCard}" Padding="12,3"
+                    Margin="0" Visibility="Collapsed">
+                <StackPanel>
+                    <Expander x:Name="Gemini" IsExpanded="True" Style="{StaticResource QuotaGroup}"
+                              Header="{localization:Loc SourceHome_Gemini}">
+                        <UniformGrid Rows="1">
+                            <ContentControl x:Name="GeminiFiveHour" Style="{StaticResource MeterHost}" />
+                            <ContentControl x:Name="GeminiWeekly" Style="{StaticResource MeterHost}" />
+                        </UniformGrid>
+                    </Expander>
+                    <Border x:Name="Divider" Height="1" Background="{DynamicResource DividerBrush}" />
+                    <Expander x:Name="ThirdParty" Style="{StaticResource QuotaGroup}"
+                              Header="{localization:Loc SourceHome_ThirdParty}">
+                        <UniformGrid Rows="1">
+                            <ContentControl x:Name="ThirdPartyFiveHour" Style="{StaticResource MeterHost}" />
+                            <ContentControl x:Name="ThirdPartyWeekly" Style="{StaticResource MeterHost}" />
+                        </UniformGrid>
+                    </Expander>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

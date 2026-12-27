@@ -16,9 +16,9 @@ namespace StellaTide.Views.Controls;
 
 public partial class SettingsView : System.Windows.Controls.UserControl
 {
-    private readonly ISessionActivityPlugin _sessionActivity;
-    private readonly IActivityHookSetupService _hookSetup;
-    private readonly ICodexLauncher _launcher;
+    private readonly ISessionActivityPlugin? _sessionActivity;
+    private readonly IActivityHookSetupService? _hookSetup;
+    private readonly ICodexLauncher? _launcher;
     private bool _changingActivity;
     private bool _suppressChangeEvents;
     private AutoResetState? _autoReset;
@@ -31,9 +31,9 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         DisplayedLimitPreference displayedLimitPreference,
         bool fiveHourLimitAvailable,
         bool startWithWindowsEnabled,
-        ISessionActivityPlugin sessionActivity,
-        IActivityHookSetupService activityHookSetupService,
-        ICodexLauncher codexLauncher,
+        ISessionActivityPlugin? sessionActivity,
+        IActivityHookSetupService? activityHookSetupService,
+        ICodexLauncher? codexLauncher,
         IReadOnlyList<PluginOption> plugins,
         AccentPalette accentPalette = AccentPalette.Blue,
         LanguagePreference languagePreference = LanguagePreference.System,
@@ -64,6 +64,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetLanguagePreference(languagePreference);
         SetTimeFormatPreference(timeFormatPreference);
         InitializeDetailedSectionOptions(plugins, selection);
+        if (sessionActivity is null) ShowSources(SourcePreferences.NewInstall, new(), busy: false, settingsError: false);
         _suppressChangeEvents = false;
     }
 
@@ -115,11 +116,12 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void ManageActivity_OnClick(object sender, RoutedEventArgs e)
     {
+        if (!_sources.CodexEnabled || !ManageActivityButton.IsEnabled) return;
         CloseOpenPicker();
         RuntimeCategory.IsChecked = true;
         Dispatcher.InvokeAsync(() =>
         {
-            if (!IsLoaded || RuntimeCategory.IsChecked != true) return;
+            if (!IsLoaded || !_sources.CodexEnabled || RuntimeCategory.IsChecked != true) return;
             SessionMonitoringOption.BringIntoView();
             SessionMonitoringOption.Focus();
         }, System.Windows.Threading.DispatcherPriority.Loaded);
@@ -127,7 +129,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal void RefreshSessionMonitoring(bool starting = false, bool startFailed = false)
     {
-        if (_changingActivity) return;
+        if (_changingActivity || !_sources.CodexEnabled || _sessionActivity is null || _hookSetup is null || _launcher is null)
+            return;
         var enabled = _sessionActivity.Enabled;
         SessionMonitoringOption.IsChecked = enabled || starting;
         ShowActivityTransition(starting);
@@ -147,7 +150,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private async void SessionMonitoring_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!SessionMonitoringOption.IsEnabled) return;
+        if (!_sources.CodexEnabled || !SessionMonitoringOption.IsEnabled || _sessionActivity is null) return;
         var enabled = SessionMonitoringOption.IsChecked == true;
         _changingActivity = true;
         ShowActivityTransition(true);
@@ -227,6 +230,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal void ShowAutoReset(AutoResetState state, TimeFormatPreference timeFormat)
     {
+        if (!_sources.CodexEnabled) return;
         _autoReset = state;
         _suppressChangeEvents = true;
         AutoResetOption.IsEnabled = state.CanEnable;
@@ -256,7 +260,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void AutoReset_OnChanged(object sender, RoutedEventArgs e)
     {
-        if (!_suppressChangeEvents && _autoReset is { } observed)
+        if (!_suppressChangeEvents && _sources.CodexEnabled && AutoResetOption.IsEnabled && _autoReset is { } observed)
         {
             AutoResetChanged?.Invoke(AutoResetOption.IsChecked == true, observed);
         }
@@ -270,6 +274,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void RunDiagnostics_OnClick(object sender, RoutedEventArgs e)
     {
+        if (!_sources.CodexEnabled || !RunDiagnostics.IsEnabled) return;
         if (!WindowsDiagnostics.TryLaunch())
         {
             System.Windows.MessageBox.Show(Window.GetWindow(this),
@@ -317,7 +322,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 : TimeFormatPreference.Automatic;
 
     public bool HasOpenPicker => LanguagePicker.IsDropDownOpen || TimeFormatPicker.IsDropDownOpen ||
-        DisplayedLimitPicker.IsDropDownOpen || UpdateChannelPicker.IsDropDownOpen;
+        DisplayedLimitPicker.IsDropDownOpen || UpdateChannelPicker.IsDropDownOpen ||
+        PinnedSourcePicker.IsDropDownOpen || AgyGroupPicker.IsDropDownOpen || AgyLimitPicker.IsDropDownOpen;
 
     public bool CloseOpenPicker()
     {
@@ -326,6 +332,9 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         TimeFormatPicker.IsDropDownOpen = false;
         DisplayedLimitPicker.IsDropDownOpen = false;
         UpdateChannelPicker.IsDropDownOpen = false;
+        PinnedSourcePicker.IsDropDownOpen = false;
+        AgyGroupPicker.IsDropDownOpen = false;
+        AgyLimitPicker.IsDropDownOpen = false;
         return closed;
     }
 
@@ -434,7 +443,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void DetailedSectionOption_OnChanged(object sender, RoutedEventArgs e)
     {
-        if (_suppressChangeEvents || sender is not CheckBox { Tag: int id } option)
+        if (_suppressChangeEvents || sender is not CheckBox { Tag: int id, IsEnabled: true } option)
         {
             return;
         }
@@ -477,7 +486,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void DisplayedLimitPicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_suppressChangeEvents && DisplayedLimitPicker.SelectedItem is ComboBoxItem { IsEnabled: true })
+        if (!_suppressChangeEvents && _sources.CodexEnabled && _sources.Pinned == QuotaSource.Codex &&
+            DisplayedLimitPicker.IsEnabled && DisplayedLimitPicker.SelectedItem is ComboBoxItem { IsEnabled: true })
         {
             DisplayedLimitPreferenceChanged?.Invoke(SelectedDisplayedLimit);
         }
@@ -485,7 +495,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void WidgetLayoutOption_OnChecked(object sender, RoutedEventArgs e)
     {
-        if (!_suppressChangeEvents)
+        if (!_suppressChangeEvents && _sources.HasAny)
         {
             WidgetDensityChanged?.Invoke(SelectedWidgetDensity);
         }

@@ -182,6 +182,7 @@ public sealed class TaskbarSettingsMenuTests
                 VerifyDetailedModuleOptions(usageSettings);
                 VerifyGeneralAndSessionMonitoring(usageSettings, activity);
                 DetailedPluginChecks.Verify(themeTestDirectory);
+                SourceHomeChecks.Verify();
                 SessionActivityIndicatorChecks.Verify();
                 Assert.NotNull(usageSettings.FindName("ActivityDotsSection"));
                 var privacy = Assert.IsType<TextBlock>(usageSettings.FindName("AboutPrivacy"));
@@ -279,6 +280,7 @@ public sealed class TaskbarSettingsMenuTests
                 detailedLayoutOption.IsChecked = true;
 
                 Assert.Equal(WidgetDensity.Detailed, changedDensity);
+                SourceSettingsChecks.Verify(usageSettings);
 
                     var accentButton = new AccentButton
                     {

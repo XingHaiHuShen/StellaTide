@@ -31,7 +31,7 @@
             <ItemsControl ItemsSource="{Binding GeneralLimits}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <controls:UsageLimitRow ShowWeeklyReference="True"
+                        <controls:UsageLimitRow AllowPin="True" ShowWeeklyReference="True"
                                                 ShowLiveResetCountdown="True" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

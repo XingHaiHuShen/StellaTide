@@ -230,7 +230,9 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         }
         AutomationProperties.SetName(OverflowCount, string.Join(Environment.NewLine,
             DetailIds(OverflowCount).Select(_details.FallbackLabel)));
-        AutomationProperties.SetName(this, Summary(_sessions));
+        var summary = Summary(_sessions);
+        AutomationProperties.SetName(this, summary);
+        AutomationProperties.SetName(AllSessions, Strings.Get("Activity_AllSessions") + " · " + summary);
         if (DetailPopup.IsOpen)
         {
             RefreshDetails();
@@ -240,8 +242,53 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     internal static string Summary(IEnumerable<CodexSessionActivity> sessions) =>
         string.Join(" · ", sessions.GroupBy(s => s.Status).Select(g => $"{SessionActivityDetails.StateLabel(g.Key)} × {g.Count()}"));
 
+    private bool ShowingList => DetailPopup.IsOpen && DetailPopup.PlacementTarget == AllSessions;
+
+    private void ToggleSessionList(object sender, RoutedEventArgs e)
+    {
+        if (DismissList()) return;
+        _pendingTarget = null;
+        _hover.Stop();
+        DetailPopup.PlacementTarget = AllSessions;
+        RefreshDetails();
+    }
+
+    internal bool DismissList()
+    {
+        if (!ShowingList) return false;
+        CloseDetails();
+        return true;
+    }
+
+    internal void DismissOutsideClick()
+    {
+        if (!IsMouseOver && !DetailPopup.Child.IsMouseOver) DismissList();
+    }
+
+    private void OnListFocusLost(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (!DetailPopup.Child.IsMouseOver) DismissList();
+    }
+
+    private void OnListKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (!ShowingList) return;
+        switch (e.Key)
+        {
+            case Key.Up: DetailScroll.LineUp(); break;
+            case Key.Down: DetailScroll.LineDown(); break;
+            case Key.PageUp: DetailScroll.PageUp(); break;
+            case Key.PageDown: DetailScroll.PageDown(); break;
+            case Key.Home: DetailScroll.ScrollToTop(); break;
+            case Key.End: DetailScroll.ScrollToBottom(); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
     private void OnDetailEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        if (ShowingList) return;
         _pendingTarget = (FrameworkElement)sender;
         _hover.Stop();
         _hover.Start();
@@ -251,14 +298,15 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
 
     private void OnDetailLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        if (ShowingList) return;
         _pendingTarget = null;
         _hover.Stop();
         _hover.Start();
     }
 
-    private void OnOverflowWheel(object sender, MouseWheelEventArgs e)
+    private void OnListWheel(object sender, MouseWheelEventArgs e)
     {
-        if (DetailPopup.IsOpen && DetailPopup.PlacementTarget == OverflowCount)
+        if (ShowingList || DetailPopup.IsOpen && DetailPopup.PlacementTarget == OverflowCount)
         {
             if (e.Delta > 0) DetailScroll.LineUp();
             else DetailScroll.LineDown();
@@ -267,8 +315,8 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     }
 
     internal string[] DetailIds(UIElement target) =>
-        _sessions.Where(s => _dots.TryGetValue(s.SessionId, out var dot)
-            ? target == dot : target == OverflowCount).Select(s => s.SessionId).ToArray();
+        _sessions.Where(s => target == AllSessions || (_dots.TryGetValue(s.SessionId, out var dot)
+            ? target == dot : target == OverflowCount)).Select(s => s.SessionId).ToArray();
 
     private void RefreshDetails()
     {

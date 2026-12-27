@@ -1,12 +1,38 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using StellaTide.Application;
 using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Views.Controls;
 
+internal sealed class UsagePinRequestedEventArgs(DisplayedLimitPreference window)
+    : RoutedEventArgs(UsageLimitRow.PinRequestedEvent)
+{
+    internal DisplayedLimitPreference Window { get; } = window;
+}
+
 public partial class UsageLimitRow : System.Windows.Controls.UserControl
 {
+    internal static readonly RoutedEvent PinRequestedEvent = EventManager.RegisterRoutedEvent(
+        "PinRequested", RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(UsageLimitRow));
+
+    private static readonly DependencyProperty PinnedWindowProperty = DependencyProperty.RegisterAttached(
+        "PinnedWindow", typeof(DisplayedLimitPreference?), typeof(UsageLimitRow),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits, OnPinChanged));
+
+    public static readonly DependencyProperty AllowPinProperty = DependencyProperty.Register(
+        nameof(AllowPin), typeof(bool), typeof(UsageLimitRow), new PropertyMetadata(false, OnPinChanged));
+
+    internal static void SetPinnedWindow(DependencyObject host, DisplayedLimitPreference? window) =>
+        host.SetValue(PinnedWindowProperty, window);
+
+    public bool AllowPin
+    {
+        get => (bool)GetValue(AllowPinProperty);
+        set => SetValue(AllowPinProperty, value);
+    }
+
     public static readonly System.Windows.DependencyProperty ShowWeeklyReferenceProperty =
         System.Windows.DependencyProperty.Register(
             nameof(ShowWeeklyReference), typeof(bool), typeof(UsageLimitRow),
@@ -43,7 +69,11 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
         };
         Loaded += (_, _) => UpdateResetCountdown();
         IsVisibleChanged += (_, _) => UpdateResetCountdown();
-        DataContextChanged += (_, _) => UpdateResetCountdown();
+        DataContextChanged += (_, _) =>
+        {
+            UpdatePin();
+            UpdateResetCountdown();
+        };
         Unloaded += (_, _) => _resetCountdownTimer?.Stop();
     }
 
@@ -54,6 +84,31 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
     }
 
     public bool ResetDeadlineReached => (bool)GetValue(ResetDeadlineReachedProperty);
+
+    private static void OnPinChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is UsageLimitRow row) row.UpdatePin();
+    }
+
+    private void UpdatePin()
+    {
+        if (AllowPin && DataContext is UsageLimitViewModel { PinWindow: { } period } model)
+        {
+            WindowPin.Visibility = Visibility.Visible;
+            WindowPin.Label = model.Label;
+            WindowPin.IsPinned = (DisplayedLimitPreference?)GetValue(PinnedWindowProperty) == period;
+        }
+        else
+        {
+            WindowPin.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void Pin_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (AllowPin && DataContext is UsageLimitViewModel { PinWindow: { } period } && !WindowPin.IsPinned)
+            RaiseEvent(new UsagePinRequestedEventArgs(period));
+    }
 
     private void UpdateResetCountdown()
     {

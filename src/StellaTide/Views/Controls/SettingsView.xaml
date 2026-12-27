@@ -31,6 +31,21 @@
             <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
         </Style>
 
+        <Style x:Key="SourceNotice" TargetType="TextBlock" BasedOn="{StaticResource SupportingText}">
+            <Setter Property="Foreground" Value="{DynamicResource NoticeForegroundBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+            <Setter Property="Visibility" Value="Collapsed" />
+        </Style>
+
+        <Style x:Key="SourceButton" TargetType="Button" BasedOn="{StaticResource DialogButton}">
+            <Setter Property="Margin" Value="0,0,6,8" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Height" Value="29" />
+            <Setter Property="Padding" Value="9,0" />
+        </Style>
+
         <Style x:Key="SettingsSegment" TargetType="RadioButton">
             <Setter Property="MinHeight" Value="29" />
             <Setter Property="Padding" Value="8,4" />
@@ -345,7 +360,7 @@
                                Style="{StaticResource PreferenceHeading}" />
                     <Border Style="{StaticResource PreferenceCard}">
                         <StackPanel>
-                            <DockPanel Style="{StaticResource PreferenceRow}">
+                            <DockPanel x:Name="LayoutRow" Style="{StaticResource PreferenceRow}">
                                 <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Orientation="Horizontal"
                                             AutomationProperties.Name="{localization:Loc Settings_Layout_Title}">
                                     <RadioButton x:Name="CompactLayoutOption" GroupName="WidgetLayout"
@@ -359,8 +374,37 @@
                                 </StackPanel>
                                 <TextBlock Text="{localization:Loc Settings_Layout_Title}" Style="{StaticResource PreferenceLabel}" />
                             </DockPanel>
-                            <Border Style="{StaticResource PreferenceDivider}" />
-                            <DockPanel Style="{StaticResource PreferenceRow}">
+                            <Border Style="{StaticResource PreferenceDivider}" Visibility="{Binding Visibility, ElementName=LayoutRow}" />
+                            <DockPanel x:Name="PinnedSourceRow" Style="{StaticResource PreferenceRow}" Visibility="Collapsed">
+                                <ComboBox x:Name="PinnedSourcePicker" DockPanel.Dock="Right"
+                                          AutomationProperties.Name="{localization:Loc Sources_PinnedSource}"
+                                          SelectionChanged="SourcePicker_OnSelectionChanged" Style="{StaticResource SettingsPicker}">
+                                    <ComboBoxItem x:Name="PinCodex" Content="Codex" />
+                                    <ComboBoxItem x:Name="PinAntigravity" Content="Antigravity" />
+                                </ComboBox>
+                                <TextBlock Text="{localization:Loc Sources_PinnedSource}" Style="{StaticResource PreferenceLabel}" />
+                            </DockPanel>
+                            <DockPanel x:Name="AgyGroupRow" Style="{StaticResource PreferenceRow}" Visibility="Collapsed">
+                                <ComboBox x:Name="AgyGroupPicker" DockPanel.Dock="Right"
+                                          AutomationProperties.Name="{localization:Loc Sources_ModelGroup}"
+                                          SelectionChanged="SourcePicker_OnSelectionChanged" Style="{StaticResource SettingsPicker}">
+                                    <ComboBoxItem x:Name="GeminiOption" Content="Gemini" />
+                                    <ComboBoxItem x:Name="ThirdPartyOption" Content="{localization:Loc Sources_ThirdParty}" />
+                                </ComboBox>
+                                <TextBlock Text="{localization:Loc Sources_ModelGroup}" Style="{StaticResource PreferenceLabel}" />
+                            </DockPanel>
+                            <DockPanel x:Name="AgyLimitRow" Style="{StaticResource PreferenceRow}" Visibility="Collapsed">
+                                <ComboBox x:Name="AgyLimitPicker" DockPanel.Dock="Right"
+                                          AutomationProperties.Name="{localization:Loc Sources_Period}"
+                                          SelectionChanged="SourcePicker_OnSelectionChanged" Style="{StaticResource SettingsPicker}">
+                                    <ComboBoxItem x:Name="AgyFiveHourOption" Content="{localization:Loc Usage_FiveHourLimit}" />
+                                    <ComboBoxItem x:Name="AgyWeeklyOption" Content="{localization:Loc Usage_WeeklyLimit}" />
+                                    <ComboBoxItem x:Name="AgyLowestOption" Content="{localization:Loc Sources_Lowest}" />
+                                </ComboBox>
+                                <TextBlock Text="{localization:Loc Sources_Period}" Style="{StaticResource PreferenceLabel}" />
+                            </DockPanel>
+                            <TextBlock x:Name="AgySelectionHint" Style="{StaticResource SourceNotice}" />
+                            <DockPanel x:Name="CodexLimitRow" Style="{StaticResource PreferenceRow}">
                                 <ComboBox x:Name="DisplayedLimitPicker" DockPanel.Dock="Right"
                                           AutomationProperties.Name="{localization:Loc Settings_DisplayedLimit_Title}"
                                           SelectionChanged="DisplayedLimitPicker_OnSelectionChanged"
@@ -384,9 +428,10 @@
                                 </ComboBox>
                                 <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Title}" Style="{StaticResource PreferenceLabel}" />
                             </DockPanel>
-                            <TextBlock Text="{localization:Loc Settings_DisplayedLimit_Description}"
+                            <TextBlock x:Name="LimitDescription" Text="{localization:Loc Settings_DisplayedLimit_Description}"
                                        Margin="0,0,0,8" TextWrapping="Wrap" Style="{StaticResource SupportingText}" />
-                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <TextBlock x:Name="GeneralSourceError" Style="{StaticResource SourceNotice}" Text="{localization:Loc Sources_SettingsError}" />
+                            <Border Style="{StaticResource PreferenceDivider}" Visibility="{Binding Visibility, ElementName=LimitDescription}" />
                             <CheckBox x:Name="HideScrollBarsOption"
                                       Content="{localization:Loc Settings_HideScrollBars}"
                                       AutomationProperties.Name="{localization:Loc Settings_HideScrollBars}"
@@ -433,35 +478,95 @@
                     </Border>
                 </StackPanel>
                 <StackPanel x:Name="PluginsSection" Visibility="Collapsed">
-                    <TextBlock Text="{localization:Loc Settings_GroupDetailedModules}" Style="{StaticResource PreferenceHeading}" />
-                    <Border Style="{StaticResource PreferenceCard}">
-                        <StackPanel x:Name="DetailedSectionOptions" />
-                    </Border>
-
-                    <TextBlock Text="{localization:Loc Settings_GroupCodex}"
-                               Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
-                    <Border Style="{StaticResource PreferenceCard}">
-                        <DockPanel Style="{StaticResource PreferenceRow}">
-                            <Button x:Name="ManageActivityButton" DockPanel.Dock="Right"
-                                    Content="{localization:Loc Settings_ManageActivity}"
-                                    AutomationProperties.Name="{localization:Loc Settings_SessionActivity}"
-                                    Click="ManageActivity_OnClick" Style="{StaticResource DialogButton}" />
-                            <TextBlock Text="{localization:Loc Settings_SessionActivity}" Style="{StaticResource PreferenceLabel}" />
-                        </DockPanel>
-                    </Border>
-                    <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
-                               Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
-                    <Border Style="{StaticResource PreferenceCard}">
+                    <TextBlock Text="{localization:Loc Sources_Title}" Style="{StaticResource PreferenceHeading}" />
+                    <TextBlock x:Name="PluginSourceError" Style="{StaticResource SourceNotice}" Text="{localization:Loc Sources_SettingsError}" />
+                    <TextBlock x:Name="FinishSetupHint" Text="{localization:Loc Sources_FinishSetup}" TextWrapping="Wrap"
+                               Margin="0,0,0,8" Visibility="Collapsed" Style="{StaticResource SupportingText}" />
+                    <Border x:Name="SourcesCard" Style="{StaticResource PreferenceCard}">
                         <StackPanel>
-                            <CheckBox x:Name="AutoResetOption" IsEnabled="False"
-                                      Content="{localization:Loc AutoReset_Title}"
-                                      AutomationProperties.Name="{localization:Loc AutoReset_Title}"
-                                      Checked="AutoReset_OnChanged" Unchecked="AutoReset_OnChanged"
-                                      Style="{StaticResource SettingsSwitch}" />
-                            <TextBlock x:Name="AutoResetDescription" Margin="0,-2,0,8" TextWrapping="Wrap"
-                                       Style="{StaticResource SupportingText}" />
+                            <CheckBox x:Name="CodexSource" AutomationProperties.Name="Codex" IsChecked="True"
+                                      AutomationProperties.HelpText="{localization:Loc Sources_CodexDescription}"
+                                      Style="{StaticResource SettingsSwitch}" Checked="Source_OnChanged" Unchecked="Source_OnChanged">
+                                <StackPanel Margin="0,8">
+                                    <WrapPanel>
+                                        <TextBlock Text="Codex" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="CodexPinned" Margin="8,0,0,0" Text="{localization:Loc Sources_Pinned}"
+                                                   Foreground="{DynamicResource AccentDataBrush}" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{localization:Loc Sources_CodexDescription}" TextWrapping="Wrap"
+                                               Margin="0,2,0,0" Style="{StaticResource SupportingText}" />
+                                    <TextBlock x:Name="CodexStatus" Text="{Binding UpdatedText}" TextWrapping="Wrap"
+                                               Margin="0,2,0,0" Style="{StaticResource SupportingText}" />
+                                </StackPanel>
+                            </CheckBox>
+                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <CheckBox x:Name="AgySource" AutomationProperties.Name="Antigravity"
+                                      AutomationProperties.HelpText="{localization:Loc Sources_AgyDescription}"
+                                      Style="{StaticResource SettingsSwitch}" Checked="Source_OnChanged" Unchecked="Source_OnChanged">
+                                <StackPanel Margin="0,8">
+                                    <WrapPanel>
+                                        <TextBlock Text="Antigravity" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="AgyPinned" Margin="8,0,0,0" Visibility="Collapsed"
+                                                   Text="{localization:Loc Sources_Pinned}" Foreground="{DynamicResource AccentDataBrush}" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{localization:Loc Sources_AgyDescription}" TextWrapping="Wrap"
+                                               Margin="0,2,0,0" Style="{StaticResource SupportingText}" />
+                                </StackPanel>
+                            </CheckBox>
+                            <StackPanel x:Name="AgyConnection" Visibility="Collapsed">
+                                <TextBlock x:Name="AgyStatus" Style="{StaticResource SupportingText}" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8" />
+                                <TextBlock x:Name="AgyHelp" Text="{localization:Loc Sources_AgyHelp}" TextWrapping="Wrap"
+                                           Margin="0,0,0,8" Style="{StaticResource SupportingText}" />
+                                <TextBlock x:Name="AgyCustomPath" Text="{localization:Loc Sources_CustomAgy}"
+                                           TextWrapping="Wrap" Margin="0,0,0,8" Style="{StaticResource SupportingText}" />
+                                <WrapPanel>
+                                    <Button x:Name="ChooseAgy" Content="{localization:Loc Sources_ChooseAgy}"
+                                            Click="ChooseAgy_OnClick" Style="{StaticResource SourceButton}" />
+                                    <Button x:Name="RetryAgy" Content="{localization:Loc Common_CheckAgain}"
+                                            Click="RetryAgy_OnClick" Style="{StaticResource SourceButton}" />
+                                    <Button x:Name="ResetAgy" Content="{localization:Loc Sources_AutoAgy}"
+                                            Click="ResetAgy_OnClick" Style="{StaticResource SourceButton}" />
+                                </WrapPanel>
+                            </StackPanel>
+                            <TextBlock x:Name="NoSourcesHint" Text="{localization:Loc Sources_Empty}" TextWrapping="Wrap"
+                                       Margin="0,0,0,8" Visibility="Collapsed" Style="{StaticResource SupportingText}" />
                         </StackPanel>
                     </Border>
+
+                    <StackPanel x:Name="ModuleSettings">
+                        <TextBlock Text="{localization:Loc Settings_GroupDetailedModules}" Margin="1,12,0,5"
+                                   Style="{StaticResource PreferenceHeading}" />
+                        <Border Style="{StaticResource PreferenceCard}">
+                            <StackPanel x:Name="DetailedSectionOptions" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="CodexPluginSettings">
+                        <TextBlock Text="{localization:Loc Settings_GroupCodex}"
+                                   Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
+                        <Border Style="{StaticResource PreferenceCard}">
+                            <DockPanel Style="{StaticResource PreferenceRow}">
+                                <Button x:Name="ManageActivityButton" DockPanel.Dock="Right"
+                                        Content="{localization:Loc Settings_ManageActivity}"
+                                        AutomationProperties.Name="{localization:Loc Settings_SessionActivity}"
+                                        Click="ManageActivity_OnClick" Style="{StaticResource DialogButton}" />
+                                <TextBlock Text="{localization:Loc Settings_SessionActivity}" Style="{StaticResource PreferenceLabel}" />
+                            </DockPanel>
+                        </Border>
+                        <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
+                                   Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
+                        <Border Style="{StaticResource PreferenceCard}">
+                            <StackPanel>
+                                <CheckBox x:Name="AutoResetOption" IsEnabled="False"
+                                          Content="{localization:Loc AutoReset_Title}"
+                                          AutomationProperties.Name="{localization:Loc AutoReset_Title}"
+                                          Checked="AutoReset_OnChanged" Unchecked="AutoReset_OnChanged"
+                                          Style="{StaticResource SettingsSwitch}" />
+                                <TextBlock x:Name="AutoResetDescription" Margin="0,-2,0,8" TextWrapping="Wrap"
+                                           Style="{StaticResource SupportingText}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
 
                 <StackPanel x:Name="RuntimeSection" Visibility="Collapsed">
@@ -664,7 +769,7 @@
                             <Border Style="{StaticResource PreferenceDivider}" />
                             <TextBlock x:Name="AboutPrivacy" Text="{localization:Loc Settings_AboutPrivacy}"
                                        TextWrapping="Wrap" Margin="0,8,0,9" Style="{StaticResource SupportingText}" />
-                            <Border Style="{StaticResource PreferenceDivider}" />
+                            <Border Style="{StaticResource PreferenceDivider}" Visibility="{Binding Visibility, ElementName=RunDiagnostics}" />
                             <Button x:Name="RunDiagnostics" Content="{localization:Loc Diagnostics_Launch}"
                                     Style="{StaticResource DialogButton}" HorizontalAlignment="Left"
                                     Margin="0,9" Click="RunDiagnostics_OnClick" />

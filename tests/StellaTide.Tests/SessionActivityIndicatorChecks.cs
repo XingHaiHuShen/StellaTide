@@ -28,6 +28,8 @@ internal static class SessionActivityIndicatorChecks
         }
 
         var indicator = new SessionActivityIndicator();
+        var list = Assert.IsType<Button>(indicator.FindName("AllSessions"));
+        Assert.True(list.Focusable);
         var dots = Assert.IsType<StackPanel>(indicator.FindName("Dots"));
         var overflow = Assert.IsType<TextBlock>(indicator.FindName("OverflowCount"));
         Assert.Equal(Visibility.Collapsed, indicator.Visibility);
@@ -48,6 +50,9 @@ internal static class SessionActivityIndicatorChecks
         Assert.True(indicator.DesiredSize.Width < 120);
         Assert.Equal(6, dots.Children.Count);
         Assert.Equal("+4", overflow.Text);
+        Assert.Equal(sessions.Select(session => session.SessionId), indicator.DetailIds(list));
+        Assert.DoesNotContain("private-", AutomationProperties.GetName(list), StringComparison.Ordinal);
+        Assert.Contains("Waiting for an answer × 2", AutomationProperties.GetName(list), StringComparison.Ordinal);
         Assert.Equal(["private-2", "private-3", "private-4", "private-10"], indicator.DetailIds(overflow));
         Assert.Equal(4, AutomationProperties.GetName(overflow).Split(Environment.NewLine).Length);
         Assert.Contains("Waiting for an answer × 2", AutomationProperties.GetName(indicator), StringComparison.Ordinal);
@@ -91,9 +96,11 @@ internal static class SessionActivityIndicatorChecks
             Assert.Same(failed, Assert.Single(dots.Children.Cast<ContentControl>()));
             Assert.Equal("会话 08 | Codex | 运行中", AutomationProperties.GetName(failed));
             Assert.Empty(indicator.DetailIds(overflow));
+            Assert.Equal("private-8", Assert.Single(indicator.DetailIds(list)));
             Assert.Equal(Visibility.Collapsed, overflow.Visibility);
             indicator.Update([sessions[7] with { Status = CodexTurnStatus.Interrupted }]);
             Assert.Empty(dots.Children);
+            Assert.Empty(indicator.DetailIds(list));
             Assert.Equal(Visibility.Collapsed, indicator.Visibility);
         }
         finally

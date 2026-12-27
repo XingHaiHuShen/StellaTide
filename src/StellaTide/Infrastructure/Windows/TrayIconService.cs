@@ -19,6 +19,7 @@ public sealed class TrayIconService : IDisposable
     private System.Drawing.Icon _currentIcon;
     private EffectiveTheme _systemTheme;
     private double? _remainingPercent;
+    private string? _sourceTooltip;
     private bool _disposed;
 
     public TrayIconService(EffectiveTheme systemTheme = EffectiveTheme.Dark)
@@ -148,16 +149,17 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
-    public void UpdateUsage(double? remainingPercent)
+    public void UpdateUsage(double? remainingPercent, string? tooltip = null)
     {
         if (_disposed)
         {
             return;
         }
 
-        _notifyIcon.Text = remainingPercent is null
+        _sourceTooltip = tooltip;
+        _notifyIcon.Text = tooltip ?? (remainingPercent is null
             ? Strings.Get("Tray_Unavailable")
-            : Strings.Format("Tray_Remaining", Math.Round(remainingPercent.Value));
+            : Strings.Format("Tray_Remaining", Math.Round(remainingPercent.Value)));
         UpdateIcon(remainingPercent, _systemTheme);
     }
 
@@ -205,7 +207,7 @@ public sealed class TrayIconService : IDisposable
         _taskbarIndicatorModeItem.Text = Strings.Get("Tray_TaskbarLabel");
         _updateItem.Text = Strings.Get("Tray_CheckUpdates");
         _exitItem.Text = Strings.Get("Common_Exit");
-        UpdateUsage(_remainingPercent);
+        UpdateUsage(_remainingPercent, _sourceTooltip);
     }
 
     private void NotifyIconOnMouseClick(object? sender, Forms.MouseEventArgs e)

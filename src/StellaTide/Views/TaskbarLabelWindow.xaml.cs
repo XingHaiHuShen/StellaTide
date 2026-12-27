@@ -20,6 +20,7 @@ public partial class TaskbarLabelWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _positionTimer;
     private WindowChangeWatcher? _windowChangeWatcher;
     private readonly System.Windows.Size _designSize;
+    private double? _sourceWidth;
     private ExternalMouseDownWatcher? _contextMenuDismissWatcher;
     private IntPtr _windowHandle;
     private string? _limitLabel;
@@ -171,7 +172,26 @@ public partial class TaskbarLabelWindow : Window
     public void SetTimeFormatPreference(TimeFormatPreference preference)
     {
         _timeFormatPreference = preference;
-        UpdateUsage(_limitLabel, _remainingPercent, _resetsAt);
+        if (_sourceWidth == null) UpdateUsage(_limitLabel, _remainingPercent, _resetsAt);
+    }
+
+    internal void ShowSource(string source, string value, string tooltip)
+    {
+        LabelSurface.ToolTip = tooltip;
+        if (_sourceWidth.HasValue && SourceText.Text == source && UsageText.Text == value) return;
+        _limitLabel = null;
+        _remainingPercent = null;
+        _resetsAt = null;
+        SourceText.Text = source;
+        Spacing.Text = value.Length == 0 ? "" : " ";
+        UsageText.Text = value;
+        // Measure the inline icon and text as a unit. Use the original design
+        // size for Codex, even after WM_SIZE has resized the native window.
+        LabelSurface.Measure(new System.Windows.Size(double.PositiveInfinity, _designSize.Height));
+        var width = Math.Max(_designSize.Width, Math.Ceiling(LabelSurface.DesiredSize.Width) + 4);
+        if (_sourceWidth == width) return;
+        _sourceWidth = width;
+        if (_windowHandle != IntPtr.Zero && IsVisible) Reposition(TaskbarWindowInterop.PrimaryTaskbar);
     }
 
     public void UpdateUsage(
@@ -179,6 +199,13 @@ public partial class TaskbarLabelWindow : Window
         double? remainingPercent,
         DateTimeOffset? resetsAt)
     {
+        if (_sourceWidth != null)
+        {
+            _sourceWidth = null;
+            SourceText.Text = "Codex";
+            Spacing.Text = " ";
+            if (_windowHandle != IntPtr.Zero && IsVisible) Reposition(TaskbarWindowInterop.PrimaryTaskbar);
+        }
         _limitLabel = limitLabel;
         _remainingPercent = remainingPercent;
         _resetsAt = resetsAt;
@@ -209,7 +236,7 @@ public partial class TaskbarLabelWindow : Window
     {
         if (e.PropertyName == "Item[]" && !_isClosed)
         {
-            UpdateUsage(_limitLabel, _remainingPercent, _resetsAt);
+            if (_sourceWidth == null) UpdateUsage(_limitLabel, _remainingPercent, _resetsAt);
             ActivityDots.RefreshLabels();
         }
     }
@@ -218,7 +245,8 @@ public partial class TaskbarLabelWindow : Window
     {
         if (_windowHandle != IntPtr.Zero)
         {
-            TaskbarWindowInterop.PositionNextToNotificationArea(_windowHandle, taskbar, _designSize.Width, _designSize.Height);
+            TaskbarWindowInterop.PositionNextToNotificationArea(
+                _windowHandle, taskbar, _sourceWidth ?? _designSize.Width, _designSize.Height);
         }
     }
 
