@@ -5,7 +5,8 @@ namespace StellaTide.Mac;
 
 // The updater can run two app bundles briefly. The accepted app acquires
 // ownership in StartMonitoring, never while the candidate is still hidden.
-internal sealed class MacResetHost(UsageMonitor monitor, Action changed, string? directory = null) : IAsyncDisposable
+internal sealed class MacResetHost(UsageMonitor monitor, Action changed, string? directory = null,
+    Func<MacResetFiles, bool>? prepare = null) : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private volatile MacResetController? _current;
@@ -23,7 +24,17 @@ internal sealed class MacResetHost(UsageMonitor monitor, Action changed, string?
         lock (_gate)
         {
             if (_closed || _updating || _current is not null || MacResetFiles.TryOpen(directory) is not { } files) return;
-            try { _current = new(monitor, files, changed); }
+            try
+            {
+                // A previous disable can outlive the process or a failed disk
+                // write. Never restore old grants until the veto is discharged.
+                if (prepare != null && !prepare(files))
+                {
+                    files.Dispose();
+                    return;
+                }
+                _current = new(monitor, files, changed);
+            }
             catch
             {
                 files.Dispose();
@@ -81,8 +92,11 @@ internal sealed class MacResetHost(UsageMonitor monitor, Action changed, string?
                     if (!_closed) ReleasePrevious();
                     _updating = false;
                 }
-                Start();
-                if (_current is not null) _ = monitor.RefreshAfterCurrentAsync();
+                if (previous is not null)
+                {
+                    Start();
+                    if (_current is not null) _ = monitor.RefreshAfterCurrentAsync();
+                }
                 changed();
             }
         }

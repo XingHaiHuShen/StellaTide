@@ -8,10 +8,13 @@ using Binding = System.Windows.Data.Binding;
 
 namespace StellaTide.Views;
 
-internal sealed class RateLimitResetController : INotifyPropertyChanged
+internal sealed class RateLimitResetController : INotifyPropertyChanged, IAsyncDisposable
 {
     private readonly RateLimitResetUseCase _resetUseCase;
     private readonly Func<TimeFormatPreference> _getTimeFormat;
+    private readonly CancellationTokenSource _lifetime = new();
+    private Task _pending = Task.CompletedTask;
+    private bool _retired;
 
     public RateLimitResetController(RateLimitResetUseCase resetUseCase, Func<TimeFormatPreference> getTimeFormat)
     {
@@ -25,7 +28,9 @@ internal sealed class RateLimitResetController : INotifyPropertyChanged
 
     public bool IsDialogOpen { get; private set; }
 
-    public bool CanUseReset => !_resetUseCase.IsBusy;
+    public bool CanUseReset => !_retired && !_resetUseCase.IsBusy;
+
+    internal bool TryDisableSource(Func<bool> save) => _resetUseCase.TryDisableSource(save);
 
     public DetailedCreditsAndLimitsSection CreateView()
     {
@@ -65,10 +70,12 @@ internal sealed class RateLimitResetController : INotifyPropertyChanged
     {
         try
         {
-            var result = await _resetUseCase.TryUseAsync(
+            var pending = _resetUseCase.TryUseAsync(
                 credit.CreditId, _ => Task.FromResult(Confirm(owner, credit)),
-                new ResetContext(credit.AccountKey) { SelectedCredit = credit.SelectedCredit }, CancellationToken.None);
-            if (result is null)
+                new ResetContext(credit.AccountKey) { SelectedCredit = credit.SelectedCredit }, _lifetime.Token);
+            _pending = pending;
+            var result = await pending;
+            if (_retired || result is null)
             {
                 return;
             }
@@ -98,5 +105,15 @@ internal sealed class RateLimitResetController : INotifyPropertyChanged
         {
             IsDialogOpen = false;
         }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_retired) return;
+        _retired = true;
+        // Drain the operation, not the continuation that may need the UI
+        // dispatcher. The source saves its journal only after this point.
+        await Task.WhenAll(_lifetime.CancelAsync(), _pending).ConfigureAwait(false);
+        _lifetime.Dispose();
     }
 }

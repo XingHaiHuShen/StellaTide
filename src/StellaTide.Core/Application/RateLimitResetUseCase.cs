@@ -10,10 +10,36 @@ public sealed class RateLimitResetUseCase
     private readonly UsageMonitor _usageMonitor;
     private readonly TimeSpan _requestTimeout;
     private int _busy;
+    private volatile bool _sourcePaused;
+    // Both transports preserve cancellation, but can wrap ordinary errors.
+    private sealed class SourcePausedException : OperationCanceledException;
 
     internal event Action? AvailabilityChanged;
     internal event Action<string?, ResetContext>? CreditRedeemed;
-    internal bool IsBusy => Volatile.Read(ref _busy) != 0;
+    internal bool IsBusy => _sourcePaused || Volatile.Read(ref _busy) != 0;
+
+    // Confirmation precedes a durable settings write. Close the shared manual
+    // and automatic send gate before that write can block. A failed save keeps
+    // the original run and re-evaluates its deadline without minting a new key.
+    internal bool TryDisableSource(Func<bool> save)
+    {
+        var saved = false;
+        _sourcePaused = true;
+        try
+        {
+            AvailabilityChanged?.Invoke();
+            saved = save();
+            return saved;
+        }
+        finally
+        {
+            if (!saved)
+            {
+                _sourcePaused = false;
+                AvailabilityChanged?.Invoke();
+            }
+        }
+    }
 
     internal IReadOnlyList<ResetWindow>? RestoreWindows(UsageRateLimits? reading)
     {
@@ -60,7 +86,7 @@ public sealed class RateLimitResetUseCase
         ResetContext context, CancellationToken cancellationToken,
         Func<UsageSnapshot?, bool>? validateAutomatic = null)
     {
-        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        if (_sourcePaused || Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
             return null;
         }
@@ -72,6 +98,7 @@ public sealed class RateLimitResetUseCase
             var account = context.AccountKey;
             void VerifyBeforeSend()
             {
+                if (_sourcePaused) throw new SourcePausedException();
                 // CancelAsync marks the original token before cancellation reaches
                 // its linked timeout. Recheck both after persisting the request.
                 cancellationToken.ThrowIfCancellationRequested();
@@ -123,6 +150,8 @@ public sealed class RateLimitResetUseCase
                     if (context.ManualAt.HasValue && !ReferenceEquals(fresh?.ResetLimits, _usageMonitor.CurrentResetLimits))
                         throw new ResetCreditUnavailableException();
                     context.BeforeSend?.Invoke();
+                    // An automatic validation can itself wait on the scheduler.
+                    VerifyBeforeSend();
                 }
                 outcome = await _consumer.ConsumeAsync(creditId, context with { Session = session, BeforeSend = CheckWrite },
                     timeout.Token).ConfigureAwait(false);
@@ -143,6 +172,10 @@ public sealed class RateLimitResetUseCase
                 _ => throw new InvalidOperationException(
                     $"Unknown rate-limit reset outcome: {outcome}.")
             });
+        }
+        catch (SourcePausedException)
+        {
+            return null;
         }
         catch (ResetCreditUnavailableException)
         {

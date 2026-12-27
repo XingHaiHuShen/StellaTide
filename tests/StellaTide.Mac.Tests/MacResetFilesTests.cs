@@ -78,6 +78,55 @@ public sealed class MacResetFilesTests : IDisposable
     }
 
     [Fact]
+    public void UpgradeProbeRequiresAnExistingUnrevokedGrantAndPreservesEveryFile()
+    {
+        Assert.False(MacAutoResetPreferences.HasLegacyGrant(Folder));
+        Assert.False(Directory.Exists(Folder));
+        string first = new('A', 64);
+        string other = new('B', 64);
+        string revoked = $"[\"{first}\"]";
+        string pending;
+        string? grants;
+        using (var files = Open())
+        {
+            var preferences = new MacAutoResetPreferences(files);
+            Assert.True(preferences.TrySetEnabled(first, true));
+            Assert.True(preferences.TrySetEnabled(other, true));
+            files.WriteAccounts(revoked: true, revoked);
+            grants = files.ReadAccounts(revoked: false);
+            var journal = new ResetAttemptJournal(files.ReadAttempts, files.WriteAttempts);
+            journal.GetOrCreate("synthetic", new ResetContext(other), out _);
+            pending = Assert.IsType<string>(files.ReadAttempts());
+            Assert.False(MacAutoResetPreferences.HasLegacyGrant(Folder)); // Lease already held.
+        }
+        Assert.True(MacAutoResetPreferences.HasLegacyGrant(Folder));
+        using (var files = Open())
+        {
+            Assert.Equal(grants, files.ReadAccounts(revoked: false));
+            Assert.Equal(revoked, files.ReadAccounts(revoked: true));
+            Assert.Equal(pending, files.ReadAttempts());
+            files.WriteAccounts(revoked: false, revoked);
+        }
+        Assert.False(MacAutoResetPreferences.HasLegacyGrant(Folder));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("[]", null)]
+    [InlineData("{", "[]")]
+    [InlineData("[\"incomplete\"]", null)]
+    [InlineData("[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]", "{")]
+    public void AbsentEmptyOrInvalidGrantsAreNotMigrationEvidence(string? grants, string? revoked)
+    {
+        using (var files = Open())
+        {
+            if (grants != null) files.WriteAccounts(revoked: false, grants);
+            if (revoked != null) files.WriteAccounts(revoked: true, revoked);
+        }
+        Assert.False(MacAutoResetPreferences.HasLegacyGrant(Folder));
+    }
+
+    [Fact]
     public void ReopeningTheJournalPreservesTheRequestButDoesNotRearmTheAccount()
     {
         var account = new string('A', 64);
@@ -127,6 +176,22 @@ public sealed class MacResetFilesTests : IDisposable
         {
             if (!OperatingSystem.IsMacOS()) Skip = "Requires Darwin file types, permissions and links.";
         }
+    }
+
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
+    public void UpgradeProbeRequiresPrivateSingleLinkGrantFiles()
+    {
+        using (var files = Open())
+            Assert.True(new MacAutoResetPreferences(files).TrySetEnabled(new string('A', 64), true));
+        string path = Path.Combine(Folder, "auto-reset-accounts.json");
+        var mode = File.GetUnixFileMode(path);
+        File.SetUnixFileMode(path, mode | UnixFileMode.GroupRead);
+        Assert.False(MacAutoResetPreferences.HasLegacyGrant(Folder));
+        File.SetUnixFileMode(path, mode);
+        Assert.True(MacAutoResetPreferences.HasLegacyGrant(Folder));
+        Assert.Equal(0, Link(path, Path.Combine(Home, "alias")));
+        Assert.False(MacAutoResetPreferences.HasLegacyGrant(Folder));
     }
 
     [DarwinFact]

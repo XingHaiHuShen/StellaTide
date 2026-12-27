@@ -266,6 +266,57 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     }
 
     [Fact]
+    public async Task DisablingTheSourceKeepsPendingKeysAndRetriesGuardWritesWithoutRestoringAnyGrant()
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        var preferences = new AutoResetPreferenceStore(Path.Combine(_directory, "accounts.txt"));
+        var dormant = new string('C', 64);
+        Assert.True(preferences.TrySetEnabled(dormant, true));
+        var store = new RateLimitResetAttemptStore(path, null, clock);
+        var expiry = clock.GetUtcNow().AddSeconds(60);
+        var key = store.GetOrCreate("pending", new ResetContext(dormant, expiry));
+        var source = new ExpiringCards(clock) { Details = false };
+        await using var monitor = new UsageMonitor(source);
+        await using var session = new RecordingSession("reset");
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session, store), monitor);
+        await using var service = new AutoResetService(monitor, reset, preferences, clock);
+        await monitor.StartAsync();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        Assert.False(service.SaveAfterSourceDisabled());
+        Assert.Equal(RateLimitResetUseStatus.Reset, (await reset.UseAsync(null)).Status);
+        using (File.OpenRead(path))
+        {
+            clock.JumpWithoutFiring(30);
+            source.Details = true;
+            await monitor.RefreshAsync();
+            source.SwitchAccount();
+            Assert.True(service.TrySetEnabled(true, service.Current));
+            Assert.True(preferences.TryClearGrants());
+            await service.DisposeAsync();
+            Assert.False(service.SaveAfterSourceDisabled());
+            // A second shutdown while the guard is still locked must not rearm B.
+            Assert.False(service.SaveForCleanExit());
+        }
+        Assert.True(service.SaveAfterSourceDisabled());
+        Assert.True(service.SaveForCleanExit());
+        Assert.False(preferences.IsEnabled(new string('A', 64)));
+        Assert.False(preferences.IsEnabled(new string('B', 64)));
+        Assert.False(preferences.IsEnabled(dormant));
+
+        var reopened = new RateLimitResetAttemptStore(path, null, clock);
+        Assert.Equal(key, reopened.GetOrCreate("pending", new ResetContext(dormant)));
+        Assert.Equal(expiry, Assert.Single(reopened.RestoreWindows(), window => window.Account != dormant).Expiry);
+        var next = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session, reopened), monitor);
+        await using var restarted = new AutoResetService(monitor, next, preferences, clock);
+        await monitor.RefreshAsync();
+        Assert.False(restarted.Current.Enabled);
+        Assert.Null(restarted.Current.NextAttemptAt);
+        Assert.True(restarted.TrySetEnabled(true, restarted.Current));
+        Assert.True(restarted.Current.Enabled);
+    }
+
+    [Fact]
     public async Task CountOnlyReceiptProtectsDetailsFirstSeenAfterRestart()
     {
         var clock = new ResetTestClock();
@@ -536,6 +587,53 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task DisablingCodexAfterReservingTheRequestKeyCancelsTheWrite(bool duringValidation)
+    {
+        var clock = new ResetTestClock();
+        var path = Path.Combine(_directory, "attempts.json");
+        await using var monitor = new UsageMonitor(new ExpiringCards(clock));
+        await monitor.StartAsync();
+        await using var session = new RecordingSession("reset");
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session,
+            new RateLimitResetAttemptStore(path, null, clock)), monitor);
+        void Disable() => Assert.True(reset.TryDisableSource(() => true));
+        var context = new ResetContext(monitor.AccountKey);
+        if (duringValidation) context = context with { BeforeSend = Disable };
+        else session.BeforeWrite = Disable;
+
+        Assert.Null(await reset.TryUseAsync("first", null, context, CancellationToken.None));
+        Assert.Empty(session.RequestedCredits);
+        Assert.Equal("[]", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task FailedSourceSaveRestoresTheExistingSchedule()
+    {
+        var clock = new ResetTestClock();
+        await using var monitor = new UsageMonitor(new ExpiringCards(clock));
+        await using var session = new RecordingSession("reset");
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session,
+            new RateLimitResetAttemptStore(Path.Combine(_directory, "attempts.json"), null, clock)), monitor);
+        await using var service = new AutoResetService(monitor, reset, null, clock);
+        await monitor.StartAsync();
+        Assert.True(service.TrySetEnabled(true, service.Current));
+        var deadline = clock.Due;
+        Assert.NotNull(deadline);
+        Assert.False(reset.TryDisableSource(() =>
+        {
+            Assert.True(reset.IsBusy);
+            Assert.Null(clock.Due);
+            return false;
+        }));
+        Assert.False(reset.IsBusy);
+        Assert.True(service.Current.Enabled);
+        Assert.Equal(deadline, clock.Due);
+        Assert.Empty(session.RequestedCredits);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task RevocationAfterPersistenceStopsAutomaticSubmission(bool switchAccount)
     {
         var clock = new ResetTestClock();
@@ -787,6 +885,50 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         {
             Directory.Delete(_directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task DisablingCodexBlocksAutomaticWritesWhileSavingTheSource()
+    {
+        var clock = new ResetTestClock();
+        var preferences = new AutoResetPreferenceStore(Path.Combine(_directory, "accounts.txt"));
+        var store = new SourcePreferenceStore(_directory);
+        Assert.True(store.TrySave(SourcePreferences.Legacy));
+        await using var session = new RecordingSession("reset");
+        var monitor = new UsageMonitor(new ExpiringCards(clock));
+        var attempts = new RateLimitResetAttemptStore(Path.Combine(_directory, "attempts.json"), null, clock);
+        var reset = new RateLimitResetUseCase(new CodexRateLimitResetConsumer(session, attempts), monitor);
+        var automatic = new AutoResetService(monitor, reset, preferences, clock);
+        var usage = new StellaTide.Views.UsagePresenter(monitor,
+            new DisplayedLimitPreferenceStore(Path.Combine(_directory, "limit.txt")),
+            new TimeFormatPreferenceStore(Path.Combine(_directory, "time.txt")), _ => { }, _ => { });
+        var manual = new StellaTide.Views.RateLimitResetController(reset, () => default);
+        var activity = new WindowsSessionActivityPlugin(() => throw new InvalidOperationException());
+        var plugins = new StellaTide.Views.Controls.DetailedPluginCatalog(default, _ => { }, _ => { })
+            { SessionActivity = activity };
+        var run = new WindowsCodexRun(usage, plugins, activity, false, manual, automatic, _ => { });
+
+        bool Save(SourcePreferences next)
+        {
+            Assert.True(store.TrySave(next));
+            var persisted = store.Load(false);
+            Assert.False(persisted.Failed);
+            Assert.False(persisted.Preferences.CodexEnabled);
+            // A queued timer callback can fire after the atomic replacement and before Save returns.
+            clock.JumpWithoutFiring(1);
+            clock.FireQueuedCallback();
+            Assert.False(automatic.Current.IsRunning);
+            return true;
+        }
+
+        await using var owner = new WindowsSources((SourcePreferences.Legacy, false), Save, () => run,
+            preferences.TryClearGrants, new AntigravityMonitor(_ => throw new InvalidOperationException()), _ => { });
+        owner.Start();
+        Assert.True(automatic.TrySetEnabled(true, automatic.Current));
+        Assert.NotNull(clock.Due);
+        Assert.True(owner.TryChange(SourcePreferences.Legacy.Enable(QuotaSource.Codex, false)));
+        await owner.CompleteChangeAsync();
+        Assert.Empty(session.RequestedCredits);
     }
 
     private sealed class ExpiringCards(TimeProvider clock) : IUsageProvider

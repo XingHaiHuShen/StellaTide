@@ -6,6 +6,9 @@ namespace StellaTide.Infrastructure.Settings;
 // Only opt-in fingerprints are persisted. An unknown or unreadable account defaults to off.
 internal sealed class AutoResetPreferenceStore(string? path = null) : IAutoResetPreferenceStore
 {
+    // Source changes and the current worker may use separate store instances.
+    // A pending read-modify-write must not restore accounts after a clear.
+    private static readonly Lock WriteGate = new();
     private readonly string _path = Path.GetFullPath(
         path ?? Path.Combine(AppPaths.LocalDataDirectory, "auto-reset-accounts.txt"));
 
@@ -31,18 +34,25 @@ internal sealed class AutoResetPreferenceStore(string? path = null) : IAutoReset
         {
             return false;
         }
+        lock (WriteGate) return TryWrite(accountKey, enabled);
+    }
 
+    internal bool TryClearGrants()
+    {
+        lock (WriteGate) return TryWrite(null, false);
+    }
+
+    private bool TryWrite(string? accountKey, bool enabled)
+    {
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var accounts = Load();
-            if (enabled)
+            // Replace the whole list, including accounts never seen in this run.
+            var accounts = accountKey is null ? [] : Load();
+            if (accountKey is not null)
             {
-                accounts.Add(accountKey);
-            }
-            else
-            {
-                accounts.Remove(accountKey);
+                if (enabled) accounts.Add(accountKey);
+                else accounts.Remove(accountKey);
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -58,7 +68,7 @@ internal sealed class AutoResetPreferenceStore(string? path = null) : IAutoReset
             }
             File.Move(temporary, _path, overwrite: true);
             // A prior failed disarm must not be cleared until the old grant is gone.
-            if (!enabled && File.Exists(BlockPath(accountKey)))
+            if (accountKey is not null && !enabled && File.Exists(BlockPath(accountKey)))
             {
                 File.Delete(BlockPath(accountKey));
             }
@@ -66,7 +76,7 @@ internal sealed class AutoResetPreferenceStore(string? path = null) : IAutoReset
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (!enabled)
+            if (accountKey is not null && !enabled)
             {
                 // A read lock can prevent replacing the preference file while
                 // its directory is still writable. Veto this account alone.
