@@ -267,6 +267,13 @@ keeps the Windows `/releases/latest` contract intact and avoids rebuilding
 a different binary for testers. Actions artifacts alone expire and require
 a GitHub sign-in.
 
+The last preview, 0.6.2, connects existing installations to the stable Mac
+channel starting at 2.0.0. Earlier updaters require both a 0.x tag and a
+prerelease, so publishing a stable version alone would strand them. Keep the
+0.6.2 asset available. The transition verifies the exact filename and ZIP
+root for the target version. It preserves the existing bundle identifier,
+preferences and keychain service. Users confirm each installation separately.
+
 Default to anonymous checks. Personal checks use the same verification rules
 as Windows on each release page. The ad hoc preview has no provisioned
 keychain access group. Use the current user's local file-based keychain with

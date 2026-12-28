@@ -7,8 +7,8 @@ namespace StellaTide.Mac.Tests;
 
 public sealed class UpdatePanelTests
 {
-    private static readonly UpdateRelease Offer = new(new(0, 3, 1), "• First change\n• Second change",
-        30_000_000, new string('a', 64), new Uri("https://example.invalid/preview.zip"))
+    private static readonly UpdateRelease Offer = new(new(2, 0, 1), "• First change\n• Second change",
+        30_000_000, new string('a', 64), new Uri("https://example.invalid/mac.zip"))
     {
         ChineseNotes = "• 第一项改进\n• 第二项改进"
     };
@@ -101,6 +101,9 @@ public sealed class UpdatePanelTests
             var settings = Build(update, startup: false);
             var appVersion = typeof(MenuApplication).Assembly.GetName().Version!.ToString(3);
             Assert.Contains(settings.Parts.OfType<Caption>(), c => c.Value == $"{title} · {appVersion}");
+            var label = language == "zh-CN" ? "新版" : "Version";
+            Assert.Contains(settings.Parts.OfType<Caption>(), c =>
+                c.Value.StartsWith($"{label} {Offer.Version} ·", StringComparison.Ordinal));
             Assert.Equal(check, Button(settings, Command.CheckUpdates).Name);
             Assert.True(Button(settings, Command.CheckUpdates).Enabled);
             Assert.False(Button(settings, Command.CheckOnLaunch).Checked);

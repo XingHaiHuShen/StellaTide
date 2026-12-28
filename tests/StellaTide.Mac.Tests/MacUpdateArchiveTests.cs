@@ -7,7 +7,7 @@ namespace StellaTide.Mac.Tests;
 
 public sealed class MacUpdateArchiveTests : IDisposable
 {
-    private const string Kit = "StellaTide-Mac-Preview/";
+    private const string Kit = "StellaTide-Mac/";
     private const string App = Kit + "StellaTide.app/";
     private const string Binary = "Contents/MacOS/StellaTide";
     private const string Icon = "Contents/Resources/StellaTide.icns";
@@ -17,7 +17,7 @@ public sealed class MacUpdateArchiveTests : IDisposable
         App + "Contents/Resources/", App + "Contents/_CodeSignature/"];
     private static readonly string[] Documents =
         ["README.md", "README.zh-CN.md", "LICENSE", "DOTNET-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"];
-    private static readonly Version Version = new(0, 2, 0);
+    private static readonly Version Version = new(2, 0, 0);
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("StellaTide.MacArchive.");
     private string Zip => Path.Combine(_folder.FullName, MacGitHubUpdates.Package(Version));
     private string Destination => Path.Combine(_folder.FullName, "StellaTide.app");
@@ -42,7 +42,7 @@ public sealed class MacUpdateArchiveTests : IDisposable
         }
         var bytes = File.ReadAllBytes(Zip);
         return new(Version, "", bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)),
-            new Uri("https://example.invalid/preview.zip"));
+            new Uri("https://example.invalid/mac.zip"));
     }
 
     private void Reject(UpdateRelease release)
@@ -50,6 +50,37 @@ public sealed class MacUpdateArchiveTests : IDisposable
         Assert.Throws<InvalidDataException>(() => MacUpdateArchive.VerifyDownload(Zip, release, default));
         Assert.Throws<InvalidDataException>(() => MacUpdateArchive.Extract(Zip, release, Destination, default));
         Assert.False(Path.Exists(Destination));
+    }
+
+    [Theory]
+    [InlineData(0, "StellaTide-Mac-Preview/", true)]
+    [InlineData(0, "StellaTide-Mac/", false)]
+    [InlineData(2, "StellaTide-Mac-Preview/", false)]
+    [InlineData(2, "StellaTide-Mac/", true)]
+    public void MigrationRequiresTheExactRootForTheTargetChannel(int major, string root, bool accepted)
+    {
+        var version = major == 0 ? new Version(0, 6, 2) : Version;
+        var path = Path.Combine(_folder.FullName, MacGitHubUpdates.Package(version));
+        using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            foreach (var file in Required)
+                Add(archive, root + "StellaTide.app/" + file, file == Binary ? 0x81ed : 0x81a4);
+        }
+        var bytes = File.ReadAllBytes(path);
+        var release = new UpdateRelease(version, "", bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            new Uri("https://example.invalid/mac.zip"));
+        if (accepted)
+        {
+            MacUpdateArchive.VerifyDownload(path, release, default);
+            MacUpdateArchive.Extract(path, release, Destination, default);
+            Assert.True(File.Exists(Path.Combine(Destination, Binary)));
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => MacUpdateArchive.VerifyDownload(path, release, default));
+            Assert.Throws<InvalidDataException>(() => MacUpdateArchive.Extract(path, release, Destination, default));
+            Assert.False(Path.Exists(Destination));
+        }
     }
 
     [Theory]
@@ -111,7 +142,7 @@ public sealed class MacUpdateArchiveTests : IDisposable
         Reject(release with { Size = release.Size + 1 });
         Reject(release with { Size = 256L * 1024 * 1024 + 1 });
         Reject(release with { Sha256 = "invalid" });
-        Reject(release with { Version = new Version(0, 2, 1) });
+        Reject(release with { Version = new Version(2, 0, 1) });
         MacUpdateArchive.VerifyDownload(Zip, release, default);
         var replaced = File.ReadAllBytes(Zip);
         replaced[10] ^= 1;

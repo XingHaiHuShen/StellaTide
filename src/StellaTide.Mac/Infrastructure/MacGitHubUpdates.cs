@@ -57,13 +57,13 @@ internal sealed class MacGitHubUpdates : IDisposable
                 request.Headers.Authorization = authorization;
                 using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                     .ConfigureAwait(false);
-                // Each page must prove personal access, including pages without a Mac preview.
+                // Each page must prove personal access, including pages without a Mac release.
                 var quota = GitHubReleaseAccess.ValidateResponse(response, authorization is not null, MaximumPageBytes);
                 using var json = await ReadPageAsync(response, buffer, timeout.Token).ConfigureAwait(false);
                 foreach (var item in json.RootElement.EnumerateArray())
                 {
-                    if (PreviewVersion(item) is not { } version) continue;
-                    if (version == latest) throw new InvalidDataException("Ambiguous Mac preview.");
+                    if (ReleaseVersion(item) is not { } version) continue;
+                    if (version == latest) throw new InvalidDataException("Ambiguous Mac release.");
                     if (latest is null || version > latest)
                     {
                         latest = version;
@@ -73,7 +73,7 @@ internal sealed class MacGitHubUpdates : IDisposable
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!HasNextPage(response.Headers, page + 1))
                 {
-                    // Validate only the newest preview, even if an old asset was removed.
+                    // Validate only the newest release, even if an old asset was removed.
                     return new MacUpdateQuery(latest is null ? null : ParseRelease(selected, latest), quota);
                 }
             }
@@ -138,33 +138,35 @@ internal sealed class MacGitHubUpdates : IDisposable
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    // Preview clients must not silently cross into a future stable channel.
-    private static bool IsPreviewVersion(Version version) => version is { Major: 0, Build: >= 0, Revision: -1 };
+    // 0.6.2 is the last preview. Earlier clients can only discover that channel.
+    // The first stable Mac version is 2.0.0 and uses its own exact ZIP layout.
+    private static bool IsSupported(Version version) => version is { Major: 0 or >= 2, Build: >= 0, Revision: -1 };
 
-    private static Version? PreviewVersion(JsonElement item)
+    private static Version? ReleaseVersion(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid GitHub release.");
         if (Text(item, "tag_name") is not { } tag || !tag.StartsWith(TagPrefix, StringComparison.Ordinal) ||
             !Version.TryParse(tag.AsSpan(TagPrefix.Length), out var version) ||
-            !IsPreviewVersion(version) || tag != $"{TagPrefix}{version}")
+            !IsSupported(version) || tag != $"{TagPrefix}{version}")
             return null;
         if (!item.TryGetProperty("draft", out var draft) ||
             !item.TryGetProperty("prerelease", out var preview) ||
             draft.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
             preview.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new InvalidDataException("Invalid Mac release status.");
-        return !draft.GetBoolean() && preview.GetBoolean() ? version : null;
+        return !draft.GetBoolean() && preview.GetBoolean() == (version.Major == 0) ? version : null;
     }
 
-    internal static string Package(Version version) => $"StellaTide-Mac-Preview-{version}-arm64.zip";
+    internal static string Folder(Version version) => version.Major == 0 ? "StellaTide-Mac-Preview" : "StellaTide-Mac";
+    internal static string Package(Version version) => $"{Folder(version)}-{version}-arm64.zip";
     private static string PackageUrl(Version version) => $"{Releases}/download/{TagPrefix}{version}/{Package(version)}";
 
     private static UpdateRelease ParseRelease(JsonElement item, Version version)
     {
         if (Text(item, "html_url") != $"{Releases}/tag/{TagPrefix}{version}" ||
             !item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Invalid Mac preview.");
+            throw new InvalidDataException("Invalid Mac release.");
 
         var name = Package(version);
         var url = PackageUrl(version);
@@ -177,7 +179,7 @@ internal sealed class MacGitHubUpdates : IDisposable
                 !size.TryGetInt64(out var length) || length is <= 0 or > UpdatePackageDownloader.MaximumPackageBytes ||
                 Text(asset, "digest") is not { Length: 71 } digest ||
                 !digest.StartsWith("sha256:", StringComparison.Ordinal) || !digest[7..].All(char.IsAsciiHexDigit))
-                throw new InvalidDataException("Invalid Mac preview package.");
+                throw new InvalidDataException("Invalid Mac release package.");
 
             var notes = GitHubReleaseNotes.Parse(Text(item, "body") ?? string.Empty);
             result = new UpdateRelease(version, notes.English, length, digest[7..].ToLowerInvariant(), new Uri(url))
@@ -185,14 +187,14 @@ internal sealed class MacGitHubUpdates : IDisposable
                 ChineseNotes = notes.Chinese
             };
         }
-        return result ?? throw new InvalidDataException("Missing Mac preview package.");
+        return result ?? throw new InvalidDataException("Missing Mac release package.");
     }
 
     internal static void ValidateSource(UpdateRelease release)
     {
-        if (!IsPreviewVersion(release.Version) ||
+        if (!IsSupported(release.Version) ||
             release.DownloadUri.OriginalString != PackageUrl(release.Version))
-            throw new InvalidDataException("The update does not belong to this Mac preview.");
+            throw new InvalidDataException("The update does not belong to this Mac release channel.");
     }
 
     internal Task DownloadAsync(UpdateRelease release, string destination, IProgress<long>? progress,
