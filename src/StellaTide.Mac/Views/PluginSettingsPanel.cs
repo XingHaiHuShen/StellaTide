@@ -28,8 +28,7 @@ internal static class PluginSettingsPanel
         return parts;
     }
 
-    internal static PanelLayout Build(PluginCatalog catalog, bool handingOff, MacActivityState? activity = null,
-        SourcePanelState? sources = null)
+    internal static PanelLayout Build(PluginCatalog catalog, bool handingOff, SourcePanelState? sources = null)
     {
         var saved = sources?.Preferences ?? SourcePreferences.Legacy;
         bool locked = handingOff || sources?.Busy == true;
@@ -42,43 +41,41 @@ internal static class PluginSettingsPanel
         int y = 146;
         foreach (var option in catalog.Options)
         {
-            bool codexOnly = option.Id != PluginOption.Overview.Id;
-            if (codexOnly && !saved.CodexEnabled) continue;
+            if (saved.HasAny ? !PluginOption.IsAvailable(option.Id, saved) : !option.IsShared) continue;
             var name = Localize(option.TitleResourceKey);
-            if (codexOnly && saved.BothEnabled) name += " · Codex";
+            if (saved.BothEnabled && option == PluginOption.CreditsAndLimits) name += " · Codex";
             parts.Add(new PluginSwitch(new(18, y, 316, 26), option.Id, name,
                 catalog.Selection.IsEnabled(option.Id), !locked && saved.HasAny));
             y += 30;
         }
-        if (saved.CodexEnabled && catalog.SessionActivity is { } monitoring)
+
+        void Hint(string text, int height = 38)
         {
-            parts.Add(new Rule(new(18, y + 4, 316, 1)));
-            ActivitySetupPanel.AddEntry(parts, y + 12, activity ?? new(monitoring.Enabled), locked);
-            parts.Add(new Rule(new(18, y + 50, 316, 1)));
-            y += 60;
+            parts.Add(new Caption(new(18, y, 316, height), text, LabelStyle.Hint));
+            y += height + 6;
         }
-        if (!saved.CodexEnabled)
+        if (!saved.HasAny)
         {
-            parts.Add(new Caption(new(18, y, 316, 54), saved.AntigravityEnabled
-                ? Text("Antigravity 仅提供额度概览。关闭概览后，菜单栏仍显示常显额度。",
-                    "Antigravity provides quota only. Hiding Overview keeps the menu bar reading.")
-                : Text("选择数据来源后即可设置首页模块。", "Choose a data source to customize the home panel."),
-                LabelStyle.Hint));
-            return new(y + 64, parts);
+            Hint(Text("选择数据来源后即可设置首页模块。", "Choose a data source to customize the home panel."));
+            return new(y + 8, parts);
         }
-        parts.Add(new Caption(new(18, y, 316, 48),
-            Text("概览显示额度和重置时间。关闭后，菜单栏额度、错误提示和会话仍会显示。",
-                "Overview shows quota and reset times. Menu bar quota, errors and sessions stay visible."),
-            LabelStyle.Hint));
-        parts.Add(new Caption(new(18, y + 52, 316, 48),
-            Text("额度与限制显示余额、消费限制、重置次数和模型专属限制。没有相关数据时自动隐藏。",
-                "Credits & Limits shows balances, spending limits, resets and model limits when available."),
-            LabelStyle.Hint));
-        parts.Add(new Caption(new(18, y + 104, 316, 82),
-            Text("Token 活动显示近 28 天用量和账号汇总。缺少记录的日期用本机日志补齐，可能包含共用 Codex 目录的其他账号。关闭后停止统计。",
-                "Token activity shows 28 days and account totals. Local logs fill missing days and may include other accounts using the same Codex folder. Turn off to stop tracking."),
-            LabelStyle.Hint));
-        return new(y + 198, parts);
+        Hint(Text("概览显示额度和重置时间。关闭后，菜单栏额度和错误提示仍会显示。",
+            "Overview shows quota and reset times. Menu bar quota and errors stay visible."));
+        if (saved.CodexEnabled)
+        {
+            Hint(Text("额度与限制显示余额、消费限制、重置次数和模型专属限制。没有相关数据时自动隐藏。",
+                "Credits & Limits shows balances, spending limits, resets and model limits when available."));
+            Hint(Text("Codex 的 Token 活动显示近 28 天用量和账号汇总。缺少记录的日期用本机日志补齐。",
+                "Codex token activity shows 28 days and account totals. Local logs fill missing days."));
+        }
+        if (saved.AntigravityEnabled)
+            Hint(Text("Antigravity 的 Token 活动显示本机近 28 天用量、单日峰值和活跃天数。",
+                "Antigravity token activity shows 28 days of local usage, daily peak and active days."));
+        Hint(Text("用量分析默认关闭。开启后分来源显示缓存命中率和输入输出，可核价时估算 API 等值费用。",
+            "Usage analysis (off by default) shows cache hits, tokens and available API cost estimates."));
+        Hint(Text("同时关闭 Token 活动和用量分析可停止用量统计。",
+            "Turn off token activity and analysis to stop tracking."), 20);
+        return new(y + 8, parts);
     }
 
     internal static PanelLayout Usage(MacResetState state, bool handingOff,

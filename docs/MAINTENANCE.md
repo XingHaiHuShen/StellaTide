@@ -14,8 +14,9 @@ See [decisions](DECISIONS.md) before removing a safeguard.
 | `Usage unavailable` | Run `codex --version` and confirm the CLI is signed in. Check `STELLATIDE_CODEX_PATH` if set. | [Test the local app-server](#read-only-diagnostics) with the same CLI. |
 | `Update failed · last reading` | Compare the last successful time with the latest log entry. | Check connectivity and the child process's proxy settings, then select **Refresh**. |
 | A reset time passed but the percentage did not change | Check whether Codex has returned a new reset deadline. | Allow the [deadline checks](#usage-refresh) to run. **Refresh** requests a reading without spending a reset. |
-| Today's bar is missing or looks low | Check **Settings → Plugins → Modules**. On Windows, hover for the source. On Mac, select a day for the count. | Refresh account history. For local counts, verify the Codex home and let the [incremental scan](#token-history-and-cache) finish. |
-| No running dot | Check the session monitoring switch under Plugins, hook status, trust and the Codex home used by each client. | Follow the [Windows hook checks](ACTIVITY_DOTS.md#troubleshooting) or open [Session activity on Mac](../src/StellaTide.Mac/README.md#session-activity). A successful quota read says nothing about hook delivery. |
+| Today's bar is missing or looks low | Check **Settings → Plugins → Modules → Token Activity** and the selected source. On Windows, hover over the bar. On Mac, select the day. | Check Codex account history and local logs, or the Antigravity desktop app logs. Allow the [incremental scan](#token-history-and-cache) to finish. |
+| Usage analysis differs from the chart or a cost is missing | Compare the same source and local dates. Analysis always uses local logs. The Codex chart prefers account totals. | Check for partial data and [pricing coverage](#checking-usage-analysis). An unpriced record can still contribute tokens. |
+| No running dot | Check session monitoring in Run → Integration on Windows or Settings → Session Monitoring on Mac, hook status, trust and the Codex home used by each client. | Follow the [Windows hook checks](ACTIVITY_DOTS.md#troubleshooting) or open [Session activity on Mac](../src/StellaTide.Mac/README.md#session-activity). A successful quota read says nothing about hook delivery. |
 | A green or red dot remains | On Windows, hover over the panel dot. On Mac, click the menu bar item and find the session in the list. | Open the latest reply in the corresponding client and check whether Codex supplied a read receipt. For Claudian on Windows, also check [Bridge status](https://github.com/XingHaiHuShen/StellaTide-Bridge#troubleshooting). |
 | Update check fails | Check the channel and retry time on [Windows](USAGE.md#update-channel) or [Mac](../src/StellaTide.Mac/README.md#update-channel). | Distinguish a quota limit from an unreadable or rejected token. A download failure is a separate stage. |
 
@@ -136,7 +137,7 @@ The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
 It also checks the [menu image](../tests/StellaTide.Mac.Tests/MenuActivityIconTests.cs),
-all three home module switches, both monitoring entries, the General pickers,
+all four home module switches, monitoring from Settings and the session list, the General pickers,
 native checkbox actions, [short and scrolling layouts](../tests/StellaTide.Mac.Tests/NativeViewportChecks.cs),
 [credit navigation, reset buttons and confirmation defaults](../tests/StellaTide.Mac.Tests/NativeCreditsChecks.cs),
 [bilingual token chart](../tests/StellaTide.Mac.Tests/NativeTokenPanelChecks.cs),
@@ -158,8 +159,9 @@ synthetic CLI with startup update checks disabled. It checks both languages
 with `--check-localization`, starts a second ordinary copy and exercises
 acceptance by current and previous installers, rejection before and after
 readiness and timeout. Only normal or accepted launches may
-query quota and token history. These use separate CLI processes. With the
-Token Activity switch off, expect quota alone. The same script invokes all five hook events with a disposable
+query Codex quota and account history. These use separate CLI processes.
+With Token Activity off, expect only the quota CLI. Local analysis needs
+no account history request. The same script invokes all five hook events with a disposable
 home. Check that only four metadata fields cross the socket, a permission
 request produces no output and hook mode opens no CLI. With all five hooks
 trusted in the synthetic CLI, wait for the idle trust client to exit before
@@ -221,17 +223,20 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   update acceptance and rollback. Only one instance may write, even with
   session monitoring off. Check [automatic cases](../tests/StellaTide.Mac.Tests/MacAutomaticResetTests.cs)
   and [private files](../tests/StellaTide.Mac.Tests/MacResetFilesTests.cs) on macOS.
-- Check **Token Activity** with session monitoring off. Preview and pin a day,
+- Check **Token Activity** on both tabs with session monitoring off. Preview and pin a day,
   drag beyond each end, use the arrow keys and date menu, then switch to
   **Summary** and back. Verify a weekly countdown leaves focus in place.
   Check both languages, appearances, VoiceOver, an explicit zero and a missing
-  day. Test a full list with one or two quota bars, then turn the module off
-  and relaunch. Verify paging, quota and sessions continue without token reads.
+  day. Test a full list with one or two quota bars. Change each tab's
+  [analysis range](../tests/StellaTide.Mac.Tests/UsageAnalysisPanelTests.cs)
+  and verify the other tab's day, summary and range stay put. Turn off both
+  token modules and relaunch. Verify paging, quota and sessions continue
+  without token reads.
 - Refresh offline and reconnect. Verify the warning and last success time,
   wake refresh, reset timing and idle impact with the popover closed.
   Quit during a read and check that the spawned CLI exits.
 - Use a disposable Codex profile for [session setup](../src/StellaTide.Mac/README.md#session-activity).
-  Follow both the main settings and Plugins entries to the same page.
+  Open the same page from Settings and **Manage monitoring** in the session list.
   Check Back returns to the opening page. Verify default off, cancel a
   preview and compare the unchanged file.
   Confirm installation, then check that monitoring waits for the fifth
@@ -347,7 +352,8 @@ CLI output out of fixtures, screenshots and reports.
    enabled, damaged settings and upgrade from Codex only. Check that
    unfinished setup survives a theme change and update. With Antigravity
    alone, opening settings and waking the computer must start no Codex
-   queries, reset scheduler, Token Activity worker or session listener.
+   queries, reset scheduler, Codex token worker or session listener.
+   Antigravity's local token scan follows its own [module settings](#token-history-and-cache).
 2. Switch tabs, refresh, open settings and return. Verify the pin is stable
    until explicitly changed. Test pointer and keyboard pins, a failed save,
    reopening the panel, restart, icon only on Mac and scrolling on short
@@ -357,7 +363,7 @@ CLI output out of fixtures, screenshots and reports.
    timeout, sign-out and recovery. Verify one query on activation, merged
    refreshes, a five-minute interval while pinned, an early reset and
    backoff. Sleep through a refresh deadline, then wake with Antigravity
-   unpinned and hidden. Expect no extra read until the tab opens.
+   unpinned and hidden. Expect no extra quota read until the tab opens.
    Check child process exit when disabling or switching paths.
 4. Cancel a Codex disable, then confirm one during a simulated reset.
    Check that no new write is sent, pending guards remain, and every
@@ -444,27 +450,101 @@ so the Windows startup entry points to the right path.
 
 ## Token history and cache
 
-[`TokenActivityMonitor`](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
-coordinates local and account reads while **Token Activity** is enabled.
-Hiding the panel keeps collection active. Disabling the plugin stops both
-workers. Windows keeps a disk cache. Mac keeps its index in memory until quit.
+Each enabled source has one [token monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
+while either token module is on. Test all four combinations under
+**Settings → Plugins → Modules** with synthetic logs and a disposable profile.
+Both switches apply to every enabled source. Test upgrades from both chart
+settings. Preserve that choice for both sources, including Antigravity.
+Analysis defaults off.
+
+| Token Activity | Usage analysis | Expected work per enabled source |
+| --- | --- | --- |
+| On (default) | Off | Read local totals without keeping the extra breakdown or estimating costs. Only the Codex chart queries account history and uses the Windows totals cache. |
+| Off | On | Read local details only. Verify no account history request and no disk cache access. |
+| On | On | Share one incremental scan. When enabling analysis, retain valid chart totals while details rebuild in batches. |
+| Off | Off | Stop token scans and account history queries. Quota and session monitoring remain independent. |
+
+Toggle analysis during a local scan with the Codex chart enabled. Check that
+the scan is cancelled and restarted with the new flags, the account history
+is not requested again and a confirmed account zero stays visible.
+Switch modules rapidly during a read, then disable one source. Reject late
+readings, clear disabled details and leave the other source running. Hiding
+the panel keeps enabled scans active. Local checks run about every five
+seconds and on refresh. Only the Windows Codex chart persists a token cache.
+
+### Codex history
 
 | Source | When it runs | What survives a failed read |
 | --- | --- | --- |
-| Account | Plugin startup, a change of local date including after sleep, manual refresh and a confirmed account change. Each request has an eight-second timeout and closes its own app-server session. | The last successful snapshot for the same account. A switch clears it immediately. |
-| Local | About every five seconds and on refresh. The reader scans `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`). | Inaccessible files can leave gaps. A large backlog can take several passes. |
+| Account | Chart startup, a change of local date including after sleep, manual refresh and a confirmed account change. Each request has an eight-second timeout and closes its own app-server session. | The last successful snapshot for the same account. A switch clears it immediately. |
+| Local | Either token module scans `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`). | Inaccessible files can leave gaps. A large backlog can take several passes. |
 
 On Mac, local counts start independently of session hooks. An account read
 starts after quota success. Manual refresh checks quota first. A quota reply
 without an account ID starts a new history read even on routine refresh.
 An explicit sign-out or conflicting history ID drops account totals.
 
-For each of the last 28 local calendar dates, an account entry wins even when it
+For each of the chart's 28 local calendar dates, an account entry wins even when it
 is zero. Only dates missing from the account use local counts. The two sources
 are never added for the same date. The account summary uses account data alone.
 Local counts are independent of the signed-in account.
 
+For [Codex analysis](../tests/StellaTide.Core.Tests/CodexUsageAnalysisIndexTests.cs),
+pair a `token_usage_record` with a delayed `token_count` snapshot across midnight.
+Count the current thread's response once on its local day. Exercise legacy snapshots, inherited
+prefixes, replayed records, missing counters and a model change within a log.
+Account overrides must leave local analysis unchanged.
+
+### Antigravity desktop history
+
+Use the [synthetic transcript fixtures](../tests/StellaTide.Core.Tests/AntigravityTranscriptReaderTests.cs)
+and [desktop app layout](USAGE.md#token-activity). Verify that CLI and IDE
+folders, tools, checkpoints and unfinished responses contribute nothing.
+Simulate an `agy` path change or sign-out, then hide Overview. Keep local history independent
+of quota. The [reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
+visits up to 128 conversations per pass with a 128 MiB budget and a 16 MiB
+per-file limit. Check a split line, an old log that grows without a timestamp
+change, a replacement and a missing file. Run the native file checks on
+[Windows](../tests/StellaTide.Tests/WindowsAntigravityTranscriptTests.cs)
+and [Mac](../tests/StellaTide.Mac.Tests/MacAntigravityTranscriptTests.cs).
+
+Use the [index cases](../tests/StellaTide.Core.Tests/AntigravityTranscriptIndexTests.cs)
+to check both modules against the same 28 local dates.
+
+- With 120 ordinary input tokens, 300 cached reads and 80 output tokens,
+  expect 500 known tokens. Report 200 writes in `cache_write_tokens`,
+  `cache_creation_input_tokens` or both. Expect 620 input and 700 total
+  in all three cases. Missing writes stay unknown. Thinking is part of output.
+- Within one transcript, retain a repeated step at a different timestamp
+  and flag partial analysis. Suppress conflicting versions at the same
+  step and timestamp. Count identical copies across forks once.
+- Check total, daily peak and days with positive usage over the visible
+  window. Never label them as account lifetime statistics.
+
+### Checking usage analysis
+
+On [Windows](../tests/StellaTide.Tests/SourceHomeChecks.cs) and
+[Mac](../tests/StellaTide.Mac.Tests/UsageAnalysisPanelTests.cs), switch
+between Today, 7 days and 28 days in both languages. Keep each source's
+range and chart selection independent. Check a narrow screen and a date
+change. A dated gap affects only ranges containing it. An undated gap
+can affect every range.
+
+Verify [weighted cache hits](../tests/StellaTide.Core.Tests/UsageAnalysisTests.cs)
+by dividing total reads by total input. Missing or zero input gives **—**.
+Mix priced and unpriced samples. Both estimates cover only priced Codex
+requests or Antigravity records, while verified tokens still contribute.
+Test an unknown routing alias, missing versus zero writes and negative savings.
+Check both sides of the [Codex](../tests/StellaTide.Core.Tests/CodexApiRatesTests.cs)
+and [Gemini](../tests/StellaTide.Core.Tests/AntigravityApiRatesTests.cs)
+long-input thresholds. When updating [Codex](../src/StellaTide.Core/Domain/CodexApiRates.cs)
+or [Antigravity](../src/StellaTide.Core/Domain/AntigravityApiRates.cs) rates,
+verify the linked public prices, exact model IDs and effective dates.
+Update the synthetic expectations and both languages of each platform guide.
+
 ### Rebuilding local counts
+
+The following checks apply to the Codex chart.
 
 [`LocalTokenIndex`](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenIndex.cs)
 counts an increment when the change in cumulative tokens matches the last reported
@@ -567,8 +647,8 @@ negative coordinates, then back. Check its height, focus and scroll position.
 On a short work area, scroll Compact to the second limit and reset time
 with and without visible scroll bars. Confirm the full height returns on
 the larger display.
-Use **Plugins → Integration → Manage** and **Run → Integration** to reach
-the same session switch. Expand hook details during a delayed start. Check
+Open **Run → Integration** and verify the session controls are available
+only there. Expand hook details during a delayed start. Check
 the transition, failure and retry, including a locked preference file.
 Disable and re-enable with an unread result. Keep the commands, check that
 the listener stops, and verify trust before resuming log recovery.

@@ -13,6 +13,7 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
 {
     private readonly DispatcherTimer _countdown = new(DispatcherPriority.Background);
     private readonly ContentControl[] _meters;
+    private (TokenActivitySummary? Activity, string? Language) _displayedChart;
     private bool _manualDisclosure;
 
     public AntigravityUsageView()
@@ -57,8 +58,11 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
     }
 
     internal void ShowReading(
-        AntigravityReading reading, SourcePreferences preferences, TimeFormatPreference timeFormat, bool showOverview)
+        AntigravityReading reading, SourcePreferences preferences, TimeFormatPreference timeFormat, bool showOverview,
+        TokenModules modules = default, TokenReadings tokens = default)
     {
+        if (!preferences.AntigravityEnabled) modules = default;
+        var showingTokens = ShowTokens(modules, tokens.For(QuotaSource.Antigravity));
         var quota = showOverview && preferences.AntigravityEnabled && reading.Error is null ? reading.Quota : null;
         var gemini = quota is { Gemini.Count: > 0 };
         var thirdParty = quota is { ThirdParty.Count: > 0 };
@@ -78,7 +82,8 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
         var waiting = showOverview && reading.Refreshing && quota is not { HasBuckets: true };
         var message = waiting ? Strings.Get("SourceHome_Refresh") :
             reading.Error is { } error ? AntigravityDisplay.Problem(error) :
-            !showOverview ? Strings.Get("SourceHome_OverviewOff") :
+            !showOverview && showingTokens ? null :
+            !showOverview ? Strings.Get(modules.Activity ? "DetailPlugins_NoData" : "SourceHome_OverviewOff") :
             quota is not { HasBuckets: true } ? Strings.Get("SourceHome_Empty") :
             preferences.Pinned == QuotaSource.Antigravity && AntigravityDisplay.Selected(reading, preferences) is null
                 ? Strings.Get("SourceHome_SelectAnother") : null;
@@ -94,6 +99,43 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
             var pinned = preferences.Pinned == QuotaSource.Antigravity && preferences.Group == group &&
                 preferences.Window == WindowFor(period);
             host.Content = bucket is null ? null : new Meter(group, bucket, pinned, timeFormat, now);
+        }
+    }
+
+    private bool ShowTokens(TokenModules modules, TokenReadings tokens)
+    {
+        // Quota refreshes must not replace the bars or dismiss a hovered day's tooltip.
+        var activity = modules.Activity ? tokens.Activity : null;
+        var language = Strings.Current.Culture.Name;
+        if (_displayedChart != (activity, language))
+        {
+            if (activity is null) Clear(ActivityHost);
+            else
+            {
+                if (ActivityHost.Child is not DetailedTokenActivitySection chart)
+                    ActivityHost.Child = chart = new DetailedTokenActivitySection();
+                chart.DataContext = new TokenActivityViewModel(activity);
+            }
+            _displayedChart = (activity, language);
+        }
+
+        if (modules.Analysis)
+        {
+            if (AnalysisHost.Child is not DetailedUsageAnalysisSection section)
+                AnalysisHost.Child = section = new DetailedUsageAnalysisSection(QuotaSource.Antigravity);
+            section.ShowReading(tokens.Analysis);
+        }
+        else Clear(AnalysisHost);
+
+        var showingTokens = activity is not null || modules.Analysis;
+        QuotaCard.Margin = showingTokens ? new Thickness(0, 0, 0, 10) : default;
+        return showingTokens;
+
+        static void Clear(Decorator host)
+        {
+            if (host.Child is not FrameworkElement section) return;
+            section.DataContext = null;
+            host.Child = null;
         }
     }
 

@@ -68,11 +68,13 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
                 toggle => Assert.Equal((PluginOption.CreditsAndLimits.Id, language == "zh-CN" ? "额度与限制" : "CREDITS & LIMITS", true, true),
                     (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)),
                 toggle => Assert.Equal((PluginOption.TokenActivity.Id, language == "zh-CN" ? "TOKEN 活动" : "TOKEN ACTIVITY", true, true),
+                    (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)),
+                toggle => Assert.Equal((PluginOption.UsageAnalysis.Id, language == "zh-CN" ? "用量分析" : "Usage analysis", false, true),
                     (toggle.Id, toggle.Name, toggle.Checked, toggle.Enabled)));
             _plugins.SetEnabled(PluginOption.Overview.Id, false);
             var changed = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: false);
             Assert.True(changed.CanUpdateInPlace(layout));
-            Assert.Equal([false, true, true], changed.Parts.OfType<PluginSwitch>().Select(toggle => toggle.Checked));
+            Assert.Equal([false, true, true, false], changed.Parts.OfType<PluginSwitch>().Select(toggle => toggle.Checked));
             var locked = PluginSettingsPanel.Build(_plugins.Catalog, handingOff: true);
             Assert.All(locked.Parts.OfType<PluginSwitch>(), toggle => Assert.False(toggle.Enabled));
             Assert.False(locked.CanUpdateInPlace(changed));
@@ -95,20 +97,27 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task BothActivityEntriesManageOneListenerOutsideTheModuleMask(bool enabled)
+    public async Task MonitoringIsManagedFromSettingsAndSessionsOutsideTheModuleMask(bool enabled)
     {
         var monitor = new MacActivityController(_ => throw new InvalidOperationException("Unexpected setup check"));
         await using var plugins = new MacPanelPlugins(7, _ => Assert.Fail(), _ => Assert.Fail(), monitor);
         var state = new MacActivityState(enabled);
         var reading = Read(Week);
         var settings = PanelLayout.Build(Home(reading, MenuMode.Weekly), reading, true, null, false, activity: state);
-        var page = PluginSettingsPanel.Build(plugins.Catalog, false, state);
+        var page = PluginSettingsPanel.Build(plugins.Catalog, false);
         CheckBounds(page);
-        Assert.Equal(Button(settings, Command.ActivitySettings).Name, Button(page, Command.ActivitySettings).Name);
-        Assert.True(Button(page, Command.ActivitySettings).Enabled);
-        Assert.False(Button(PluginSettingsPanel.Build(plugins.Catalog, true, state), Command.ActivitySettings).Enabled);
+        Assert.DoesNotContain(page.Parts, part => part is Control { Action: Command.ActivitySettings });
+        Assert.DoesNotContain(page.Parts.OfType<Caption>(), c => c.Value == MacText.Localize("Settings_SessionActivity"));
+        var entry = Button(settings, Command.ActivitySettings);
+        Assert.True(entry.Enabled);
+        Assert.Equal(enabled ? MacText.Text("查看状态", "View status") : MacText.Text("设置…", "Set up…"), entry.Name);
+        var sessions = PanelLayout.Sessions(_ => null, 600, handingOff: false);
+        Assert.True(Button(sessions, Command.ActivitySettings).Enabled);
+        Assert.Same(entry, settings.Parts[settings.FocusIndex(Command.ActivitySettings)]);
+        Assert.Same(Button(sessions, Command.ActivitySettings), sessions.Parts[sessions.FocusIndex(Command.ActivitySettings)]);
+        Assert.Same(monitor, plugins.Catalog.SessionActivity);
         Assert.All(page.Parts.OfType<PluginSwitch>(), option => Assert.False(option.Checked));
-        Assert.Equal(3, page.Parts.OfType<PluginSwitch>().Count());
+        Assert.Equal(4, page.Parts.OfType<PluginSwitch>().Count());
         Assert.Equal(7, plugins.Catalog.Selection.DisabledMask);
     }
 
@@ -116,16 +125,16 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     public async Task PreferencesSurviveRelaunchAndOnlyInstalledModulesAreEditable()
     {
         var saves = new List<PluginSelection>();
-        await using (var first = new MacPanelPlugins(14, saves.Add, _ => Assert.Fail()))
+        await using (var first = new MacPanelPlugins(22, saves.Add, _ => Assert.Fail()))
         {
-            first.SetEnabled(8, true);
+            first.SetEnabled(16, true);
             first.SetEnabled(3, false);
             Assert.Empty(saves);
             first.SetEnabled(PluginOption.Overview.Id, false);
             first.SetEnabled(PluginOption.Overview.Id, false);
         }
         var stored = Assert.Single(saves).DisabledMask;
-        Assert.Equal(15, stored);
+        Assert.Equal(23, stored);
         await using var restored = new MacPanelPlugins(stored, saves.Add, _ => Assert.Fail());
         var initial = new Reading();
         var hidden = QuotaPanel.From(initial, MenuMode.FiveHours, restored.Overview(Now));
@@ -139,10 +148,10 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         Assert.True(Button(home, Command.Quit).Enabled);
         Assert.False(Button(home, Command.Refresh).Enabled);
         restored.SetEnabled(PluginOption.Overview.Id, true);
-        Assert.Equal(14, saves[^1].DisabledMask);
+        Assert.Equal(22, saves[^1].DisabledMask);
         Assert.True(restored.Overview(Now) is []);
         restored.SetEnabled(PluginOption.CreditsAndLimits.Id, true);
-        Assert.Equal(12, saves[^1].DisabledMask);
+        Assert.Equal(20, saves[^1].DisabledMask);
     }
 
     [Theory]

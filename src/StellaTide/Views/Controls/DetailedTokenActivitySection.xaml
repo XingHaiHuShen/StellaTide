@@ -31,26 +31,25 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{localization:Loc Usage_SectionTokenActivity}" Style="{StaticResource SectionTitle}" />
-                <TextBlock Grid.Column="1"
-                           Text="{localization:Loc Usage_NotQuotaConsumption}"
+                <TextBlock x:Name="ChartScope" Grid.Column="1"
+                           Text="{Binding ScopeText}"
                            Style="{StaticResource SupportingText}"
                            Foreground="{DynamicResource TextTertiary}" />
             </Grid>
 
-            <ItemsControl Height="48"
+            <ItemsControl Height="48" MaxWidth="280"
                           Margin="0,0,0,9"
-                          HorizontalAlignment="Center"
                           VerticalAlignment="Bottom"
                           ItemsSource="{Binding DailyBars}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" />
+                        <!-- Rounding each day separately leaves gaps or overlaps between hover targets. -->
+                        <UniformGrid Rows="1" UseLayoutRounding="False" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Grid Width="10"
-                              Height="48"
+                        <Grid Height="48"
                               Background="Transparent"
                               ToolTipService.InitialShowDelay="150"
                               ToolTipService.BetweenShowDelay="0"
@@ -95,7 +94,7 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="0,3,10,5">
-                            <TextBlock Text="{Binding Label}"
+                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap"
                                        Style="{StaticResource SupportingText}"
                                        Foreground="{DynamicResource TextTertiary}" />
                             <TextBlock Text="{Binding Value}"

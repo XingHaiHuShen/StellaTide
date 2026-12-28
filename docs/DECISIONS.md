@@ -44,8 +44,8 @@ the same switch identities, shared subscriptions and shutdown rules. Keep
 them in [Core](../src/StellaTide.Core/Application/Plugins/) under [D14](#d14-share-rules-in-one-net-library).
 Each host registers only the sections it implements and owns the native
 controls and local preferences. Both hosts share the shell's quota feed
-between Overview and Credits & Limits. Of the home sections, only Token
-Activity starts optional workers. On Mac, binding the details to the same
+between Overview and Credits & Limits. Token Activity and Usage analysis
+share one local scan per enabled source. On Mac, binding the details to the same
 snapshot prevents an old account's data from being paired with a later
 quota response.
 
@@ -53,7 +53,12 @@ Use a separate lifecycle in the same catalog for [session monitoring](#d16-keep-
 It runs with the panel closed and owns long-lived connections and trusted
 hooks. A default-on section bit would turn on monitoring for Mac users who
 never selected it. Keep each platform's existing default and save an
-explicit monitoring choice independently of the three home sections.
+explicit monitoring choice independently of the four home sections.
+
+Keep the original three disable bits. Use the fourth bit as explicit consent
+for analysis. That preserves every previous chart selection and prevents an
+upgrade from silently starting detailed collection. Changing analysis alone
+must preserve the chart's account data during a network outage.
 
 The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
 exercises the same contract with a source unrelated to Codex. Revisit the
@@ -93,6 +98,21 @@ in that case. When both replies carry IDs, reject a conflicting pair.
 Revisit the merge rule if Codex distinguishes partial daily totals from final
 ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs).
 See `26f54ff` and `10465e2`.
+
+Apply this rule inside one client. A local desktop source can supply a
+28-day total, daily peak and active-day count without an account history.
+Keep the [source and history policy](ARCHITECTURE.md#token-sources) together.
+This allows a different reader to reuse the chart and analysis without
+inheriting another client's account metrics.
+
+Keep the cache numerator and denominator on the same local records. An
+account daily bucket provides no reliable cache breakdown. Combining it
+with a local numerator would mix scopes. Dividing summed cache reads by
+summed input also avoids giving small requests disproportionate weight.
+Price verifiable models at a documented standard-rate snapshot per record.
+This handles long-context tiers and write premiums while keeping missing
+prices visible in the coverage count. Subscription billing remains outside
+the app.
 
 ## D06. Verify task outcomes and keep reminders until acknowledged
 
@@ -146,6 +166,12 @@ On Mac, rebuild the log index in bounded passes after launch and reuse it
 only in memory. This avoids persisting another copy of usage data and tying
 the Mac app to the Windows cache format. Large histories can take longer
 to fill after restart. Measure that cost before adding a persistent cache.
+
+Keep the extra local detail and all Antigravity history in memory on both
+hosts. Rebuild details on demand within the scan budgets. Preserve validated
+chart checkpoints while rebuilding so enabling analysis does not temporarily
+reduce a day's count. A second independent scanner would duplicate the most
+expensive reads and race the first one on growing files.
 
 Before increasing polling or animation frequency, compare the same visible
 and hidden workloads, including child processes, using consistent memory metrics.
@@ -350,7 +376,8 @@ events and side chats apply to both hosts.
 
 The session listener outlives the panel. Its preference, trust checks, waits
 and read receipts must stay independent of home module visibility. Keep
-the original settings entry and route the plugin entry to the same page.
+the original settings entry and the session list shortcut. The module list
+only needs controls for home sections.
 Turning off the listener preserves reviewed commands and unread outcomes.
 Removing commands remains a separate previewed change. A delayed
 Stop may belong to an earlier turn. Keep the existing reminder until a
@@ -410,9 +437,15 @@ credit or resume the schedule.
 Use Google's local [usage command](https://antigravity.google/docs/cli/commands/usage/)
 only for Antigravity quota. A shared allowance is one model group. Splitting
 it into provider-specific percentages would double count the same pool.
-An open conversation does not establish a running turn, and a conversation
-total cannot establish daily token counts. These capabilities require
-independent evidence before they can appear on the shared surfaces.
+The desktop app's [documented transcript location](https://antigravity.google/docs/hooks/#common-input-fields)
+gives us local model records with timestamps. Keep their parser separate from
+the CLI and exclude the IDE, command-line logs and private databases. A log
+entry cannot establish live session state. The row format can change and
+there is no stable global request ID. Matching copied records across files
+avoids recharging inherited history at the cost of possibly merging identical
+independent observations. Keep different timestamps even when a step number
+repeats, flag uncertainty and describe coverage in records. Revisit these
+rules if the desktop app exposes a versioned usage interface.
 
 The Windows 1.6.4 executable lacks product metadata and the Mac signing
 identifier is the generic `cli`. A publisher alone cannot identify this

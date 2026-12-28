@@ -29,6 +29,103 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
     }
 
     [Fact]
+    public void OnlyEnabledConsumersReadTheLocalWindowAndNoDetailsAreWrittenToDisk()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        var source = new MacLocalTokenUsageSource(Home, zone);
+        var old = Written.AddDays(-45);
+        var path = Write("sessions", "old", DetailedCount(10, 10));
+        File.SetLastWriteTimeUtc(path, old);
+        var disabled = source.ReadUsage(Day, Day, false, false, default);
+        Assert.Empty(disabled.Daily);
+        Assert.Null(disabled.Analysis);
+        File.AppendAllText(path, DetailedCount(30, 20));
+        File.SetLastWriteTimeUtc(path, old);
+        // If the disabled call had enumerated the old file, growth would reactivate it now.
+        Assert.Empty(source.ReadUsage(Day, Day, false, true, default).Analysis!.Days);
+
+        File.AppendAllText(path, DetailedCount(40, 10) + DetailedCount(40, 10));
+        File.SetLastWriteTimeUtc(path, old);
+        var local = source.ReadUsage(Day, Day, false, true, default);
+        Assert.Empty(local.Daily);
+        var analysis = Assert.IsType<UsageAnalysisSnapshot>(local.Analysis);
+        Assert.Equal(QuotaSource.Codex, analysis.Source);
+        Assert.Equal(UsageAnalysisScope.Local, analysis.Scope);
+        Assert.Equal(Day, analysis.ThroughDate);
+        var day = Assert.Single(analysis.Days);
+        Assert.Equal(Day, day.Date);
+        Assert.Equal(40L, day.Totals.Total);
+        Assert.Equal(32L, day.Totals.Input);
+        Assert.Equal(20L, day.Totals.CachedInput);
+        Assert.Equal(8L, day.Totals.Output);
+        var both = source.ReadUsage(Day, Day, true, true, default);
+        Assert.Equal(new DailyTokenUsage(Day, 40), Assert.Single(both.Daily));
+        Assert.Equal(day, Assert.Single(both.Analysis!.Days));
+        Assert.Empty(source.ReadUsage(Day.AddDays(1), Day.AddDays(1), false, true, default).Analysis!.Days);
+        Assert.Equal([path], Directory.GetFiles(Home, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void EnablingAnalysisRebuildsWithinOneSharedBudgetAndReleasesDetailsOnStop()
+    {
+        var path = Write("sessions", "large", DetailedCount(10, 10));
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = LocalTokenIndex.RolloutByteLimit - 1;
+            stream.WriteByte((byte)'\n');
+            stream.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20)));
+        }
+        File.SetLastWriteTimeUtc(path, Written);
+        using var stop = new CancellationTokenSource();
+        var cancelOnOpen = false;
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc, file =>
+        {
+            if (cancelOnOpen) stop.Cancel();
+            return MacActivityFiles.OpenRollout(file);
+        });
+        var yesterday = Day.AddDays(-1);
+        LocalTokenReading Read(bool activity) => source.ReadUsage(yesterday, Day, activity, true, default);
+        Assert.Equal(10L, Assert.Single(source.ReadRecent(yesterday, Day, default)).Tokens);
+        Assert.Equal(30L, Assert.Single(source.ReadRecent(yesterday, Day, default)).Tokens);
+        var rebuilding = Read(true);
+        Assert.Equal(30L, Assert.Single(rebuilding.Daily).Tokens);
+        Assert.True(rebuilding.Analysis!.IsPartial);
+        Assert.Equal(10L, Assert.Single(rebuilding.Analysis.Days).Totals.Total);
+        var complete = Read(false);
+        Assert.Empty(complete.Daily);
+        Assert.False(complete.Analysis!.IsPartial);
+        Assert.Equal(30L, Assert.Single(complete.Analysis.Days).Totals.Total);
+        source.ClearAnalysis();
+        Assert.Equal(30L, Assert.Single(source.ReadRecent(yesterday, Day, default)).Tokens);
+        Assert.True(Read(true).Analysis!.IsPartial);
+        var activity = source.ReadUsage(yesterday, Day, true, false, default);
+        Assert.Null(activity.Analysis);
+        Assert.Equal(30L, Assert.Single(activity.Daily).Tokens);
+        cancelOnOpen = true;
+        Assert.Throws<OperationCanceledException>(() => source.ReadUsage(yesterday, Day, true, true, stop.Token));
+        cancelOnOpen = false;
+        Assert.Equal(30L, Assert.Single(source.ReadRecent(yesterday, Day, default)).Tokens);
+    }
+
+    private static string DetailedCount(long total, long last) =>
+        JsonSerializer.Serialize(new
+        {
+            timestamp = "2026-12-08T16:00:00Z",
+            type = "event_msg",
+            payload = new
+            {
+                type = "token_count",
+                info = new { total_token_usage = Breakdown(total), last_token_usage = Breakdown(last) }
+            }
+        }) + "\n";
+
+    private static object Breakdown(long count) => new
+    {
+        total_tokens = count, input_tokens = count * 8 / 10, cached_input_tokens = count / 2,
+        cache_write_input_tokens = 0, output_tokens = count / 5, reasoning_output_tokens = 0
+    };
+
+    [Fact]
     public async Task HomePanelCombinesRealWorkerResultsFromSyntheticCliAndLogsWithoutAFileCache()
     {
         var active = Write("sessions", "active", Count(55, 55, "2026-02-01T12:00:00Z") +
@@ -45,8 +142,9 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
                 : FakeCli.Launch("--token-cli", "normal"));
         await using var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail());
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        plugins.StartTokens(allowed => new TokenActivityMonitor(allowed ? provider.CreateAccountTokenSource : null,
-            local.ReadRecent, clock, Timeout.InfiniteTimeSpan), () => changes.Writer.TryWrite(true));
+        plugins.StartTokens((modules, allowed) => new TokenActivityMonitor(QuotaSource.Codex, modules,
+            allowed ? provider.CreateAccountTokenSource : null, local.ReadUsage, clock, Timeout.InfiniteTimeSpan),
+            () => changes.Writer.TryWrite(true));
         async Task<TokenHistory> WaitForHistory(bool account)
         {
             while (true)

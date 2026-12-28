@@ -101,6 +101,31 @@
   <data name="Usage_SectionOverview" xml:space="preserve"><value>概览</value></data>
   <data name="Usage_SectionCreditsLimits" xml:space="preserve"><value>额度与限制</value></data>
   <data name="Usage_SectionTokenActivity" xml:space="preserve"><value>TOKEN 活动</value></data>
+  <data name="Usage_SectionUsageAnalysis" xml:space="preserve"><value>用量分析</value></data>
+  <data name="Analysis_Today" xml:space="preserve"><value>今日</value></data>
+  <data name="Analysis_Week" xml:space="preserve"><value>近 7 天</value></data>
+  <data name="Analysis_Period" xml:space="preserve"><value>近 28 天</value></data>
+  <data name="Analysis_HitRate" xml:space="preserve"><value>缓存命中率</value></data>
+  <data name="Analysis_Input" xml:space="preserve"><value>输入 Token</value></data>
+  <data name="Analysis_Read" xml:space="preserve"><value>缓存读取</value></data>
+  <data name="Analysis_Miss" xml:space="preserve"><value>未命中输入</value></data>
+  <data name="Analysis_Write" xml:space="preserve"><value>缓存写入</value></data>
+  <data name="Analysis_Output" xml:space="preserve"><value>输出 Token</value></data>
+  <data name="Analysis_Reasoning" xml:space="preserve"><value>其中推理</value></data>
+  <data name="Analysis_Cost" xml:space="preserve"><value>API 等值估算</value></data>
+  <data name="Analysis_Savings" xml:space="preserve"><value>缓存净节省估算</value></data>
+  <data name="Analysis_Scope" xml:space="preserve"><value>Codex · 本机</value></data>
+  <data name="Analysis_Empty" xml:space="preserve"><value>这段时间暂无本机记录</value></data>
+  <data name="Analysis_Priced" xml:space="preserve"><value>已估价 {0:N0}/{1:N0} 次请求</value></data>
+  <data name="Analysis_Partial" xml:space="preserve"><value>数据不完整 · {0}</value></data>
+  <data name="Analysis_Incomplete" xml:space="preserve"><value>本机数据不完整</value></data>
+  <data name="Analysis_Assumptions" xml:space="preserve"><value>按美元 API 标准价折算，缓存写入按 30 分钟计。估算金额不代表实际扣费。</value></data>
+  <data name="Analysis_AgyScope" xml:space="preserve"><value>Antigravity · 桌面应用</value></data>
+  <data name="Analysis_AgyPriced" xml:space="preserve"><value>已估价 {0:N0}/{1:N0} 条记录</value></data>
+  <data name="Analysis_AgyAssumptions" xml:space="preserve"><value>按美元 API 标准文本价折算，Claude 缓存写入按 5 分钟计。估算金额不代表实际扣费。</value></data>
+  <data name="Token_WindowTotal" xml:space="preserve"><value>近 28 天 Token 总量</value></data>
+  <data name="Token_WindowPeak" xml:space="preserve"><value>近 28 天单日峰值</value></data>
+  <data name="Token_WindowActive" xml:space="preserve"><value>近 28 天活跃天数</value></data>
   <data name="Usage_NotQuotaConsumption" xml:space="preserve"><value>不计入用量额度</value></data>
   <data name="Usage_SectionModelLimits" xml:space="preserve"><value>模型专属限制</value></data>
   <data name="Token_Lifetime" xml:space="preserve"><value>累计 Token</value></data>
@@ -208,7 +233,6 @@
   <data name="Settings_PageApplied" xml:space="preserve"><value>选项即时生效</value></data>
   <data name="Settings_TabGeneral" xml:space="preserve"><value>通用</value></data>
   <data name="Settings_SessionActivity" xml:space="preserve"><value>会话监测</value></data>
-  <data name="Settings_ManageActivity" xml:space="preserve"><value>管理</value></data>
   <data name="Settings_ActivityHint" xml:space="preserve"><value>关闭后停止监测，保留已安装的钩子和未读提醒。</value></data>
   <data name="Settings_ActivityUnsaved" xml:space="preserve"><value>本次更改已生效，但保存失败。重启后可能恢复原设置。</value></data>
   <data name="Settings_ActivityFailed" xml:space="preserve"><value>无法切换会话监测，请重试。</value></data>
@@ -455,8 +479,8 @@
   <data name="Antigravity_Unsupported" xml:space="preserve"><value>无法识别额度格式，请检查 agy 版本。</value></data>
   <data name="Antigravity_Failed" xml:space="preserve"><value>无法查询 Antigravity 额度，请检查网络后重试。</value></data>
   <data name="Sources_Title" xml:space="preserve"><value>数据来源</value></data>
-  <data name="Sources_CodexDescription" xml:space="preserve"><value>额度、会话与 Token 活动</value></data>
-  <data name="Sources_AgyDescription" xml:space="preserve"><value>仅通过官方工具 agy 1.6.4 查询额度</value></data>
+  <data name="Sources_CodexDescription" xml:space="preserve"><value>额度、会话与 Token 统计</value></data>
+  <data name="Sources_AgyDescription" xml:space="preserve"><value>通过 agy 1.6.4 查询额度，支持本机 Token 活动和可选的用量分析</value></data>
   <data name="Sources_PinnedSource" xml:space="preserve"><value>常显来源</value></data>
   <data name="Sources_Pinned" xml:space="preserve"><value>常显</value></data>
   <data name="Sources_ModelGroup" xml:space="preserve"><value>模型组</value></data>
@@ -499,7 +523,7 @@
   <data name="Sources_ShowingFiveHours" xml:space="preserve"><value>（暂显 5 小时）</value></data>
   <data name="Sources_Unavailable" xml:space="preserve"><value>（暂无）</value></data>
   <data name="Sources_OffCodex" xml:space="preserve"><value>停用 Codex？将停止额度查询、会话监测、Bridge 和 Token 统计。所有账号的自动用卡授权将撤销，重新启用后需再次授权。保留已安装的钩子、未读提醒和未决用卡记录。</value></data>
-  <data name="Sources_OffAgy" xml:space="preserve"><value>停用 Antigravity 并停止查询其额度？</value></data>
+  <data name="Sources_OffAgy" xml:space="preserve"><value>停用 Antigravity 并停止该来源的额度查询和 Token 统计？</value></data>
   <data name="Sources_NextPin" xml:space="preserve"><value>任务栏将改为常显 {0}。</value></data>
   <data name="Sources_NoPin" xml:space="preserve"><value>将保留星汐入口、设置和软件更新。</value></data>
   <data name="Sources_PinError" xml:space="preserve"><value>保存常显设置失败，请检查数据来源设置后重试。</value></data>

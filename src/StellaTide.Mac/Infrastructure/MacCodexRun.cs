@@ -49,9 +49,10 @@ internal sealed class MacCodexRun
         // Select first so even the initial trust and quota probes use this CLI.
         if (selectedPath != null) SelectExecutable(selectedPath);
         Resets.Start();
-        var local = new MacLocalTokenUsageSource();
-        plugins.StartTokens(allowAccount => new TokenActivityMonitor(
-            allowAccount ? Provider.CreateAccountTokenSource : null, local.ReadRecent), _changed);
+        MacLocalTokenUsageSource? local = null;
+        plugins.StartTokens((modules, allowAccount) => new TokenActivityMonitor(QuotaSource.Codex, modules,
+            allowAccount ? Provider.CreateAccountTokenSource : null, (local ??= new()).ReadUsage),
+            _changed, () => local = null);
         _ = Monitor.StartAsync();
         _ = plugins.Catalog.StartSessionActivityAsync(monitorSessions);
     }

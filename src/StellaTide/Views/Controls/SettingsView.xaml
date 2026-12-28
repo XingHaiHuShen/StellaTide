@@ -46,43 +46,6 @@
             <Setter Property="Padding" Value="9,0" />
         </Style>
 
-        <Style x:Key="SettingsSegment" TargetType="RadioButton">
-            <Setter Property="MinHeight" Value="29" />
-            <Setter Property="Padding" Value="8,4" />
-            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="6">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"
-                                              Margin="{TemplateBinding Padding}"
-                                              RecognizesAccessKey="True" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
-                                <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBorderBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentDataBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="AccentSwatchOption" TargetType="RadioButton">
             <Setter Property="Width" Value="24" />
             <Setter Property="Height" Value="26" />
@@ -290,13 +253,13 @@
             <UniformGrid Columns="3" KeyboardNavigation.DirectionalNavigation="Cycle">
                 <RadioButton x:Name="GeneralCategory" GroupName="SettingsCategory"
                              Content="{localization:Loc Settings_TabGeneral}"
-                             Checked="Category_OnChecked" Style="{StaticResource SettingsSegment}" />
+                             Checked="Category_OnChecked" Style="{StaticResource SegmentOption}" />
                 <RadioButton x:Name="PluginsCategory" GroupName="SettingsCategory"
                              Content="{localization:Loc Settings_TabPlugins}"
-                             Checked="Category_OnChecked" Style="{StaticResource SettingsSegment}" />
+                             Checked="Category_OnChecked" Style="{StaticResource SegmentOption}" />
                 <RadioButton x:Name="RuntimeCategory" GroupName="SettingsCategory"
                              Content="{localization:Loc Settings_TabRuntime}"
-                             Checked="Category_OnChecked" Style="{StaticResource SettingsSegment}" />
+                             Checked="Category_OnChecked" Style="{StaticResource SegmentOption}" />
             </UniformGrid>
         </Border>
 
@@ -315,15 +278,15 @@
                                     <RadioButton x:Name="SystemThemeOption" GroupName="Theme"
                                                  Content="{localization:Loc Settings_FollowSystem}"
                                                  AutomationProperties.Name="{localization:Loc Settings_Theme_SystemAutomation}"
-                                                 Checked="ThemeOption_OnChecked" Style="{StaticResource SettingsSegment}" />
+                                                 Checked="ThemeOption_OnChecked" Style="{StaticResource SegmentOption}" />
                                     <RadioButton x:Name="LightThemeOption" GroupName="Theme"
                                                  Content="{localization:Loc Settings_Theme_Light}"
                                                  AutomationProperties.Name="{localization:Loc Settings_Theme_LightAutomation}"
-                                                 Checked="ThemeOption_OnChecked" Style="{StaticResource SettingsSegment}" />
+                                                 Checked="ThemeOption_OnChecked" Style="{StaticResource SegmentOption}" />
                                     <RadioButton x:Name="DarkThemeOption" GroupName="Theme"
                                                  Content="{localization:Loc Settings_Theme_Dark}"
                                                  AutomationProperties.Name="{localization:Loc Settings_Theme_DarkAutomation}"
-                                                 Checked="ThemeOption_OnChecked" Style="{StaticResource SettingsSegment}" />
+                                                 Checked="ThemeOption_OnChecked" Style="{StaticResource SegmentOption}" />
                                 </StackPanel>
                                 <TextBlock Text="{localization:Loc Settings_Theme_Title}" Style="{StaticResource PreferenceLabel}" />
                             </DockPanel>
@@ -366,11 +329,11 @@
                                     <RadioButton x:Name="CompactLayoutOption" GroupName="WidgetLayout"
                                                  Content="{localization:Loc Settings_Layout_Compact}"
                                                  AutomationProperties.Name="{localization:Loc Settings_Layout_CompactAutomation}"
-                                                 Checked="WidgetLayoutOption_OnChecked" Style="{StaticResource SettingsSegment}" />
+                                                 Checked="WidgetLayoutOption_OnChecked" Style="{StaticResource SegmentOption}" />
                                     <RadioButton x:Name="DetailedLayoutOption" GroupName="WidgetLayout"
                                                  Content="{localization:Loc Settings_Layout_Detailed}"
                                                  AutomationProperties.Name="{localization:Loc Settings_Layout_DetailedAutomation}"
-                                                 Checked="WidgetLayoutOption_OnChecked" Style="{StaticResource SettingsSegment}" />
+                                                 Checked="WidgetLayoutOption_OnChecked" Style="{StaticResource SegmentOption}" />
                                 </StackPanel>
                                 <TextBlock Text="{localization:Loc Settings_Layout_Title}" Style="{StaticResource PreferenceLabel}" />
                             </DockPanel>
@@ -542,17 +505,6 @@
                         </Border>
                     </StackPanel>
                     <StackPanel x:Name="CodexPluginSettings">
-                        <TextBlock Text="{localization:Loc Settings_GroupCodex}"
-                                   Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
-                        <Border Style="{StaticResource PreferenceCard}">
-                            <DockPanel Style="{StaticResource PreferenceRow}">
-                                <Button x:Name="ManageActivityButton" DockPanel.Dock="Right"
-                                        Content="{localization:Loc Settings_ManageActivity}"
-                                        AutomationProperties.Name="{localization:Loc Settings_SessionActivity}"
-                                        Click="ManageActivity_OnClick" Style="{StaticResource DialogButton}" />
-                                <TextBlock Text="{localization:Loc Settings_SessionActivity}" Style="{StaticResource PreferenceLabel}" />
-                            </DockPanel>
-                        </Border>
                         <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
                                    Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />
                         <Border Style="{StaticResource PreferenceCard}">

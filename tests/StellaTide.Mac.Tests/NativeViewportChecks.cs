@@ -4,6 +4,7 @@ using StellaTide.Domain;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 
 namespace StellaTide.Mac.Tests;
@@ -144,7 +145,7 @@ internal static class NativeViewportChecks
             for (int i = 0; i < layout.Parts.Count; i++)
             {
                 if (layout.Parts[i] is Caption caption) CheckCaption(Child(i), caption);
-                if (layout.Parts[i] is not (Control or PluginSwitch or GeneralPicker or ChannelPicker)) continue;
+                if (layout.Parts[i] is not (Control or PluginSwitch or GeneralPicker or ChannelPicker or AnalysisRangePicker)) continue;
                 var child = Child(i);
                 Reveal(child);
                 CheckVisible(child);
@@ -152,6 +153,16 @@ internal static class NativeViewportChecks
                     Assert.Same(reset, panel.ResetControl(child));
                 if (layout.Parts[i] is GeneralPicker picker)
                     Assert.Same(picker, panel.CurrentPart(child));
+                if (layout.Parts[i] is AnalysisRangePicker range)
+                {
+                    var previous = Top();
+                    var changed = layout with { Parts = [.. layout.Parts] };
+                    changed.Parts[i] = range with { Range = UsageAnalysisRange.Last28Days };
+                    panel.Display(changed, pageKey: pageKey, availableHeight: 160);
+                    Assert.Equal(child, Child(i));
+                    Assert.Equal(2, (int)Get(child, "selectedSegment"));
+                    Assert.Equal(previous, Top());
+                }
             }
         }
         panel.Clear();

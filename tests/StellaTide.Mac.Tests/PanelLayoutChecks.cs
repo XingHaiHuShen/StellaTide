@@ -10,6 +10,11 @@ internal static class PanelLayoutChecks
     internal static void CheckBounds(PanelLayout page)
     {
         Assert.InRange(page.Height, 1, 600);
+        CheckDocumentBounds(page);
+    }
+
+    internal static void CheckDocumentBounds(PanelLayout page)
+    {
         foreach (var part in page.Parts)
         {
             var box = part.Bounds;

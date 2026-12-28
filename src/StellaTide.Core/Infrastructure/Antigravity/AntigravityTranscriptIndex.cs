@@ -1,0 +1,451 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using StellaTide.Application;
+using StellaTide.Domain;
+
+namespace StellaTide.Infrastructure.Antigravity;
+
+// Each index belongs to one openable transcript. The caller owns path and file identity checks.
+internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
+{
+    internal const int ReadBufferSize = 64 * 1024;
+    internal const int RolloutByteLimit = 16 * 1024 * 1024;
+    internal const int ScanByteLimit = 128 * 1024 * 1024;
+    private const int MaximumLineBytes = 256 * 1024;
+    internal const int MinimumReadBudget = MaximumLineBytes + 1;
+    private const int LinesPerPass = 32_768;
+    private const int MaximumSteps = 65_536;
+    private const int MaximumModelBytes = 128;
+
+    private readonly Dictionary<StepKey, Step> _steps = new();
+    private Analysis? _analysis = collectAnalysis ? new() : null;
+    private long? _unfinishedStart;
+    private bool _skipping;
+    private byte[]? _sample;
+    private DateOnly? _missingThrough;
+    private bool _undatedGap;
+
+    // No global response ID is exposed. Forks can reproduce a whole prefix with the
+    // same step numbers and timestamps. Keep the same lightweight key in both modes.
+    private readonly record struct StepKey(long Number, long CreatedUtcTicks);
+    private readonly record struct Step(DateOnly Day, long Total, ulong Fingerprint);
+
+    private sealed class Analysis
+    {
+        internal readonly Dictionary<StepKey, UsageTotals> Samples = new();
+        internal readonly Dictionary<long, DateOnly> LatestDays = new();
+    }
+
+    internal long Position { get; private set; }
+    internal bool HasPartialLine => _unfinishedStart.HasValue || _skipping;
+    internal bool IsIncomplete => _undatedGap || _missingThrough.HasValue;
+    internal DateOnly LastIndexedDay { get; private set; }
+
+    internal void ClearAnalysis() => _analysis = null;
+
+    internal bool MatchesPrefix(Stream stream) =>
+        Position == 0 || _sample is not null && stream.Length >= Position && Sample(stream).AsSpan().SequenceEqual(_sample);
+
+    private byte[] Sample(Stream stream)
+    {
+        const int region = 256;
+        Span<byte> bytes = stackalloc byte[3 * region];
+        try
+        {
+            stream.Position = 0;
+            if (Position <= bytes.Length)
+            {
+                stream.ReadExactly(bytes[..(int)Position]);
+                return SHA256.HashData(bytes[..(int)Position]);
+            }
+            stream.ReadExactly(bytes[..region]);
+            stream.Position = (Position - region) / 2;
+            stream.ReadExactly(bytes[region..(2 * region)]);
+            stream.Position = Position - region;
+            stream.ReadExactly(bytes[(2 * region)..]);
+            return SHA256.HashData(bytes);
+        }
+        finally
+        {
+            bytes.Clear();
+        }
+    }
+
+    internal void Reset()
+    {
+        _steps.Clear();
+        if (_analysis is not null) _analysis = new();
+        Position = 0;
+        _unfinishedStart = null;
+        _skipping = false;
+        _sample = null;
+        _missingThrough = null;
+        _undatedGap = false;
+        LastIndexedDay = default;
+    }
+
+    internal void Prune(DateOnly firstDay)
+    {
+        foreach (var (key, step) in _steps)
+        {
+            if (step.Day >= firstDay) continue;
+            _steps.Remove(key);
+            _analysis?.Samples.Remove(key);
+            if (_analysis is not null && _analysis.LatestDays.GetValueOrDefault(key.Number) < firstDay)
+                _analysis.LatestDays.Remove(key.Number);
+        }
+        if (_missingThrough < firstDay) _missingThrough = null;
+        if (LastIndexedDay < firstDay) LastIndexedDay = default;
+    }
+
+    // Keep the observed EOF, but only a byte offset for a split line. The next scan
+    // rereads that line within its budget. No transcript bytes survive this call.
+    internal int Read(Stream stream, DateOnly firstDay, TimeZoneInfo zone, byte[] buffer, int remaining,
+        CancellationToken token)
+    {
+        byte[]? lineBuffer = null;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var start = _unfinishedStart ?? Position;
+            var budget = Math.Min(remaining, RolloutByteLimit);
+            if (budget <= Position - start || stream.Length == Position) return 0;
+            stream.Position = start;
+            _sample = null;
+            _unfinishedStart = null;
+            var consumed = 0;
+            var lines = 0;
+            var pending = 0;
+            var cursor = start;
+            while (consumed < budget && lines < LinesPerPass)
+            {
+                token.ThrowIfCancellationRequested();
+                var count = stream.Read(buffer, 0, Math.Min(buffer.Length, budget - consumed));
+                if (count == 0) break;
+                consumed += count;
+                Position = start + consumed;
+                var chunk = buffer.AsSpan(0, count);
+                while (!chunk.IsEmpty && lines < LinesPerPass)
+                {
+                    var end = chunk.IndexOf((byte)'\n');
+                    var part = end < 0 ? chunk : chunk[..end];
+                    cursor += part.Length;
+                    if (!_skipping && part.Length > MaximumLineBytes - pending)
+                    {
+                        // An oversized tool result is not a gap in model usage. Consult only
+                        // the available header to classify it, never count a truncated record.
+                        var prefix = pending != 0 ? lineBuffer.AsSpan(0, pending) : part[..MaximumLineBytes];
+                        Observe(prefix, firstDay, zone, oversized: true);
+                        _skipping = true;
+                    }
+                    if (!_skipping)
+                    {
+                        if (pending == 0 && end >= 0)
+                        {
+                            Observe(part, firstDay, zone);
+                        }
+                        else
+                        {
+                            lineBuffer ??= ArrayPool<byte>.Shared.Rent(MaximumLineBytes);
+                            part.CopyTo(lineBuffer.AsSpan(pending));
+                            pending += part.Length;
+                            if (end >= 0) Observe(lineBuffer.AsSpan(0, pending), firstDay, zone);
+                        }
+                    }
+                    if (end < 0) break;
+                    if (pending != 0) lineBuffer.AsSpan(0, pending).Clear();
+                    pending = 0;
+                    _skipping = false;
+                    cursor++;
+                    lines++;
+                    chunk = chunk[(end + 1)..];
+                }
+            }
+            // Read-ahead at the line limit still counts against the host's scan budget.
+            Position = cursor;
+            if (pending != 0 && !_skipping) _unfinishedStart = cursor - pending;
+            _sample = Sample(stream);
+            return consumed;
+        }
+        finally
+        {
+            Array.Clear(buffer);
+            if (lineBuffer is not null) ArrayPool<byte>.Shared.Return(lineBuffer, clearArray: true);
+        }
+    }
+
+    internal static UsageAnalysisSnapshot Summarize(IEnumerable<AntigravityTranscriptIndex> indexes,
+        DateOnly firstDay, DateOnly lastDay, CancellationToken token = default) =>
+        SummarizeUsage(indexes, firstDay, lastDay, includeActivity: false, includeAnalysis: true, token).Analysis!;
+
+    internal static LocalTokenReading SummarizeUsage(IEnumerable<AntigravityTranscriptIndex> indexes,
+        DateOnly firstDay, DateOnly lastDay, bool includeActivity, bool includeAnalysis, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!includeActivity && !includeAnalysis) return new(QuotaSource.Antigravity, [], null);
+        var seen = new HashSet<(StepKey Key, Step Step)>();
+        var activity = includeActivity ? new SortedDictionary<DateOnly, long>() : null;
+        var analysis = includeAnalysis ? new SortedDictionary<DateOnly, UsageTotals>() : null;
+        DateOnly? missingThrough = null;
+        var undatedGap = false;
+        var visited = 0;
+        // A chart-only copy can survive while the host rebuilds a detailed index.
+        // Prefer the detailed copy and count any still-unmatched totals just once.
+        if (includeAnalysis) indexes = indexes.OrderBy(index => index._analysis is null);
+        foreach (var index in indexes)
+        {
+            token.ThrowIfCancellationRequested();
+            undatedGap |= index._undatedGap || index.HasPartialLine;
+            if (index._missingThrough is { } missing && missing >= firstDay) MarkGap(missing);
+            foreach (var (key, step) in index._steps)
+            {
+                if (++visited % 256 == 0) token.ThrowIfCancellationRequested();
+                if (step.Day < firstDay || step.Day > lastDay || step.Total == 0 || !seen.Add((key, step))) continue;
+                if (activity is not null)
+                {
+                    var tokens = activity.GetValueOrDefault(step.Day);
+                    activity[step.Day] = Math.Min(tokens, long.MaxValue - step.Total) + step.Total;
+                }
+                if (analysis is null) continue;
+                if (index._analysis is null || !index._analysis.Samples.TryGetValue(key, out var sample))
+                {
+                    MarkGap(step.Day);
+                    continue;
+                }
+                var sum = analysis.GetValueOrDefault(step.Day).Add(sample);
+                if (sum.Total is null) MarkGap(step.Day);
+                analysis[step.Day] = sum;
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        return new(QuotaSource.Antigravity,
+            activity?.Select(pair => new DailyTokenUsage(pair.Key, pair.Value) { Source = TokenUsageSource.Local })
+                .ToArray() ?? [],
+            analysis is null ? null : new(QuotaSource.Antigravity, UsageAnalysisScope.Local, lastDay,
+                analysis.Select(pair => new DailyUsageAnalysis(pair.Key, pair.Value)).ToArray(),
+                undatedGap || missingThrough.HasValue, undatedGap ? null : missingThrough));
+
+        void MarkGap(DateOnly day)
+        {
+            if (!missingThrough.HasValue || day > missingThrough) missingThrough = day;
+        }
+    }
+
+    // The desktop JSONL format is not a versioned API. Only recognize the top-level
+    // counters of a successful planner response. Unknown values are never decoded.
+    private void Observe(ReadOnlySpan<byte> line, DateOnly firstDay, TimeZoneInfo zone, bool oversized = false)
+    {
+        if (line.Trim(" \r\t"u8).IsEmpty) return;
+        var seen = Column.None;
+        var invalid = oversized;
+        var invalidOptional = Column.None;
+        DateTimeOffset? created = null;
+        Span<char> modelBuffer = stackalloc char[MaximumModelBytes];
+        var modelLength = 0;
+        long? number = null, uncached = null, cached = null, output = null;
+        long? written = null, creation = null, thinking = null;
+        try
+        {
+            var reader = new Utf8JsonReader(line, isFinalBlock: !oversized, state: default);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                var key = Name(ref reader);
+                invalid |= (seen & key) != 0;
+                seen |= key;
+                if (!reader.Read()) break;
+                switch (key)
+                {
+                    case Column.Source:
+                        if (reader.TokenType != JsonTokenType.String) invalid = true;
+                        else if (!reader.ValueTextEquals("MODEL"u8)) return;
+                        break;
+                    case Column.Type:
+                        if (reader.TokenType != JsonTokenType.String) invalid = true;
+                        else if (!reader.ValueTextEquals("PLANNER_RESPONSE"u8)) return;
+                        break;
+                    case Column.Status:
+                        if (reader.TokenType != JsonTokenType.String) invalid = true;
+                        else if (!reader.ValueTextEquals("DONE"u8)) return;
+                        break;
+                    case Column.Created:
+                        if (reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length >= 20 &&
+                            (reader.ValueSpan.EndsWith("Z"u8) || reader.ValueSpan.EndsWith("+00:00"u8)) &&
+                            reader.TryGetDateTimeOffset(out var stamp) && stamp > DateTimeOffset.UnixEpoch)
+                        {
+                            created = stamp;
+                        }
+                        break;
+                    case Column.Model: modelLength = ReadModel(ref reader, modelBuffer); break;
+                    case Column.Number: number = Count(ref reader); break;
+                    case Column.Input: uncached = Count(ref reader); break;
+                    case Column.Cached: cached = Count(ref reader); break;
+                    case Column.Output: output = Count(ref reader); break;
+                    case Column.Written or Column.Creation or Column.Thinking:
+                        var amount = Count(ref reader);
+                        if (amount is null && reader.TokenType != JsonTokenType.Null) invalidOptional |= key;
+                        if (key == Column.Written) written = amount;
+                        else if (key == Column.Creation) creation = amount;
+                        else thinking = amount;
+                        break;
+                }
+                if (!reader.TrySkip()) break;
+            }
+            if (!oversized && (reader.TokenType != JsonTokenType.EndObject || reader.Read())) throw new JsonException();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            invalid = true;
+        }
+
+        const Column required = Column.Source | Column.Type | Column.Status;
+        if (!invalid && (seen & (Column.Source | Column.Type)) == 0) return;
+        if (created is null)
+        {
+            _undatedGap = true;
+            return;
+        }
+        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(created.Value, zone).DateTime);
+        if (day < firstDay) return;
+        if (day > LastIndexedDay) LastIndexedDay = day;
+        if (invalid || (seen & required) != required || number is null ||
+            uncached is null || cached is null || output is null ||
+            uncached.Value > long.MaxValue - cached.Value ||
+            uncached.Value + cached.Value > long.MaxValue - output.Value)
+        {
+            MarkMissing(day);
+            return;
+        }
+
+        // Ordinary input, cache reads and explicit writes are separate columns.
+        // A missing write count leaves a visible subtotal and an unknown breakdown.
+        var writes = written ?? creation;
+        if ((written.HasValue && creation.HasValue && written != creation) ||
+            (invalidOptional & (Column.Written | Column.Creation)) != 0)
+        {
+            writes = null;
+            MarkMissing(day);
+        }
+        var subtotal = uncached.Value + cached.Value;
+        if (writes > long.MaxValue - subtotal - output.Value)
+        {
+            MarkMissing(day);
+            return;
+        }
+        var input = subtotal + writes.GetValueOrDefault();
+        var total = input + output.Value;
+        if (total == 0) return;
+        var model = modelBuffer[..modelLength];
+        if (model.IsEmpty) MarkMissing(day);
+        // Thinking is already included in output.
+        if (thinking > output || invalidOptional.HasFlag(Column.Thinking))
+        {
+            thinking = null;
+            MarkMissing(day);
+        }
+        var fingerprint = Fingerprint(model, input, cached.Value, writes, output.Value, thinking);
+        Record(new(number.Value, created.Value.UtcTicks), new(day, total, fingerprint),
+            new(total, input, cached, writes, output, thinking), model);
+    }
+
+    private void Record(StepKey key, Step step, UsageBreakdown usage, ReadOnlySpan<char> model)
+    {
+        if (_steps.TryGetValue(key, out var prior))
+        {
+            if (prior == step) return;
+            // Suppress only this conflicting timestamp, including further retries.
+            _steps[key] = new(step.Day, 0, 0);
+            _analysis?.Samples.Remove(key);
+            MarkMissing(step.Day);
+            return;
+        }
+        if (_steps.Count >= MaximumSteps)
+        {
+            MarkMissing(step.Day);
+            return;
+        }
+        _steps.Add(key, step);
+        if (_analysis is null) return;
+
+        // A transcript can reuse a number at a new time. Keep both observations
+        // but flag their dates because no stable request ID confirms the pairing.
+        var latest = step.Day;
+        if (_analysis.LatestDays.TryGetValue(key.Number, out var priorDay))
+        {
+            if (priorDay > latest) latest = priorDay;
+            MarkMissing(latest);
+        }
+        _analysis.LatestDays[key.Number] = latest;
+        _analysis.Samples.Add(key, TokenSourceProfile.Antigravity.Analyze(usage, model.IsEmpty ? null : model.ToString()));
+    }
+
+    // Hash normalized fields, not the source row. Missing optional counts must
+    // differ from explicit zeroes. Never keep model strings in the index.
+    private static ulong Fingerprint(ReadOnlySpan<char> model, long input, long cached, long? writes, long output, long? thinking)
+    {
+        const int header = 5 * sizeof(long);
+        Span<byte> bytes = stackalloc byte[header + MaximumModelBytes];
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, input);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[8..], cached);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[16..], writes ?? -1);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[24..], output);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], thinking ?? -1);
+        var length = header + Encoding.UTF8.GetBytes(model, bytes[header..]);
+        SHA256.HashData(bytes[..length], hash);
+        bytes.Clear();
+        return BinaryPrimitives.ReadUInt64LittleEndian(hash);
+    }
+
+    private static int ReadModel(ref Utf8JsonReader reader, scoped Span<char> target)
+    {
+        if (reader.TokenType != JsonTokenType.String || reader.ValueSpan.Length > MaximumModelBytes) return 0;
+        try
+        {
+            var model = target[..reader.CopyString(target)];
+            if (model.Trim().IsEmpty) return 0;
+            foreach (var character in model)
+                if (char.IsControl(character)) return 0;
+            return model.Length;
+        }
+        catch (InvalidOperationException)
+        {
+            return 0;
+        }
+    }
+
+    private void MarkMissing(DateOnly day)
+    {
+        if (!_missingThrough.HasValue || _missingThrough < day) _missingThrough = day;
+    }
+
+    private static long? Count(ref Utf8JsonReader reader) =>
+        reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var count) && count >= 0 ? count : null;
+
+    [Flags]
+    private enum Column
+    {
+        None = 0, Source = 1, Type = 2, Status = 4, Created = 8, Number = 16, Model = 32,
+        Input = 64, Cached = 128, Output = 256, Thinking = 512, Written = 1024, Creation = 2048
+    }
+
+    private static Column Name(ref Utf8JsonReader reader)
+    {
+        if (reader.ValueTextEquals("source"u8)) return Column.Source;
+        if (reader.ValueTextEquals("type"u8)) return Column.Type;
+        if (reader.ValueTextEquals("status"u8)) return Column.Status;
+        if (reader.ValueTextEquals("created_at"u8)) return Column.Created;
+        if (reader.ValueTextEquals("step_index"u8)) return Column.Number;
+        if (reader.ValueTextEquals("model"u8)) return Column.Model;
+        if (reader.ValueTextEquals("input_tokens"u8)) return Column.Input;
+        if (reader.ValueTextEquals("cache_read_tokens"u8)) return Column.Cached;
+        if (reader.ValueTextEquals("output_tokens"u8)) return Column.Output;
+        if (reader.ValueTextEquals("thinking_tokens"u8)) return Column.Thinking;
+        if (reader.ValueTextEquals("cache_write_tokens"u8)) return Column.Written;
+        if (reader.ValueTextEquals("cache_creation_input_tokens"u8)) return Column.Creation;
+        return Column.None;
+    }
+}

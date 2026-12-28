@@ -8,6 +8,7 @@ using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck.Tests;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 
 namespace StellaTide.Mac.Tests;
@@ -50,6 +51,7 @@ internal static class PopoverCheck
             // Exercise NSButton's actual checkbox action without touching the user's preferences.
             (int Id, bool Enabled)? clicked = null;
             (GeneralOption Option, int Choice)? selected = null;
+            int? analysisSegment = null;
             var credits = new NativeCreditsChecks();
             var targetClass = NativeClass.Create("STTestPanelDelegate", "NSObject", cls =>
             {
@@ -57,6 +59,8 @@ internal static class PopoverCheck
                     clicked = ((int)Get(sender, "tag"), Get(sender, "state") == 1), "v@:@");
                 NativeClass.Bind<NativeClass.ActionMethod>(cls, "selectGeneral:", (_, _, sender) =>
                     selected = ((GeneralOption)(int)Get(sender, "tag"), (int)Get(Get(sender, "selectedItem"), "tag")), "v@:@");
+                NativeClass.Bind<NativeClass.ActionMethod>(cls, "selectAnalysisRange:", (_, _, sender) =>
+                    analysisSegment = (int)Get(sender, "selectedSegment"), "v@:@");
                 NativeClass.Bind<NativeClass.ActionMethod>(cls, "performAction:", credits.RecordAction, "v@:@");
             });
             var target = Get(Get(targetClass, "new"), "autorelease");
@@ -117,6 +121,17 @@ internal static class PopoverCheck
                     shortPages.AddRange(sourcePages.Where(layout => layout.Height > 160));
                     var onlyAgy = SourcePanelTests.BothSources with { Preferences = new(false, true, QuotaSource.Antigravity) };
                     pages.Add(PluginSettingsPanel.Build(plugins.Catalog, false, sources: onlyAgy));
+                    shortPages.Add(PluginSettingsPanel.Build(plugins.Catalog, false, sources: SourcePanelTests.BothSources));
+                    var analysis = UsageAnalysisPanelTests.Sample(UsageAnalysisRange.Last7Days);
+                    pages.Add(PanelLayout.Build(quota with { Rows = null }, reading, false, null, false, analysis: analysis));
+                    shortPages.Add(PanelLayout.Build(quota, reading, false, null, false, analysis: analysis,
+                        tokens: (TokenHistory.From(null, new(2030, 12, 28)), new())));
+                    var agyAnalysis = UsageAnalysisPanelTests.AntigravitySample(UsageAnalysisRange.Today);
+                    pages.Add(PanelLayout.Build(quota, reading, false, null, false,
+                        sources: onlyAgy with { OverviewEnabled = false }, analysis: agyAnalysis));
+                    shortPages.Add(PanelLayout.Build(quota, reading, false, null, false,
+                        sources: SourcePanelTests.BothSources, analysis: agyAnalysis,
+                        tokens: (TokenHistory.From(null, new(2030, 12, 28), QuotaSource.Antigravity), new())));
                     CheckChannelControls(panel, quota, reading, locale == "zh-CN");
                     CheckAgyPicker();
                     CheckTokenPrompt(replacing: false);
@@ -136,11 +151,12 @@ internal static class PopoverCheck
                         new(MacLoginStatus.NotRegistered, MacLoginIssue.Translocated), handingOff: false));
                     pages.Add(PanelLayout.Build(quota, reading, true, null, false));
                     var modules = PluginSettingsPanel.Build(plugins.Catalog, handingOff: false);
-                    Assert.Single(modules.Parts.OfType<Control>(), item => item.Action == Command.ActivitySettings);
+                    Assert.DoesNotContain(modules.Parts, part => part is Control { Action: Command.ActivitySettings });
                     Assert.Collection(modules.Parts.OfType<PluginSwitch>(),
                         item => Assert.Equal(PluginOption.Overview.Id, item.Id),
                         item => Assert.Equal(PluginOption.CreditsAndLimits.Id, item.Id),
-                        item => Assert.Equal(PluginOption.TokenActivity.Id, item.Id));
+                        item => Assert.Equal(PluginOption.TokenActivity.Id, item.Id),
+                        item => Assert.Equal(PluginOption.UsageAnalysis.Id, item.Id));
                     pages.Add(modules);
                     foreach (var option in plugins.Catalog.Options)
                     {
@@ -247,6 +263,28 @@ internal static class PopoverCheck
                     var child = Get(children, "objectAtIndex:", i);
                     switch (layout.Parts[i])
                     {
+                        case AnalysisRangePicker range:
+                            Assert.True(Flag(child, "isKindOfClass:", Class("NSSegmentedControl")));
+                            Assert.Equal(Sel("selectAnalysisRange:"), Get(child, "action"));
+                            Assert.Equal(range.Name, Managed(Get(child, "accessibilityLabel")));
+                            Assert.Equal(range.Enabled, Flag(child, "isEnabled"));
+                            Assert.Equal(3, (int)Get(child, "segmentCount"));
+                            Assert.Equal(range.Selected, (int)Get(child, "selectedSegment"));
+                            Assert.InRange(IntrinsicSize(child).X, 1, range.Bounds.Width);
+                            foreach (var (segment, label) in new[] { range.Today, range.Week, range.Period }.Index())
+                            {
+                                Assert.Equal(label, Managed(Get(child, "labelForSegment:", segment)));
+                                analysisSegment = null;
+                                Send(child, "setSelectedSegment:", segment);
+                                Send(Get(child, "target"), "selectAnalysisRange:", child);
+                                Assert.Equal(segment, analysisSegment);
+                            }
+                            Send(child, "setSelectedSegment:", range.Selected);
+                            break;
+                        case AnalysisHitBar hit:
+                            Assert.True(Flag(child, "isKindOfClass:", Class("NSProgressIndicator")));
+                            Assert.Equal(!hit.Fraction.HasValue, Flag(child, "isHidden"));
+                            break;
                         case PluginSwitch module:
                             Assert.Equal(Sel("togglePlugin:"), Get(child, "action"));
                             Assert.Equal(module.Name, Managed(Get(child, "title")));
@@ -266,6 +304,10 @@ internal static class PopoverCheck
                             break;
                         case Caption caption:
                             NativeViewportChecks.CheckCaption(child, caption);
+                            if (layout.Parts.Any(p => p is AnalysisRangePicker) &&
+                                caption.Style is LabelStyle.Note or LabelStyle.Value or LabelStyle.Detail or LabelStyle.DetailValue)
+                                Assert.True(IntrinsicSize(child).X <= caption.Bounds.Width,
+                                    $"Analysis label does not fit: {caption.Value}");
                             if (i > 0 && layout.Parts[i - 1] is Logo { CenterWithTitle: true })
                             {
                                 var logo = GetRect(Get(children, "objectAtIndex:", i - 1), "frame");
@@ -326,6 +368,8 @@ internal static class PopoverCheck
                             Assert.Equal(action.Enabled, Flag(child, "isEnabled"));
                             Assert.True(IntrinsicSize(child).X <= action.Bounds.Width,
                                 $"Button label does not fit: {action.Name}");
+                            if (action.Action == Command.ActivitySettings && (layout == settings || layout == first))
+                                credits.Click(child, Command.ActivitySettings);
                             break;
                         case Control { Badge: true }:
                             var layers = Get(Get(child, "layer"), "sublayers");
@@ -447,10 +491,13 @@ internal static class PopoverCheck
             {
                 MacLocalization.Apply(CultureInfo.GetCultureInfo(language), Strings.Current.WindowsRegionalCulture);
                 var selection = new TokenSelection();
+                var localSelection = new TokenSelection { Summary = true };
                 nint Display(QuotaPanel view, TokenHistory history, bool refreshing = false)
                 {
+                    bool viewingLocal = history.Source == QuotaSource.Antigravity;
                     var layout = PanelLayout.Build(view, reading with { Refreshing = refreshing },
-                        false, null, false, tokens: (history, selection));
+                        false, null, false, tokens: (history, viewingLocal ? localSelection : selection),
+                        sources: viewingLocal ? SourcePanelTests.BothSources with { OverviewEnabled = false } : null);
                     var page = panel.DisplayFullPage(layout);
                     Assert.Equal(layout.Height, (int)measure().Height);
                     int button = layout.Parts.FindIndex(part => part is Control { Action: Command.Refresh });
@@ -460,7 +507,7 @@ internal static class PopoverCheck
                 }
                 var original = TokenHistory.From(summary, today);
                 var child = Display(quota, original);
-                NativeTokenPanelChecks.Check(child);
+                NativeTokenPanelChecks.Check(child, original, selection);
                 selection.Select(original, 14);
                 Assert.Equal(child, Display(quota, original, refreshing: true));
                 var tick = quota with { Rows = [quota.Rows![0] with { Weekly = new WeeklyUsage(25, 23.01) }] };
@@ -470,7 +517,20 @@ internal static class PopoverCheck
                 var nextDay = TokenHistory.From(null, today.AddDays(1));
                 Assert.Equal(child, Display(tick, nextDay));
                 Assert.Equal(13, selection.Index(nextDay));
-                NativeTokenPanelChecks.Check(child);
+                NativeTokenPanelChecks.Check(child, nextDay, selection);
+                var empty = TokenHistory.From(null, today, QuotaSource.Antigravity);
+                localSelection.Select(empty, 6);
+                var localChild = Display(quota, empty);
+                NativeTokenPanelChecks.Check(localChild, empty, localSelection);
+                var local = TokenHistory.From(TokenActivitySummary.LocalWindow([new(today, long.MaxValue)], today),
+                    today, QuotaSource.Antigravity);
+                Assert.Equal(localChild, Display(quota, local));
+                NativeTokenPanelChecks.Check(localChild, local, localSelection);
+                Assert.True(localSelection.Summary);
+                Assert.Equal(6, localSelection.Index(local));
+                Assert.False(selection.Summary);
+                Assert.Equal(13, selection.Index(nextDay));
+                NativeTokenPanelChecks.Check(Display(tick, nextDay), nextDay, selection);
                 panel.DisplayFullPage(PanelLayout.Build(quota, reading, false, null, false));
             }
         }

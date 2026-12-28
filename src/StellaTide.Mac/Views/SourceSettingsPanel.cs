@@ -45,8 +45,8 @@ internal static class SourceSettingsPanel
         Source("Codex", Command.ToggleCodex, sources.CodexEnabled,
             setup ? "" : !sources.CodexEnabled ? off : reading.Refreshing ? connecting : reading.Failed ? failed :
             reading.Snapshot == null ? Text("尚未更新", "No reading") : connected);
-        Message(Text("额度、重置卡、Token 活动和可选的会话监测。",
-            "Quota, reset credits, token activity and optional session monitoring."));
+        Message(Text("额度、重置卡、Token 活动，可选用量分析和会话监测。",
+            "Quota, resets and token activity. Optional usage analysis and session monitoring."));
         if (!setup && sources.CodexEnabled && reading.Error is { } error)
             Message(QuotaPanel.Problem(error), problem: true);
 
@@ -55,8 +55,8 @@ internal static class SourceSettingsPanel
         Source("Antigravity", Command.ToggleAntigravity, sources.AntigravityEnabled,
             setup ? "" : !sources.AntigravityEnabled ? off : agy.Refreshing ? connecting : agy.Error != null ? failed :
             agy.Quota == null ? Text("尚未更新", "No reading") : !agy.Quota.HasBuckets ? Text("暂无额度", "No quota") : connected);
-        Message(Text("通过官方 agy 1.6.4 只读查询额度，沿用现有登录。",
-            "Reads quota only, using the official agy 1.6.4 tool and its existing sign-in."));
+        Message(Text("沿用官方 agy 1.6.4 登录只读查询额度，支持本机 Token 活动和可选用量分析。",
+            "Quota via the official agy 1.6.4 sign-in. Local token activity and optional usage analysis."));
         if (!setup && sources.AntigravityEnabled)
         {
             if (agy.Error is { } issue) Message(AntigravityDisplay.Problem(issue), 54, problem: true);

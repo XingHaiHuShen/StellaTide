@@ -106,20 +106,22 @@ public partial class App : System.Windows.Application, IDisposable
                 var usage = new UsagePresenter(
                     usageMonitor, new DisplayedLimitPreferenceStore(), new TimeFormatPreferenceStore(), Post, ReportError);
 
-                IDataSource<TokenActivitySummary?> CreateTokenSource()
+                var modules = default(TokenModules);
+                LocalTokenUsageSource? local = null;
+                IDataSource<TokenReadings> CreateTokenSource()
                 {
-                    var localTokenUsage = new LocalTokenUsageSource(CodexHomeDirectory.Resolve(),
+                    local ??= new LocalTokenUsageSource(CodexHomeDirectory.Resolve(),
                         cachePath: System.IO.Path.Combine(AppPaths.LocalDataDirectory, "token-activity.cache"));
-                    var monitor = new TokenActivityMonitor(
-                        static () => new CodexAccountTokenSource(new CodexAppServerSession()), localTokenUsage.ReadRecent,
+                    var monitor = new TokenActivityMonitor(QuotaSource.Codex, modules,
+                        static () => new CodexAccountTokenSource(new CodexAppServerSession()), local.ReadUsage,
                         usage: usageMonitor);
                     monitor.DiagnosticMessage += (_, message) => _logger.Info(message);
                     return monitor;
                 }
 
                 var tokens = usagePreviewEnabled
-                    ? new DataFeed<TokenActivitySummary?>(null, ReportError)
-                    : new DataFeed<TokenActivitySummary?>(CreateTokenSource, Post, ReportError);
+                    ? new DataFeed<TokenReadings>(default, ReportError)
+                    : new DataFeed<TokenReadings>(CreateTokenSource, Post, ReportError);
 
                 WindowsSessionActivityPlugin.Runtime CreateSessionActivity()
                 {
@@ -156,6 +158,19 @@ public partial class App : System.Windows.Application, IDisposable
                 var plugins = BuiltInPlugins.Create(
                     new DetailedViewSectionsStore(), usage.Quota, tokens,
                     manual, ReportError, sessionActivity);
+                modules = TokenModules.From(plugins.Selection);
+                plugins.SelectionChanged += () =>
+                {
+                    var next = TokenModules.From(plugins.Selection);
+                    if (modules == next) return;
+                    var keepChart = modules.Activity && next.Activity;
+                    modules = next;
+                    if (keepChart && TokenActivityMonitor.ChangeAnalysis(tokens, next.Analysis)) return;
+                    // The last subscription stops the worker. Drop the in-memory
+                    // index too. Otherwise reuse it after the previous run drains.
+                    if (modules == default) local = null;
+                    else tokens.Restart(default);
+                };
                 return new(usage, plugins, sessionActivity, activityPreference?.Load() ?? true,
                     manual, automatic, ReportError);
             }
@@ -166,7 +181,7 @@ public partial class App : System.Windows.Application, IDisposable
                 if (usagePreviewEnabled) return _ => Task.FromResult(PreviewQuota());
 #endif
                 return new AntigravityUsageProvider(WindowsAntigravityLocator.Locate, path).ReadAsync;
-            });
+            }, createTokens: usagePreviewEnabled ? null : static () => WindowsAntigravityTranscripts.Create().ReadUsage);
             _sources = new WindowsSources(initial,
                 settings => usagePreviewEnabled || sourceStore.TrySave(settings),
                 CreateCodex, () => usagePreviewEnabled || new AutoResetPreferenceStore().TryClearGrants(),

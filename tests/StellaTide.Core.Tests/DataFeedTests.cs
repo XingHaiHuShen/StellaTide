@@ -116,6 +116,45 @@ public sealed class DataFeedTests
     }
 
     [Fact]
+    public async Task ChangingCollectionScopeClearsTheOldReadingAndDrainsBeforeReusingTheReader()
+    {
+        using var posts = new BlockingCollection<Action>();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var old = new Sensor(release.Task);
+        var next = new Sensor();
+        int created = 0;
+        var errors = new List<Exception>();
+        await using var feed = new DataFeed<Temperature>(
+            () => ++created == 1 ? old : next, posts.Add, errors.Add);
+        var first = new List<Temperature>();
+        var second = new List<Temperature>();
+        feed.Restart(new(0));
+        Assert.Equal(0, created);
+        using var subscription = feed.Subscribe(first.Add);
+        try
+        {
+            old.Send(12);
+            DispatchUntil(posts, () => first.Count > 0);
+            old.Send(13);
+            feed.Restart(new(0));
+            Assert.Equal([new Temperature(12), new Temperature(0)], first);
+            using var secondSubscription = feed.Subscribe(second.Add);
+            feed.Restart(new(-1));
+            Assert.Equal([new Temperature(0), new Temperature(-1)], second);
+            Assert.Equal(1, old.DisposeCount);
+            Assert.Equal(1, created);
+        }
+        finally { release.TrySetResult(); }
+        DispatchUntil(posts, () => next.Started);
+        old.Send(14);
+        next.Send(21);
+        DispatchUntil(posts, () => first.Count == 4);
+        Assert.Equal([new Temperature(12), new Temperature(0), new Temperature(-1), new Temperature(21)], first);
+        Assert.Equal(2, created);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public async Task FailedStartReleasesTheSourceAndRefreshCanRetry()
     {
         var posts = new Queue<Action>();

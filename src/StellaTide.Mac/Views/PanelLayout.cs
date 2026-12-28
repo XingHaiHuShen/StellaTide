@@ -2,6 +2,7 @@ using StellaTide.Application;
 using StellaTide.Application.Updates;
 using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure.AppKit;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Views.MacText;
 
 namespace StellaTide.Mac.Views;
@@ -115,7 +116,12 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
                 previous.Parts[i] is Control { SessionStates: not null } priorIcon &&
                 icon == priorIcon with { Name = icon.Name, SessionStates = icon.SessionStates }) continue;
             if (Parts[i].Bounds == previous.Parts[i].Bounds &&
-                (Parts[i], previous.Parts[i]) is (Meter, Meter) or (TokenPanel, TokenPanel) or (CreditLink, CreditLink)) continue;
+                (Parts[i], previous.Parts[i]) is (Meter, Meter) or (CreditLink, CreditLink)
+                    or (AnalysisHitBar, AnalysisHitBar)) continue;
+            if (Parts[i] is TokenPanel chart && previous.Parts[i] is TokenPanel priorChart &&
+                chart.Bounds == priorChart.Bounds && chart.History.Source == priorChart.History.Source &&
+                chart.History.Language == priorChart.History.Language &&
+                chart.History.Metrics.Length == priorChart.History.Metrics.Length) continue;
             if (Parts[i] is Control { Action: Command.Refresh } refresh && previous.Parts[i] is Control oldRefresh &&
                 refresh == oldRefresh with { Enabled = refresh.Enabled }) continue;
             if (Parts[i] is Control { PinArea: not null } pin && previous.Parts[i] is Control oldPin &&
@@ -126,6 +132,8 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
                 entry == oldEntry with { Name = entry.Name, Enabled = entry.Enabled }) continue;
             if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
                 toggle == prior with { Checked = toggle.Checked }) continue;
+            if (Parts[i] is AnalysisRangePicker range && previous.Parts[i] is AnalysisRangePicker oldRange &&
+                range == oldRange with { Range = range.Range }) continue;
             if (Parts[i] is GeneralPicker picker && previous.Parts[i] is GeneralPicker oldPicker &&
                 picker == oldPicker with { Choices = picker.Choices } &&
                 picker.Choices.AsSpan().SequenceEqual(oldPicker.Choices)) continue;
@@ -140,12 +148,12 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
         string? executable, bool manual, UpdateState? update = null, bool checkOnLaunch = true,
         MacActivityState? activity = null, (TokenHistory History, TokenSelection Selection)? tokens = null,
         CreditDetails? credits = null, DateTimeOffset? now = null, int availableHeight = 600,
-        SourcePanelState? sources = null)
+        SourcePanelState? sources = null, UsageAnalysisPresentation? analysis = null)
     {
         sources ??= new(SourcePreferences.Legacy, new(), QuotaSource.Codex,
             IconOnly: panel.Selected == MenuMode.Icon, CodexMode: panel.Selected);
         if (!settings)
-            return Home(panel, reading, sources, update ?? new(), activity, tokens, credits,
+            return Home(panel, reading, sources, update ?? new(), activity, tokens, analysis, credits,
                 now ?? DateTimeOffset.Now, availableHeight);
 
         var parts = new List<Part>

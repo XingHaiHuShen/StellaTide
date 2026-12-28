@@ -1,4 +1,5 @@
 using System.Globalization;
+using StellaTide.Application;
 using StellaTide.Application.Plugins;
 using StellaTide.Localization;
 
@@ -9,8 +10,9 @@ public sealed class PluginCatalogTests
     [Fact]
     public void BuiltInOptionsKeepThePersistedIdsAndLocalizedTitles()
     {
-        PluginOption[] options = [PluginOption.Overview, PluginOption.CreditsAndLimits, PluginOption.TokenActivity];
-        Assert.Equal([1, 2, 4], options.Select(option => option.Id));
+        PluginOption[] options =
+            [PluginOption.Overview, PluginOption.CreditsAndLimits, PluginOption.TokenActivity, PluginOption.UsageAnalysis];
+        Assert.Equal([1, 2, 4, 8], options.Select(option => option.Id));
         foreach (var option in options)
         {
             var key = option.TitleResourceKey;
@@ -18,6 +20,51 @@ public sealed class PluginCatalogTests
             var chinese = Strings.GetForCulture(key, CultureInfo.GetCultureInfo("zh-CN"));
             Assert.NotEqual(key, english);
             Assert.NotEqual(english, chinese);
+        }
+    }
+
+    [Fact]
+    public void EachSourceExplicitlyDeclaresTheModulesExposedByBothHosts()
+    {
+        Assert.Equal([1, 2, 4, 8], PluginOption.ForSource(QuotaSource.Codex).Select(option => option.Id));
+        Assert.Equal([1, 4, 8], PluginOption.ForSource(QuotaSource.Antigravity).Select(option => option.Id));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PluginOption.ForSource((QuotaSource)999));
+        foreach (var source in Enum.GetValues<QuotaSource>())
+        {
+            var only = SourcePreferences.NewInstall.Enable(source, true);
+            var options = PluginOption.ForSource(source);
+            Assert.Equal(options.Count, options.Select(option => option.Id).Distinct().Count());
+            foreach (var option in options)
+            {
+                Assert.True(PluginOption.IsAvailable(option.Id, only));
+                Assert.False(PluginOption.IsAvailable(option.Id, SourcePreferences.NewInstall));
+                Assert.True(PluginOption.IsAvailable(option.Id, new(true, true)));
+            }
+        }
+        Assert.False(PluginOption.IsAvailable(PluginOption.CreditsAndLimits.Id, new(false, true)));
+        Assert.False(PluginOption.CreditsAndLimits.IsShared);
+        Assert.True(PluginOption.TokenActivity.IsShared);
+        Assert.True(PluginOption.UsageAnalysis.IsShared);
+    }
+
+    [Fact]
+    public void UsageAnalysisRequiresOptInEvenIfActivityWasPreviouslyDisabled()
+    {
+        for (int mask = 0; mask <= 7; mask++)
+        {
+            var original = new PluginSelection(mask);
+            var id = PluginOption.UsageAnalysis.Id;
+            Assert.False(original.IsEnabled(id));
+            var selected = original.WithEnabled(id, true);
+            Assert.True(selected.IsEnabled(id));
+            Assert.Equal(mask | 8, selected.DisabledMask);
+            Assert.Equal(selected, selected.WithEnabled(id, true));
+            Assert.Equal(original, selected.WithEnabled(id, false));
+            foreach (var previous in new[] { 1, 2, 4 })
+            {
+                Assert.Equal((mask & previous) == 0, selected.IsEnabled(previous));
+                Assert.True(selected.WithEnabled(previous, false).IsEnabled(id));
+            }
         }
     }
 

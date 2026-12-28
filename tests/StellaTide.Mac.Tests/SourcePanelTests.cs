@@ -270,12 +270,42 @@ public sealed class SourcePanelTests
                 or Command.Sessions or Command.Credits });
             var page = PluginSettingsPanel.Build(plugins.Catalog, false, sources: state);
             Assert.True(Button(page, Command.Sources).Enabled);
-            var only = Assert.Single(page.Parts.OfType<PluginSwitch>());
-            Assert.Equal(PluginOption.Overview.Id, only.Id);
-            Assert.Equal(enabled, only.Enabled);
+            var modules = page.Parts.OfType<PluginSwitch>().ToArray();
+            Assert.Equal([PluginOption.Overview.Id, PluginOption.TokenActivity.Id, PluginOption.UsageAnalysis.Id],
+                modules.Select(item => item.Id));
+            Assert.All(modules, item => Assert.Equal(enabled, item.Enabled));
+            Assert.All(modules, item => Assert.False(item.Checked));
             Assert.DoesNotContain(page.Parts, p => p is Control { Action: Command.ActivitySettings or Command.UsageSettings });
             Assert.Equal(7, plugins.Catalog.Selection.DisabledMask);
         }
+    }
+
+    [Fact]
+    public async Task TokenSwitchesAreIndependentAndApplyToBothSourcesWithoutACodexSuffix()
+    {
+        var saves = new List<PluginSelection>();
+        await using var plugins = new MacPanelPlugins(0, saves.Add, _ => Assert.Fail());
+        var both = BothSources;
+        var agy = both with { Preferences = Both.Enable(QuotaSource.Codex, false) };
+        PluginSwitch Toggle(SourcePanelState state, PluginOption option)
+        {
+            var page = PluginSettingsPanel.Build(plugins.Catalog, false, sources: state);
+            CheckBounds(page);
+            return Assert.Single(page.Parts.OfType<PluginSwitch>(), s => s.Id == option.Id);
+        }
+        foreach (var option in new[] { PluginOption.TokenActivity, PluginOption.UsageAnalysis })
+        {
+            var toggle = Toggle(agy, option);
+            Assert.True(toggle.Enabled);
+            Assert.Equal(option == PluginOption.TokenActivity, toggle.Checked);
+            Assert.Equal(MacText.Localize(option.TitleResourceKey), Toggle(both, option).Name);
+            Assert.Equal(Toggle(both, option).Name, toggle.Name);
+            Assert.False(Toggle(agy with { Busy = true }, option).Enabled);
+            plugins.SetEnabled(toggle.Id, !toggle.Checked);
+            Assert.Equal(!toggle.Checked, Toggle(both, option).Checked);
+        }
+        Assert.Collection(saves, off => Assert.Equal(default, TokenModules.From(off)),
+            analysis => Assert.Equal(new TokenModules(false, true), TokenModules.From(analysis)));
     }
 
     [Theory]

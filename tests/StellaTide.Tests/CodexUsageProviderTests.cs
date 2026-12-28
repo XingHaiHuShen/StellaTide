@@ -45,15 +45,15 @@ public sealed class CodexUsageProviderTests
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var reads = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(() =>
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false), () =>
         {
             var reply = ++reads == 1
                 ? """{ "accountId": "other", "summary": { "lifetimeTokens": 100 } }"""
                 : """{ "accountId": "first", "summary": { "lifetimeTokens": 200 } }""";
             started.TrySetResult();
             return new CodexAccountTokenSource(new FakeCodexAppServerSession(tokenReply: reply));
-        }, (_, _, _) => [], usage: usage);
-        monitor.Start(value => updates.Writer.TryWrite(value));
+        }, (_, _, _, _, _) => new(QuotaSource.Codex, [], null), usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         await started.Task.WaitAsync(timeout.Token);
         if (!quotaFirst)
         {

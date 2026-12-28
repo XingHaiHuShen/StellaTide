@@ -1,4 +1,5 @@
 using System.Globalization;
+using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure.AppKit;
@@ -11,10 +12,44 @@ internal sealed record TokenPanel(Rect Box, TokenHistory History, TokenSelection
 
 internal sealed record TokenDay(string DateLabel, string Tick, string Value, string Tooltip, double Fraction);
 
-internal sealed record TokenHistory(DateOnly Today, TokenDay[] Days, (string Label, string Value)[] Metrics, string Language)
+// Each source owns its pinned date and section. Replacing a reading (including
+// a temporary loss of data) should refresh the chart without losing either.
+internal sealed class TokenChart(QuotaSource source)
 {
-    internal static TokenHistory From(TokenActivitySummary? activity, DateOnly today)
+    private readonly TokenSelection _selection = new();
+    private TokenActivitySummary? _activity;
+    private TokenHistory? _history;
+
+    internal (TokenHistory History, TokenSelection Selection) Show(TokenActivitySummary? activity, DateOnly today)
     {
+        if (!ReferenceEquals(_activity, activity) || _history?.Today != today ||
+            _history.Language != Strings.Current.Culture.Name)
+        {
+            _history = TokenHistory.From(activity, today, source);
+            _activity = activity;
+        }
+        return (_history, _selection);
+    }
+
+    internal void Clear()
+    {
+        _activity = null;
+        _history = null;
+        _selection.CancelPreview();
+    }
+}
+
+internal sealed record TokenHistory(DateOnly Today, TokenDay[] Days, (string Label, string Value)[] Metrics,
+    string Language, QuotaSource Source)
+{
+    internal static TokenHistory From(TokenActivitySummary? activity, DateOnly today, QuotaSource source = QuotaSource.Codex)
+    {
+        if (TokenSourceProfile.For(source).History == TokenHistoryMode.LocalWindow)
+        {
+            if (activity?.WindowMetrics == null) activity = TokenActivitySummary.LocalWindow([], today);
+            else if (activity.WindowEndDate != today)
+                activity = TokenActivitySummary.LocalWindow(activity.DailyUsage, today);
+        }
         var calendar = TokenActivityPresentation.Calendar(activity?.DailyUsage ?? [], today, out long maximum);
         var culture = Strings.Current.Culture;
         var days = calendar.Select(entry =>
@@ -30,7 +65,7 @@ internal sealed record TokenHistory(DateOnly Today, TokenDay[] Days, (string Lab
         }).ToArray();
         var metrics = TokenActivityPresentation.Metrics(activity)
             .Select(metric => (metric.Label, metric.Value ?? "—")).ToArray();
-        return new(today, days, metrics, culture.Name);
+        return new(today, days, metrics, culture.Name, source);
     }
 }
 

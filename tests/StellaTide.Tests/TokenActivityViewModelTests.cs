@@ -55,6 +55,7 @@ public sealed class TokenActivityViewModelTests
         var viewModel = new TokenActivityViewModel(activity);
 
         Assert.True(viewModel.HasDailyUsage);
+        Assert.Equal("Not quota consumption", viewModel.ScopeText);
         Assert.Equal(28, viewModel.DailyBars.Count);
         Assert.True(viewModel.DailyBars[0].HasUsage);
         Assert.Equal("0 tokens", viewModel.DailyBars[0].TokensText);

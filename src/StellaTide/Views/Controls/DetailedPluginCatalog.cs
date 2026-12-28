@@ -20,23 +20,29 @@ internal sealed class PluginSection
         Func<FrameworkElement> createView,
         Func<T, object?> project,
         bool trailing = false,
-        bool showsWarning = false) => new()
+        bool showsWarning = false,
+        object? initial = null) => new()
         {
             Feed = feed,
             CreateView = createView,
-            Subscribe = display => feed.Subscribe(value =>
+            Subscribe = display =>
             {
-                try
+                // An optional section can offer controls before the first asynchronous reading.
+                if (initial is not null) display(initial);
+                return feed.Subscribe(value =>
                 {
-                    display(project(value));
-                }
-                catch
-                {
-                    // Failed projections must not leave an old reading or action visible.
-                    display(null);
-                    throw;
-                }
-            }),
+                    try
+                    {
+                        display(project(value));
+                    }
+                    catch
+                    {
+                        // Failed projections must not leave an old reading or action visible.
+                        display(null);
+                        throw;
+                    }
+                });
+            },
             Trailing = trailing,
             ShowsWarning = showsWarning
         };

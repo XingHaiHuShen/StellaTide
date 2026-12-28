@@ -221,6 +221,7 @@ public partial class MainWindow
 
     private void RenderSources()
     {
+        _sources.Antigravity.SetTokenModules(TokenModules.From(_selection));
         RenderAntigravity();
         ShowSourceSettings();
         RefreshPinned();
@@ -230,7 +231,8 @@ public partial class MainWindow
     private void RenderAntigravity()
     {
         var reading = _sources.Antigravity.Current;
-        AgyView.ShowReading(reading, _sources.Preferences, _timeFormat, _selection.IsEnabled(PluginOption.Overview.Id));
+        AgyView.ShowReading(reading, _sources.Preferences, _timeFormat, _selection.IsEnabled(PluginOption.Overview.Id),
+            TokenModules.From(_selection), _sources.Antigravity.Tokens);
         AgyStatus.Text = reading.Error != null && !reading.Refreshing
             ? Strings.Get("Status_Offline") : AntigravityDisplay.Sync(reading, _timeFormat);
     }

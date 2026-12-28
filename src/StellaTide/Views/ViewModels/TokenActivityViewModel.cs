@@ -10,6 +10,9 @@ public sealed class TokenActivityViewModel(TokenActivitySummary activity)
     private IReadOnlyList<DetailMetricViewModel>? _metrics;
     private IReadOnlyList<DailyUsageBarViewModel>? _dailyBars;
 
+    public string ScopeText => Strings.Get(activity.WindowMetrics is null
+        ? "Usage_NotQuotaConsumption" : "Token_ChartSourceLocal");
+
     public IReadOnlyList<DetailMetricViewModel> Metrics => _metrics ??= BuildMetrics(activity);
 
     public IReadOnlyList<DailyUsageBarViewModel> DailyBars => _dailyBars ??= BuildDailyBars(activity);

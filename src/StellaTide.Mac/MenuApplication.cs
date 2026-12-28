@@ -21,7 +21,8 @@ internal sealed partial class MenuApplication : IDisposable
     private const string UpdateChannelKey = "GitHubUpdateChannel";
     private MacCodexRun? _codex;
     private readonly AntigravityMonitor _antigravity =
-        new(path => new AntigravityUsageProvider(MacAntigravityLocator.Locate, path).ReadAsync);
+        new(path => new AntigravityUsageProvider(MacAntigravityLocator.Locate, path).ReadAsync,
+            createTokens: static () => MacAntigravityTranscripts.Create().ReadUsage);
     private readonly MacSessionList _sessions;
     private MacPanelPlugins _plugins;
     private readonly MacUpdater _updates;
@@ -147,10 +148,21 @@ internal sealed partial class MenuApplication : IDisposable
         {
             if (_page != Page.Plugins || _relaunch != null || _updates.State.HandingOff) return;
             _plugins.SetEnabled((int)Get(sender, "tag"), Get(sender, "state") == 1);
+            ApplyTokenModules();
             Render();
         });
         Bind("selectChannel:", SelectChannel);
         Bind("selectGeneral:", SelectGeneral);
+        Bind("selectAnalysisRange:", sender =>
+        {
+            if (_page != Page.Home || !_sources.IsEnabled(_viewing) || !AnalysisEnabled ||
+                _relaunch != null || _updates.State.HandingOff ||
+                _panel?.CurrentPart(sender) is not AnalysisRangePicker picker || picker.Source != _viewing ||
+                picker.Selection(Get(sender, "selectedSegment")) is not { } range) return;
+            if (_viewing == QuotaSource.Antigravity) _antigravityRange = range;
+            else _plugins.SelectAnalysisRange(range);
+            Render();
+        });
         Bind("applicationDidBecomeActive:", _ =>
         {
             if (_page == Page.General && _relaunch == null) RefreshLoginStatus();
@@ -408,6 +420,7 @@ internal sealed partial class MenuApplication : IDisposable
                 _fastClock = fastClock;
                 _tick = ScheduleTick(_target, seconds: fastClock ? 1 : 30);
             }
+            var tokens = HomeTokens(now);
             _panel.Display(_page switch
             {
                 Page.Activity => ActivitySetupPanel.Build(activity),
@@ -415,14 +428,14 @@ internal sealed partial class MenuApplication : IDisposable
                 Page.Sessions => PanelLayout.Sessions(size => _sessions.Page(now, visible: _showing && !opening, size),
                     _panel.AvailableHeight, _updates.State.HandingOff),
                 Page.General => GeneralSettingsPanel.Build(view, _general, _login, _updates.State.HandingOff, _loginSettingsFailed, sources),
-                Page.Plugins => PluginSettingsPanel.Build(_plugins.Catalog, _updates.State.HandingOff, activity, sources),
+                Page.Plugins => PluginSettingsPanel.Build(_plugins.Catalog, _updates.State.HandingOff, sources),
                 Page.Usage => PluginSettingsPanel.Usage(resets!, _updates.State.HandingOff, _general.TimeFormat),
                 Page.Credits => CreditPanel.Build(credits!, view, now, _creditPages,
                     _updates.State.HandingOff, reading.Refreshing, resets),
                 _ => PanelLayout.Build(view, reading, _page == Page.Settings, _codex?.Provider.LastLocation?.Executable,
                     _codexPath != null, _updates.State, _checkOnLaunch, activity,
-                    showCodex && _page == Page.Home ? _plugins.Tokens(now) : null, credits, now, _panel.AvailableHeight,
-                    sources with { SessionStates = _sessions.IconStates })
+                    tokens.Chart, credits, now, _panel.AvailableHeight,
+                    sources with { SessionStates = _sessions.IconStates }, tokens.Analysis)
             }, focus, (int)_page);
         }
     }
@@ -577,7 +590,7 @@ internal sealed partial class MenuApplication : IDisposable
                 Render();
                 break;
             case Command.ActivitySettings when run != null:
-                if (_page is not (Page.Settings or Page.Plugins or Page.Sessions)) return;
+                if (_page is not (Page.Settings or Page.Sessions)) return;
                 _activityBackPage = _page;
                 _sessions.ClearTitles();
                 _page = Page.Activity;
