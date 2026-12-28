@@ -155,13 +155,13 @@ def saved_sources(executable, env, work, mode, monitor):
     if (sys.platform != "darwin" or os.environ.get("GITHUB_ACTIONS") != "true" or not root or
             not executable.resolve(strict=True).is_relative_to(Path(root).resolve(strict=True)) or
             plistlib.loads((executable.parents[1] / "Info.plist").read_bytes())["CFBundleIdentifier"] != DOMAIN):
-        raise SystemExit("Source setup requires the signed preview in a temporary GitHub Actions runner.")
+        raise SystemExit("Source setup requires the signed app in a temporary GitHub Actions runner.")
 
     def defaults(*args):
         result = subprocess.run(["/usr/bin/defaults", *args], env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=10)
         if result.returncode:
-            raise SystemExit("Unable to prepare or restore the Mac preview test preferences.")
+            raise SystemExit("Unable to prepare or restore the Mac app test preferences.")
         return result.stdout
 
     def read():
@@ -172,7 +172,7 @@ def saved_sources(executable, env, work, mode, monitor):
             "GitHubUpdateChannel", "MenuDisplayMode", "PanelTheme", "InterfaceLanguage", "TimeFormat",
             "MenuIconOnly", "CodexResetReauthorizationRequired"}
     if keys.intersection(read()):
-        raise SystemExit("Mac preview preferences already exist. Use a clean runner to avoid overwriting them.")
+        raise SystemExit("Mac app preferences already exist. Use a clean runner to avoid overwriting them.")
 
     # The first launch and an accepted legacy handoff persist their own initial
     # source record. A legacy preference whose value is zero still counts.
@@ -200,12 +200,12 @@ def saved_sources(executable, env, work, mode, monitor):
             else:
                 matches = stored[key] == value
             if not matches:
-                raise SystemExit("Unexpected Mac preview preferences. Leaving the changed key untouched.")
+                raise SystemExit("Unexpected Mac app preferences. Leaving the changed key untouched.")
             defaults("delete", DOMAIN, key)
         if keys.intersection(read()):
-            raise SystemExit("Mac preview test preferences were not restored.")
+            raise SystemExit("Mac app test preferences were not restored.")
     if not expected.keys() <= stored.keys():
-        raise SystemExit("Mac preview did not retain the expected source settings.")
+        raise SystemExit("Mac app did not retain the expected source settings.")
 
 
 @contextmanager
@@ -375,19 +375,19 @@ def check_startup_reads(app, work, *, tokens=True, monitor=False):
             raise SystemExit("Mac startup clients changed after the initial requests.")
         return
     reason = f"signal {-status}" if status < 0 else f"exit code {status}"
-    raise SystemExit(f"Mac preview exited during startup ({reason}).")
+    raise SystemExit(f"Mac app exited during startup ({reason}).")
 
 
 def assert_codex_inactive(work):
     paths = (work / "cli-started", work / ".stellatide", work / "Library/Application Support/StellaTide/Resets")
     if any(path.exists() for path in paths):
-        raise SystemExit("Mac preview started a disabled Codex client, activity monitor or reset service.")
+        raise SystemExit("Mac app started a disabled Codex client, activity monitor or reset service.")
 
 
 def check_inactive_startup(app, work):
     with suppress(subprocess.TimeoutExpired):
         app.wait(timeout=3)
-        raise SystemExit("Mac preview exited while Codex was disabled.")
+        raise SystemExit("Mac app exited while Codex was disabled.")
     assert_codex_inactive(work)
 
 
@@ -441,7 +441,7 @@ def check_handoff(executable, work, decision):
         try:
             peer, _ = server.accept()
         except TimeoutError:
-            raise SystemExit("Mac preview did not connect for the update handoff.") from None
+            raise SystemExit("Mac app did not connect for the update handoff.") from None
         with peer:
             # Darwin's SOL_LOCAL / LOCAL_PEERPID identifies the app this test launched.
             if peer.getsockopt(0, 2) != app.pid:
@@ -451,14 +451,14 @@ def check_handoff(executable, work, decision):
                 with peer.makefile("rb") as stream:
                     identity = stream.read(len(expected))
             except TimeoutError:
-                raise SystemExit("Mac preview timed out sending its handoff identity.") from None
+                raise SystemExit("Mac app timed out sending its handoff identity.") from None
             if identity != expected:
                 raise SystemExit("Mac handoff version or executable did not match the signed bundle.")
 
             # Keep the socket open without replying. A candidate must wait for explicit acceptance.
             with suppress(subprocess.TimeoutExpired):
                 app.wait(timeout=0.5)
-                raise SystemExit("Mac preview exited before the handoff decision.")
+                raise SystemExit("Mac app exited before the handoff decision.")
             assert_codex_inactive(work)
             if decision in ("accept", "accept-disabled", "reject-after-ready"):
                 peer.sendall(b"\x02")
@@ -474,7 +474,7 @@ def check_handoff(executable, work, decision):
                     # Leave a silent peer connected through the client's ten-second deadline.
                     status = app.wait(timeout=16 if decision == "timeout" else 5)
                 except subprocess.TimeoutExpired:
-                    raise SystemExit(f"Mac preview kept running after handoff {decision}.") from None
+                    raise SystemExit(f"Mac app kept running after handoff {decision}.") from None
                 if status != 0:
                     raise SystemExit(f"Mac handoff {decision} exited abnormally ({status}).")
                 assert_codex_inactive(work)
@@ -499,38 +499,38 @@ def main():
         raise SystemExit("Expected an unpacked StellaTide.app under RUNNER_TEMP.")
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         check_localization(executable, Path(work))
-    print("Mac preview formatted quota and token text in Chinese and English.", flush=True)
+    print("Mac app formatted quota and token text in Chinese and English.", flush=True)
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         with launch(executable, Path(work), sources="codex") as (app, _):
             check_startup_reads(app, Path(work))
             check_second_launch(executable, app, temp)
-    print("Mac preview requested quota and token history on separate connections.", flush=True)
+    print("Mac app requested quota and token history on separate connections.", flush=True)
     print("A second ordinary launch exited without starting another CLI.", flush=True)
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         with launch(executable, Path(work), "-DisabledPlugins", "4", sources="codex") as (app, _):
             check_startup_reads(app, Path(work), tokens=False)
-    print("Mac preview requested only quota with Token Activity disabled.", flush=True)
+    print("Mac app requested only quota with Token Activity disabled.", flush=True)
     with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
         with launch(executable, Path(work), sources="legacy") as (app, _):
             check_startup_reads(app, Path(work))
-    print("Mac preview recognized a saved legacy preference set to zero.", flush=True)
+    print("Mac app recognized a saved legacy preference set to zero.", flush=True)
     for mode in ("fresh", "setup", "disabled", "damaged", "antigravity"):
         # A legacy activity opt-in must not override the current source settings.
         with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
             with launch(executable, Path(work), monitor=mode != "fresh", sources=mode) as (app, _):
                 check_inactive_startup(app, Path(work))
-        print(f"Mac preview left Codex inactive ({mode}).", flush=True)
+        print(f"Mac app left Codex inactive ({mode}).", flush=True)
     # Darwin's Unix socket path limit is 103 UTF-8 bytes. /tmp itself is a symlink.
     with TemporaryDirectory(dir="/private/tmp", prefix="st-hooks-", ignore_cleanup_errors=True) as work:
         check_activity_hooks(executable, Path(work))
-    print("Mac preview hooks exited cleanly and sent only session activity metadata.", flush=True)
+    print("Mac app hooks exited cleanly and sent only session activity metadata.", flush=True)
     with TemporaryDirectory(dir="/private/tmp", prefix="st-monitor-", ignore_cleanup_errors=True) as work:
         check_activity_monitor(executable, Path(work))
-    print("Mac preview recorded a synthetic completion and cleared it on read.", flush=True)
+    print("Mac app recorded a synthetic completion and cleared it on read.", flush=True)
     for decision in ("accept", "accept-disabled", "previous-installer", "reject", "reject-after-ready", "timeout"):
         with TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as work:
             check_handoff(executable, Path(work), decision)
-        print(f"Mac preview handoff passed ({decision}).", flush=True)
+        print(f"Mac app handoff passed ({decision}).", flush=True)
 
 
 if __name__ == "__main__":

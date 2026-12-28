@@ -19,7 +19,7 @@ internal static class MacBundleVerifierCheck
             (!InTemporaryFolder(app, Environment.GetEnvironmentVariable("RUNNER_TEMP")) &&
              !InTemporaryFolder(app, Path.GetTempPath())) ||
             Environment.ProcessPath?.StartsWith(app + "/", StringComparison.Ordinal) == true)
-            throw new InvalidOperationException("Expected an isolated Mac preview in a temporary folder.");
+            throw new InvalidOperationException("Expected an isolated Mac app in a temporary folder.");
 
         void Verify() => MacBundleVerifier.Verify(app, version, CancellationToken.None);
         Verify();

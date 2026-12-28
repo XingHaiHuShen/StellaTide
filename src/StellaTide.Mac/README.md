@@ -1,23 +1,28 @@
-# StellaTide · Mac menu bar preview
+# StellaTide · Mac menu bar
 
 [简体中文](README.zh-CN.md) · English
 
-For Apple silicon Macs running macOS 15 or later. The preview includes .NET. With your signed-in Codex CLI, the home panel shows quota and 28 days of token activity by default. Turn on [session activity](#session-activity) to see session status in the menu bar. [Development builds](#data-sources-in-development-builds) also support read-only Google Antigravity quota, with or without Codex.
-
-This guide follows the Mac preview source. Some controls may be newer than the latest downloadable build. Check your version under **Settings → Software update**.
+StellaTide runs on Apple silicon Macs with macOS 15 or later and includes .NET. Pin a Codex or Google Antigravity quota to the menu bar. Enable either source on its own or both together. If you're upgrading from a Mac preview, check the [upgrade steps for your version](#software-update).
 
 ## First launch
 
-1. Choose a Mac preview tagged `mac-v0.` on the [releases page](https://github.com/XingHaiHuShen/StellaTide/releases) and download its `-arm64.zip` file. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 shown next to the asset or supplied with your test build.
-2. Extract the ZIP. In Finder, move **StellaTide.app** to a permanent folder you can write to, such as your own Applications folder (`~/Applications`). Keep the original name and open it from there to allow future updates in place. Look for the menu bar icon. If you see [Choose data sources](#data-sources-in-development-builds), make your selection before waiting for the first reading. The app has no main window or Dock icon.
-3. Click the icon to check the remaining percentage and reset time. A weekly limit alone is valid. The plan label appears only when recognized in the reply. **Margin −1%** means you have one percentage point less quota left than you would at an even pace throughout the week. For small differences, the bar shows your actual balance. Larger differences also appear as stripes on the bar.
+1. Download **`StellaTide-Mac-2.0.0-arm64.zip`** from the [Mac 2.0.0 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.0.0). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
+2. Extract the ZIP. In Finder, move **StellaTide.app** from the **`StellaTide-Mac/`** folder to a permanent folder you can write to, such as `~/Applications`. Keep its original name and open it from there to allow updates in place. Look for the menu bar icon. The app has no main window or Dock icon.
+3. [Choose your data sources](#data-sources) and click **Done**. Click the menu bar icon to check your remaining quota and reset times. For a weekly limit, **Margin −1%** means you have one percentage point less quota left than you would at an even pace. Larger differences also appear as stripes on the bar.
 4. Click the gear and open **Settings → General** to choose what appears in the menu bar, then **Back → Done**. Scroll inside the panel if space is limited. If the camera housing hides the item, double-click the installed app again to choose **Icon only** or quit. The power button at the bottom of the home panel quits StellaTide.
 
-**If macOS blocks launch**, report `OPEN_BLOCKED`, the preview version, macOS version and alert text. This test build has an ad hoc signature covering the whole app. It has no Developer ID signature or Apple notarization. If the only issue is an unidentified developer, verify the source and checksum, understand the risk and consult [Apple’s instructions for a single app](https://support.apple.com/en-us/102445). Stop if the checksum differs or macOS reports damage or malware. Leave system protections enabled.
+**If macOS blocks launch**, keep Gatekeeper enabled. The app has a local ad hoc signature covering the entire bundle. It has no Developer ID signature or Apple notarization. If the only issue is an unidentified developer, verify the source and checksum, understand the risk and consult [Apple’s instructions for a single app](https://support.apple.com/en-us/102445). Stop if the checksum differs or macOS reports damage or malware. To report a blocked launch, include `OPEN_BLOCKED`, the app version, macOS version and alert text.
 
-## Data sources in development builds
+## Data sources
 
-On a fresh installation, select **Codex**, **Antigravity** or both under **Choose data sources**. StellaTide connects only after you click **Done**. **Set up later** saves both sources as off. StellaTide keeps Codex enabled when it detects settings from a Codex-only version or an update handoff. Otherwise, it shows the selection page. StellaTide starts looking for Google's `agy` tool only when you enable Antigravity.
+Install and sign in to the CLI for each source you want to use.
+
+- **Codex** uses the [Codex CLI](https://developers.openai.com/codex/cli/). Run `codex login` if needed. The panel shows quota, available resets and 28 days of token activity. A weekly limit alone is valid. The plan label appears only when recognized in the reply. Turn on [session monitoring](#session-activity) to see the status of individual conversations.
+- **Antigravity** uses Google's original [agy 1.6.4 for Apple silicon](#connect-google-antigravity) for read-only quota checks. It works without Codex.
+
+On a fresh installation, select **Codex**, **Antigravity** or both under **Choose data sources**. StellaTide connects only after you click **Done**. **Set up later** saves both sources as off. StellaTide looks for `agy` only when you enable Antigravity.
+
+**Upgrading from a Codex-only version?** StellaTide keeps only Codex enabled if you update through the app or it recognizes your old settings. If you replace the app manually and StellaTide finds no previous settings, you may need to choose your sources again.
 
 Change your choices in **Settings → Plugins → Data sources**. Disabling the pinned source switches the menu bar to the other enabled source. With both off, Settings and updates remain available.
 
@@ -27,13 +32,13 @@ Codex can still run installed hooks while the source is off. To stop these comma
 
 ### Connect Google Antigravity
 
-1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. This build checks the code signature and SHA-512 of the executable and accepts only Google's original **agy 1.6.4 for Apple silicon**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
+1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. Version 2.0.0 checks the code signature and SHA-512 of the executable and accepts only Google's original **agy 1.6.4 for Apple silicon**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
 2. Enable **Antigravity**. StellaTide checks `~/.local/bin/agy`, then local directories on `PATH`. For a custom installation, click **Choose agy…** and press ⌘⇧G to enter its folder. Select the executable directly, avoiding symbolic links. A manual choice limits checks to that file. If it moves, select it again or click **Automatic** to resume discovery.
 3. Click **Recheck** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. It doesn't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
 
 ### Pin a quota to the menu bar
 
-With both sources enabled, switching tabs on the home panel leaves the menu bar unchanged. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Source**. For Antigravity, choose **Model group** and **Period** when available.
+With both sources enabled, switch tabs to check either source. The refresh button checks the tab you are viewing. The menu bar keeps showing the pinned quota. Close and reopen the panel to return to the pinned source. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Source**. For Antigravity, choose **Model group** and **Period** when available.
 
 - Expand **Gemini** or **Third-party models** in **Overview** to see 5-hour and weekly balances as percentages or counts. Gemini opens by default. If only the third-party group is available, it opens instead. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
 - **Lowest remaining quota** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable.
@@ -44,7 +49,7 @@ With both sources enabled, switching tabs on the home panel leaves the menu bar 
 Open **Settings → General**. Theme, language and time format default to **System**. Changes take effect immediately and persist across launches.
 
 - **Displayed limit.** For Codex, choose **5-hour remaining** (the default), **Weekly remaining** or **Lowest remaining quota**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference.
-- **Show only the menu bar icon.** In development builds, this checkbox hides the number while keeping your quota selection. In earlier previews, choose **Displayed limit → Icon only**.
+- **Show only the menu bar icon.** Select this checkbox to hide the number while keeping your quota selection.
 - **Theme.** Choose **System**, **Light** or **Dark** for the panel and StellaTide alerts. The menu bar icon follows macOS.
 - **Language.** **System** uses the language macOS selects for StellaTide. Choose **简体中文** or **English** to override it in the app. Check the reset labels, weekly margin and **Token Activity → Summary** if the panel previously mixed languages.
 - **Time format.** **System** uses the Mac’s regional clock settings independently of the app language. Choose **24-hour** or **12-hour** to change how local times appear.
@@ -77,7 +82,7 @@ Open **Credits & Limits** for dates in local time. The summary shows the earlies
 
 ## Session activity
 
-Monitoring is off by default. Skip this section if you only want quota and token activity. **Settings → Session monitoring** and **Settings → Plugins → MODULES → Session monitoring** open the same controls. **Back** returns to the page you came from.
+Session monitoring requires [Codex](#data-sources) and is off by default. Skip this section if you only want quota and token activity. **Settings → Session monitoring** and **Settings → Plugins → MODULES → Session monitoring** open the same controls. **Back** returns to the page you came from.
 
 1. Put the app in its permanent location. Choose **Set up…** beside **Session monitoring**, then **Review installation…**. Check that the five proposed commands in `hooks.json` point to your copy of StellaTide.app before choosing **Install and enable**.
 2. In the same Codex CLI, enter `/hooks`. Review and trust StellaTide's `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` and `PermissionRequest` entries. The first four use `--activity-hook`. The last uses `--activity-permission` and leaves decisions to you.
@@ -92,14 +97,19 @@ During activity the menu bar icon turns into the same pattern of dots as the Win
 | Amber | Unconfirmed. StellaTide is checking the turn. |
 | Green or red | Completed or failed, respectively. Open the conversation to review the outcome. |
 
-Open StellaTide from the menu bar. In development builds, click the dots at the top left of either tab to see Codex sessions. Choose **Back** to return to the same tab. The list adjusts to the available height, with up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder. A late stop needs a verified end time to replace an earlier result. If the reminder file is busy, StellaTide retries on normal checks and on clean exit. A persistent lock may prevent it from saving new reminders.
+Open StellaTide from the menu bar. Click the dots at the top left to see Codex sessions, even while viewing Antigravity. Choose **Back** to return to the same tab. The list adjusts to the available height, with up to six sessions per page. The app looks up existing names for the visible page only. Unnamed sessions have local numbers. Opening the list leaves reminders intact. A read receipt from Codex or a new turn in the same session clears the result. An interruption leaves no result reminder. A late stop needs a verified end time to replace an earlier result. If the reminder file is busy, StellaTide retries on normal checks and on clean exit. A persistent lock may prevent it from saving new reminders.
 
 - **Stop monitoring.** Open **On · Manage** or **View status** and choose **Turn off and keep hooks**. To remove the commands, choose **Review removal…** and confirm after checking the preview. If you move the app, review the hook update and check trust again.
 - **No dots.** Check the monitoring status first. Make sure Finder and Terminal use the same CLI and the same absolute `CODEX_HOME` path without symbolic links. Check folder access, configuration and whether a second copy is listening. Changing CLI triggers a fresh check. Include the status, error code and versions in feedback. Keep previews, session names, paths and raw logs private.
 
 ## Software update
 
-**Moving to the stable channel.** Versions 0.2.0 through 0.6.1 can see Mac previews only. Install 0.6.2, restart, then go to **Settings → Software update → Check now** again to get version 2.0 or later once available. Confirm each update separately. For 0.1.x, install a newer build manually in Finder.
+Check your version under **Settings → Software update**. Each download and installation requires your confirmation.
+
+- **0.2.0 through 0.6.1** can find Mac previews only. Under **Settings → Software update**, install the [0.6.2 transition prerelease](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v0.6.2) first. After restarting, follow the next step.
+- **0.6.2** can find the stable release. Open **Settings → Software update → Check now** again, then download and install **2.0.0**. Confirm this update separately.
+- **0.1.x** requires a manual upgrade. Follow the [first-launch steps](#first-launch) to download and verify the stable ZIP. Quit StellaTide and use Finder to replace **StellaTide.app** in its original folder under the same name.
+- **2.0.0 and later** check for stable Mac updates directly.
 
 By default, StellaTide checks GitHub anonymously at launch. Open the gear and find **Software update** to turn off **Check at launch** or use **Check now**. A failed update check leaves quota monitoring available.
 
@@ -120,24 +130,25 @@ After an upgrade, macOS may require fresh permission. Startup checks never promp
 
 ### If an update fails
 
-- **A preview is available but the download stalls.** GitHub uses different hosts for release checks and ZIP downloads. Starting with 0.2.2, the progress label distinguishes connecting, receiving less than 1% and reconnecting. After a transient interruption or 45 seconds without data, StellaTide retries once within the same download. It requests the remaining bytes and starts over if the server sends the entire file. Cancelling or quitting removes the partial file.
-- **ZIP download failed.** Choose **Retry download** or **Use browser** to get the same ZIP from GitHub. For a browser download, check the SHA-256, quit StellaTide and follow the first-launch steps to replace the app manually. Versions 0.2.0 and 0.2.1 lack resume and the browser button. Choose the matching Mac arm64 ZIP on the [releases page](https://github.com/XingHaiHuShen/StellaTide/releases). If the browser also fails, try another network.
+- **An update is available but the download stalls.** GitHub uses different hosts for release checks and ZIP downloads. Starting with 0.2.2, the progress label distinguishes connecting, receiving less than 1% and reconnecting. After a transient interruption or 45 seconds without data, StellaTide retries once within the same download. It requests the remaining bytes and starts over if the server sends the entire file. Cancelling or quitting removes the partial file.
+- **ZIP download failed.** Choose **Retry download** or **Use browser** to get the same ZIP from GitHub. For a browser download, check the SHA-256, quit StellaTide and follow the first-launch steps to replace the app manually. Versions 0.2.0 and 0.2.1 lack resume and the browser button. For the transition update, choose the arm64 ZIP on the [Mac 0.6.2 page](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v0.6.2). If the browser also fails, try another network.
 - **Reporting a download problem.** Share the current and target versions, last progress shown and message under Software update. Keep temporary redirect links private. The exported diagnostic covers Codex connectivity only.
 - **Verify & Reveal.** The current location may be read-only or unsupported. macOS can also run an app from a temporary `AppTranslocation` path even when the installed copy is in Applications. This button verifies the ZIP and reveals it in Finder without trying an in-place update.
 - **Previous app restored.** The message distinguishes a failed launch request, launch timeout, missed connection between the two versions and an app location or identity mismatch. Choose **Show in Finder** to verify the ZIP again and locate it. If reporting the problem, include the exact message and both versions. Keep personal paths private.
-- **Manual replacement.** When prompted to update manually, choose **Verify & Reveal** or **Show in Finder**. StellaTide checks the ZIP, app signature and download quarantine before revealing the file. Once it appears, quit StellaTide, extract the ZIP and use Finder to replace the original **StellaTide.app** in its permanent folder. Open the replacement from that folder. Check the menu bar and version as above. Keep Gatekeeper enabled and follow the [first-launch guidance](#first-launch) if macOS blocks launch.
+- **Manual replacement.** When prompted to update manually, choose **Verify & Reveal** or **Show in Finder**. StellaTide checks the ZIP, app signature and download quarantine before revealing the file. Once it appears, quit StellaTide, extract the ZIP and use Finder to replace **StellaTide.app** in its original folder under the same name. Open the replacement from that folder. Check the menu bar and version as above. Keep Gatekeeper enabled and follow the [first-launch guidance](#first-launch) if macOS blocks launch.
 - **Verification failed.** Stop using that package. Check for updates and download again.
 - **Unconfirmed recovery, power loss or forced quit during installation.** Keep both copies. If recovery is unconfirmed, **Show in Finder** points to the recovery folder. To find it manually, press ⌘⇧. in the original app's folder and look for a hidden `.stellatide-update-…` folder. Use Get Info on both apps to identify the previous version. Only if you can identify it, quit StellaTide, move the current copy aside and move the previous app back into place. If unsure, keep both and report the message.
 
-## Things to try
+## Troubleshooting
 
-- **Codex refresh.** Click the refresh icon. StellaTide also checks Codex about every two minutes, at quota resets and when the Mac wakes. The panel remains accessible during an offline refresh. A temporary outage keeps the last reading with an exclamation mark and the last successful time. Refresh again after reconnecting.
-- **CLI discovery.** If `codex --version` works in Terminal but the app cannot find Codex, open the gear and select **Choose Codex…**. Only choose a trusted executable. Use ⌘⇧G to enter its folder. For npm installations also check `node --version`. Select **Use automatic path** or relaunch to revert.
-- **Feedback.** Describe the step, expected result and observed behavior. Open the gear and choose **Export report…**. Review the preview and pick a folder. Finder reveals the new `StellaTide-MacCheck-*.json`. Share just the file or the result code in settings. If the panel never opens, report `MAC_START_FAILED` if shown, or the displayed error code and your major macOS version. Keep full Terminal output and screenshots containing personal paths private.
+- **Codex refresh.** Click the refresh icon on the Codex tab. StellaTide also checks Codex about every two minutes, at quota resets and when the Mac wakes. The panel remains accessible during an offline refresh. A temporary outage keeps the last reading with an exclamation mark and the last successful time. Refresh again after reconnecting.
+- **Codex CLI discovery.** If `codex --version` works in Terminal but the app cannot find Codex, open the gear and select **Choose Codex…**. Only choose a trusted executable. Use ⌘⇧G to enter its folder. For npm installations also check `node --version`. Select **Use automatic path** or relaunch to revert.
+- **Antigravity quota.** Check the [CLI version, path and sign-in](#connect-google-antigravity) under **Settings → Plugins → Data sources** and click **Recheck**.
+- **Feedback.** Describe the step, expected result and observed behavior. For a Codex connection problem, open the gear and choose **Export report…**. Review the preview and pick a folder. Finder reveals the new `StellaTide-MacCheck-*.json`. Share just the file or the result code in settings. If the panel never opens, report `MAC_START_FAILED` if shown, or the displayed error code and your major macOS version. Keep full Terminal output and screenshots containing personal paths private.
 
 ## Local data
 
-Each enabled CLI handles its own sign-in and quota requests. Development builds save setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy` path in macOS preferences. Readings, the latest diagnostic and a manually selected **Codex** path stay in memory until quit.
+Each enabled CLI handles its own sign-in and quota requests. StellaTide saves setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy` path in macOS preferences. Readings, the latest diagnostic and a manually selected **Codex** path stay in memory until quit.
 
 StellaTide saves your menu bar display preference, theme, language, time format, startup update setting and channel selection. macOS manages the login item. The optional GitHub token is sent only to GitHub's releases list for the StellaTide repository. Downloads and redirects carry no token. Update requests carry no account or quota data from either source. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit tokens, paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
 
@@ -145,4 +156,4 @@ StellaTide also remembers module switches and the monitoring switch. Once enable
 
 The private folder `~/Library/Application Support/StellaTide/Resets` holds account fingerprints, automatic permissions and records to prevent duplicate use (credit and request IDs, deadlines and retry progress). Another running copy or a folder permission issue can restrict redemption. Reset records, balances, dates and model names stay out of the menu bar and diagnostic reports.
 
-Bridge is outside this preview. To uninstall, turn off **Open StellaTide at login** or cancel a pending request, disable automatic resets, check any outstanding requests and remove saved GitHub tokens and StellaTide's hooks. If you already disabled the Codex source, re-enable it to access [Session activity](#session-activity) and choose **Review removal…**. Then quit and remove the app. Downloaded ZIPs, preferences, reset records, reminders and the bundled runtime’s extraction cache may remain.
+StellaTide Bridge for Obsidian is available on Windows only. To uninstall, turn off **Open StellaTide at login** or cancel a pending request, disable automatic resets, check any outstanding requests and remove saved GitHub tokens and StellaTide's hooks. If you already disabled the Codex source, re-enable it to access [Session activity](#session-activity) and choose **Review removal…**. Then quit and remove the app. Downloaded ZIPs, preferences, reset records, reminders and the bundled runtime’s extraction cache may remain.

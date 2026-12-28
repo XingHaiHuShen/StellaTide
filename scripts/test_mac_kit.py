@@ -57,7 +57,8 @@ class MacKitTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "resource seal"):
                 PREVIEW["verify"](root)
 
-    def test_preview_has_finder_metadata_and_one_executable(self):
+    def test_stable_app_keeps_the_preview_identity_and_one_executable(self):
+        self.assertEqual(PREVIEW["FOLDER"], "StellaTide-Mac")
         with TemporaryDirectory(ignore_cleanup_errors=True) as work:
             root = Path(work)
             contents = root / PREVIEW["CONTENTS"]
@@ -67,6 +68,7 @@ class MacKitTests(unittest.TestCase):
             self.assertEqual(info["LSMinimumSystemVersion"], "15.0")
             self.assertEqual(info["CFBundleIdentifier"], "com.xinghaihushen.stellatide.mac.preview")
             self.assertEqual(info["CFBundleVersion"], info["CFBundleShortVersionString"])
+            self.assertEqual(info["CFBundleVersion"], PREVIEW["project_version"]())
             expected = contents / "MacOS" / info["CFBundleExecutable"]
             self.assertEqual(list((contents / "MacOS").iterdir()), [expected])
             if sys.platform == "darwin":
@@ -102,7 +104,7 @@ class MacKitTests(unittest.TestCase):
             app = root / "before" / "StellaTide.app"
             self.assertNotEqual(subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app],
                                                capture_output=True).returncode, 0)
-            PREVIEW["pack_preview"](root / "test.zip", PREVIEW["FOLDER"], PREVIEW["EXECUTABLE"], files)
+            PREVIEW["pack_app"](root / "test.zip", PREVIEW["FOLDER"], PREVIEW["EXECUTABLE"], files)
             with ZipFile(root / "test.zip") as archive:
                 self.assertIn(f'{PREVIEW["FOLDER"]}/{PREVIEW["CONTENTS"]}/_CodeSignature/CodeResources',
                               archive.namelist())

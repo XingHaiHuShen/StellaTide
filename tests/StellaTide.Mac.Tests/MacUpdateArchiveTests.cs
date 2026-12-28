@@ -53,11 +53,11 @@ public sealed class MacUpdateArchiveTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0, "StellaTide-Mac-Preview/", true)]
+    [InlineData(0, "StellaTide-Mac-Preview/", false)]
     [InlineData(0, "StellaTide-Mac/", false)]
     [InlineData(2, "StellaTide-Mac-Preview/", false)]
     [InlineData(2, "StellaTide-Mac/", true)]
-    public void MigrationRequiresTheExactRootForTheTargetChannel(int major, string root, bool accepted)
+    public void StablePackagesRequireBothTheStableVersionAndExactRoot(int major, string root, bool accepted)
     {
         var version = major == 0 ? new Version(0, 6, 2) : Version;
         var path = Path.Combine(_folder.FullName, MacGitHubUpdates.Package(version));

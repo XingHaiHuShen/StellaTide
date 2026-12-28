@@ -138,9 +138,9 @@ internal sealed class MacGitHubUpdates : IDisposable
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    // 0.6.2 is the last preview. Earlier clients can only discover that channel.
-    // The first stable Mac version is 2.0.0 and uses its own exact ZIP layout.
-    private static bool IsSupported(Version version) => version is { Major: 0 or >= 2, Build: >= 0, Revision: -1 };
+    // The 0.6.2 transition client understands both channels. Stable clients
+    // never offer a preview, even if it appears first in the release list.
+    internal static bool IsStableVersion(Version version) => version is { Major: >= 2, Build: >= 0, Revision: -1 };
 
     private static Version? ReleaseVersion(JsonElement item)
     {
@@ -148,18 +148,18 @@ internal sealed class MacGitHubUpdates : IDisposable
             throw new InvalidDataException("Invalid GitHub release.");
         if (Text(item, "tag_name") is not { } tag || !tag.StartsWith(TagPrefix, StringComparison.Ordinal) ||
             !Version.TryParse(tag.AsSpan(TagPrefix.Length), out var version) ||
-            !IsSupported(version) || tag != $"{TagPrefix}{version}")
+            !IsStableVersion(version) || tag != $"{TagPrefix}{version}")
             return null;
         if (!item.TryGetProperty("draft", out var draft) ||
             !item.TryGetProperty("prerelease", out var preview) ||
             draft.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
             preview.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new InvalidDataException("Invalid Mac release status.");
-        return !draft.GetBoolean() && preview.GetBoolean() == (version.Major == 0) ? version : null;
+        return !draft.GetBoolean() && !preview.GetBoolean() ? version : null;
     }
 
-    internal static string Folder(Version version) => version.Major == 0 ? "StellaTide-Mac-Preview" : "StellaTide-Mac";
-    internal static string Package(Version version) => $"{Folder(version)}-{version}-arm64.zip";
+    internal const string Folder = "StellaTide-Mac";
+    internal static string Package(Version version) => $"{Folder}-{version}-arm64.zip";
     private static string PackageUrl(Version version) => $"{Releases}/download/{TagPrefix}{version}/{Package(version)}";
 
     private static UpdateRelease ParseRelease(JsonElement item, Version version)
@@ -192,7 +192,7 @@ internal sealed class MacGitHubUpdates : IDisposable
 
     internal static void ValidateSource(UpdateRelease release)
     {
-        if (!IsSupported(release.Version) ||
+        if (!IsStableVersion(release.Version) ||
             release.DownloadUri.OriginalString != PackageUrl(release.Version))
             throw new InvalidDataException("The update does not belong to this Mac release channel.");
     }

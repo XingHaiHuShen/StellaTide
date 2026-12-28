@@ -1,8 +1,10 @@
-name: Mac prerelease
+name: Mac release
 
 on:
   push:
-    tags: ["mac-v0.[0-9]+.[0-9]+"]
+    tags:
+      - "mac-v[2-9].[0-9]+.[0-9]+"
+      - "mac-v[1-9][0-9]+.[0-9]+.[0-9]+"
 
 permissions: {}
 
@@ -29,7 +31,7 @@ jobs:
           persist-credentials: false
       - name: Test the Mac release checks offline
         run: python3 -B -m unittest discover -s scripts -p test_mac_release.py -v
-      - name: Require an annotated tag and the exact tested Mac preview
+      - name: Require an annotated tag and the exact tested Mac build
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,7 +51,7 @@ jobs:
         id: bundle
         uses: actions/upload-artifact@v7
         with:
-          name: verified-mac-prerelease-${{ github.run_attempt }}
+          name: verified-mac-release-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mac-release/
           compression-level: 0
           retention-days: 1
@@ -67,7 +69,7 @@ jobs:
           artifact-ids: ${{ needs.verify.outputs.artifact-id }}
           path: ${{ runner.temp }}/mac-release
           digest-mismatch: error
-      - name: Publish the Mac preview without changing the latest Windows release
+      - name: Publish the Mac release and keep Windows as Latest
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -77,9 +79,9 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/mac-release"
           version=${GITHUB_REF_NAME#mac-v}
-          package="StellaTide-Mac-Preview-$version-arm64.zip"
+          package="StellaTide-Mac-$version-arm64.zip"
           test "$(sha256sum "$package" | cut -d ' ' -f1)" = "$DIGEST"
           tag=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')
           test -n "$TAG_OBJECT" && test "$tag" = "$TAG_OBJECT" || { echo "The annotated tag changed."; exit 1; }
-          gh release create "$GITHUB_REF_NAME" "$package" --verify-tag --prerelease --latest=false \
-            --title "StellaTide Mac Preview $version" --notes-file release-notes.md
+          gh release create "$GITHUB_REF_NAME" "$package" --verify-tag --latest=false \
+            --title "StellaTide Mac $version" --notes-file release-notes.md
