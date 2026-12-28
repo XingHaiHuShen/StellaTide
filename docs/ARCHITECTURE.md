@@ -51,18 +51,22 @@ flowchart TB
     quota["Codex quota monitor"] --> shell
     agy["Antigravity quota monitor"] --> shell
     agy --> overview
-    history["Token monitor<br/>on demand"] --> lazy["Token feed"]
+    local["One local scan per enabled source"] --> history["TokenActivityMonitor<br/>per source"]
+    account["Optional account history"] --> history
+    history --> lazy["TokenReadings<br/>scoped to one source"]
     settings["Native settings"] --> catalog["Plugin catalog"]
     quota --> feed["Quota feed"]
     subgraph modules["Built-in plugins"]
         overview["Overview"]
         limits["Credits and Limits"]
         tokens["Token Activity"]
+        analysis["Usage analysis"]
         activity["Session monitoring<br/>and reminders"]
     end
     feed --> overview
     feed --> limits
     lazy --> tokens
+    lazy --> analysis
     catalog -.-> modules
     events["Hook events, logs<br/>and receipts"] --> activity
 ```
@@ -113,12 +117,13 @@ reference. Keep the full precision for drawing. A missing or expired
 deadline has no comparison. A weekly-only response is valid.
 
 The [token monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
-accepts an optional account reader, a local daily-count reader and a clock.
-Both apps share [incremental log parsing](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenIndex.cs),
-the [daily merge](../src/StellaTide.Core/Domain/TokenActivitySummary.cs) and
-[28-day calendar and metrics](../src/StellaTide.Core/Views/ViewModels/TokenActivityPresentation.cs).
-Each host selects files, validates their identity and draws its own chart.
-Only Windows persists a rebuildable index.
+accepts a [source profile](../src/StellaTide.Core/Application/TokenReadings.cs),
+the enabled token modules, one local reader, an optional account reader and a clock.
+Both apps share the [daily merge](../src/StellaTide.Core/Domain/TokenActivitySummary.cs),
+[28-day calendar](../src/StellaTide.Core/Views/ViewModels/TokenActivityPresentation.cs)
+and [analysis](../src/StellaTide.Core/Views/ViewModels/UsageAnalysisPresentation.cs).
+Hosts validate file identity and draw native controls. Only the Windows Codex
+chart has a rebuildable disk cache. See [token sources](#token-sources).
 
 ## Apple silicon Mac
 
@@ -170,16 +175,17 @@ current snapshot, including when dates coincide. Replacing the reading
 retires the old controls. Confirmation defaults to Cancel.
 
 The home panel places [Token Activity](../src/StellaTide.Mac/Views/NativeTokenPanel.cs)
+and [Usage analysis](../src/StellaTide.Mac/Views/UsageAnalysisPanel.cs)
 above sessions. A single slider handles the chart. Pointer
 previews leave the selected date intact until release. Keeping the last day
 selected follows the local calendar across midnight. Time and count updates
-reuse native controls. The summary contains account metrics only.
+reuse native controls. Each source owns its selected day, summary and analysis range.
 
 Only normal startup or a completed update handoff can start token collection.
 [Local counts](../src/StellaTide.Mac/Infrastructure/MacLocalTokenUsageSource.cs)
 can run independently of quota and session hooks. The in-memory index uses
 Darwin device, inode and change time alongside the shared prefix samples.
-After a successful quota read, a short-lived [account reader](../src/StellaTide.Mac/Infrastructure/MacAccountTokenSource.cs)
+With the Codex chart enabled and a successful quota read, a short-lived [account reader](../src/StellaTide.Mac/Infrastructure/MacAccountTokenSource.cs)
 asks the selected CLI for `account/usage/read`. A switch of CLI or account,
 sign-out or a new quota reading without a stable account ID replaces the
 subscription before AppKit processes queued replies. An explicit identity
@@ -192,7 +198,7 @@ uses the same CLI locator, probe and diagnostic allowlist as
 app-server. Changing the selected executable cancels outstanding work.
 If discovery selects a different path, the provider invalidates the previous
 reading before probing the replacement. User defaults persist the
-[display preferences](#general-settings), disabled home modules, update
+[display preferences](#general-settings), home module choices, update
 channel, startup check preference and session monitoring switch.
 Manual Codex CLI selection, quota and the last diagnostic stay in memory. Export
 requires preview and a destination. The diagnostic excludes paths, raw
@@ -342,7 +348,7 @@ refresh uses the viewed source and the taskbar's refresh uses the pin.
 
 The hosts [on Windows](../src/StellaTide/WindowsSources.cs) and
 [on Mac](../src/StellaTide.Mac/MenuApplication.Sources.cs) create a Codex
-run only when enabled. This run owns quota, Token Activity, session
+run only when enabled. This run owns Codex quota, token collection, session
 monitoring, platform-specific integrations and credit redemption. Disabling
 Codex blocks new sends before the preferences write. Failure reopens the
 existing schedule. Success detaches the run, drains its workers and revokes
@@ -379,8 +385,58 @@ Gemini and the shared third-party allowance remain separate. Duplicate or
 conflicting rows cannot supply a pin. A confirmed weekly-only group may
 temporarily supply its own missing 5-hour choice. Counts remain counts,
 zero is valid, and a missing reset suppresses countdown and weekly pace.
-Overview consumes the same reading as the pin. Session dots, history and
-credits continue to use only Codex.
+Overview consumes the same reading as the pin. Session dots and credits
+continue to use only Codex. Desktop token history runs independently of the CLI.
+
+### Token sources
+
+The [module list for each source](../src/StellaTide.Core/Application/Plugins/PluginOption.cs)
+governs availability in both settings pages. Each enabled client with at least one token module selected has one
+[monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs). A local
+tick or manual refresh calls `ReadLocalTokens` once with the inclusive dates
+and two collection flags. `LocalTokenReading` and `TokenReadings` carry the
+source ID even for chart-only reads. The [profile](../src/StellaTide.Core/Application/TokenReadings.cs)
+checks that identity, selects the chart policy, selects the optional pricing
+function and supplies the analysis labels.
+The UI checks the identity again. Switching tabs or changing a pin does not
+combine counts, change the collection scope or start a second scan.
+
+| Client | Token Activity | Usage analysis |
+| --- | --- | --- |
+| Codex | Account dates, including zero, override local dates. The five summary metrics stay account-only. | Local responses and verified snapshot increments. The account daily total never supplies a denominator. |
+| Antigravity | Local calendar only. Total, maximum daily count and days with positive usage cover the same 28 dates as the bars. | Local desktop model records. Missing write and thinking counts remain unknown. |
+
+The [Codex index](../src/StellaTide.Core/Infrastructure/Codex/LocalTokenIndex.cs)
+feeds [analysis](../src/StellaTide.Core/Infrastructure/Codex/CodexUsageAnalysisIndex.cs)
+from the same byte stream as daily totals. Prefer owned `token_usage_record`
+responses. Check their cumulative baseline, suppress short ID replays and
+compare delayed `token_count` snapshots against the highest response total.
+For older logs, use the last usage only when the cumulative delta agrees.
+Inherited or estimated context costs do not establish a new request.
+
+The [Antigravity reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
+opens only the [desktop transcript](https://antigravity.google/docs/hooks/#common-input-fields)
+under `~/.gemini/antigravity/brain/<UUID>/.system_generated/logs/`.
+Host adapters check directories and the opened file. The
+[index](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptIndex.cs)
+reads top-level counters for completed model responses, groups UTC times by local
+day and adds ordinary input, cache reads and explicit writes once. It uses
+step number, UTC time and a digest of model and counters to suppress copied
+branch history. A reused step at another time counts with an uncertainty flag.
+Contradictory values at the same step and time within one file are excluded.
+The [local feed](../src/StellaTide.Core/Application/LocalTokenFeed.cs)
+outlives quota errors and path changes, and drains before replacement.
+
+[UsageTotals](../src/StellaTide.Core/Domain/UsageAnalysis.cs) keeps daily counts
+and the priced subset in memory. Each source normalizes cache reads and writes
+as parts of input, and reasoning as part of output. Sum cache reads and input
+before dividing. Unknown fields propagate independently. A known gap affects
+only ranges that include it. An unfinished scan can affect every range.
+The [Codex](../src/StellaTide.Core/Domain/CodexApiRates.cs) and
+[Antigravity](../src/StellaTide.Core/Domain/AntigravityApiRates.cs) adapters
+price identified samples before aggregation, so context tiers apply to each
+sample. [Pricing assumptions](USAGE.md#usage-analysis) and coverage accompany
+the estimates. Neither adapter reads a billing account.
 
 ## Local diagnostics
 
@@ -409,8 +465,8 @@ continue to use `StellaTide.MacCheck/arm64/1`.
 
 ## Data flow
 
-The Windows Codex run follows three independent paths. The Token Activity section
-owns its feed subscription. The session plugin owns the background listener.
+The Windows Codex run follows three independent paths. The two token sections
+share a feed. The session plugin owns the background listener.
 
 ```mermaid
 flowchart TB
@@ -421,6 +477,7 @@ flowchart TB
     counts["Account history<br/>and local counts"] --> token["TokenActivityMonitor"]
     token --> daily["28-day window<br/>Account first per date"]
     daily --> chart["Token Activity chart"]
+    token --> local["Usage analysis<br/>Local details only"]
 
     events["Hooks, logs, turn status<br/>and read receipts"] --> activity["CodexActivityMonitor"]
     activity --> sessions["Session states<br/>and unread results"]
@@ -430,7 +487,7 @@ flowchart TB
 | Data | Lifetime and consumers |
 | --- | --- |
 | Quota | `CodexUsageProvider` implements `IUsageProvider` using `account/rateLimits/read` and quota notifications. `UsagePresenter` publishes a `UsageWidgetViewModel` even with all detail plugins off. |
-| Token Activity | `LocalTokenUsageSource.ReadRecent` checks local counts about every five seconds. Plugin startup, a local date change, manual refresh or a confirmed account change triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. An account entry, including zero, wins for its date. Only missing dates use local counts. |
+| Token modules | `LocalTokenUsageSource.ReadUsage` checks selected counts about every five seconds. With the chart on, startup, a local date change, manual refresh or a confirmed account change triggers `account/usage/read`. Each request creates and disposes its own `IAccountTokenSource` and app-server session. |
 | Activity dots | `CodexActivityMonitor` reconciles hook events with local evidence and Codex metadata. The panel shows six sessions plus overflow. `TaskbarActivityLayout` positions up to 25 dots before switching to a count. Both include pending result reminders. |
 
 `CodexRateLimitResetConsumer` borrows the quota session for confirmed resets.
@@ -503,8 +560,8 @@ attaches the subscribers. Session monitoring has a separate lifetime.
 
 | Host | Registration and presentation | Local preference |
 | --- | --- | --- |
-| Windows | [BuiltInPlugins](../src/StellaTide/Views/Controls/BuiltInPlugins.cs) binds Overview, Credits & Limits and Token Activity to WPF sections. Credits & Limits has both an account section and a trailing model limits section. | `DetailedViewSectionsStore` in `detail-modules.txt` |
-| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) shares quota between Overview and Credits & Limits. Token Activity has its own feed. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists all three under Plugins → Modules. Automatic permission lives under Plugins → Usage. | `DisabledPlugins` in `NSUserDefaults` |
+| Windows | [BuiltInPlugins](../src/StellaTide/Views/Controls/BuiltInPlugins.cs) binds Overview, Credits & Limits, Token Activity and Usage analysis to WPF sections. Only Codex supplies Credits & Limits. | `DetailedViewSectionsStore` in `detail-modules.txt` |
+| Mac | [MacPanelPlugins](../src/StellaTide.Mac/Views/MacPanelPlugins.cs) shares quota between Overview and Credits & Limits, and token data between the chart and analysis. [PluginSettingsPanel](../src/StellaTide.Mac/Views/PluginSettingsPanel.cs) lists supported modules under Plugins → Modules. | `DisabledPlugins` in `NSUserDefaults` |
 
 The standalone Mac check and Windows diagnostic mode start no plugins.
 Quota monitoring and software updates have independent lifetimes.
@@ -526,30 +583,34 @@ Quota monitoring and software updates have independent lifetimes.
 - **Disable.** The host unsubscribes and clears the section. When the last subscriber
   leaves an optional feed, the feed clears its cached value and disposes the source.
   A quick re-enable waits for shutdown to finish. Queued results from the old run are
-  ignored. Disabling Token Activity stops collection. Windows retains its disk
-  cache and Mac retains only the process-local log index.
+  ignored. Disabling Token Activity stops account history and disk cache access.
+  Analysis alone keeps the local reader. Toggling analysis with the Codex chart
+  on invalidates queued and in-flight local results while preserving verified
+  account dates. Turning both off releases the in-memory index. The Windows
+  Codex daily cache remains on disk.
   Switching layouts or hiding the panel keeps enabled plugins subscribed.
 - **Exit.** Each host detaches subscriptions and drains the catalog alongside its
   monitors. Source shutdown must finish without waiting for a UI callback.
 
-Each set bit in `PluginSelection` disables one home section. Overview uses `1`,
-Credits & Limits uses `2`, and Token Activity uses `4`. A missing preference
-defaults to `0`, enabling every registered home section. A mask of `7` leaves a
-future plugin with ID `8` enabled. A host changes only the bits it registers.
-The platforms keep separate local preferences.
+The persisted `PluginSelection` mask records changes from defaults. Set bits
+`1`, `2` and `4` disable Overview, Credits & Limits and Token Activity respectively.
+Bit `8` enables Usage analysis. A missing preference defaults to `0`. Legacy
+masks `0` through `7` preserve their selections and leave analysis off. The
+platforms save separate preferences. Within each app the same switches apply
+to all enabled sources. A host changes only the bits it registers.
 
 The [catalog](../src/StellaTide.Core/Application/Plugins/PluginCatalog.cs)
 starts and drains one `ISessionActivityPlugin` independently of that mask.
-Both settings paths reach the same controls and switch. Disabling stops
+Disabling stops
 listeners, activity queries, recovery and title lookups. Installed hooks and
 unread reminders remain. On re-enable, recreate the run and recheck trust.
 
-- Windows links **Plugins → Integration** to **Run → Integration**.
+- Windows keeps **Run → Integration**.
   [WindowsSessionActivityPlugin](../src/StellaTide/Application/WindowsSessionActivityPlugin.cs)
   serializes transitions and discards callbacks from retired runs. A missing
   `session-activity.txt` keeps Windows monitoring on. An unreadable or invalid
   file starts it off. Explicit changes replace the file atomically.
-- Mac links **Plugins → Modules** and the main settings page to
+- Mac links **Settings → Session monitoring** and the session list to
   [MacActivityController](../src/StellaTide.Mac/MacActivityController.cs).
   `MonitorCodexSessions` defaults to off. Back returns to the opening page.
 
@@ -934,6 +995,7 @@ without interrupting activity checks.
 | Mac resets | [Selection](../tests/StellaTide.Core.Tests/ResetCreditSelectionTests.cs), [manual](../tests/StellaTide.Mac.Tests/MacManualResetTests.cs), [automatic](../tests/StellaTide.Mac.Tests/MacAutomaticResetTests.cs), [connection](../tests/StellaTide.Mac.Tests/MacResetSessionTests.cs) and [file access](../tests/StellaTide.Mac.Tests/MacResetFilesTests.cs) |
 | Software updates | [Update flow](../tests/StellaTide.Tests/UpdateServiceTests.cs), [GitHub source](../tests/StellaTide.Tests/GitHubUpdateSourceTests.cs) and [installer](../tests/StellaTide.Tests/WindowsUpdateInstallerTests.cs) |
 | Token history and caching | [Scheduling](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs), [indexing](../tests/StellaTide.Core.Tests/LocalTokenIndexTests.cs), [calendar](../tests/StellaTide.Core.Tests/TokenActivityPresentationTests.cs), [Windows files](../tests/StellaTide.Tests/LocalTokenUsageSourceTests.cs) and [cache](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs), [Mac files](../tests/StellaTide.Mac.Tests/MacLocalTokenUsageSourceTests.cs) and [account reads](../tests/StellaTide.Mac.Tests/MacAccountTokenSourceTests.cs) |
+| Token sources and analysis | [Source isolation](../tests/StellaTide.Core.Tests/TokenSourceProfileTests.cs), [totals and presentation](../tests/StellaTide.Core.Tests/UsageAnalysisTests.cs), [Codex records](../tests/StellaTide.Core.Tests/CodexUsageAnalysisIndexTests.cs), [Antigravity lifecycle](../tests/StellaTide.Core.Tests/AntigravityTokenMonitorTests.cs), [transcripts](../tests/StellaTide.Core.Tests/AntigravityTranscriptReaderTests.cs) and [native panel layout](../tests/StellaTide.Mac.Tests/UsageAnalysisPanelTests.cs) |
 | Shared activity | [Session transitions](../tests/StellaTide.Core.Tests/CodexActivityMonitorTests.cs), [dot patterns](../tests/StellaTide.Core.Tests/TaskbarActivityLayoutTests.cs) and [receipts](../tests/StellaTide.Core.Tests/CodexReadStateReaderTests.cs) |
 | Mac activity | [Hook setup and lifetime](../tests/StellaTide.Mac.Tests/MacActivityControllerTests.cs), [Unix sockets](../tests/StellaTide.Mac.Tests/MacActivitySignalsTests.cs) and [visible titles](../tests/StellaTide.Mac.Tests/ActivityPanelTests.cs) |
 | Windows Bridge input | [Snapshots](../tests/StellaTide.Tests/ActivityBridgeReaderTests.cs) and [title lookups](../tests/StellaTide.Tests/BridgeSessionMetadataReaderTests.cs) |
@@ -968,6 +1030,14 @@ To add a similar built-in plugin, follow these steps.
 For existing features, follow these boundaries.
 
 - Implement `IUsageProvider` for quota reads and `IAccountTokenSource` for account token statistics.
+- For another [token source](#token-sources), declare its supported modules
+  in `PluginOption`, add a source profile, implement
+  `ReadLocalTokens` with source-specific validation and counting rules, then
+  bind that reader to the source lifetime in each host. For local-only
+  history, use `LocalTokenFeed` to serialize starts and stops. Reuse the two module
+  flags, monitor, calendar and analysis presentation. Test each flag combination,
+  mismatched source IDs and cancellation. A source without a verified price
+  can still report counts and leave money unknown.
 - Add new Codex payload variants to the parser for that endpoint with fixture-based tests.
 - Keep reusable presentation state in `Views/ViewModels` and focused visual sections in
   `Views/Controls`.

@@ -12,7 +12,7 @@ You can skip hook setup if you only want to see quota and token usage. Already s
 
 ## Session monitoring
 
-Open **Settings → Run → Integration** to check the status and expand **View hook configuration**. You can also select **Settings → Plugins → Integration → Session monitoring → Manage** to jump to the same switch.
+Open **Settings → Run → Integration** to check the status and expand **View hook configuration**.
 
 On Windows, **Session monitoring** defaults to on when Codex is enabled. Turning it off hides the session dots and stops StellaTide from listening for events, checking session logs for tasks and polling for read receipts. Quota and Token Activity keep their own settings.
 
@@ -179,7 +179,7 @@ StellaTide keeps two kinds of recovery records under `%LOCALAPPDATA%\StellaTide`
 - `activity-state` holds the latest lifecycle event for each session, including the session and turn IDs, event type and timestamp. While monitoring is on, StellaTide checks for changes every 500 ms.
 - `activity-reminders.json` holds the latest unread outcome per session. StellaTide rechecks read status when monitoring starts. If the file is busy, StellaTide retries on normal checks and on clean exit. If the file stays locked, reminders seen only in memory may be lost on exit.
 
-**Missed events.** With monitoring on and the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turning off Token Activity stops token counting without changing the monitoring switch. Disabling or removing the lifecycle hooks stops this log check. After you re-enable them, the reader starts from a new baseline. A temporary inability to verify trust pauses reading and preserves the previous position.
+**Missed events.** With monitoring on and the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turn off both Token Activity and Usage analysis to stop token counting. Session monitoring keeps its own setting. Disabling or removing the lifecycle hooks stops this log check. After you re-enable them, the reader starts from a new baseline. A temporary inability to verify trust pauses reading and preserves the previous position.
 
 The reader looks for starts (`task_started` or `turn_started`), progress (`item_completed`) and endings (`task_complete`, `turn_complete` or `turn_aborted`).
 

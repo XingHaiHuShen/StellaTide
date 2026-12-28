@@ -2,14 +2,14 @@
 
 [简体中文](USAGE.zh-CN.md) · English | [Home](../README.md) · [Session dots](ACTIVITY_DOTS.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge)
 
-[First launch](#first-launch) · [Data sources](#data-sources) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Software update](#software-update) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
+[First launch](#first-launch) · [Data sources](#data-sources) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Usage analysis](#usage-analysis) · [Customize the panel](#customize-the-panel) · [Software update](#software-update) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
 
 ## First launch
 
-This guide covers Windows 10 version 1809 or later. For Apple silicon, see the [Mac guide](../src/StellaTide.Mac/README.md). You can use Codex, Google Antigravity or both. Install and sign in to the CLI for each source you want to use.
+This guide covers Windows 10 version 1809 or later. For Apple silicon, see the [Mac guide](../src/StellaTide.Mac/README.md). You can use Codex, Google Antigravity or both. To check quota, install and sign in to the CLI for each source.
 
 - **Codex** tracks subscription usage. OpenAI API billing and API key usage are outside its scope. Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex --version` in PowerShell to check that it works. If you haven't signed in yet, run `codex login` and choose the account you want to monitor.
-- **Antigravity** supports read-only quota checks through Google's original [agy 1.6.4 for Windows x64](#connect-google-antigravity). You can use it without Codex.
+- **Antigravity** supports read-only quota checks through Google's original [agy 1.6.4 for Windows x64](#connect-google-antigravity). It works without Codex. Token Activity and optional [Usage analysis](#usage-analysis) read local desktop app logs.
 
 1. At the top of the [GitHub release notes](https://github.com/XingHaiHuShen/StellaTide/releases/latest), use the **Windows x64** link to download `StellaTide-win-x64.zip`. Extract it to a permanent folder and double-click `StellaTide.exe`. On Windows on Arm, you can [build a portable ZIP](#build-a-portable-zip) for your device.
 2. On first launch, [choose your data sources](#data-sources) and click **Done**. With both enabled, switch tabs to check each source. Hover over a quota row and click its pin to [keep it on the taskbar](#pin-a-quota-to-the-taskbar).
@@ -44,15 +44,15 @@ On a fresh installation, select **Codex**, **Antigravity** or both under **Choos
 
 Change your choices under **Settings → Plugins → Data sources**. Disabling the pinned source moves the taskbar to the other enabled source. With both off, you can still open Settings and check for updates.
 
-**Session dots, Token Activity and resets belong to Codex.** Disabling Codex revokes automatic reset permission for every account. StellaTide keeps unread reminders and records of requests already sent to prevent duplicate use. If you want automatic resets again, re-enable them for each account.
+**Session dots and resets belong to Codex.** Disabling Codex revokes automatic reset permission for every account. StellaTide keeps unread reminders and records of requests already sent to prevent duplicate use. If you want automatic resets again, re-enable them for each account.
 
 Codex can still run installed hooks while the source is off. To stop these commands, [remove the hooks](ACTIVITY_DOTS.md#remove-the-hooks) before disabling the source.
 
 ### Connect Google Antigravity
 
-1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. Version 2.0.0 checks the executable's SHA-512 and accepts only Google's original **agy 1.6.4 for Windows x64**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
+1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. StellaTide checks the executable's SHA-512 and accepts only Google's original **agy 1.6.4 for Windows x64**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
 2. Enable **Antigravity**. StellaTide checks `%LOCALAPPDATA%\agy\bin\agy.exe`, then local directories on `PATH`. For a custom installation, click **Choose agy…** and select the executable directly. Avoid paths through symbolic links or junctions. A manual choice limits checks to that file. If it moves, select it again or click **Use default** to resume automatic discovery.
-3. Click **Check again** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. It doesn't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
+3. Click **Check again** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. Quota checks don't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
 
 ### Pin a quota to the taskbar
 
@@ -122,6 +122,23 @@ Turning the switch off stops automatic requests that haven't been sent. If Stell
 
 ## Token activity
 
+**Token Activity** is on by default for all enabled sources. Upgrades keep your previous setting. After an upgrade, if the chart and Antigravity are both on, StellaTide also reads desktop app logs for the last 28 local calendar days.
+
+**Antigravity** counts only completed model responses in local desktop app logs. Its summary shows total tokens, peak daily tokens and active days (days with nonzero usage) over the last 28 days. There is no account lifetime total. The chart and analysis still work when **Overview** is off or the `agy` quota check fails. They exclude IDE and CLI activity, tools, checkpoints and cloud tasks missing from local logs.
+
+<details>
+<summary>Antigravity desktop app logs and counting rules</summary>
+
+StellaTide reads only the [desktop app logs documented by Google](https://antigravity.google/docs/hooks/#common-input-fields) at `~/.gemini/antigravity/brain/<conversation UUID>/.system_generated/logs/transcript.jsonl`. It doesn't access private databases or install hooks. The internal log format can change between versions.
+
+StellaTide counts completed model responses (`MODEL`, `PLANNER_RESPONSE`, `DONE`) by the local date of `created_at`. Input includes ordinary input, cache reads and explicitly reported writes. With no write count, input shows the known subtotal and writes show **—**. Output already includes thinking tokens.
+
+Within one log, repeated step numbers at different times count separately and trigger **Partial data**. If entries for the same step and time conflict, StellaTide skips those entries. Across files it counts a matching step number, timestamp, model and usage once. This avoids counting inherited branch history twice but can merge rare independent records with identical values.
+
+</details>
+
+### Codex
+
 <p align="center">
   <img src="images/stella-detail-demo-en.png" width="390" alt="Detailed layout in dark mode showing Overview, Credits and Limits, 28 days of token activity and account totals">
 </p>
@@ -136,11 +153,28 @@ The Codex chart covers the last 28 local calendar days, with today on the right.
 
 For example, if account history ends yesterday, today's bar initially shows the local count. The next time Codex returns a total for today, it replaces the local count. **Each day uses a single source. StellaTide never adds the two totals together.**
 
-- **Account statistics** refresh when the plugin starts, the local date changes, you refresh manually or StellaTide confirms an account switch. A temporary network outage keeps the last reading. If Codex requires sign-in again, the account changes or the quota and history responses identify different accounts, StellaTide clears the old statistics and shows available local data. Local counts can include several accounts on this computer.
+- **Account statistics** refresh when the plugin starts, the local date changes, you refresh manually or StellaTide confirms an account switch. A temporary network outage keeps the last reading. If Codex requires sign-in again, the account changes or the quota and history responses identify different accounts, StellaTide clears the old statistics and shows available local data.
 - **Local statistics** update about every five seconds. When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Once the account reports a total for today, choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 
-StellaTide checks the local log cache at startup. Token Activity rebuilds the cache the first time it runs after upgrading to 1.3.6. If the file system cannot provide a reliable revision, StellaTide rereads the affected logs in batches each time collection starts. Large histories may take several refreshes to fill in.
+Token Activity checks the local Codex log cache when it starts and rebuilds it the first time it runs after upgrading to 1.3.6. If the file system cannot provide a reliable revision, StellaTide rereads the affected logs in batches each time collection starts. Large histories may take several refreshes to fill in.
+
+## Usage analysis
+
+Turn on **Usage analysis** under **Settings → Plugins → Modules**. It's off by default. On the Codex tab, switch to **Detailed**. Each tab has its own range. Choose **Today** (the default), **7 days** or **28 days**. All include today and follow the local calendar. The breakdown appears below the chart when both are on. It uses only local logs, so it can differ from the Codex chart's account totals.
+
+- **Cache hit rate** is the share of all input tokens read from cache over the period. Zero input gives **—**. Uncached input includes cache writes. Output includes reasoning tokens.
+- **Est. API equivalent** uses verified standard rates in US dollars. Coverage counts Codex requests or Antigravity log records. With `8/10`, both amounts cover only the 8 that could be priced. StellaTide skips unknown rates and never guesses a model from an internal alias.
+- **Est. net cache savings** subtracts the extra cost of writes from the discount on cache reads. Savings can be negative.
+
+Estimates use public standard text rates as of December 28, 2026, based on the exact model ID and each request's input length.
+
+- **Codex** uses [OpenAI rates](https://developers.openai.com/api/docs/pricing#text-tokens). For GPT-5.6 and later, StellaTide assumes the 30-minute cache write rate.
+- **Antigravity** uses [Gemini rates](https://ai.google.dev/gemini-api/docs/pricing) and [Claude rates](https://www.anthropic.com/pricing). Claude estimates use the five-minute cache write rate. Records missing the Claude write count are left unpriced.
+
+Estimates exclude storage, tool and speed surcharges. They don't reconstruct past bills or show actual subscription charges.
+
+A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far.
 
 ## Customize the panel
 
@@ -162,17 +196,20 @@ When you move the panel between displays, the current page stays open and adjust
 
 Under **General → Startup**, turn on **Start with Windows** to launch StellaTide when you sign in. Each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
 
-Under **Plugins → Modules**, you can switch each Codex module on or off. Antigravity uses only **Overview**. Turn it on to see the model groups in the panel.
+Under **Plugins → Modules**, you can switch each module on or off. **Credits & Limits** requires Codex. The other modules work with both sources.
 
 | Module | What it shows | When turned off |
 | --- | --- | --- |
-| Overview | General limits, weekly margin and reset times | The overview disappears from Detailed. The Compact panel, taskbar and tray keep updating. |
+| Overview | General Codex limits, Antigravity model group quotas, weekly margin and reset times | The overview disappears from both tabs. The Codex Compact panel, taskbar and tray keep updating. |
 | Credits & Limits | ChatGPT credits, individual spend limit, resets and model-specific limits when Codex provides them | These details and the manual reset controls disappear. Hiding the module leaves [automatic resets](#auto-use-expiring-resets) enabled. Turn them off under **Plugins → Usage**. |
-| Token Activity | The last 28 days of token usage and the account summary | Account token queries and local token scans stop. The existing cache and the session monitoring setting stay intact. |
+| Token Activity | A 28-day chart and summary for each source | Both charts and summaries disappear. Codex account history queries stop. The Codex chart cache stays on disk and stops updating. |
+| [Usage analysis](#usage-analysis) | Local token breakdown, cache hit rate and estimated API costs | StellaTide stops calculating the breakdown and clears it from memory. |
 
-Enabled modules keep running when you switch to Compact or hide the panel.
+**Token Activity** and **Usage analysis** each have one switch for all enabled sources. The chart alone skips cost estimates and keeps no extra breakdown. **Usage analysis** works with the chart off. When both are on, they share one scan per source. Turn both off to stop scanning for token usage, or disable a source to stop just its scan.
 
-Select **Plugins → Integration → Session monitoring → Manage** to jump to **Run → Integration**. Both paths lead to the same [monitoring switch, status and hook configuration](ACTIVITY_DOTS.md#session-monitoring). Turning monitoring off keeps installed hooks and saved unread reminders.
+Session monitoring has its own switch. Enabled modules keep running when you switch to Compact or hide the panel.
+
+Open **Settings → Run → Integration** to [manage session monitoring, check its status and configure hooks](ACTIVITY_DOTS.md#session-monitoring). Turning monitoring off keeps installed hooks and saved unread reminders.
 
 Under **Run**, use **Updates** to [check for new versions](#software-update) and **About** to see the installed version and project details.
 
@@ -261,6 +298,8 @@ The text beside **Codex** shows the sync status of your Codex limits. The dots a
 
 Open the Codex tab, switch to **Detailed** and check that **Token Activity** is on under **Settings → Plugins → Modules**. The module stays hidden until the account or local logs provide usable statistics. If the chart is visible but the numbers haven't changed, hover over today's bar to check the [source](#token-activity). If the session dots at the top of the panel are missing, [check the hooks](ACTIVITY_DOTS.md#troubleshooting).
 
+The Antigravity chart needs local desktop app records. If you only use the CLI, IDE or cloud tasks, a successful quota check can still leave the chart empty.
+
 ### The panel is missing or a second launch does nothing
 
 Only one instance of StellaTide runs at a time. Look for the StellaTide tray icon in the notification area, including the hidden icons. Right-click it and choose **Open**. To keep the panel on your desktop, choose **Display mode → Desktop widget** from the same menu.
@@ -269,7 +308,9 @@ StellaTide's taskbar label hides while a game or video is full screen on the pri
 
 ## Local data and privacy
 
-Each enabled CLI handles its own sign-in and online quota requests. Antigravity access is read-only. The Codex CLI also handles reset requests. Token Activity reads counts from local session logs. Session monitoring checks task events and requests existing titles only when you hover over a dot or `+N`, or open the session list. You can turn these two features off independently. StellaTide doesn't read sign-in credentials for either source or upload conversations, usage records or diagnostic logs.
+Each enabled CLI handles its own sign-in and online quota requests. Antigravity access is read-only. The Codex CLI also handles reset requests. StellaTide doesn't read sign-in credentials for either source or upload conversations, usage records or diagnostic logs.
+
+Token Activity and [Usage analysis](#usage-analysis) read local Codex or Antigravity desktop app logs, which may span accounts. Only the Codex chart queries account history and caches local daily totals. Antigravity statistics and both sources’ analysis details stay in memory. Session monitoring independently checks task events and requests existing titles only when you hover over a dot or `+N`, or open the session list.
 
 When [checking for updates](#software-update), StellaTide requests public release details from GitHub. To verify or use your personal token, it sends the token only to `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`. Downloads start only after you click **Download update**. Downloads and redirects never carry the token. Update requests exclude accounts, quota, session data and CLI paths for both sources.
 
@@ -281,11 +322,11 @@ The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bri
 | File or folder | Purpose |
 | --- | --- |
 | `display-mode.txt`, `widget-density.txt`, `scroll-bars.txt` | Display mode, layout and scroll bar preferences |
-| `detail-modules.txt`, `displayed-limit.txt` | Disabled detail modules and the previous Codex limit, used until you choose a new one |
+| `detail-modules.txt`, `displayed-limit.txt` | Detail module switches and the previous Codex limit, used until you choose a new one |
 | `data-sources.json` | Setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy.exe` path. |
 | `theme.txt`, `accent-palette.txt`, `language.txt`, `time-format.txt` | Theme, accent color, language and time format |
 | `.legacy-preferences-imported` | Marks the one-time import of legacy preferences as complete |
-| `token-activity.cache` | Local daily counts for up to 28 days, file metadata and validation hashes. The cache contains no paths, session titles or message text. |
+| `token-activity.cache` | Local Codex daily totals for up to 28 days, file metadata and validation hashes. The cache contains no usage breakdown, paths, session titles or message text. |
 | `session-activity.txt` | Whether session monitoring starts with StellaTide |
 | `activity-state\`, `activity-reminders.json` | IDs, events or states and timestamps used to restore session activity and pending results |
 | `bridge-v1\` | Read receipt hashes and temporary wait states from Bridge |
@@ -296,7 +337,7 @@ The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bri
 | `logs\stellatide-YYYYMMDD.log` | New diagnostics report Codex output problems by category and omit raw output and exception text. At startup, StellaTide tries to remove logs older than 14 days. |
 | `app\<version>\` | A copy of the executable and license created when Windows launches StellaTide from a temporary ZIP location |
 
-To rebuild local counts from existing logs, exit StellaTide and delete only `token-activity.cache`. The plugin rebuilds the cache the next time it starts. Local counts stay in the rolling 28-day cache even after account totals arrive. Disabling Token Activity pauses cache updates. When you turn it back on, the plugin removes expired entries.
+To rebuild local Codex counts from existing logs, exit StellaTide and delete only `token-activity.cache`. The plugin rebuilds the cache the next time it starts. Local counts stay in the rolling 28-day cache even after account totals arrive. Disabling Token Activity pauses cache updates. When you turn it back on, the plugin removes expired entries.
 
 </details>
 
