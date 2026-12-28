@@ -6,12 +6,12 @@
 
 两个来源可以单独使用，也可以同时启用。固定一项常显额度后，切换面板标签就能临时查看另一个来源，常显项保持不变。打开面板，还可以查看各项额度的重置时间，以及本周用量与均匀进度的差距。
 
-启用 **Codex** 后，还能查看近 28 天的 Token 记录和可用重置卡，通过状态点找到正在等你授权或回答的会话。**Antigravity** 目前仅支持通过 Google 官方原版 **`agy` 1.6.4** 只读查询额度。Gemini 额度与第三方模型共享额度分开显示。单独使用 Antigravity 时无需安装 Codex。
+两个来源都可查看近 28 天的 Token 记录。**Codex** 还会显示可用重置卡，并通过状态点提示正在等你授权或回答的会话。**Antigravity** 可独立使用。星汐通过 Google 官方原版 **`agy` 1.6.4** 只读查询额度，分开显示 Gemini 额度和第三方模型共享额度。
 
 | 系统 | 正式版下载 | 安装与升级 |
 | --- | --- | --- |
 | Windows 10 1809 或更高版本，x64 | [StellaTide-win-x64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/latest) | [Windows 指南](docs/USAGE.zh-CN.md#首次启动) |
-| macOS 15 或更高版本，Apple 芯片 | [StellaTide-Mac-2.0.0-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.0.0) | [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#第一次运行) · [从预发布版升级](src/StellaTide.Mac/README.zh-CN.md#软件更新) |
+| macOS 15 或更高版本，Apple 芯片 | [StellaTide-Mac-2.1.0-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.0) | [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#第一次运行) · [从预发布版升级](src/StellaTide.Mac/README.zh-CN.md#软件更新) |
 
 ## 看懂 Windows 面板
 
@@ -56,7 +56,8 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | --- | --- |
 | 在任务栏固定一项额度 | [设置常显额度](docs/USAGE.zh-CN.md#设置任务栏常显额度) · [选择 Codex 额度](docs/USAGE.zh-CN.md#选择任务栏显示的额度) |
 | 自动使用即将到期的重置卡 | [临期自动重置](docs/USAGE.zh-CN.md#临期自动重置)（默认关闭） |
-| 只看额度，或查看每天用了多少 Token | [自定义面板](docs/USAGE.zh-CN.md#自定义面板) · [读懂 Token 活动](docs/USAGE.zh-CN.md#读懂-token-活动) |
+| 只看额度，或查看每天用了多少 Token | [自定义面板](docs/USAGE.zh-CN.md#自定义面板) · [Windows](docs/USAGE.zh-CN.md#读懂-token-活动) 和 [Mac](src/StellaTide.Mac/README.zh-CN.md#token-活动) 的 Token 活动 |
+| 分来源查看缓存命中率、输入输出 Token 和 API 等值费用估算 | 在 [Windows](docs/USAGE.zh-CN.md#用量分析) 或 [Mac](src/StellaTide.Mac/README.zh-CN.md#用量分析) 上开启 **用量分析** |
 | 让任务栏显示会话状态点 | [安装并信任 Codex 钩子](docs/ACTIVITY_DOTS.zh-CN.md#首次启用) |
 | 在 Obsidian 里读完 Claudian 回复后清除提醒 | [安装可选的 StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) |
 | 检查并安装星汐新版 | [设置 → 运行 → 更新](docs/USAGE.zh-CN.md#软件更新) |
@@ -65,7 +66,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 
 ## 数据与隐私
 
-星汐在本机运行。各来源的登录和额度查询由相应的 CLI 处理，重置请求由 Codex CLI 提交。Codex 的 Token 统计按天优先采用账号记录，缺失的日期用本机记录补齐。
+星汐在本机运行。各来源的登录和额度查询由相应的 CLI 处理，重置请求由 Codex CLI 提交。「Token 活动」默认开启，升级时沿用原开关。Codex 图表优先采用账号每日总数，缺失的日期用本机记录补齐。Antigravity 图表只使用桌面 App 的本机日志。「用量分析」默认关闭，明细仅保留在内存中。
 
 星汐默认在启动时匿名向 GitHub 查询当前平台的更新。你可以在 [Windows](docs/USAGE.zh-CN.md#更新渠道) 或 [Mac](src/StellaTide.Mac/README.zh-CN.md#更新渠道) 上关闭启动检查。若共用网络出口经常触发限流，也可改用 GitHub 个人令牌。只有你选择下载时才会获取更新包，下载请求不携带令牌。
 

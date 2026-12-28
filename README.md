@@ -6,12 +6,12 @@
 
 Use either source on its own or enable both. Pin the quota you want to keep in sight, then switch tabs to check the other source without changing the pin. Open the panel to see when each limit resets and how your weekly usage compares with an even pace.
 
-**Codex** also shows 28 days of token history, available resets and session dots for tasks waiting for your approval or reply. **Antigravity** supports read-only quota checks for Gemini and the shared allowance for third-party models. It currently requires Google's original **`agy` 1.6.4** and works without Codex.
+Both tabs show 28 days of token activity. **Codex** also shows available resets and session dots for tasks waiting for your approval or reply. **Antigravity** works without Codex. Read-only quota checks for Gemini and the shared allowance for third-party models require Google's original **`agy` 1.6.4**.
 
 | Platform | Stable download | Setup |
 | --- | --- | --- |
 | Windows 10 version 1809 or later, x64 | [StellaTide-win-x64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/latest) | [Windows guide](docs/USAGE.md#first-launch) |
-| macOS 15 or later, Apple silicon | [StellaTide-Mac-2.0.0-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.0.0) | [Mac guide](src/StellaTide.Mac/README.md#first-launch) · [Upgrade from a preview](src/StellaTide.Mac/README.md#software-update) |
+| macOS 15 or later, Apple silicon | [StellaTide-Mac-2.1.0-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.0) | [Mac guide](src/StellaTide.Mac/README.md#first-launch) · [Upgrade from a preview](src/StellaTide.Mac/README.md#software-update) |
 
 ## Reading the Windows panel
 
@@ -58,7 +58,8 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | --- | --- |
 | Keep a quota on the taskbar | [Pin a quota](docs/USAGE.md#pin-a-quota-to-the-taskbar) · [Choose a Codex limit](docs/USAGE.md#choose-a-limit) |
 | Use a reset before it expires | [Auto-use expiring resets](docs/USAGE.md#auto-use-expiring-resets) (off by default) |
-| Show only quota or review daily token counts | [Customize the panel](docs/USAGE.md#customize-the-panel) · [Token Activity](docs/USAGE.md#token-activity) |
+| Show only quota or review daily token counts | [Customize the panel](docs/USAGE.md#customize-the-panel) · Token Activity on [Windows](docs/USAGE.md#token-activity) or [Mac](src/StellaTide.Mac/README.md#token-activity) |
+| Check cache hits, input and output tokens, and estimated API costs by source | Turn on **Usage analysis** on [Windows](docs/USAGE.md#usage-analysis) or [Mac](src/StellaTide.Mac/README.md#usage-analysis) |
 | Track sessions on the taskbar | [Install and trust the Codex hooks](docs/ACTIVITY_DOTS.md#first-time-setup) |
 | Clear reminders when you read Claudian replies in Obsidian | [Install the optional StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) |
 | Check for and install a new version | [Settings → Run → Updates](docs/USAGE.md#software-update) |
@@ -67,7 +68,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 
 ## Data and privacy
 
-StellaTide runs locally. Each enabled CLI handles its own sign-in and quota requests. The Codex CLI also handles reset requests. Each day in the Codex token chart uses the account total when available and local counts when the account has no entry.
+StellaTide runs locally. Each CLI handles its own sign-in and quota requests. The Codex CLI also handles resets. **Token Activity** is on by default and keeps your setting across upgrades. The Codex chart uses account totals where available and local counts for missing days. Antigravity uses only local desktop app logs. **Usage analysis** is off by default and keeps its breakdown in memory.
 
 By default, StellaTide checks GitHub anonymously at startup for updates to your platform. You can turn off the startup check or use a personal GitHub token on [Windows](docs/USAGE.md#update-channel) or [Mac](src/StellaTide.Mac/README.md#update-channel) if you often hit a shared IP's rate limit. Downloads start only when you choose to update and never include your token.
 

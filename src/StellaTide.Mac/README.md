@@ -6,7 +6,7 @@ StellaTide runs on Apple silicon Macs with macOS 15 or later and includes .NET. 
 
 ## First launch
 
-1. Download **`StellaTide-Mac-2.0.0-arm64.zip`** from the [Mac 2.0.0 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.0.0). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
+1. Download **`StellaTide-Mac-2.1.0-arm64.zip`** from the [Mac 2.1.0 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.0). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
 2. Extract the ZIP. In Finder, move **StellaTide.app** from the **`StellaTide-Mac/`** folder to a permanent folder you can write to, such as `~/Applications`. Keep its original name and open it from there to allow updates in place. Look for the menu bar icon. The app has no main window or Dock icon.
 3. [Choose your data sources](#data-sources) and click **Done**. Click the menu bar icon to check your remaining quota and reset times. For a weekly limit, **Margin −1%** means you have one percentage point less quota left than you would at an even pace. Larger differences also appear as stripes on the bar.
 4. Click the gear and open **Settings → General** to choose what appears in the menu bar, then **Back → Done**. Scroll inside the panel if space is limited. If the camera housing hides the item, double-click the installed app again to choose **Icon only** or quit. The power button at the bottom of the home panel quits StellaTide.
@@ -15,10 +15,10 @@ StellaTide runs on Apple silicon Macs with macOS 15 or later and includes .NET. 
 
 ## Data sources
 
-Install and sign in to the CLI for each source you want to use.
+To check quota, install and sign in to the CLI for each source.
 
 - **Codex** uses the [Codex CLI](https://developers.openai.com/codex/cli/). Run `codex login` if needed. The panel shows quota, available resets and 28 days of token activity. A weekly limit alone is valid. The plan label appears only when recognized in the reply. Turn on [session monitoring](#session-activity) to see the status of individual conversations.
-- **Antigravity** uses Google's original [agy 1.6.4 for Apple silicon](#connect-google-antigravity) for read-only quota checks. It works without Codex.
+- **Antigravity** uses Google's original [agy 1.6.4 for Apple silicon](#connect-google-antigravity) for read-only quota checks. It works without Codex. Token Activity and optional [Usage analysis](#usage-analysis) read local desktop app logs.
 
 On a fresh installation, select **Codex**, **Antigravity** or both under **Choose data sources**. StellaTide connects only after you click **Done**. **Set up later** saves both sources as off. StellaTide looks for `agy` only when you enable Antigravity.
 
@@ -26,15 +26,15 @@ On a fresh installation, select **Codex**, **Antigravity** or both under **Choos
 
 Change your choices in **Settings → Plugins → Data sources**. Disabling the pinned source switches the menu bar to the other enabled source. With both off, Settings and updates remain available.
 
-**Session dots, Token Activity and resets belong to Codex.** Disabling Codex revokes automatic reset permission for every account. StellaTide keeps unread reminders and records of requests already sent to prevent duplicate use. If you want automatic resets again, re-enable them for each account.
+**Session dots and resets belong to Codex.** Disabling Codex revokes automatic reset permission for every account. StellaTide keeps unread reminders and records of requests already sent to prevent duplicate use. If you want automatic resets again, re-enable them for each account.
 
 Codex can still run installed hooks while the source is off. To stop these commands, [remove the hooks](#session-activity) before disabling the source.
 
 ### Connect Google Antigravity
 
-1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. Version 2.0.0 checks the code signature and SHA-512 of the executable and accepts only Google's original **agy 1.6.4 for Apple silicon**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
+1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. StellaTide doesn't bundle or download `agy`. StellaTide checks the code signature and SHA-512 of the executable and accepts only Google's original **agy 1.6.4 for Apple silicon**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
 2. Enable **Antigravity**. StellaTide checks `~/.local/bin/agy`, then local directories on `PATH`. For a custom installation, click **Choose agy…** and press ⌘⇧G to enter its folder. Select the executable directly, avoiding symbolic links. A manual choice limits checks to that file. If it moves, select it again or click **Automatic** to resume discovery.
-3. Click **Recheck** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. It doesn't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
+3. Click **Recheck** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. Quota checks don't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
 
 ### Pin a quota to the menu bar
 
@@ -60,17 +60,54 @@ If the status is unavailable or the button fails, check **System Settings → Ge
 
 ## Home panel modules
 
-Open **Settings → Plugins → MODULES** to control three Codex home modules independently. All three start enabled. Antigravity uses only **Overview**. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. The switches leave menu bar quota, errors and [session monitoring](#session-activity) unchanged.
+Open **Settings → Plugins → MODULES** to control each home module. **Credits & Limits** requires Codex. The other modules work with both sources. By default, only **Usage analysis** is off. Choose **Back → Done** to return to the home panel. StellaTide remembers your choices. The switches leave menu bar quota, errors and [session monitoring](#session-activity) unchanged.
 
 - **Overview** shows quota bars, the weekly margin and reset times. Quota checks continue when you hide it.
 - **Credits & Limits** shows one line when Codex supplies extra information. Click the line, or the card icon on a short screen, for ChatGPT credits, personal spending limits, available resets and model limits. Each model period counts as one limit. Use the two sets of arrows to page through resets and models independently. **Back** returns to your selected day on the Codex tab.
-- **Token Activity** starts on today. Hover over a day to preview its count. Move the pointer away to return to your selection. Click or drag and release to select a day, or use the date menu and arrows. Choose **Summary** for lifetime tokens, peak daily tokens, the longest turn and usage streaks. The home refresh button checks for new data. Turning off this module stops collection.
+- **Token Activity** opens with today selected. Hover over a day to preview its count. Move the pointer away to return to your selection. Click or drag and release to select a day, or use the date menu and arrows. Choose **Summary** for this source’s statistics. The home refresh button checks for new data.
+- **[Usage analysis](#usage-analysis)** shows the local token breakdown, cache hit rate and estimated API costs. Turning it off clears the breakdown from memory.
 
-For each day, the account count takes priority, including an explicit zero. Local Codex logs fill missing dates and may include other accounts that share the same Codex folder. Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. Summary uses only account data and shows **—** for missing values.
+### Token activity
 
-While enabled, Token Activity reads usage events in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`), even without session hooks. When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
+**Token Activity** is on by default for all enabled sources. Upgrades keep your previous setting. After an upgrade, if the chart and Antigravity are both on, StellaTide also reads desktop app logs for the last 28 local calendar days.
 
-If local counts are missing, check that `CODEX_HOME` uses an absolute path without symbolic links. StellaTide skips symbolic links, hard-linked logs and files owned by another user or writable by a group or others.
+**Token Activity** and **Usage analysis** each have one switch for all enabled sources. The chart alone skips cost estimates and keeps no extra breakdown. **Usage analysis** works with the chart off. When both are on, they share one scan per source. Turn both off to stop scanning for token usage, or disable a source to stop just its scan.
+
+**Antigravity** counts only completed model responses in local desktop app logs. Its summary shows total tokens, peak daily tokens and active days (days with nonzero usage) over the last 28 days. There is no account lifetime total. The chart and analysis still work when **Overview** is off or the `agy` quota check fails. They exclude IDE and CLI activity, tools, checkpoints and cloud tasks missing from local logs.
+
+<details>
+<summary>Antigravity desktop app logs and counting rules</summary>
+
+StellaTide reads only the [desktop app logs documented by Google](https://antigravity.google/docs/hooks/#common-input-fields) at `~/.gemini/antigravity/brain/<conversation UUID>/.system_generated/logs/transcript.jsonl`. It doesn't access private databases or install hooks. The internal log format can change between versions.
+
+StellaTide counts completed model responses (`MODEL`, `PLANNER_RESPONSE`, `DONE`) by the local date of `created_at`. Input includes ordinary input, cache reads and explicitly reported writes. With no write count, input shows the known subtotal and writes show **—**. Output already includes thinking tokens.
+
+Within one log, repeated step numbers at different times count separately and trigger **Partial data**. If entries for the same step and time conflict, StellaTide skips those entries. Across files it counts a matching step number, timestamp, model and usage once. This avoids counting inherited branch history twice but can merge rare independent records with identical values.
+
+</details>
+
+**Codex** uses account totals first, including an explicit zero. Missing dates use logs in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`). Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. **Summary** uses only account data for lifetime tokens, peak daily tokens, longest turn and usage streaks. Missing values show **—**. Turning off the chart stops account history queries.
+
+When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
+
+If local Codex counts are missing, check that `CODEX_HOME` uses an absolute path without symbolic links. StellaTide skips symbolic links, hard-linked logs and files owned by another user or writable by a group or others.
+
+### Usage analysis
+
+Turn on **Usage analysis** under **Settings → Plugins → MODULES**. It's off by default. Each tab has its own range. Choose **Today** (the default), **7 days** or **28 days**. All include today and follow the local calendar. The breakdown appears below the chart when both are on. It uses only local logs, so it can differ from the Codex chart's account totals.
+
+- **Cache hit rate** is the share of all input tokens read from cache over the period. Zero input gives **—**. Uncached input includes cache writes. Output includes reasoning tokens.
+- **Est. API equivalent** uses verified standard rates in US dollars. Coverage counts Codex requests or Antigravity log records. With `8/10`, both amounts cover only the 8 that could be priced. StellaTide skips unknown rates and never guesses a model from an internal alias.
+- **Est. net cache savings** subtracts the extra cost of writes from the discount on cache reads. Savings can be negative.
+
+Estimates use public standard text rates as of December 28, 2026, based on the exact model ID and each request's input length.
+
+- **Codex** uses [OpenAI rates](https://developers.openai.com/api/docs/pricing#text-tokens). For GPT-5.6 and later, StellaTide assumes the 30-minute cache write rate.
+- **Antigravity** uses [Gemini rates](https://ai.google.dev/gemini-api/docs/pricing) and [Claude rates](https://www.anthropic.com/pricing). Claude estimates use the five-minute cache write rate. Records missing the Claude write count are left unpriced.
+
+Estimates exclude storage, tool and speed surcharges. They don't reconstruct past bills or show actual subscription charges.
+
+A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far.
 
 ### Viewing and using resets
 
@@ -82,7 +119,7 @@ Open **Credits & Limits** for dates in local time. The summary shows the earlies
 
 ## Session activity
 
-Session monitoring requires [Codex](#data-sources) and is off by default. Skip this section if you only want quota and token activity. **Settings → Session monitoring** and **Settings → Plugins → MODULES → Session monitoring** open the same controls. **Back** returns to the page you came from.
+Session monitoring requires [Codex](#data-sources) and is off by default. Skip this section if you only want quota and token statistics. Open **Settings → Session monitoring**, or choose **Manage monitoring** from the session list. **Back** returns to the page you came from.
 
 1. Put the app in its permanent location. Choose **Set up…** beside **Session monitoring**, then **Review installation…**. Check that the five proposed commands in `hooks.json` point to your copy of StellaTide.app before choosing **Install and enable**.
 2. In the same Codex CLI, enter `/hooks`. Review and trust StellaTide's `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` and `PermissionRequest` entries. The first four use `--activity-hook`. The last uses `--activity-permission` and leaves decisions to you.
@@ -107,7 +144,7 @@ Open StellaTide from the menu bar. Click the dots at the top left to see Codex s
 Check your version under **Settings → Software update**. Each download and installation requires your confirmation.
 
 - **0.2.0 through 0.6.1** can find Mac previews only. Under **Settings → Software update**, install the [0.6.2 transition prerelease](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v0.6.2) first. After restarting, follow the next step.
-- **0.6.2** can find the stable release. Open **Settings → Software update → Check now** again, then download and install **2.0.0**. Confirm this update separately.
+- **0.6.2** can find the stable release. Open **Settings → Software update → Check now** again, then download and install the latest stable release. Confirm this update separately.
 - **0.1.x** requires a manual upgrade. Follow the [first-launch steps](#first-launch) to download and verify the stable ZIP. Quit StellaTide and use Finder to replace **StellaTide.app** in its original folder under the same name.
 - **2.0.0 and later** check for stable Mac updates directly.
 
@@ -148,7 +185,7 @@ After an upgrade, macOS may require fresh permission. Startup checks never promp
 
 ## Local data
 
-Each enabled CLI handles its own sign-in and quota requests. StellaTide saves setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy` path in macOS preferences. Readings, the latest diagnostic and a manually selected **Codex** path stay in memory until quit.
+Each enabled CLI handles its own sign-in and quota requests. Token Activity and [Usage analysis](#usage-analysis) read local Codex or Antigravity desktop app logs, which may span accounts. StellaTide remembers the switches and keeps these statistics in memory. StellaTide saves setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy` path in macOS preferences. Readings, the latest diagnostic and a manually selected **Codex** path stay in memory until quit.
 
 StellaTide saves your menu bar display preference, theme, language, time format, startup update setting and channel selection. macOS manages the login item. The optional GitHub token is sent only to GitHub's releases list for the StellaTide repository. Downloads and redirects carry no token. Update requests carry no account or quota data from either source. Exported reports contain versions, architecture, CLI location category, environment flags, query stage, result, timings, quota window types and whether a reset time was present. They omit tokens, paths, accounts, exact quota, reset timestamps and raw errors. StellaTide never uploads reports.
 
