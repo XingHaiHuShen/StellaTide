@@ -1,0 +1,313 @@
+using System.IO.Enumeration;
+using System.Text;
+using System.Text.Json;
+using StellaTide.Application;
+using StellaTide.Domain;
+using StellaTide.Infrastructure.Codex;
+
+namespace StellaTide.Tests;
+
+public sealed class CodexUsageAnalysisIndexTests
+{
+    private static readonly DateOnly Today = new(2026, 12, 9);
+    private static readonly DateOnly Yesterday = Today.AddDays(-1);
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.CreateCustomTimeZone(
+        "Usage test UTC+08", TimeSpan.FromHours(8), "UTC+08", "UTC+08");
+    private const string BeforeMidnight = "2026-12-08T15:59:59Z";
+    private const string AfterMidnight = "2026-12-08T16:00:00Z";
+    private const string Owner = "10000000-0000-4000-8000-000000000001";
+    private const string Parent = "10000000-0000-4000-8000-000000000002";
+    private static readonly UsageBreakdown Request = new(110, 100, 40, 60, 10, 5);
+
+    [Fact]
+    public void CountsOnlyOwnedResponsesOnTheirLocalDayEvenWhenToolsDelayTheSnapshot()
+    {
+        var first = Response("one", 1_110, "gpt-5.4", BeforeMidnight);
+        var index = Read(Header(parent: Parent) +
+            Response("inherited", 1_000, "gpt-5.5", thread: Parent) +
+            first + first +
+            Count(1_110) + Count(1_110) +
+            Response("two", 1_220, "gpt-5.5") + Count(1_220) +
+            Response("three", 1_330, model: null) + Count(1_330));
+
+        var days = Analysis(index);
+        Assert.Equal(new DailyUsageAnalysis(Yesterday, TokenSourceProfile.Codex.Analyze(Request, "gpt-5.4")), days[0]);
+        Assert.Equal(new DailyUsageAnalysis(Today,
+            TokenSourceProfile.Codex.Analyze(Request, "gpt-5.5").Add(TokenSourceProfile.Codex.Analyze(Request, null))), days[1]);
+        Assert.Equal(1, days[1].Totals.PricedSamples);
+        Assert.Equal(2, days[1].Totals.Samples);
+        Assert.False(index.AnalysisIncomplete);
+        Assert.Equal(new DailyTokenUsage(Today, 220),
+            Assert.Single(LocalTokenIndex.Summarize([index], Yesterday, Today)));
+    }
+
+    [Theory]
+    [InlineData(220, 2, false)]
+    [InlineData(110, 1, true)]
+    [InlineData(910, 1, true)]
+    public void KeepsOnlySnapshotPrefixesEndingAtTheFirstNativeBaseline(
+        long nativeTotal, long expectedSamples, bool incomplete)
+    {
+        var index = Read(Header() + Count(110, BeforeMidnight) +
+            Response("new", nativeTotal, "gpt-5.4") + Count(nativeTotal));
+        Assert.Equal(expectedSamples, Analysis(index).Sum(day => day.Totals.Samples));
+        Assert.Equal(incomplete, index.AnalysisIncomplete);
+        index.Prune(Today);
+        Assert.False(index.AnalysisIncomplete);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+    }
+
+    [Fact]
+    public void ReplaysAndBrokenCumulativeRecordsCannotCreateExtraRequests()
+    {
+        var first = Response("one", 110);
+        var second = Response("two", 220);
+        var index = Read(Header() + first + second + first + second +
+            Response("three", 330) + Response("three", 440) +
+            Response("gap", 660) + Response("four", 770) +
+            Response("bad", 1) + Response("other", 880, thread: Parent));
+
+        var totals = Assert.Single(Analysis(index)).Totals;
+        Assert.True(index.AnalysisIncomplete);
+        Assert.Equal(4, totals.Samples);
+        Assert.Equal(440, totals.Total);
+        Assert.Equal(400, totals.Input);
+        Assert.Equal(160, totals.CachedInput);
+        Assert.Equal(240, totals.CacheWriteInput);
+        Assert.Equal(40, totals.Output);
+        Assert.Equal(20, totals.ReasoningOutput);
+    }
+
+    [Fact]
+    public void ANewSnapshotWithoutAResponseMarksANativeRolloutIncomplete()
+    {
+        var index = Read(Header() + Response("one", 110) + Count(110) + Count(220));
+        Assert.True(index.AnalysisIncomplete);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+        Assert.Equal(220, index.DailyTokens[Today]);
+    }
+
+    [Fact]
+    public void ComparesDelayedSnapshotsWithCumulativeUsageInsteadOfPairingAdjacentLines()
+    {
+        var one = Response("one", 110);
+        var missing = Read(Header() + one + Count(220));
+        Assert.True(missing.AnalysisIncomplete);
+        Assert.Equal(110, Assert.Single(Analysis(missing)).Totals.Total);
+
+        var delayed = Read(Header() + one + Response("two", 220) + Count(110) + Count(220));
+        Assert.False(delayed.AnalysisIncomplete);
+        Assert.Equal(220, Assert.Single(Analysis(delayed)).Totals.Total);
+
+        var previousDay = Header() + Response("old", 110, timestamp: BeforeMidnight) + Count(110, BeforeMidnight);
+        using var log = Log(previousDay + Count(220));
+        var recent = new LocalTokenIndex(collectAnalysis: true);
+        recent.Read(log, Today, Zone, new byte[257], int.MaxValue, default);
+        Assert.True(recent.AnalysisIncomplete);
+        Assert.Empty(Analysis(recent));
+        Assert.Equal(110, recent.DailyTokens[Today]);
+    }
+
+    [Fact]
+    public void AReplayedResponseWithALargerCounterCannotInventANewCharge()
+    {
+        var index = Read(Header() + Response("one", 110) + Response("two", 220) + Response("one", 330));
+        var summary = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+        Assert.True(summary.IsPartial);
+        Assert.Equal(Today, summary.MissingThrough);
+        Assert.Equal(2, Assert.Single(summary.Days).Totals.Samples);
+        Assert.Equal(220, Assert.Single(summary.Days).Totals.Total);
+        var scanning = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: true);
+        Assert.True(scanning.IsPartial);
+        Assert.Null(scanning.MissingThrough);
+    }
+
+    [Fact]
+    public void LegacyForkSkipsTheInheritedPrefixUntilItsOwnSettings()
+    {
+        var index = Read(Header(parent: Parent) + Context("inherited", "gpt-5.4") + Count(110) +
+            Entry("event_msg", new { type = "thread_settings_applied", thread_id = Owner }) + Count(220));
+        Assert.Equal(TokenSourceProfile.Codex.Analyze(Request, null), Assert.Single(Analysis(index)).Totals);
+        Assert.False(index.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void SnapshotsRespectTurnChangesAndLeaveUnknownModelsUnpriced()
+    {
+        var index = Read(Event("task_started", "one") + Context("one", "gpt-5.4") +
+            Count(110) + Count(110) + Event("task_complete", "one") +
+            Event("turn_started", "two") + Context("one", "gpt-5.4") + Count(220) +
+            Context("two", "gpt-5.5") + Count(330) +
+            Event("turn_aborted", "two") + Count(440));
+        var expected = TokenSourceProfile.Codex.Analyze(Request, "gpt-5.4").Add(TokenSourceProfile.Codex.Analyze(Request, "gpt-5.5"))
+            .Add(TokenSourceProfile.Codex.Analyze(Request, null)).Add(TokenSourceProfile.Codex.Analyze(Request, null));
+        Assert.Equal(expected, Assert.Single(Analysis(index)).Totals);
+        Assert.Equal(440, index.DailyTokens[Today]);
+        Assert.False(index.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void LegacyCountsExcludeBaselinesAndEstimatesAndPreserveMissingFields()
+    {
+        var estimate = Entry("event_msg", new
+        {
+            type = "token_count",
+            info = new
+            {
+                model_context_window = 1_220,
+                total_token_usage = new { total_tokens = 1_220 },
+                last_token_usage = new { total_tokens = 110 }
+            }
+        });
+        var incomplete = Entry("event_msg", new
+        {
+            type = "token_count",
+            info = new
+            {
+                total_token_usage = new { total_tokens = 220 },
+                last_token_usage = new { total_tokens = 110, input_tokens = 100, output_tokens = 10 }
+            }
+        });
+        var index = Read(Count(1_000) + Count(1_110) + estimate + Count(1_330) + Count(110) + incomplete);
+
+        var totals = Assert.Single(Analysis(index)).Totals;
+        Assert.Equal(3, totals.Samples);
+        Assert.Equal(330, totals.Total);
+        Assert.Equal(300, totals.Input);
+        Assert.Null(totals.CachedInput);
+        Assert.Null(totals.CacheWriteInput);
+        Assert.Null(totals.ReasoningOutput);
+        Assert.Equal(330, index.DailyTokens[Today]);
+    }
+
+    [Theory]
+    [InlineData(19)]
+    [InlineData(LocalTokenIndex.ReadBufferSize)]
+    public void BoundedHeaderAndSplitResponseSurviveBudgetAndReset(int bufferSize)
+    {
+        using var stream = Log(Header(instructions: new string('x', 35_000)) + Response("one", 110));
+        var index = new LocalTokenIndex(collectAnalysis: true);
+        var buffer = new byte[bufferSize];
+        var budget = (int)stream.Length - 1;
+        Assert.Equal(budget, index.Read(stream, Yesterday, Zone, buffer, budget, default));
+        Assert.True(index.HasPartialLine);
+        Assert.Empty(Analysis(index));
+        Assert.Equal(1, index.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default));
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+        Assert.False(index.HasPartialLine);
+        Assert.Empty(index.DailyTokens);
+        Assert.Equal(Today, index.LastIndexedDay);
+
+        index.Reset();
+        Assert.Empty(Analysis(index));
+        using var missingHeader = Log(Response("unattributed", 110));
+        index.Read(missingHeader, Yesterday, Zone, buffer, int.MaxValue, default);
+        Assert.True(index.AnalysisIncomplete);
+        Assert.Empty(Analysis(index));
+    }
+
+    [Fact]
+    public void DisabledOrClearedAnalysisLeavesTheOriginalCountsAndScanPosition()
+    {
+        using var stream = Log(Header() + Response("one", 110) + Count(110) + Count(220));
+        var buffer = new byte[256];
+        var plain = new LocalTokenIndex();
+        plain.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default);
+        Assert.Empty(Analysis(plain));
+        var index = new LocalTokenIndex(collectAnalysis: true);
+        var budget = (int)stream.Length - Encoding.UTF8.GetByteCount(Count(220));
+        index.Read(stream, Yesterday, Zone, buffer, budget, default);
+        Assert.Single(Analysis(index));
+        index.ClearAnalysis();
+        Assert.Equal(budget, index.Position);
+        index.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default);
+        Assert.Empty(Analysis(index));
+        Assert.Equal(plain.Baseline, index.Baseline);
+        Assert.Equal(plain.Fingerprint, index.Fingerprint);
+        Assert.Equal(220, index.DailyTokens[Today]);
+    }
+
+    [Fact]
+    public void SummaryCombinesRolloutsByDayAndPrunesExpiredDetails()
+    {
+        var one = Read(Count(110, BeforeMidnight) + Count(220));
+        var two = Read(Header() + Response("two", 110));
+        var both = LocalTokenIndex.SummarizeAnalysis([two, one], Yesterday, Today);
+        Assert.Equal([Yesterday, Today], both.Select(day => day.Date));
+        Assert.Equal(220, both[1].Totals.Total);
+        Assert.Equal(110, Assert.Single(LocalTokenIndex.SummarizeAnalysis([one, two], Yesterday, Yesterday)).Totals.Total);
+        one.Prune(Today);
+        Assert.Equal(Today, Assert.Single(Analysis(one)).Date);
+    }
+
+    [Fact]
+    public void ResponseOnlyRolloutStaysInTheWindowWhenItsTimestampAgesOut()
+    {
+        var folder = Directory.CreateTempSubdirectory("StellaTide.Tests.Analysis.");
+        try
+        {
+            var sessions = folder.CreateSubdirectory("sessions");
+            var path = Path.Combine(sessions.FullName, "rollout-test.jsonl");
+            var text = Header() + Response("one", 110);
+            File.WriteAllText(path, text);
+            File.SetLastWriteTimeUtc(path, Yesterday.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+            var file = new FileInfo(path);
+            var window = new LocalTokenLogWindow();
+            window.Begin(folder.FullName, Yesterday, Today);
+            window.End();
+            window.Begin(folder.FullName, Today, Today.AddDays(1));
+            window.Remember(path, file.CreationTimeUtc, file.Length, Read(text));
+            var files = new FileSystemEnumerable<bool>(sessions.FullName,
+                (ref FileSystemEntry entry) => window.Includes(ref entry));
+            Assert.True(Assert.Single(files));
+            window.End();
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static LocalTokenIndex Read(string lines)
+    {
+        using var stream = Log(lines);
+        var index = new LocalTokenIndex(collectAnalysis: true);
+        index.Read(stream, Yesterday, Zone, new byte[257], int.MaxValue, default);
+        return index;
+    }
+
+    private static MemoryStream Log(string text) => new(Encoding.UTF8.GetBytes(text));
+
+    private static IReadOnlyList<DailyUsageAnalysis> Analysis(LocalTokenIndex index) =>
+        LocalTokenIndex.SummarizeAnalysis([index], Yesterday, Today);
+
+    private static string Entry(string type, object payload, string timestamp = AfterMidnight) =>
+        JsonSerializer.Serialize(new { timestamp, type, payload }) + "\n";
+
+    private static string Header(string? parent = null, string? instructions = null) =>
+        Entry("session_meta", new { id = Owner, parent_thread_id = parent, base_instructions = instructions });
+
+    private static string Event(string type, string turn) =>
+        Entry("event_msg", new { type, turn_id = turn });
+
+    private static string Context(string turn, string model) => Entry("turn_context", new { turn_id = turn, model });
+
+    private static readonly object Usage = new
+    {
+        input_tokens = 100, cached_input_tokens = 40, cache_write_input_tokens = 60,
+        output_tokens = 10, reasoning_output_tokens = 5, total_tokens = 110
+    };
+
+    private static string Response(string id, long total, string? model = "gpt-5.4",
+        string timestamp = AfterMidnight, string thread = Owner) => Entry("token_usage_record", new
+    {
+        thread_id = thread, session_id = Parent, turn_id = "one", response_id = id, model,
+        usage = Usage, thread_token_usage = new { total_tokens = total }
+    }, timestamp);
+
+    private static string Count(long total, string timestamp = AfterMidnight) => Entry("event_msg", new
+    {
+        type = "token_count",
+        info = new { total_token_usage = new { total_tokens = total }, last_token_usage = Usage }
+    }, timestamp);
+}

@@ -3,7 +3,7 @@ namespace StellaTide.Application.Plugins;
 internal sealed record PluginRegistration(PluginOption Option, params IDataFeed[] Feeds);
 
 // The listener works while every panel is closed. Its explicit preference and
-// hook review belong to the host, never to the default-on home section mask.
+// hook review belong to the host, independently of the home section mask.
 internal interface ISessionActivityPlugin : IAsyncDisposable
 {
     bool Enabled { get; }

@@ -33,7 +33,7 @@ internal sealed class LocalTokenLogWindow
     // the last observed length, including any still-relevant daily counts.
     internal void Remember(string path, DateTime created, long length, LocalTokenIndex index)
     {
-        var last = index.Position < length ? _today : index.DailyTokens.Keys.DefaultIfEmpty().Max();
+        var last = index.Position < length ? _today : index.LastIndexedDay;
         _old.TryAdd(Relative(path).ToString(), new(created, length, last, _scan - 1));
     }
 

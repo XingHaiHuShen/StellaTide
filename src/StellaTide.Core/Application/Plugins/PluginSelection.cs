@@ -1,19 +1,18 @@
 namespace StellaTide.Application.Plugins;
 
-// One stable bit per plugin. The default mask enables new plugins and retains
-// the persisted meaning of the original overview (1), limits (2) and tokens (4).
+// Persist deviations from defaults. Bits 1/2/4 still mean disabled. Analysis
+// requires an explicit opt-in, so no existing selection starts collecting it.
 internal readonly record struct PluginSelection(int DisabledMask)
 {
     public bool IsEnabled(int id)
     {
         ValidateId(id);
-        return (DisabledMask & id) == 0;
+        return ((DisabledMask ^ PluginOption.UsageAnalysis.Id) & id) == 0;
     }
 
     public PluginSelection WithEnabled(int id, bool enabled)
     {
-        ValidateId(id);
-        return new PluginSelection(enabled ? DisabledMask & ~id : DisabledMask | id);
+        return IsEnabled(id) == enabled ? this : new PluginSelection(DisabledMask ^ id);
     }
 
     private static void ValidateId(int id)
