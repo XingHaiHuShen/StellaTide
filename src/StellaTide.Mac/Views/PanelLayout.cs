@@ -313,14 +313,14 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
 
         string status = update.Stage switch
         {
-            UpdateStage.Current => Text("暂无更新的 Mac 试用版。", "No newer Mac preview available."),
+            UpdateStage.Current => Text("当前已是最新版本。", "StellaTide is up to date."),
             UpdateStage.NetworkError when update.Release is { } failed =>
                 Text($"{failed.Version} 版 ZIP 下载失败。请重试或用浏览器从 GitHub 下载后手动安装。",
                     $"Could not download {failed.Version}. Retry or use your browser to install manually."),
             UpdateStage.NetworkError => Text("连接 GitHub 失败，请检查网络后重试。", "Cannot reach GitHub. Check your connection and retry."),
             UpdateStage.RateLimited => RateLimit(update.RetryAt, timeFormat),
             UpdateStage.Denied => Text("GitHub 拒绝了查询，请检查访问权限。", "GitHub denied the request. Check access permissions."),
-            UpdateStage.InvalidRelease => Text("无法核实 Mac 试用版信息，请稍后重试。", "Could not verify the Mac preview. Try again later."),
+            UpdateStage.InvalidRelease => Text("无法核实 Mac 版本信息，请稍后重试。", "Could not verify the Mac release. Try again later."),
             UpdateStage.VerificationFailed => Text("更新包校验失败。请重新下载或检查更新。", "Verification failed. Retry the download or check for updates."),
             UpdateStage.SaveFailed => Text("无法安全保存 ZIP。请检查下载文件夹权限和可用空间。", "Could not save the ZIP safely. Check Downloads access and free space."),
             UpdateStage.Downloaded when update.Issue == InstallIssue.Translocated =>
@@ -371,7 +371,7 @@ internal sealed record PanelLayout(int Height, List<Part> Parts)
             {
                 bool downloading = update.Stage == UpdateStage.Downloading;
                 string detail = downloading ? DownloadProgress(update)
-                    : $"{Text("新版", "Preview")} {release.Version} · {release.Size / 1048576d:0.#} MiB";
+                    : $"{Text("新版", "Version")} {release.Version} · {release.Size / 1048576d:0.#} MiB";
                 parts.Add(new Caption(new(Inset, y + 6, 184, 19), detail, downloading ? LabelStyle.Progress : LabelStyle.Plan));
                 parts.Add(downloading
                     ? new Control(button, Text("取消下载", "Cancel"), Command.CancelDownload)

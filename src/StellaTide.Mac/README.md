@@ -74,7 +74,9 @@ Click StellaTide to see sessions. The list adjusts to the available space, with 
 
 ## Software update
 
-If you have 0.1.x, install 0.2.0 or a newer preview manually once. By default, StellaTide checks GitHub anonymously for Mac previews at launch. Open the gear and find **Software update** to turn off **Check at launch** or use **Check now**. A failed update check leaves quota monitoring available.
+**Moving to the stable channel.** Versions 0.2.0 through 0.6.1 can see Mac previews only. Install 0.6.2, restart, then go to **Settings → Software update → Check now** again to get version 2.0 or later once available. Confirm each update separately. For 0.1.x, install a newer build manually in Finder.
+
+By default, StellaTide checks GitHub anonymously at launch. Open the gear and find **Software update** to turn off **Check at launch** or use **Check now**. A failed update check leaves quota monitoring available.
 
 1. When a dot appears on the gear, open Settings to read the changes in your language. Scroll for longer notes.
 2. Click **Download ZIP**. You can cancel while downloading. StellaTide checks the version, source, size and SHA-256 and saves a new ZIP in Downloads. Existing files are preserved. You can keep using the current version.

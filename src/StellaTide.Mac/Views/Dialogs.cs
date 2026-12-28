@@ -81,9 +81,9 @@ internal static class Dialogs
         var name = Str(Strings.Get("Update_TokenName"));
         Send(alert, "setMessageText:", replacing ? Str(Strings.Get("Update_ReplaceTokenTitle")) : name);
         Send(alert, "setInformativeText:", Str(Text(
-            "请粘贴细粒度个人访问令牌，只需公开仓库的只读权限。星汐仅用它查询本仓库的 Mac 预发布版，验证通过后才保存到当前用户的本机钥匙串。",
+            "请粘贴细粒度个人访问令牌，只需公开仓库的只读权限。星汐仅用它查询本仓库的 Mac 版本，验证通过后才保存到当前用户的本机钥匙串。",
             "Paste a fine-grained token with read-only access to public repositories. " +
-            "StellaTide uses it only to check this repository for Mac previews. " +
+            "StellaTide uses it only to check this repository for Mac releases. " +
             "After verification, StellaTide saves it in your local keychain on this Mac.")));
         var field = View(Class("NSSecureTextField"), new Rect(0, 0, 300, 24));
         Send(field, "setAccessibilityLabel:", name);

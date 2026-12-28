@@ -219,8 +219,11 @@ run independently.
 [MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
 downloads and installation independently of quota refreshes. At launch (by
 default) or on request, [MacGitHubUpdates](../src/StellaTide.Mac/Infrastructure/MacGitHubUpdates.cs)
-reads the GitHub releases list anonymously by default. It selects the highest
-numeric `mac-v0.Y.Z` prerelease, excluding drafts. The scan is limited to
+reads the GitHub releases list anonymously by default. The 0.6.2 transition
+build selects the highest numeric Mac version, excluding drafts. It accepts
+`mac-v0.Y.Z` prereleases with a `StellaTide-Mac-Preview` ZIP and root, and
+stable `mac-vX.Y.Z` releases starting at 2.0.0 with a `StellaTide-Mac` ZIP
+and root. A package for one channel cannot supply the other. The scan is limited to
 ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
 invalid newest package fails the check. Only a higher version lights the
 gear. Settings displays the current language's plain-text change list.
