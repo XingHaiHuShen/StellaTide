@@ -1,14 +1,23 @@
 # 星汐 · StellaTide
 
-简体中文 · [English](README.md)　｜　[使用指南](docs/USAGE.zh-CN.md) · [会话状态点](docs/ACTIVITY_DOTS.zh-CN.md) · [Obsidian 联动](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)
+简体中文 · [English](README.md)　｜　[Windows 指南](docs/USAGE.zh-CN.md) · [Mac 指南](src/StellaTide.Mac/README.zh-CN.md) · [会话状态点](docs/ACTIVITY_DOTS.zh-CN.md) · [Obsidian 联动](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md)
 
-**在 Windows 任务栏查看 Codex 剩余额度和会话状态。**
+**在 Windows 任务栏或 Mac 菜单栏查看 Codex 和 Google Antigravity 的剩余额度。**
 
-点开面板，查看下次重置时间和本周用量进度。切到详情，还能回顾近 28 天的 Token 记录。同时运行几个任务时，把鼠标移到面板顶部的状态点上，就能找到正在等你授权或回答的会话。
+两个来源可以单独使用，也可以同时启用。固定一项常显额度后，切换面板标签就能临时查看另一个来源，常显项保持不变。打开面板，还可以查看各项额度的重置时间，以及本周用量与均匀进度的差距。
+
+启用 **Codex** 后，还能查看近 28 天的 Token 记录和可用重置卡，通过状态点找到正在等你授权或回答的会话。**Antigravity** 目前仅支持通过 Google 官方原版 **`agy` 1.6.4** 只读查询额度。Gemini 额度与第三方模型共享额度分开显示。单独使用 Antigravity 时无需安装 Codex。
+
+| 系统 | 正式版下载 | 安装与升级 |
+| --- | --- | --- |
+| Windows 10 1809 或更高版本，x64 | [StellaTide-win-x64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/latest) | [Windows 指南](docs/USAGE.zh-CN.md#首次启动) |
+| macOS 15 或更高版本，Apple 芯片 | [StellaTide-Mac-2.0.0-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.0.0) | [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#第一次运行) · [从预发布版升级](src/StellaTide.Mac/README.zh-CN.md#软件更新) |
+
+## 看懂 Windows 面板
+
+下图使用 Codex 示例数据，2.0 版部分按钮的位置已有调整。
 
 ![星汐的深色详情面板、浅色紧凑面板和任务栏标签](docs/images/stella-overview.png)
-
-## 看懂面板上的数字和圆点
 
 - **剩余额度。** 图中的 `72%` 是 5 小时额度的剩余比例。你也可以让任务栏显示每周额度，或始终显示剩余比例最低的一项。
 - **每周余量。** 图中每周额度还剩 55%，按时间均匀使用应剩 40%，面板就显示「余量 +15%」。进度条上的斜纹标出这段差额。
@@ -16,25 +25,19 @@
 
 ![任务栏空闲及显示 3、9、25、26 个会话时的样子](docs/images/stella-taskbar.png)
 
-任务栏最多显示 25 个点，超过后改为数字。主面板最多显示 6 个点，把鼠标移到 `+N` 上，可以逐条查看其余会话的标题、来源和状态。
+任务栏最多显示 25 个点，超过后改为数字。主面板最多显示 6 个点，把鼠标移到 `+N` 上，可以逐条查看其余会话的标题、来源和状态。点击点阵可查看完整列表，切到 Antigravity 时也能查看。
 
 <p align="center">
   <img src="docs/images/stella-sessions.png" width="520" alt="悬停在 +3 上，查看来自 Codex 桌面端、Claudian 和 CLI 的三个会话">
 </p>
 
-## 快速开始
+## Windows 快速开始
 
-使用 Apple 芯片 Mac 时，请参阅 [Mac 试用版指南](src/StellaTide.Mac/README.zh-CN.md)。
+1. 安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/) 或 [Antigravity CLI](docs/USAGE.zh-CN.md#连接-google-antigravity)，也可以同时使用两者。
+2. 将 [Windows 便携包](https://github.com/XingHaiHuShen/StellaTide/releases/latest)解压到固定目录，双击 `StellaTide.exe`。便携包已包含 .NET 运行时。
+3. 全新安装首次启动时，[选择数据来源](docs/USAGE.zh-CN.md#数据来源)并点击 **完成**。以后可在 **设置 → 插件 → 数据来源** 更改选择。
 
-**开发版**首次启动时可选 Codex、Google Antigravity 或同时启用两者。只用 Antigravity 时，星汐通过 Google 官方工具 `agy` 只读查询额度，无需安装 Codex。支持的工具版本和常显额度设置见 [Windows 指南](docs/USAGE.zh-CN.md#开发版的数据来源)或 [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#开发版的数据来源)。
-
-在 Windows 下载版中使用 Codex，可按以下步骤操作。
-
-1. 在 Windows 10 1809 或更高版本的 x64 电脑上，安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)。
-2. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-win-x64.zip`**。便携包已包含 .NET 运行时。
-3. 将 ZIP 解压到固定目录，双击 `StellaTide.exe`。
-
-全新安装默认打开桌面紧凑面板。点击右上角的 **−** 收进任务栏，单击任务栏上的 **Codex** 标签即可展开。点击面板右上角的箭头切换到详情。
+把鼠标移到额度行，点击图钉即可让任务栏常显这一项。点击 **−** 收起面板，单击任务栏标签重新展开。在 Codex 页点击右上角的箭头，可以切换**紧凑**和**详情**布局。
 
 <details>
 <summary>从源码运行</summary>
@@ -51,7 +54,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 让任务栏优先显示每周额度 | [选择显示的额度](docs/USAGE.zh-CN.md#选择任务栏显示的额度) |
+| 在任务栏固定一项额度 | [设置常显额度](docs/USAGE.zh-CN.md#设置任务栏常显额度) · [选择 Codex 额度](docs/USAGE.zh-CN.md#选择任务栏显示的额度) |
 | 自动使用即将到期的重置卡 | [临期自动重置](docs/USAGE.zh-CN.md#临期自动重置)（默认关闭） |
 | 只看额度，或查看每天用了多少 Token | [自定义面板](docs/USAGE.zh-CN.md#自定义面板) · [读懂 Token 活动](docs/USAGE.zh-CN.md#读懂-token-活动) |
 | 让任务栏显示会话状态点 | [安装并信任 Codex 钩子](docs/ACTIVITY_DOTS.zh-CN.md#首次启用) |
@@ -62,14 +65,14 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 
 ## 数据与隐私
 
-星汐在本机运行，由 Codex CLI 管理登录、查询账号用量和提交重置请求。Token 统计按天优先采用账号记录，缺失的日期用本机记录补齐。
+星汐在本机运行。各来源的登录和额度查询由相应的 CLI 处理，重置请求由 Codex CLI 提交。Codex 的 Token 统计按天优先采用账号记录，缺失的日期用本机记录补齐。
 
-星汐默认在启动时向 GitHub 匿名查询一次最新正式版。你可以在 **设置 → 运行 → 更新** 关闭启动检查。如果共用网络出口经常触发限流，也可以[使用 GitHub 个人令牌](docs/USAGE.zh-CN.md#更新渠道)。只有你选择下载时才会获取更新包，下载请求不携带令牌。
+星汐默认在启动时匿名向 GitHub 查询当前平台的更新。你可以在 [Windows](docs/USAGE.zh-CN.md#更新渠道) 或 [Mac](src/StellaTide.Mac/README.zh-CN.md#更新渠道) 上关闭启动检查。若共用网络出口经常触发限流，也可改用 GitHub 个人令牌。只有你选择下载时才会获取更新包，下载请求不携带令牌。
 
-星汐不收集遥测，也不上传对话内容、用量记录或诊断日志。[查看本机保存的数据](docs/USAGE.zh-CN.md#本地数据与隐私)
+星汐不收集遥测，也不上传对话内容、用量记录或诊断日志。可分别查看 [Windows](docs/USAGE.zh-CN.md#本地数据与隐私) 和 [Mac](src/StellaTide.Mac/README.zh-CN.md#本机数据) 在本机保存的数据。
 
 ## 项目与许可
 
-星汐由 [XingHaiHuShen](https://github.com/XingHaiHuShen) 独立维护，基于 Ognjen Marinković 的 [Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget) 开发，保留原项目的 Git 历史与版权声明，采用 [MIT 许可证](LICENSE)。本项目与 OpenAI 无隶属关系。
+星汐由 [XingHaiHuShen](https://github.com/XingHaiHuShen) 独立维护，基于 Ognjen Marinković 的 [Codex Usage Widget](https://github.com/ognjeeen/codex-usage-widget) 开发，保留原项目的 Git 历史与版权声明，采用 [MIT 许可证](LICENSE)。本项目与 OpenAI 和 Google 均无隶属关系。
 
 [构建与测试](docs/USAGE.zh-CN.md#构建与测试) · [架构说明](docs/ARCHITECTURE.md) · [技术决策](docs/DECISIONS.md) · [维护指南](docs/MAINTENANCE.md) · [发布流程](docs/RELEASING.md)

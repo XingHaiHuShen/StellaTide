@@ -2,9 +2,9 @@
 
 ## Project
 
-StellaTide is a .NET 10 WPF utility for Windows. It displays Codex usage and session activity on the desktop and taskbar. The local Codex CLI owns account access. The optional Obsidian companion runs separately. The widget checks GitHub for updates.
+StellaTide is a .NET 10 quota monitor for Codex and Google Antigravity. The Windows WPF widget displays quota and Codex session activity on the desktop and taskbar. The local CLIs own account access. The optional Obsidian companion runs separately. Both apps check GitHub for updates.
 
-The [Apple silicon preview](src/StellaTide.Mac/README.md) is a separate AppKit menu bar app. Both apps use `main` and release independently. Follow the [Mac validation steps](docs/MAINTENANCE.md#apple-silicon-menu-bar-preview) for that target. Run both platforms' tests for shared code.
+The [Apple silicon Mac app](src/StellaTide.Mac/README.md) uses AppKit for the menu bar. Both apps use `main` and release independently. Follow the [Mac validation steps](docs/MAINTENANCE.md#apple-silicon-menu-bar-app) for that target. Run both platforms' tests for shared code.
 
 Before changing code, read [README.md](README.md), [the architecture](docs/ARCHITECTURE.md) and the affected files and tests. Consult [decisions](docs/DECISIONS.md) for trade-offs and [maintenance](docs/MAINTENANCE.md) for known issues and verification. For release work, read [the release process](docs/RELEASING.md).
 
@@ -73,14 +73,14 @@ dotnet test .\StellaTide.slnx -c Release --no-build
 
 ## Privacy and product boundaries
 
-- Use the official local Codex app-server flow. Never read, copy or log Codex sign-in secrets. Keep conversations, usage and diagnostics local. Do not add scraping, telemetry, analytics or a remote backend.
-- Send the optional GitHub token only to this repository's fixed release metadata endpoints on `api.github.com`. Windows uses `releases/latest` and current-user DPAPI. The [Mac preview](docs/ARCHITECTURE.md#apple-silicon-preview) uses numbered `releases` pages and the current user's local keychain. Keep downloads and redirects credential-free.
+- Use the official local Codex app-server flow and verified Google `agy` for read-only Antigravity checks. Never read, copy or log either client's sign-in secrets. Keep conversations, usage and diagnostics local. Do not add scraping, telemetry, analytics or a remote backend.
+- Send the optional GitHub token only to this repository's fixed release metadata endpoints on `api.github.com`. Windows uses `releases/latest` and current-user DPAPI. The [Mac app](docs/ARCHITECTURE.md#apple-silicon-mac) uses numbered `releases` pages and the current user's local keychain. Keep downloads and redirects credential-free.
 - Minimize diagnostics. Never log secrets or full sensitive payloads. Use synthetic fixtures and redact paths, IDs, titles and raw output before sharing evidence.
 
 ## Release discipline
 
-- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Stable releases contain only the Windows x64 ZIP. Bridge has its own [manifest and release process](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md#release).
-- [Mac prereleases](docs/RELEASING.md#mac-prereleases) use the Mac project version, `mac-v0.Y.Z` tags and the tested arm64 ZIP. Keep Latest reserved for Windows. Approval to produce a trial build does not authorize a prerelease.
+- The Windows version comes from `src/StellaTide/StellaTide.csproj`. Windows releases use `vX.Y.Z` tags and contain only the Windows x64 ZIP. Bridge has its own [manifest and release process](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/docs/MAINTENANCE.md#release).
+- [Mac releases](docs/RELEASING.md#mac-releases) use the Mac project version, `mac-vX.Y.Z` tags and only the tested arm64 ZIP. Both platforms publish stable releases from 2.0.0 onward. Keep Latest reserved for Windows and preserve the 0.6.2 transition prerelease. Approval to produce a trial build does not authorize publication.
 - Follow `docs/RELEASING.md` and keep a single release path.
 - Create or publish a release only after the requested changes are approved and the required CI checks pass.
 - Never reuse or move an existing release tag.

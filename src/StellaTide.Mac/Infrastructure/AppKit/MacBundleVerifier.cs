@@ -69,7 +69,7 @@ internal static class MacBundleVerifier
             if (binary.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) != header.Length)
                 throw new InvalidDataException("Truncated application executable.");
         }
-        // The preview ships a thin arm64 Mach-O executable, never a script or a dylib.
+        // The Mac app ships a thin arm64 Mach-O executable, never a script or a dylib.
         if (BinaryPrimitives.ReadUInt32LittleEndian(header) != 0xfeedfacf ||
             BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) != 0x0100000c ||
             BinaryPrimitives.ReadUInt32LittleEndian(header[12..]) != 2)

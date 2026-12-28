@@ -1,4 +1,4 @@
-name: Mac preview
+name: Mac build
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Check native signing and prerelease rules
+      - name: Check native signing and release rules
         run: |
           test "$(uname -m)" = arm64
           python3 -B -m unittest discover -s scripts -p 'test_mac_*.py' -v
@@ -44,19 +44,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          packages=(artifacts/mac-preview/StellaTide-Mac-Preview-*-arm64.zip)
+          packages=(artifacts/mac-preview/StellaTide-Mac-[0-9]*-arm64.zip)
           test "${#packages[@]}" = 1 && test -f "${packages[0]}" || exit 1
           dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "${packages[0]}"
           scratch="$(mktemp -d "$RUNNER_TEMP/preview.XXXXXXXX")"
           ditto -x -k "${packages[0]}" "$scratch"
-          app="$scratch/StellaTide-Mac-Preview/StellaTide.app"
+          app="$scratch/StellaTide-Mac/StellaTide.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           python3 -B tests/mac_preview_startup.py "$app"
           dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-launch "$app"
           echo "path=${packages[0]}" >> "$GITHUB_OUTPUT"
           shasum -a 256 "${packages[0]}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the single verified trial ZIP
+      - name: Upload the single verified Mac ZIP
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
         with:

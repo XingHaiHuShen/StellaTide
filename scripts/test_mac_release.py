@@ -1,4 +1,4 @@
-"""Offline tests of Mac prerelease selection and handoff to the publishing job."""
+"""Offline tests of stable Mac release selection and handoff to the publishing job."""
 
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -14,17 +14,17 @@ from zipfile import ZipFile
 import mac_release as release
 
 
-TAG = "mac-v0.2.0"
-PACKAGE = "StellaTide-Mac-Preview-0.2.0-arm64.zip"
+TAG = "mac-v2.0.0"
+PACKAGE = "StellaTide-Mac-2.0.0-arm64.zip"
 SHA = "a" * 40
 CHANGES = "## 更新内容\n\n- 检查更新。\n\n## What’s new\n\n- Check for updates.\n"
 
 
-def sample_zip(version):
+def sample_zip(version, bundle_id="com.xinghaihushen.stellatide.mac.preview"):
     buf = BytesIO()
     with ZipFile(buf, "w") as archive:
-        archive.writestr("StellaTide-Mac-Preview/StellaTide.app/Contents/Info.plist", plistlib.dumps({
-            "CFBundleIdentifier": "com.xinghaihushen.stellatide.mac.preview",
+        archive.writestr("StellaTide-Mac/StellaTide.app/Contents/Info.plist", plistlib.dumps({
+            "CFBundleIdentifier": bundle_id,
             "CFBundleVersion": version,
             "CFBundleShortVersionString": version,
         }))
@@ -42,7 +42,7 @@ class MacReleaseTests(unittest.TestCase):
         self.job = dict(success, run_id=42, name="preview",
                         started_at=(created - timedelta(seconds=30)).isoformat(),
                         completed_at=(created + timedelta(seconds=2)).isoformat())
-        self.data = sample_zip("0.2.0")
+        self.data = sample_zip("2.0.0")
         self.asset = {
             "id": 7, "name": PACKAGE, "expired": False, "size_in_bytes": len(self.data),
             "created_at": created.isoformat(), "expires_at": (created + timedelta(days=14)).isoformat(),
@@ -63,13 +63,33 @@ class MacReleaseTests(unittest.TestCase):
     def fetch(self, path):
         return self.data if path == "artifacts/7/zip" else json.dumps(self.responses[path]).encode()
 
-    def test_canonical_preview_version_and_bilingual_notes(self):
-        self.assertEqual(release.check_tag(TAG, "0.2.0"), PACKAGE)
-        for tag in ("v0.2.0", "mac-v0.2", "mac-v0.02.0", "mac-v0.2.0-beta", "mac-v1.0.0"):
+    def test_only_canonical_stable_mac_tags_match_the_project(self):
+        self.assertEqual(release.check_tag(TAG, "2.0.0"), PACKAGE)
+        for version in ("2.12.3", "9.0.9", "10.3.0", "21.23.45"):
+            with self.subTest(version=version):
+                self.assertEqual(release.check_tag(f"mac-v{version}", version),
+                                 f"StellaTide-Mac-{version}-arm64.zip")
+        for tag in ("v2.0.0", "mac-v0.6.2", "mac-v1.0.0", "mac-v1.99.1", "mac-v2.0", "mac-v2.0.0.0",
+                    "mac-v02.0.0", "mac-v2.01.0", "mac-v2.0.00", "mac-v2.0.0-beta", "mac-v2.0.0+build",
+                    "mac-v2.0.2147483648", "mac-v2147483648.0.0"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.check_tag(tag, tag.removeprefix("mac-v"))
         with self.assertRaises(ValueError):
-            release.check_tag(TAG, "0.2.1")
+            release.check_tag(TAG, "2.0.1")
+
+    def test_bilingual_notes_explain_the_preview_upgrade_path(self):
+        notes = release.release_notes(TAG, PACKAGE, CHANGES)
+        self.assertIn("Download StellaTide Mac 2.0.0", notes.splitlines()[0])
+        self.assertIn("Codex、Google Antigravity 或两者", notes)
+        self.assertIn("Codex, Google Antigravity or both", notes)
+        for guide in ("README.zh-CN.md", "README.md"):
+            self.assertIn(f"/blob/{TAG}/src/StellaTide.Mac/{guide}", notes)
+        self.assertIn("从 0.1.x 升级", notes)
+        self.assertIn("upgrade from 0.1.x", notes)
+        self.assertRegex(notes, r"0\.2\.0 至 0\.6\.1.*安装 0\.6\.2.*检查更新")
+        self.assertRegex(notes, r"0\.2\.0 through 0\.6\.1.*Install 0\.6\.2 first.*Check now")
+        self.assertIn("未经 Apple 公证", notes)
+        self.assertIn("no Apple notarization", notes)
         for changes in ("", "## 更新内容\n- 一条", CHANGES.replace("’", "'"),
                         CHANGES.replace("- Check", "Check"), CHANGES + "## More\n"):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
@@ -103,11 +123,15 @@ class MacReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.preview_artifact(SHA, PACKAGE, self.now + timedelta(days=14))
 
+    def test_preview_zip_cannot_supply_a_stable_release(self):
+        with patch.dict(self.asset, name="StellaTide-Mac-Preview-2.0.0-arm64.zip"), self.assertRaises(ValueError):
+            release.preview_artifact(SHA, PACKAGE, self.now)
+
     def test_only_original_bytes_and_release_notes_reach_the_write_job(self):
         with TemporaryDirectory(ignore_cleanup_errors=True) as temp, patch.object(release, "ROOT", Path(temp)):
             project = Path(temp) / "src/StellaTide.Mac/StellaTide.Mac.csproj"
             project.parent.mkdir(parents=True)
-            project.write_text("<Project><PropertyGroup><Version>0.2.0</Version></PropertyGroup></Project>")
+            project.write_text("<Project><PropertyGroup><Version>2.0.0</Version></PropertyGroup></Project>")
             changes = Path(temp) / f"docs/releases/{TAG}.md"
             changes.parent.mkdir(parents=True)
             changes.write_text(CHANGES, encoding="utf-8")
@@ -116,11 +140,12 @@ class MacReleaseTests(unittest.TestCase):
                 with patch.dict(self.asset, mismatch), self.assertRaises(ValueError):
                     release.prepare(TAG, SHA, staged)
                 self.assertFalse(staged.exists())
-            wrong_version = sample_zip("0.1.0")
-            with patch.object(self, "data", wrong_version), patch.dict(self.asset, {
-                "size_in_bytes": len(wrong_version), "digest": "sha256:" + hashlib.sha256(wrong_version).hexdigest()
-            }), self.assertRaisesRegex(ValueError, "tagged version"):
-                release.prepare(TAG, SHA, staged)
+            for wrong_app in (sample_zip("0.6.2"), sample_zip("2.0.0", "com.example.other")):
+                with patch.object(self, "data", wrong_app), patch.dict(self.asset, {
+                    "size_in_bytes": len(wrong_app), "digest": "sha256:" + hashlib.sha256(wrong_app).hexdigest()
+                }), self.assertRaisesRegex(ValueError, "tagged version"):
+                    release.prepare(TAG, SHA, staged)
+                self.assertFalse(staged.exists())
 
             digest = release.prepare(TAG, SHA, staged)
             self.assertEqual("sha256:" + digest, self.asset["digest"])

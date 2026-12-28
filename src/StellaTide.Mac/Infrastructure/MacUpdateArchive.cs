@@ -10,7 +10,8 @@ namespace StellaTide.Mac.Infrastructure;
 
 internal static class MacUpdateArchive
 {
-    private const string App = "StellaTide.app/";
+    private const string Root = MacGitHubUpdates.Folder + "/";
+    private const string App = Root + "StellaTide.app/";
     private const UnixFileMode Regular = UnixFileMode.UserRead | UnixFileMode.UserWrite |
         UnixFileMode.GroupRead | UnixFileMode.OtherRead;
     private const UnixFileMode Executable = Regular | UnixFileMode.UserExecute |
@@ -19,14 +20,14 @@ internal static class MacUpdateArchive
     internal static void VerifyDownload(string zipPath, UpdateRelease release, CancellationToken cancellationToken)
     {
         using var archive = ReadArchive(zipPath, release, cancellationToken);
-        CheckEntries(archive, release.Version);
+        CheckEntries(archive);
     }
 
     internal static void Extract(string zipPath, UpdateRelease release, string destinationApp,
         CancellationToken cancellationToken)
     {
         using var archive = ReadArchive(zipPath, release, cancellationToken);
-        var root = CheckEntries(archive, release.Version);
+        CheckEntries(archive);
         // The caller owns a fresh private staging directory on the installation volume.
         // Only fixed bundle paths are materialized. No entry supplies a destination name or permissions.
         if (!Path.IsPathFullyQualified(destinationApp) || Path.GetFullPath(destinationApp) != destinationApp ||
@@ -41,7 +42,7 @@ internal static class MacUpdateArchive
             var parent = Path.GetDirectoryName(path)!;
             if (OperatingSystem.IsWindows()) Directory.CreateDirectory(parent);
             else Directory.CreateDirectory(parent, Executable);
-            WriteFile(archive.GetEntry(root + App + name)!, path, name == MacBundleVerifier.Executable, cancellationToken);
+            WriteFile(archive.GetEntry(App + name)!, path, name == MacBundleVerifier.Executable, cancellationToken);
         }
     }
 
@@ -51,7 +52,8 @@ internal static class MacUpdateArchive
         var expected = MacGitHubUpdates.Package(release.Version);
         var name = Path.GetFileName(path);
         // The downloader adds an eight-character suffix if the original filename was occupied.
-        if (!Path.IsPathFullyQualified(path) || Path.GetFullPath(path) != path ||
+        if (!MacGitHubUpdates.IsStableVersion(release.Version) ||
+            !Path.IsPathFullyQualified(path) || Path.GetFullPath(path) != path ||
             (name != expected && !(name.Length == expected.Length + 9 &&
                 name.StartsWith(expected[..^4] + "-", StringComparison.Ordinal) &&
                 name.EndsWith(".zip", StringComparison.Ordinal) && name[^12..^4].All(char.IsAsciiLetterOrDigit))) ||
@@ -113,21 +115,18 @@ internal static class MacUpdateArchive
         }
     }
 
-    private static string CheckEntries(ZipArchive archive, Version version)
+    private static void CheckEntries(ZipArchive archive)
     {
-        var root = MacGitHubUpdates.Folder(version) + "/";
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in archive.Entries)
         {
-            if (!entry.FullName.StartsWith(root, StringComparison.Ordinal))
-                throw new InvalidDataException("Unexpected Mac ZIP root.");
-            var name = entry.FullName[root.Length..];
+            var name = entry.FullName;
             var limit = name switch
             {
-                "" or App or App + "Contents/" or App + "Contents/MacOS/" or App + "Contents/Resources/"
+                Root or App or App + "Contents/" or App + "Contents/MacOS/" or App + "Contents/Resources/"
                     or App + "Contents/_CodeSignature/" => 0,
-                "README.md" or "README.zh-CN.md" or "LICENSE" or
-                    "DOTNET-LICENSE.txt" or "THIRD-PARTY-NOTICES.txt" => 2 * 1024 * 1024,
+                Root + "README.md" or Root + "README.zh-CN.md" or Root + "LICENSE" or
+                    Root + "DOTNET-LICENSE.txt" or Root + "THIRD-PARTY-NOTICES.txt" => 2 * 1024 * 1024,
                 App + MacBundleVerifier.Executable => 512 * 1024 * 1024,
                 _ when name.StartsWith(App, StringComparison.Ordinal) &&
                     MacBundleVerifier.Files.Contains(name[App.Length..]) => 2 * 1024 * 1024,
@@ -143,7 +142,6 @@ internal static class MacUpdateArchive
         }
         if (!MacBundleVerifier.Files.All(name => seen.Contains(App + name)))
             throw new InvalidDataException("Incomplete Mac app.");
-        return root;
     }
 
     private static void WriteFile(ZipArchiveEntry entry, string path, bool executable, CancellationToken token)

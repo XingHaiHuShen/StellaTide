@@ -62,14 +62,10 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     }
 
     [Fact]
-    public async Task MigrationPreviewKeepsItsOriginalDownloadUntilAStableReleaseIsAvailable()
+    public async Task StableClientsIgnoreTheMigrationPreviewEvenWithoutOtherReleases()
     {
         using var source = Source(_ => List(Preview("0.6.2"), Preview("0.6.1")));
-        var release = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
-        Assert.Equal(new Version(0, 6, 2), release.Version);
-        Assert.Equal($"{Releases}/download/mac-v0.6.2/StellaTide-Mac-Preview-0.6.2-arm64.zip",
-            release.DownloadUri.OriginalString);
-        MacGitHubUpdates.ValidateSource(release);
+        Assert.Null(await source.CheckAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -413,6 +409,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     [InlineData("1.0.0", "StellaTide-Mac-Preview-1.0.0-arm64.zip")]
     [InlineData("1.0.0", "StellaTide-Mac-1.0.0-arm64.zip")]
     [InlineData("0.6.2", "StellaTide-Mac-0.6.2-arm64.zip")]
+    [InlineData("0.6.2", "StellaTide-Mac-Preview-0.6.2-arm64.zip")]
     [InlineData("2.0.0", "StellaTide-Mac-Preview-2.0.0-arm64.zip")]
     [InlineData("2.0.0", "StellaTide-win-x64.zip")]
     public async Task RejectsUnsupportedVersionsAndMismatchedPackagesBeforeDownloading(string version, string name)

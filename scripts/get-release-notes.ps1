@@ -23,9 +23,9 @@ $($changes.TrimEnd())
 
 ## 安装 · Installation
 
-登录 Codex CLI，将压缩包解压到固定目录，运行 StellaTide.exe。已包含 .NET 运行时。[使用指南]($repo/blob/$tag/docs/USAGE.zh-CN.md)
+将压缩包解压到固定目录，运行 StellaTide.exe。已包含 .NET 运行时。首次启动可选择 Codex、Google Antigravity 或两者，也可稍后设置。只需登录所选来源的 CLI。[使用指南]($repo/blob/$tag/docs/USAGE.zh-CN.md)
 
-Sign in to the Codex CLI, extract the ZIP to a permanent folder and run StellaTide.exe. The .NET runtime is included. [User guide]($repo/blob/$tag/docs/USAGE.md)
+Extract the ZIP to a permanent folder and run StellaTide.exe. The .NET runtime is included. On first launch, choose Codex, Google Antigravity or both, or set up later. Sign in only to the CLI for each source you use. [User guide]($repo/blob/$tag/docs/USAGE.md)
 
 ## 可选插件 · Optional plugin
 

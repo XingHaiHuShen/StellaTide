@@ -4,22 +4,24 @@
 
 This guide covers Windows. For the menu bar, see [Mac session activity](../src/StellaTide.Mac/README.md#session-activity).
 
-The taskbar shows how many sessions StellaTide is tracking. Open the panel and hover over a dot or `+N` to see session details. In development builds, click the dots at the top left to open the full list. The separate dot beside **Codex** shows [quota sync status](USAGE.md#sync-status).
+Session dots track **Codex** conversations. [Enable Codex](USAGE.md#data-sources) under **Settings → Plugins → Data sources**. You can keep Antigravity quota pinned while the dots show Codex activity.
+
+The taskbar shows how many sessions StellaTide is tracking. Open the panel and hover over a dot or `+N` to see session details. Click the dots at the top left to open the full list. The separate dot beside **Codex** shows [quota sync status](USAGE.md#sync-status).
 
 You can skip hook setup if you only want to see quota and token usage. Already set up? Jump to [session states](#session-states) or [troubleshooting](#troubleshooting).
 
 ## Session monitoring
 
-Open **Settings → Run → Integration** to check the status and expand **View hook configuration**. If your first settings tab is **General**, you can also select **Settings → Plugins → Integration → Session monitoring → Manage** to jump to the same switch.
+Open **Settings → Run → Integration** to check the status and expand **View hook configuration**. You can also select **Settings → Plugins → Integration → Session monitoring → Manage** to jump to the same switch.
 
-**Session monitoring** is on by default on Windows. Turning it off hides the session dots and stops StellaTide from listening for events, checking session logs for tasks and polling for read receipts. Quota and Token Activity keep their own settings.
+On Windows, **Session monitoring** defaults to on when Codex is enabled. Turning it off hides the session dots and stops StellaTide from listening for events, checking session logs for tasks and polling for read receipts. Quota and Token Activity keep their own settings.
 
 StellaTide keeps saved unread reminders and installed hooks. Codex can still run those hooks and update local recovery records. To stop the commands too, [review and remove the hooks](#remove-the-hooks). Turning monitoring back on rechecks hook trust and the read status of saved reminders.
 
 ## First-time setup
 
 1. Click the gear on the main panel, or right-click the taskbar label and select **Settings**.
-2. Open **Run → Integration**. If you see a **Session monitoring** switch, make sure it's on. Expand **View hook configuration** under **Codex activity**.
+2. Open **Run → Integration**. Make sure **Session monitoring** is on. Expand **View hook configuration** under **Codex activity**.
 3. Select **Review hooks**, check the proposed changes to `hooks.json`, then select **Install hooks**.
 4. Select **Approve in Codex**. In the Codex CLI window that opens, paste or type `/hooks`. Compare the commands with the preview and trust only the matching StellaTide entries.
 5. Return to StellaTide and look for **Activity dots are ready**. If the status hasn't refreshed, select **Check again**.
@@ -73,7 +75,7 @@ When a turn needs both approval and an answer, the dot turns purple first. Once 
 
 Both **Compact** and **Detailed** layouts show up to six dots. StellaTide reserves one spot for each state currently present. With seven sessions running and one waiting for approval, you'll see five blue dots, one purple dot and `+2`. Hover over `+2` to see the other two sessions. Use the mouse wheel to scroll longer lists.
 
-In development builds, click any dot or `+N` to see **all** sessions. You can also press Tab to focus the group, press Enter to open it and use the arrow keys or Page Up and Page Down to scroll. Click the group again or press Esc to close the list. The list still shows Codex sessions while you view Antigravity quota.
+Click any dot or `+N` to see **all tracked Codex sessions**. You can also press Tab to focus the group, press Enter to open it and use the arrow keys or Page Up and Page Down to scroll. Click the group again or press Esc to close the list. The list still shows Codex sessions while you view Antigravity quota.
 
 <p align="center">
   <img src="images/stella-approval-en.png" width="520" alt="Hovering over a purple dot shows Update the docs | Codex CLI | Waiting for approval for 2m">
@@ -138,7 +140,7 @@ The default directory is `%USERPROFILE%\.codex`. If you set `CODEX_HOME`, Stella
 
 ## Remove the hooks
 
-You can remove hooks while monitoring is off. Open **Settings → Run → Integration → View hook configuration** and select **Remove hooks**. If StellaTide finds matching entries, review the proposed changes to `hooks.json` and select **Remove hooks** again to confirm. StellaTide removes only exact matches for its own definitions and leaves other applications' hooks in place. You can disable the optional Bridge plugin separately in Obsidian.
+You can remove hooks while monitoring is off. If you already disabled the Codex source, use the PowerShell steps below. Open **Settings → Run → Integration → View hook configuration** and select **Remove hooks**. If StellaTide finds matching entries, review the proposed changes to `hooks.json` and select **Remove hooks** again to confirm. StellaTide removes only exact matches for its own definitions and leaves other applications' hooks in place. You can disable the optional Bridge plugin separately in Obsidian.
 
 <details>
 <summary>Install or remove hooks in PowerShell</summary>

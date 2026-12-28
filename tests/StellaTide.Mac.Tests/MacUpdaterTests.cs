@@ -9,9 +9,7 @@ public sealed partial class MacUpdaterTests : IDisposable
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(5);
     private static readonly Version HostVersion = new(typeof(MacUpdater).Assembly.GetName().Version!.ToString(3));
-    // The migration build must hand off to 2.0.0. Once on stable, always exercise an actual upgrade.
-    internal static readonly Version Newer = HostVersion.Major == 0
-        ? new(2, 0, 0) : new(HostVersion.Major, HostVersion.Minor + 1, 0);
+    internal static readonly Version Newer = new(HostVersion.Major, HostVersion.Minor + 1, 0);
     private static readonly byte[] Payload = [1, 2, 3, 4];
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("StellaTide.Tests.MacUpdater.");
     private string Target => Path.Combine(_folder.FullName, $"StellaTide-Mac-{Newer}-arm64.zip");

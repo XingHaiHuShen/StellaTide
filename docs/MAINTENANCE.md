@@ -99,16 +99,16 @@ stops discovery. Keep real exports private and use synthetic cases in
 Double-clicking the check tool opens Terminal. A successful probe confirms
 connectivity in that environment. Check the Finder launch separately.
 
-### Apple silicon menu bar preview
+### Apple silicon menu bar app
 
-The [Mac preview workflow](../.github/workflows/mac-preview.yml) tests the
+The [Mac build workflow](../.github/workflows/mac-preview.yml) tests the
 menu bar app and standalone diagnostic on pull requests and pushes to
 `main`. Only a push to `main` uploads the verified app ZIP. GitHub retains
 it for 14 days, independently of the Windows release. Download the artifact
 while signed in to GitHub. Verify the SHA-256 in the run summary before
 sharing it with the [English](../src/StellaTide.Mac/README.md) or
 [Simplified Chinese](../src/StellaTide.Mac/README.zh-CN.md) instructions.
-For in-app discovery, follow [Mac prereleases](RELEASING.md#mac-prereleases).
+For in-app discovery, follow [Mac releases](RELEASING.md#mac-releases).
 Merging code leaves both public releases unchanged.
 
 On Windows or macOS, run the shared and Mac .NET test projects and the Python tests.
@@ -124,14 +124,14 @@ python3 -B -m unittest discover -s scripts -p 'test_mac_*.py'
 dotnet run --project tests/StellaTide.Mac.Tests -c Release -- --check-popover
 python3 -B scripts/pack-mac-preview.py
 version=$(dotnet msbuild src/StellaTide.Mac/StellaTide.Mac.csproj -nologo -getProperty:Version)
-dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "artifacts/mac-preview/StellaTide-Mac-Preview-$version-arm64.zip"
+dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "artifacts/mac-preview/StellaTide-Mac-$version-arm64.zip"
 ```
 
 Use `python` if that is the Python 3 command on Windows. The packer runs
 the [menu tests](../tests/StellaTide.Mac.Tests/), builds the self-contained
 executable and signs the assembled app. It verifies the resource seal,
 metadata and executable permissions before compression and after extraction.
-The result is `artifacts/mac-preview/StellaTide-Mac-Preview-<version>-arm64.zip`.
+The result is `artifacts/mac-preview/StellaTide-Mac-<version>-arm64.zip`.
 The [native popover check](../tests/StellaTide.Mac.Tests/PopoverCheck.cs)
 opens an AppKit status item with synthetic data. The system positions the
 controller view. Its origin must survive a refresh, page changes and reopening.
@@ -169,7 +169,7 @@ and confirm a matching read clears it while quota queries still work.
 A final runner-only check uses LaunchServices on
 the local build and declines handoff after the hidden candidate confirms readiness.
 Verify cross-version launch of an Internet download and Gatekeeper separately.
-The trial has an ad hoc signature without Developer ID or notarization.
+The stable app has an ad hoc signature without Developer ID or notarization.
 
 On an Apple silicon Mac with macOS 15 or later, check these behaviors.
 
@@ -258,7 +258,10 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   a personal startup check may fall back silently at the system level but
   must explain the fallback in Settings. Test manual authorization and
   removal. Never include tokens or signed URLs in reports.
-- From an older preview with updates, disable startup checks and relaunch.
+- Test the [preview transition](RELEASING.md#upgrades-from-mac-previews)
+  from 0.6.1 to 0.6.2, then from 0.6.2 to the latest stable Mac release.
+  Confirm that stable clients skip Windows and prerelease tags and preserve
+  preferences across upgrades. Disable startup checks and relaunch.
   Confirm a manual check shows the gear dot and the selected language's
   notes. Re-enable startup checks and relaunch. Cancel a download, retry
   and verify that existing downloads survive. With a writable installation,

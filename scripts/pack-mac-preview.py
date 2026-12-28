@@ -1,4 +1,4 @@
-"""Assemble and sign the menu bar preview on an Apple silicon Mac."""
+"""Assemble and sign the menu bar app on an Apple silicon Mac."""
 
 import platform
 import plistlib
@@ -8,11 +8,10 @@ import sys
 from xml.etree import ElementTree
 
 from mac_kit import ROOT, create_kit, file_bytes
-from mac_release import check_tag
+from mac_release import FOLDER, check_tag
 
 
 PROJECT = ROOT / "src" / "StellaTide.Mac" / "StellaTide.Mac.csproj"
-FOLDER = "StellaTide-Mac-Preview"
 CONTENTS = "StellaTide.app/Contents"
 EXECUTABLE = f"{CONTENTS}/MacOS/StellaTide"
 
@@ -54,6 +53,7 @@ def resources():
         "CFBundleDisplayName": "StellaTide",
         "CFBundleExecutable": "StellaTide",
         "CFBundleIconFile": "StellaTide.icns",
+        # Preserve the existing defaults domain when users upgrade from 0.6.2.
         "CFBundleIdentifier": "com.xinghaihushen.stellatide.mac.preview",
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleLocalizations": ["en", "zh-Hans"],
@@ -93,9 +93,9 @@ def verify(root):
                     "--verbose=2", contents.parent], check=True)
 
 
-def pack_preview(output, folder, executable, files):
+def pack_app(output, folder, executable, files):
     if executable != EXECUTABLE or executable not in files:
-        raise ValueError("Missing preview executable")
+        raise ValueError("Missing Mac executable")
     root = output.parent / folder
     assemble(root, files)
     # The SDK signs just the Mach-O. Bind Info.plist and the icon to the
@@ -111,6 +111,6 @@ def pack_preview(output, folder, executable, files):
 
 if __name__ == "__main__":
     if sys.platform != "darwin" or platform.machine() != "arm64":
-        raise SystemExit("The menu bar preview needs Apple silicon macOS for bundle signing. "
-                         "Use the Mac preview workflow.")
-    create_kit(PROJECT, "mac-preview", FOLDER, EXECUTABLE, packager=pack_preview, version=project_version())
+        raise SystemExit("The menu bar app needs Apple silicon macOS for bundle signing. "
+                         "Use the Mac build workflow.")
+    create_kit(PROJECT, "mac-preview", FOLDER, EXECUTABLE, packager=pack_app, version=project_version())
