@@ -16,6 +16,7 @@ internal sealed class DataFeed<T> : IDataFeed
     private readonly Action<Action>? _post;
     private readonly Action<Exception> _reportError;
     private IDataSource<T>? _source;
+    private int _delivery;
     private Task _stopping = Task.CompletedTask;
     private T? _latest;
     private bool _hasValue;
@@ -112,6 +113,35 @@ internal sealed class DataFeed<T> : IDataFeed
         }
     }
 
+    // A shared source can change its collection scope while one subscriber
+    // remains attached. Invalidate queued deliveries before starting the new run.
+    internal void Restart(T initial)
+    {
+        if (_disposed || _createSource is null || _subscribers.Count == 0) return;
+        StopSource();
+        Publish(initial);
+        if (_stopping.IsCompleted) StartSource();
+        else _ = RestartAfterStopAsync(_stopping);
+    }
+
+    // Keep unrelated work (e.g. account history) alive. Swapping the callback
+    // also invalidates values already posted by the old collection scope.
+    internal bool TryReconfigure<TSource>(Func<TSource, Action<T>, T> apply) where TSource : IDataSource<T>
+    {
+        if (_disposed || _source is not TSource source) return false;
+        try
+        {
+            Publish(apply(source, NewPublisher(source)));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StopSource();
+            _reportError(ex);
+            return false;
+        }
+    }
+
     private async Task RestartAfterStopAsync(Task stop)
     {
         await stop.ConfigureAwait(false);
@@ -139,20 +169,22 @@ internal sealed class DataFeed<T> : IDataFeed
         {
             var source = _createSource!();
             _source = source;
-            source.Start(value => _post!(() =>
-            {
-                // A callback can still be queued when the last subscriber leaves.
-                if (ReferenceEquals(source, _source))
-                {
-                    Publish(value);
-                }
-            }));
+            source.Start(NewPublisher(source));
         }
         catch (Exception ex)
         {
             StopSource();
             _reportError(ex);
         }
+    }
+
+    private Action<T> NewPublisher(IDataSource<T> source)
+    {
+        var delivery = ++_delivery;
+        return value => _post!(() =>
+        {
+            if (delivery == _delivery && ReferenceEquals(source, _source)) Publish(value);
+        });
     }
 
     private void Unsubscribe(Subscription subscription)
