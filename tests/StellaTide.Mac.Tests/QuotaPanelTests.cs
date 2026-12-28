@@ -212,13 +212,17 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
             new CodexSessionActivity($"sample-{i}", "turn", CodexTurnStatus.Running)).ToArray() }, Now);
         foreach (var count in new[] { 6, 1 })
         {
-            var main = PanelLayout.Build(panel, reading, false, null, false, sessions: size => sessions.Page(Now, true, size));
+            var main = PanelLayout.Build(panel, reading, false, null, false,
+                activity: new() { Sessions = sessions.Sessions });
+            var list = PanelLayout.Sessions(size => sessions.Page(Now, true, size), 600, false);
             CheckBounds(main);
+            CheckBounds(list);
             Assert.Empty(main.Parts.OfType<Meter>());
-            Assert.Equal(count, main.Parts.OfType<SessionDot>().Count());
+            Assert.True(Button(main, Command.Sessions).Enabled);
+            Assert.Equal(count, list.Parts.OfType<SessionDot>().Count());
             Assert.Contains(main.Parts.OfType<Caption>(), c => c.Style == LabelStyle.Warning && c.Value == panel.Warning);
             Assert.True(Button(main, Command.Refresh).Enabled);
-            Assert.Equal(count == 6, Button(main, Command.NextSessions).Enabled);
+            Assert.Equal(count == 6, Button(list, Command.NextSessions).Enabled);
             sessions.Move(1);
         }
     }
@@ -314,7 +318,8 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         Assert.Single(panel.Rows);
         var settings = GeneralSettingsPanel.Build(panel, saved, new(), false);
         var picker = Assert.Single(settings.Parts.OfType<GeneralPicker>(), x => x.Option == GeneralOption.Quota);
-        Assert.Equal([MenuMode.Weekly, MenuMode.Icon], picker.Choices.Select(choice => (MenuMode)choice.Value));
+        Assert.Equal([MenuMode.Weekly], picker.Choices.Select(choice => (MenuMode)choice.Value));
+        Assert.True(Button(settings, Command.ToggleIconOnly).Enabled);
         Assert.Equal((int)MenuMode.Weekly, picker.Selected);
 
         var restored = Home(Read(Week, Five), saved.Mode);

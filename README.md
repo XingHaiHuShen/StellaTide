@@ -26,6 +26,10 @@ The taskbar shows up to 25 dots, then switches to a count. The main panel shows 
 
 For the Apple silicon trial, see the [Mac preview guide](src/StellaTide.Mac/README.md).
 
+**Development builds** let you choose Codex, Google Antigravity or both on first launch. Antigravity reads quota through Google's official `agy` CLI and works without Codex. See [data sources on Windows](docs/USAGE.md#data-sources-in-development-builds) or [on Mac](src/StellaTide.Mac/README.md#data-sources-in-development-builds) for supported CLI versions and how to pin a quota.
+
+To get started with Codex in the Windows download, follow these steps.
+
 1. On an x64 PC running Windows 10 version 1809 or later, install and sign in to the [Codex CLI](https://developers.openai.com/codex/cli/).
 2. Download **`StellaTide-win-x64.zip`** from [GitHub Releases](https://github.com/XingHaiHuShen/StellaTide/releases/latest). The portable build includes the .NET runtime.
 3. Extract the ZIP to a permanent folder and double-click `StellaTide.exe`.

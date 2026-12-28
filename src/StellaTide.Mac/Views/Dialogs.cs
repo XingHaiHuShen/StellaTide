@@ -21,14 +21,19 @@ internal static class Dialogs
 
     internal static bool ConfirmReset(ResetPrompt prompt) => Get(ResetAlert(prompt), "runModal") == 1001;
 
-    internal static nint ResetAlert(ResetPrompt prompt)
+    internal static bool ConfirmDisable(string title, string message) =>
+        Get(Confirmation(title, message, Text("停用", "Disable")), "runModal") == 1001;
+
+    internal static nint ResetAlert(ResetPrompt prompt) => Confirmation(prompt.Title, prompt.Explanation, prompt.Confirm);
+
+    private static nint Confirmation(string title, string message, string action)
     {
         var alert = NewAlert();
-        Send(alert, "setMessageText:", Str(prompt.Title));
-        Send(alert, "setInformativeText:", Str(prompt.Explanation));
-        // Return cancels. Never let Escape or a default key spend a reset.
+        Send(alert, "setMessageText:", Str(title));
+        Send(alert, "setInformativeText:", Str(message));
+        // Return cancels. Never let Escape or a default key confirm a change.
         var cancel = Get(alert, "addButtonWithTitle:", Str(ResetPrompt.Cancel));
-        var confirm = Get(alert, "addButtonWithTitle:", Str(prompt.Confirm));
+        var confirm = Get(alert, "addButtonWithTitle:", Str(action));
         Send(cancel, "setKeyEquivalent:", Str("\r"));
         Send(confirm, "setKeyEquivalent:", Str(""));
         return alert;
@@ -105,7 +110,7 @@ internal static class Dialogs
         return (alert, menu);
     }
 
-    private static string? Select(bool directory)
+    internal static nint FilePicker(bool directory, bool agy = false)
     {
         var dialog = Get(Class("NSOpenPanel"), "openPanel");
         Set(dialog, "setAllowsMultipleSelection:", false);
@@ -113,10 +118,19 @@ internal static class Dialogs
         Set(dialog, "setCanChooseDirectories:", directory);
         Set(dialog, "setCanCreateDirectories:", directory);
         Set(dialog, "setShowsHiddenFiles:", !directory);
+        Set(dialog, "setTreatsFilePackagesAsDirectories:", agy);
         Send(dialog, "setPrompt:", Str(directory ? Text("存到这里", "Save here") : Text("选择", "Choose")));
         Send(dialog, "setMessage:", Str(directory
             ? Text("选择存放诊断报告的文件夹。", "Choose a folder for the diagnostic report.")
+            : agy ? Text("选择官方 agy 文件。可进入 .app 包，或按 ⇧⌘G 前往所在文件夹。",
+                "Choose the official agy executable. Open an .app package or use ⇧⌘G to go to its folder.")
             : Text("选择你信任的 Codex 可执行文件。只在本次运行中使用。", "Choose a trusted Codex executable for this run.")));
+        return dialog;
+    }
+
+    private static string? Select(bool directory, bool agy = false)
+    {
+        var dialog = FilePicker(directory, agy);
         if (Get(dialog, "runModal") != 1) return null;
         return Managed(Get(Get(dialog, "URL"), "path"));
     }
@@ -127,6 +141,20 @@ internal static class Dialogs
         if (string.IsNullOrEmpty(path)) return null;
         return Alert(Text("用这份 Codex 查询额度？", "Use this Codex to read quota?"), path,
             Text("取消", "Cancel"), Text("运行", "Run")) == 1 ? path : null;
+    }
+
+    internal static string? ChooseAgy()
+    {
+        if (Select(directory: false, agy: true) is not { Length: > 0 } path) return null;
+        return Get(AgyPrompt(path), "runModal") == 1001 ? path : null;
+    }
+
+    internal static nint AgyPrompt(string path)
+    {
+        var message = Text("星汐将记住此路径，核验 Google 签名和文件版本后仅查询额度。",
+            "StellaTide will save this path and verify the Google signature and file version before reading quota.");
+        return Confirmation(Text("使用这份 agy？", "Use this agy executable?"), $"{message}\n\n{path}",
+            Text("使用并检测", "Use and check"));
     }
 
     internal static void Export(CheckReport report)

@@ -2,11 +2,11 @@
 
 [简体中文](USAGE.zh-CN.md) · English | [Home](../README.md) · [Session dots](ACTIVITY_DOTS.md) · [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge)
 
-[First launch](#first-launch) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Software update](#software-update) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
+[First launch](#first-launch) · [Data sources](#data-sources-in-development-builds) · [Limits and resets](#limits-and-resets) · [Token activity](#token-activity) · [Customize the panel](#customize-the-panel) · [Software update](#software-update) · [Troubleshooting](#troubleshooting) · [Build a portable ZIP](#build-a-portable-zip) · [Uninstall](#uninstall)
 
 ## First launch
 
-StellaTide runs on Windows 10 version 1809 or later. It tracks your Codex subscription usage. It doesn't show OpenAI API billing or API key usage.
+StellaTide runs on Windows 10 version 1809 or later. These steps cover Codex subscription usage in the Windows download. OpenAI API billing and API key usage are outside its scope. If you see **Choose data sources**, start with [data sources in development builds](#data-sources-in-development-builds).
 
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex --version` in PowerShell to check that it works. If you haven't signed in yet, run `codex login` and choose the account you want to monitor.
 2. At the top of the [GitHub release notes](https://github.com/XingHaiHuShen/StellaTide/releases/latest), use the **Windows x64** link to download `StellaTide-win-x64.zip`. Extract it to a permanent folder and double-click `StellaTide.exe`. On Windows on Arm, you can [build a portable ZIP](#build-a-portable-zip) for your device.
@@ -19,13 +19,13 @@ You're ready to check your limits and token history. To see [session states](ACT
 
 | Action | Steps |
 | --- | --- |
-| Show or hide the panel | Left-click the **Codex** taskbar label. StellaTide keeps running when the panel is hidden. |
+| Show or hide the panel | Left-click StellaTide's taskbar label. StellaTide keeps running when the panel is hidden. |
 | Keep the panel on your desktop | Right-click the **StellaTide tray icon** in the notification area and choose **Display mode → Desktop widget**. Drag an empty area at the top of the panel to move it. |
 | Switch between Compact and Detailed | Click the arrow in the upper-right corner of the main panel. |
-| Refresh usage | Click the refresh button in the upper-right corner of the main panel, or right-click the taskbar label and choose **Refresh**. |
-| Open or leave Settings | Click the gear in the lower-right corner. To go back, click the upper-left arrow or press `Esc`. If a menu is open, the first press closes it. |
+| Refresh usage | The panel's refresh button checks the source you're viewing. **Refresh** in the taskbar or tray menu checks the pinned source. |
+| Open or leave Settings | Click the gear at the lower right (upper right in development builds). To go back, click the upper-left arrow or press `Esc`. If a menu is open, the first press closes it. |
 | Find the version and project details | Open **Settings → Run → About**. |
-| Restart StellaTide | Right-click the **Codex** taskbar label and choose **Restart** to reopen the current version. To install a downloaded update, choose **Restart and update** in Settings instead. |
+| Restart StellaTide | Right-click the taskbar label and choose **Restart** to reopen the current version. To install a downloaded update, choose **Restart and update** in Settings instead. |
 | Exit StellaTide | Right-click the taskbar label or tray icon and choose **Exit**. |
 
 ### Switching from Codex Usage Widget
@@ -33,6 +33,30 @@ You're ready to check your limits and token history. To see [session states](ACT
 On the first normal launch, StellaTide imports up to eight display preferences from `%LOCALAPPDATA%\CodexUsageWidget`. It fills in only missing settings. The two apps then save preferences separately. StellaTide leaves the original files, startup entry and hooks in place.
 
 To switch to StellaTide, turn off **Start with Windows** in the old widget and exit it. In StellaTide, open **Settings → General → Startup** and turn on **Start with Windows**. The labels can overlap if both apps use taskbar mode. To monitor sessions, trust StellaTide's hooks separately in Codex.
+
+## Data sources in development builds
+
+On a fresh installation, select **Codex**, **Antigravity** or both under **Choose data sources**. StellaTide connects only after you click **Done**. **Set up later** saves both sources as off. StellaTide keeps Codex enabled when it detects settings from a Codex-only version or an update handoff. Otherwise, it shows the selection page. StellaTide starts looking for Google's `agy` tool only when you enable Antigravity.
+
+Change your choices under **Settings → Plugins → Data sources**. Disabling the pinned source moves the taskbar to the other enabled source. With both off, you can still open Settings and check for updates.
+
+**Session dots, Token Activity and resets belong to Codex.** Disabling Codex revokes automatic reset permission for every account. StellaTide keeps unread reminders and records of requests already sent to prevent duplicate use. If you want automatic resets again, re-enable them for each account.
+
+Codex can still run installed hooks while the source is off. To stop these commands, [remove the hooks](ACTIVITY_DOTS.md#remove-the-hooks) before disabling the source.
+
+### Connect Google Antigravity
+
+1. Follow [Google's CLI installation guide](https://github.com/google-antigravity/antigravity-cli/blob/1.6.4/README.md#installation) and sign in through the CLI. Antigravity works without Codex. StellaTide doesn't bundle or download `agy`. This build checks the executable's SHA-512 and accepts only Google's original **agy 1.6.4 for Windows x64**. The installer may offer a newer version. If yours is unsupported, wait for a compatible StellaTide build.
+2. Enable **Antigravity**. StellaTide checks `%LOCALAPPDATA%\agy\bin\agy.exe`, then local directories on `PATH`. For a custom installation, click **Choose agy…** and select the executable directly. Avoid paths through symbolic links or junctions. A manual choice limits checks to that file. If it moves, select it again or click **Use default** to resume automatic discovery.
+3. Click **Check again** after fixing a path or signing in. StellaTide uses `agy login --status` to check the existing sign-in and [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) to request quota. It doesn't read credentials or conversations or change your sign-in. If the figures differ from the Antigravity app, check the account in each. API key mode and some plans may provide no quota.
+
+### Pin a quota to the taskbar
+
+With both sources enabled, switch tabs on the main panel to look at either one. The taskbar stays on the pinned quota. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Display → Pinned source**. For Codex, use **Displayed limit**. For Antigravity, choose the **Model group** and **Quota window** when available. Compact and Detailed layouts apply to Codex. Antigravity shows expandable groups in Overview.
+
+- Expand **Gemini** or **Shared quota for third-party models** in **Overview** to see 5-hour and weekly readings. Gemini opens by default. If only the third-party group is available, it opens instead. Antigravity bars show the percentage remaining. Some limits show a count. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
+- **Lowest remaining %** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable.
+- StellaTide checks pinned Antigravity quota about every five minutes or at an earlier reset. Otherwise, it checks on demand. A failed check clears the old reading. Repeated failures space out automatic retries.
 
 ## Limits and resets
 
@@ -44,7 +68,7 @@ To switch to StellaTide, turn off **Start with Windows** in the old widget and e
 
 ### Choose a limit
 
-Go to **Settings → General → Display → Displayed limit**. Your selection applies to the large number in Compact, the Overview percentage in Detailed, the taskbar label and the tray icon.
+For Codex, go to **Settings → General → Display → Displayed limit**. Your selection applies to the large number in Compact, the Overview percentage in Detailed and, when Codex is pinned, the taskbar label and tray icon.
 
 | Option | What you see in the example |
 | --- | --- |
@@ -66,7 +90,7 @@ When you use less than the reference, the margin is positive and the stripes ext
 
 ### When limits refresh
 
-StellaTide checks your limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time.
+StellaTide checks Codex limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time.
 
 With less than a day to go, the Compact panel and the Overview section in Detailed show a countdown and the local reset time, such as `Resets in 47m · 19:18`. The countdown switches to `Resets in under 1m` for the last minute.
 
@@ -134,12 +158,12 @@ When you move the panel between displays, the current page stays open and adjust
 
 Under **General → Startup**, turn on **Start with Windows** to launch StellaTide when you sign in. Each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
 
-Under **Plugins → Modules**, you can switch each module on or off.
+Under **Plugins → Modules**, you can switch each Codex module on or off. Antigravity uses only **Overview**. Turn it on to see the model groups in the panel.
 
 | Module | What it shows | When turned off |
 | --- | --- | --- |
 | Overview | General limits, weekly margin and reset times | The overview disappears from Detailed. The Compact panel, taskbar and tray keep updating. |
-| Credits & Limits | ChatGPT credits, individual spend limit, resets and model-specific limits when Codex provides them | These details and the manual reset controls disappear. [Automatic resets](#auto-use-expiring-resets) stay enabled until you turn them off under **Plugins → Usage**. |
+| Credits & Limits | ChatGPT credits, individual spend limit, resets and model-specific limits when Codex provides them | These details and the manual reset controls disappear. Hiding the module leaves [automatic resets](#auto-use-expiring-resets) enabled. Turn them off under **Plugins → Usage**. |
 | Token Activity | The last 28 days of token usage and the account summary | Account token queries and local token scans stop. The existing cache and the session monitoring setting stay intact. |
 
 Enabled modules keep running when you switch to Compact or hide the panel.
@@ -213,19 +237,19 @@ damaged, extract a clean copy and start diagnostics from that folder.
 
 ### Sync status
 
-The text beside **Codex** shows the sync status of your limits. The dots above it track individual sessions independently.
+The text beside **Codex** shows the sync status of your Codex limits. The dots above it track individual sessions independently. For Antigravity, [check the CLI and sign-in](#connect-google-antigravity).
 
 | Status | Meaning |
 | --- | --- |
 | `Connecting…` | StellaTide is making its first connection. |
 | `Syncing…` | StellaTide is checking usage. |
-| `Synced` | The last check succeeded. The update time appears at the bottom of the panel. |
+| `Synced` | The last check succeeded. The bottom of the panel shows the update time. In development builds it shows the pin. Hover over **Refresh** or the bottom label for the current tab's update time. |
 | `Update failed · last reading` | The latest check failed. The panel still shows the last successful reading. |
 | `Usage unavailable` | There's no usable reading. Follow the instructions on the panel. |
 
 ### Limits are missing or haven't changed
 
-1. Click **Refresh**. Check the sync status at the top of the panel and the update time at the bottom. If you see `Update failed · last reading`, check your network connection and refresh again when Codex is available.
+1. Click **Refresh** on the Codex panel. Check the sync status and update time. If you see `Update failed · last reading`, check your network connection and refresh again when Codex is available.
 2. In PowerShell, run `codex --version`. If StellaTide can't find the CLI, set the user environment variable `STELLATIDE_CODEX_PATH` to the full path of `codex.cmd` or `codex.exe` and restart StellaTide. To check the custom path, open a new PowerShell window and run `& $env:STELLATIDE_CODEX_PATH --version`.
 3. If a quota check requires sign-in again, StellaTide clears the previous figures from the panel, taskbar and tray. Run `codex login` or, for a custom path, `& $env:STELLATIDE_CODEX_PATH login`. Return to the panel and refresh.
 
@@ -237,15 +261,15 @@ Switch to **Detailed** and check that **Token Activity** is on under **Settings 
 
 Only one instance of StellaTide runs at a time. Look for the StellaTide tray icon in the notification area, including the hidden icons. Right-click it and choose **Open**. To keep the panel on your desktop, choose **Display mode → Desktop widget** from the same menu.
 
-The **Codex** taskbar label hides while a game or video is full screen on the primary display. It should return next to the notification area when you leave full screen. If the label shrinks to a dot on an older version, choose **Check for updates** from the tray menu and update to v1.3.1 or later.
+StellaTide's taskbar label hides while a game or video is full screen on the primary display. It should return next to the notification area when you leave full screen. If the label shrinks to a dot on an older version, choose **Check for updates** from the tray menu and update to v1.3.1 or later.
 
 ## Local data and privacy
 
-StellaTide checks usage and submits reset requests through the locally installed Codex CLI. Codex handles sign-in and online account requests. Token Activity reads counts from local session logs. Session monitoring checks task events and requests conversation titles only on hover. You can turn these two features off independently. StellaTide doesn't read Codex sign-in credentials or upload conversations, usage records or diagnostic logs.
+StellaTide checks usage and submits reset requests through the locally installed Codex CLI. Codex handles sign-in and online account requests. Token Activity reads counts from local session logs. Session monitoring checks task events and requests existing titles only when you hover over a dot or `+N`, or open the session list. You can turn these two features off independently. StellaTide doesn't read Codex sign-in credentials or upload conversations, usage records or diagnostic logs.
 
 When [checking for updates](#software-update), StellaTide requests public release details from GitHub. To verify or use your personal token, it sends the token only to `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`. Downloads start only after you click **Download update**. Downloads and redirects never carry the token. Update requests exclude your Codex account fingerprint and session data.
 
-The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin provides local receipts, wait states for approvals and questions, and titles on hover. Claudian handles Codex read status separately.
+The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin provides local receipts, wait states for approvals and questions, and titles when you view session details. Claudian handles Codex read status separately.
 
 <details>
 <summary>Files in %LOCALAPPDATA%\StellaTide</summary>
@@ -253,7 +277,8 @@ The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bri
 | File or folder | Purpose |
 | --- | --- |
 | `display-mode.txt`, `widget-density.txt`, `scroll-bars.txt` | Display mode, layout and scroll bar preferences |
-| `detail-modules.txt`, `displayed-limit.txt` | Disabled detail modules and the selected limit |
+| `detail-modules.txt`, `displayed-limit.txt` | Disabled detail modules and the previous Codex limit, used until you choose a new one |
+| `data-sources.json` | Development builds save setup status, enabled and pinned sources, each source's selected window, the Antigravity group and any manually selected `agy.exe` path. |
 | `theme.txt`, `accent-palette.txt`, `language.txt`, `time-format.txt` | Theme, accent color, language and time format |
 | `.legacy-preferences-imported` | Marks the one-time import of legacy preferences as complete |
 | `token-activity.cache` | Local daily counts for up to 28 days, file metadata and validation hashes. The cache contains no paths, session titles or message text. |
@@ -304,7 +329,7 @@ Extract the ZIP to a permanent folder and run StellaTide from there. The executa
 ## Uninstall
 
 1. If you use Bridge, [disable or uninstall the plugin](https://github.com/XingHaiHuShen/StellaTide-Bridge#local-data-and-removal) in each Obsidian vault first.
-2. If you installed hooks, open **Settings → Run → Integration** to [preview and confirm their removal](ACTIVITY_DOTS.md#remove-the-hooks), even if monitoring is off.
+2. If you installed hooks, open **Settings → Run → Integration** to [preview and confirm their removal](ACTIVITY_DOTS.md#remove-the-hooks), even if monitoring is off. If the Codex source is already disabled, run `.\StellaTide.exe --uninstall-activity-hooks` in PowerShell from the app folder and review the proposed changes before confirming.
 3. Under **Settings → General → Startup**, turn off **Start with Windows**. Close any diagnostic windows, choose **Exit** from the taskbar label or tray menu, then delete the folder where you extracted StellaTide.
 4. To clear all preferences, cached counts, logs and installed copies, make sure no reset requests are pending before deleting `%LOCALAPPDATA%\StellaTide`. Codex Usage Widget keeps its own files and settings.
 5. If you created a **StellaTide Diagnostics** desktop shortcut or saved a report, remove those separately when you no longer need them.

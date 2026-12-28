@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
 using StellaTide.Application.Updates;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
@@ -17,10 +18,14 @@ public partial class MainWindow : Window
     private const double CompactBaseHeight = 236d;
     private const double CompactLimitRowHeight = 56d;
 
-    private readonly UsagePresenter _usage;
-    private readonly DetailedPluginCatalog _plugins;
-    private readonly IDisposable _quotaSubscription;
-    private readonly WindowsSessionActivityPlugin _sessionActivity;
+    private readonly WindowsSources _sources;
+    private readonly TimeFormatPreferenceStore _timeStore;
+    private readonly DetailedViewSectionsStore _sections;
+    private TimeFormatPreference _timeFormat;
+    private PluginSelection _selection;
+    private WindowsCodexRun? _run;
+    private IDisposable? _quotaSubscription;
+    private QuotaSource _viewing;
     private readonly ICodexLauncher _codexLauncher;
     private readonly DisplayModeStore _displayModeStore;
     private readonly WidgetDensityStore _densityStore;
@@ -29,7 +34,6 @@ public partial class MainWindow : Window
     private readonly TrayIconService _trayIcon;
     private readonly AppThemeController _themeController;
     private readonly AppLanguageController _languageController;
-    private readonly AutoResetService _autoReset;
     private readonly UpdateService _updates;
     private readonly UpdatePreferenceStore? _updatePreferences;
     private bool _checkOnStartup;
@@ -48,9 +52,9 @@ public partial class MainWindow : Window
 
     internal MainWindow(
         MainWindowCloseState closeState,
-        UsagePresenter usage,
-        DetailedPluginCatalog plugins,
-        WindowsSessionActivityPlugin sessionActivity,
+        WindowsSources sources,
+        TimeFormatPreferenceStore timeStore,
+        DetailedViewSectionsStore sections,
         ICodexLauncher codexLauncher,
         DisplayModeStore displayModeStore,
         WidgetDensityStore densityStore,
@@ -59,14 +63,16 @@ public partial class MainWindow : Window
         TrayIconService trayIcon,
         AppThemeController themeController,
         AppLanguageController languageController,
-        AutoResetService autoReset,
         UpdateService updates,
         UpdatePreferenceStore? updatePreferences)
     {
         _closeState = closeState;
-        _usage = usage;
-        _plugins = plugins;
-        _sessionActivity = sessionActivity;
+        _sources = sources;
+        _viewing = sources.Preferences.Pinned;
+        _timeStore = timeStore;
+        _timeFormat = timeStore.Load();
+        _sections = sections;
+        _selection = sections.Load();
         _codexLauncher = codexLauncher;
         _displayModeStore = displayModeStore;
         _densityStore = densityStore;
@@ -75,7 +81,6 @@ public partial class MainWindow : Window
         _trayIcon = trayIcon;
         _themeController = themeController;
         _languageController = languageController;
-        _autoReset = autoReset;
         _updates = updates;
         _updatePreferences = updatePreferences;
         _checkOnStartup = updatePreferences?.CheckOnStartup() == true;
@@ -84,16 +89,14 @@ public partial class MainWindow : Window
         _widgetVisibility = new WidgetVisibilityController(() => IsVisible, ShowWidget, HideWidget);
 
         InitializeComponent();
-        WidgetActivityDots.MetadataReader = _sessionActivity.Titles;
         ApplyScrollBarPreference(_scrollBarStore.LoadHidden());
-        _taskbarLabel.SetTimeFormatPreference(_usage.TimeFormat);
-        DataContext = _usage.Current;
-        _quotaSubscription = _usage.Quota.Subscribe(ApplyUsage);
+        _taskbarLabel.SetTimeFormatPreference(_timeFormat);
         ApplyDensity(repositionBottomEdge: false);
         WireEvents();
     }
 
-    public bool StartsInTaskbarIndicatorMode => _displayMode == WidgetDisplayMode.TaskbarIndicator;
+    public bool StartsInTaskbarIndicatorMode =>
+        _displayMode == WidgetDisplayMode.TaskbarIndicator && _sources.Preferences.SetupComplete;
 
     private void WireEvents()
     {
@@ -101,6 +104,7 @@ public partial class MainWindow : Window
         LocationChanged += (_, _) => QueuePageFit();
         DpiChanged += (_, _) => QueuePageFit();
         Deactivated += MainWindowOnDeactivated;
+        PreviewMouseDown += (_, _) => WidgetActivityDots.DismissOutsideClick();
         Closing += MainWindowOnClosing;
 
         DetailedView.PluginSettingsRequested += (_, _) =>
@@ -108,12 +112,11 @@ public partial class MainWindow : Window
             ShowSettings();
             _settingsView?.ShowPluginPage();
         };
-        _sessionActivity.Changed += ActivityPluginOnChanged;
-        _autoReset.Changed += AutoResetOnChanged;
+        WireSources();
         _updates.Changed += UpdatesOnChanged;
         _taskbarLabel.ToggleRequested += (_, _) => _widgetVisibility.Toggle();
         _taskbarLabel.RefreshRequested += (_, _) =>
-            Dispatcher.BeginInvoke(() => _ = RefreshAsync());
+            Dispatcher.BeginInvoke(() => _ = RefreshAsync(_sources.Preferences.Pinned));
         _taskbarLabel.SettingsRequested += (_, _) => Dispatcher.BeginInvoke(ShowSettings);
         _taskbarLabel.ActivityPreviewChanged += (_, _) =>
             Dispatcher.BeginInvoke(() =>
@@ -128,7 +131,7 @@ public partial class MainWindow : Window
 
         _trayIcon.OpenRequested += (_, _) => Dispatcher.BeginInvoke(_widgetVisibility.Show);
         _trayIcon.RefreshRequested += (_, _) =>
-            Dispatcher.BeginInvoke(() => _ = RefreshAsync());
+            Dispatcher.BeginInvoke(() => _ = RefreshAsync(_sources.Preferences.Pinned));
         _trayIcon.SettingsRequested += (_, _) => Dispatcher.BeginInvoke(ShowSettings);
         _trayIcon.DesktopModeRequested += (_, _) =>
             Dispatcher.BeginInvoke(() => SetDisplayMode(WidgetDisplayMode.DesktopWidget));
@@ -147,7 +150,7 @@ public partial class MainWindow : Window
             });
     }
 
-    private async void MainWindowOnLoaded(object sender, RoutedEventArgs e)
+    private void MainWindowOnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= MainWindowOnLoaded;
         SystemParameters.StaticPropertyChanged += OnWorkAreaChanged;
@@ -161,50 +164,52 @@ public partial class MainWindow : Window
             _taskbarLabel.ShowLabel();
         }
 
-        DetailedView.Attach(_plugins);
+        AttachCodex();
+        _sources.Start();
+        RenderSources();
+        if (_sources.SettingsError && !_sources.Preferences.SetupComplete) SetupView.ShowError();
         if (_checkOnStartup)
         {
             _ = _updates.CheckAsync();
         }
-        await _usage.StartAsync();
     }
 
     private void ActivityPluginOnChanged() =>
         Dispatcher.BeginInvoke(() =>
         {
             if (_shutdownStarted) return;
-            _settingsView?.RefreshSessionMonitoring(_sessionActivity.Starting, _sessionActivity.StartFailed);
-            WidgetActivityDots.MetadataReader = _sessionActivity.Titles;
+            if (_run is { } run)
+                _settingsView?.RefreshSessionMonitoring(run.Activity.Starting, run.Activity.StartFailed);
+            WidgetActivityDots.MetadataReader = _run?.Activity.Titles;
             ApplyActivityIndicatorState();
         });
 
     private void ApplyActivityIndicatorState()
     {
-        IReadOnlyList<CodexSessionActivity> sessions = _isActivityPreviewEnabled
+        IReadOnlyList<CodexSessionActivity> sessions = _isActivityPreviewEnabled && _run != null
             ? [new("preview", "preview", CodexTurnStatus.Running)]
-            : _sessionActivity.Sessions;
+            : _run?.Activity.Sessions ?? [];
         WidgetActivityDots.Update(sessions);
         _taskbarLabel.SetActivityState(sessions);
     }
 
     private void ApplyUsage(UsageWidgetViewModel model)
     {
-        if (ReferenceEquals(DataContext, model))
+        if (_run == null || ReferenceEquals(DataContext, model))
         {
             return;
         }
 
         DataContext = model;
-        _settingsView?.SetFiveHourLimitAvailability(_usage.FiveHourAvailable);
-        _settingsView?.SetDisplayedLimitPreference(_usage.DisplayedLimit);
-        if (_usage.IsSyncing)
+        _settingsView?.SetFiveHourLimitAvailability(_run.Usage.FiveHourAvailable);
+        _settingsView?.SetDisplayedLimitPreference(_run.Usage.DisplayedLimit);
+        RefreshPinned();
+        if (_run.Usage.IsSyncing)
         {
             return;
         }
 
-        _trayIcon.UpdateUsage(model.HeadlineRemainingPercent);
-        _taskbarLabel.UpdateUsage(_usage.TaskbarLabel, model.HeadlineRemainingPercent, model.HeadlineResetsAt);
-        if (_usage.IsLive && _settingsView is null)
+        if (_run.Usage.IsLive && _settingsView is null && _viewing == QuotaSource.Codex)
         {
             if (_density == WidgetDensity.Detailed)
             {
@@ -230,18 +235,13 @@ public partial class MainWindow : Window
         var bottom = IsLoaded ? Top + (returningFromSettings ? Height : ActualHeight) : workArea.Bottom;
         ResizeForPage(workArea, bottom, repositionBottomEdge && IsLoaded);
 
-        CompactView.Visibility = _density == WidgetDensity.Compact
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        DetailedView.Visibility = _density == WidgetDensity.Detailed
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        ShowCurrentPage();
         DensityGlyphRotation.Angle = _density == WidgetDensity.Detailed ? 180d : 0d;
         DensityButton.ToolTip = _density == WidgetDensity.Detailed
             ? Strings.Get("Main_ShowCompact")
             : Strings.Get("Main_ShowDetails");
 
-        if (_density == WidgetDensity.Detailed && !returningFromSettings)
+        if (_viewing == QuotaSource.Codex && _density == WidgetDensity.Detailed && !returningFromSettings)
         {
             DetailedView.ScrollToTop();
         }
@@ -249,10 +249,19 @@ public partial class MainWindow : Window
 
     private double CalculateCompactHeight()
     {
-        var additionalRows = Math.Max(0, _usage.Current.GeneralLimits.Count - 1);
-        return Math.Min(
-            WidgetPageLayout.CompactMaximumHeight,
-            CompactBaseHeight + additionalRows * CompactLimitRowHeight);
+        if (!_sources.Preferences.SetupComplete) return 326d;
+        if (!_sources.Preferences.HasAny) return 236d;
+        var tabs = _sources.Preferences.BothEnabled ? 43d : 0d;
+        if (_viewing == QuotaSource.Antigravity)
+        {
+            // Header, footer, border and shadow stay outside the scrollable area.
+            // The extent excludes the viewport so collapsed groups can shrink the window.
+            const double frame = 50 + 38 + 2 + 24;
+            return Math.Clamp(Math.Ceiling(AgyView.ContentHeight) + frame + 4d, 216d, 560d) + tabs;
+        }
+        var additionalRows = Math.Max(0, (_run?.Usage.Current.GeneralLimits.Count ?? 0) - 1);
+        return Math.Min(WidgetPageLayout.CompactMaximumHeight,
+            CompactBaseHeight + additionalRows * CompactLimitRowHeight) + 10d + tabs;
     }
 
     private void SetDensity(WidgetDensity density)
@@ -264,6 +273,7 @@ public partial class MainWindow : Window
 
         _density = density;
         _densityStore.Save(_density);
+        RenderAntigravity();
         ApplyDensity(repositionBottomEdge: true);
     }
 
@@ -276,6 +286,8 @@ public partial class MainWindow : Window
 
     private void ShowWidget()
     {
+        if (!IsVisible && _settingsView is null)
+            ViewSource(_sources.Preferences.Pinned);
         Show();
         WindowState = WindowState.Normal;
         QueuePageFit();
@@ -290,10 +302,13 @@ public partial class MainWindow : Window
     {
         CloseSettings();
         Hide();
+        _viewing = _sources.Preferences.Pinned;
+        AgyView.ResetView();
     }
 
     private void ApplyScrollBarPreference(bool hidden)
     {
+        AgyView.HideScrollBars = hidden;
         CompactView.HideScrollBars = hidden;
         DetailedView.HideScrollBars = hidden;
         WidgetActivityDots.HideScrollBars = hidden;
@@ -310,17 +325,17 @@ public partial class MainWindow : Window
         var view = new SettingsView(
             _themeController.Preference,
             _density,
-            _usage.DisplayedLimit,
-            _usage.FiveHourAvailable,
+            _run?.Usage.DisplayedLimit ?? DisplayedLimitPreference.FiveHour,
+            _run?.Usage.FiveHourAvailable == true,
             _startupRegistration.IsEnabled,
-            _sessionActivity,
-            _sessionActivity.Hooks,
-            _codexLauncher,
-            _plugins.Options,
+            _run?.Activity,
+            _run?.Activity.Hooks,
+            _run is null ? null : _codexLauncher,
+            _run?.Plugins.Options ?? [PluginOption.Overview],
             _themeController.AccentPalette,
             _languageController.Preference,
-            _usage.TimeFormat,
-            _plugins.Selection,
+            _timeFormat,
+            _selection,
             DetailedView.HideScrollBars);
         view.ThemePreferenceChanged += _themeController.SetPreference;
         view.AccentPaletteChanged += _themeController.SetAccentPalette;
@@ -330,11 +345,20 @@ public partial class MainWindow : Window
             ApplyScrollBarPreference(hidden);
             _scrollBarStore.SaveHidden(hidden);
         };
-        view.DisplayedLimitPreferenceChanged += _usage.SetDisplayedLimit;
+        view.DisplayedLimitPreferenceChanged += value => ChangeSources(_sources.Preferences.PinCodex(value));
+        view.SourcesChanged += ChangeSources;
+        view.ChooseAgyRequested += ChooseAgy;
+        view.RetryAgyRequested += () => _sources.Antigravity.Refresh();
         view.StartWithWindowsChanged += SetStartupRegistration;
         view.LanguagePreferenceChanged += SetLanguagePreference;
         view.TimeFormatPreferenceChanged += SetTimeFormatPreference;
-        view.SelectionChanged += _plugins.Select;
+        view.SelectionChanged += selection =>
+        {
+            if (_run != null) _run.Plugins.Select(selection);
+            else _sections.Save(selection);
+            _selection = selection;
+            RenderAntigravity();
+        };
         view.AutoResetChanged += SetAutoReset;
         view.UpdateOnStartupChanged += SetUpdateOnStartup;
         view.UpdateRequested += HandleUpdateAction;
@@ -345,12 +369,12 @@ public partial class MainWindow : Window
 
         _overviewScrollOffset = _density == WidgetDensity.Detailed ? DetailedView.VerticalOffset : 0;
         _settingsView = view;
-        view.RefreshSessionMonitoring(_sessionActivity.Starting, _sessionActivity.StartFailed);
+        ShowSourceSettings();
+        if (_run != null) view.RefreshSessionMonitoring(_run.Activity.Starting, _run.Activity.StartFailed);
         RefreshAutomationSettings();
         OverviewHeader.Visibility = Visibility.Collapsed;
         OverviewFooter.Visibility = Visibility.Collapsed;
-        CompactView.Visibility = Visibility.Collapsed;
-        DetailedView.Visibility = Visibility.Collapsed;
+        OverviewBody.Visibility = Visibility.Collapsed;
         SettingsHost.Content = view;
         SettingsPage.Visibility = Visibility.Visible;
 
@@ -376,10 +400,11 @@ public partial class MainWindow : Window
         SettingsHost.Content = null;
         SettingsPage.Visibility = Visibility.Collapsed;
         _settingsView = null;
+        OverviewBody.Visibility = Visibility.Visible;
         OverviewHeader.Visibility = Visibility.Visible;
         OverviewFooter.Visibility = Visibility.Visible;
         ApplyDensity(repositionBottomEdge: true, returningFromSettings: true);
-        if (_density == WidgetDensity.Detailed)
+        if (_viewing == QuotaSource.Codex && _density == WidgetDensity.Detailed)
         {
             DetailedView.RestoreVerticalOffset(_overviewScrollOffset);
         }
@@ -407,8 +432,10 @@ public partial class MainWindow : Window
 
     private void ResizeForPage((double Top, double Bottom) workArea, double bottom, bool reposition)
     {
+        var detailed = _sources.Preferences.CodexEnabled && _viewing == QuotaSource.Codex &&
+            _density == WidgetDensity.Detailed;
         var requestedHeight = WidgetPageLayout.RequestedHeight(workArea.Bottom - workArea.Top,
-            CalculateCompactHeight(), _density == WidgetDensity.Detailed, _settingsView != null);
+            CalculateCompactHeight(), detailed, _settingsView != null);
         var layout = WidgetPageLayout.Fit(workArea, bottom, requestedHeight);
         MinHeight = layout.Height;
         Height = layout.Height;
@@ -425,6 +452,11 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && WidgetActivityDots.DismissList())
+        {
+            e.Handled = true;
+            return;
+        }
         if (_settingsView is null || e.Key != Key.Escape)
         {
             return;
@@ -481,30 +513,34 @@ public partial class MainWindow : Window
 
     private void RefreshAutomationSettings()
     {
-        _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat);
+        if (_run != null) _settingsView?.ShowAutoReset(_run.Automatic.Current, _timeFormat);
         ShowUpdateState();
     }
 
     private void AutoResetOnChanged(AutoResetState _) =>
-        Dispatcher.BeginInvoke(() => _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat));
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_run != null && !_shutdownStarted) _settingsView?.ShowAutoReset(_run.Automatic.Current, _timeFormat);
+        });
 
     private void SetAutoReset(bool enabled, AutoResetState observed)
     {
+        if (_run is not { } run) return;
         if (enabled)
         {
             var confirmation = new RateLimitResetConfirmationWindow { Owner = this };
             if (confirmation.ShowDialog() != true)
             {
-                _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat);
+                _settingsView?.ShowAutoReset(run.Automatic.Current, _timeFormat);
                 return;
             }
         }
-        if (!_autoReset.TrySetEnabled(enabled, observed))
+        if (!run.Automatic.TrySetEnabled(enabled, observed))
         {
             System.Windows.MessageBox.Show(this, Strings.Get("AutoReset_SaveFailed"), Strings.Get("AutoReset_Title"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        _settingsView?.ShowAutoReset(_autoReset.Current, _usage.TimeFormat);
+        _settingsView?.ShowAutoReset(run.Automatic.Current, _timeFormat);
     }
 
     private void SetUpdateOnStartup(bool enabled)
@@ -557,7 +593,7 @@ public partial class MainWindow : Window
             _trayIcon.SetUpdateMenuText(menuText);
         }
         _settingsView?.ShowUpdate(UpdateCardViewModel.Create(state, _updates.InstalledVersion,
-            _updates.SourceName, _updates.CanInstall, _usage.TimeFormat));
+            _updates.SourceName, _updates.CanInstall, _timeFormat));
     }
 
     private void HandleUpdateAction(UpdateAction action)
@@ -590,15 +626,19 @@ public partial class MainWindow : Window
     {
         _languageController.SetPreference(preference);
         ApplyDensity(repositionBottomEdge: false);
-        _usage.UpdateLanguage();
-        _plugins.Replay();
+        _run?.Usage.UpdateLanguage();
+        _run?.Plugins.Replay();
+        RenderSources();
         RefreshAutomationSettings();
     }
 
     private void SetTimeFormatPreference(TimeFormatPreference preference)
     {
         _taskbarLabel.SetTimeFormatPreference(preference);
-        _usage.SetTimeFormat(preference);
+        _timeFormat = preference;
+        if (_run != null) _run.Usage.SetTimeFormat(preference);
+        else _timeStore.Save(preference);
+        RenderSources();
         RefreshAutomationSettings();
     }
 
@@ -606,7 +646,9 @@ public partial class MainWindow : Window
     {
         if (e.ButtonState != MouseButtonState.Pressed ||
             e.OriginalSource is not DependencyObject source ||
-            FindAncestor<System.Windows.Controls.Button>(source) is not null ||
+            FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(source) is not null ||
+            FindAncestor<SessionActivityIndicator>(source) is not null ||
+            FindAncestor<SourceSetupView>(source) is not null ||
             (_settingsView is not null && FindAncestor<SettingsView>(source) is not null))
         {
             return;
@@ -635,12 +677,18 @@ public partial class MainWindow : Window
     }
 
     private async void RefreshButton_OnClick(object sender, RoutedEventArgs e) =>
-        await RefreshAsync();
+        await RefreshAsync(_viewing);
 
-    private Task RefreshAsync()
+    private Task RefreshAsync(QuotaSource source)
     {
-        _plugins.RequestRefresh();
-        return _usage.RefreshAsync();
+        if (!_sources.Preferences.IsEnabled(source) || _shutdownStarted) return Task.CompletedTask;
+        if (source == QuotaSource.Antigravity)
+        {
+            _sources.Antigravity.Refresh();
+            return Task.CompletedTask;
+        }
+        _run?.Plugins.RequestRefresh();
+        return _run?.Usage.RefreshAsync() ?? Task.CompletedTask;
     }
 
     private void DensityButton_OnClick(object sender, RoutedEventArgs e) =>
@@ -656,11 +704,12 @@ public partial class MainWindow : Window
 
     private void MainWindowOnDeactivated(object? sender, EventArgs e)
     {
+        WidgetActivityDots.DismissList();
         if (_displayMode == WidgetDisplayMode.TaskbarIndicator)
         {
             _widgetVisibility.HideOnDeactivated(
                 _taskbarLabel.IsPointerOver,
-                ownedDialogOpen: _settingsView is not null || _plugins.HasOpenDialog);
+                ownedDialogOpen: _settingsView is not null || _run?.Plugins.HasOpenDialog == true || _sourceDialogOpen);
         }
     }
 
@@ -701,10 +750,8 @@ public partial class MainWindow : Window
         SystemParameters.StaticPropertyChanged -= OnWorkAreaChanged;
         _taskbarLabel.HideLabel();
         _taskbarLabel.CloseLabel();
-        _quotaSubscription.Dispose();
-        DetailedView.Detach();
-        _sessionActivity.Changed -= ActivityPluginOnChanged;
-        _autoReset.Changed -= AutoResetOnChanged;
+        DetachCodex();
+        _sources.Antigravity.Changed -= AntigravityOnChanged;
         _updates.Changed -= UpdatesOnChanged;
         if (closeAction is MainWindowCloseAction.CloseAndShutdownApplication or MainWindowCloseAction.RestartApplication)
         {

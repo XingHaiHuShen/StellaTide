@@ -26,6 +26,10 @@
 
 使用 Apple 芯片 Mac 时，请参阅 [Mac 试用版指南](src/StellaTide.Mac/README.zh-CN.md)。
 
+**开发版**首次启动时可选 Codex、Google Antigravity 或同时启用两者。只用 Antigravity 时，星汐通过 Google 官方工具 `agy` 只读查询额度，无需安装 Codex。支持的工具版本和常显额度设置见 [Windows 指南](docs/USAGE.zh-CN.md#开发版的数据来源)或 [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#开发版的数据来源)。
+
+在 Windows 下载版中使用 Codex，可按以下步骤操作。
+
 1. 在 Windows 10 1809 或更高版本的 x64 电脑上，安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)。
 2. 从 [GitHub 发布页](https://github.com/XingHaiHuShen/StellaTide/releases/latest) 下载 **`StellaTide-win-x64.zip`**。便携包已包含 .NET 运行时。
 3. 将 ZIP 解压到固定目录，双击 `StellaTide.exe`。

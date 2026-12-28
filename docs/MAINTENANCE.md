@@ -333,6 +333,52 @@ late-event and restart tests. When changing settings, keep window activation
 in the shell and check whether a focused controller already owns the action.
 File length alone is a poor reason to split either path.
 
+## Antigravity quota
+
+Run the shared, Windows and Mac suites for changes to
+[source selection](ARCHITECTURE.md#data-sources). Use synthetic readings and
+temporary preferences. Keep accounts, real percentages, paths, titles and
+CLI output out of fixtures, screenshots and reports.
+
+1. Exercise fresh setup, skip, both disabled, each client alone, both
+   enabled, damaged settings and upgrade from Codex only. Check that
+   unfinished setup survives a theme change and update. With Antigravity
+   alone, opening settings and waking the computer must start no Codex
+   queries, reset scheduler, Token Activity worker or session listener.
+2. Switch tabs, refresh, open settings and return. Verify the pin is stable
+   until explicitly changed. Test pointer and keyboard pins, a failed save,
+   reopening the panel, restart, icon only on Mac and scrolling on short
+   screens. Preserve the previous choice through a weekly-only response.
+   Use the Windows usage preview and the Mac `--check-popover` test for UI checks.
+3. Simulate zero, a count, reordered groups, missing reset times, conflicts,
+   timeout, sign-out and recovery. Verify one query on activation, merged
+   refreshes, a five-minute interval while pinned, an early reset and
+   backoff. Sleep through a refresh deadline, then wake with Antigravity
+   unpinned and hidden. Expect no extra read until the tab opens.
+   Check child process exit when disabling or switching paths.
+4. Cancel a Codex disable, then confirm one during a simulated reset.
+   Check that no new write is sent, pending guards remain, and every
+   account requires a new opt-in. Never redeem a real credit in a test.
+
+To review a new CLI, use the platform release metadata referenced by
+Google's [Windows](https://antigravity.google/cli/install.ps1) and
+[Mac](https://antigravity.google/cli/install.sh) installers. Verify package
+integrity and the native publisher first. Record the build, byte length
+and SHA-512 of the **executable** in the corresponding
+[Windows](../src/StellaTide/Infrastructure/Antigravity/WindowsAntigravityLocator.cs)
+or [Mac](../src/StellaTide.Mac/Infrastructure/Antigravity/MacAntigravityLocator.cs)
+locator. The Mac download is an archive. Check the extracted binary,
+its signing requirement and permissions on Apple silicon. Never learn a
+trusted digest from a user's configured file.
+
+With consent on a test machine, verify automatic discovery and a manual
+selection, including a known tool inside an app via the Mac picker. Compare
+the same account in the official app with one read. Confirm the two group
+names, window keys and optional resets, and that the CLI neither starts a
+model task nor prompts for login or self-update. Report only match status
+and field availability. Repeat the synthetic tests before changing version
+hints or parser rules.
+
 ## Usage refresh
 
 [`UsageMonitor`](../src/StellaTide.Core/Application/UsageMonitor.cs) requests limits at
@@ -485,7 +531,7 @@ the next scan delivers each new turn once.
 | Local session logs | With the four lifecycle hooks enabled and trusted, the activity reader checks for missed events about once a second, even with Token Activity off. Question and answer IDs are paired in memory. |
 | Codex turn status | The monitor normally checks tracked turns every three seconds. A stop hides the running dot immediately and starts a short confirmation window. Only a verified completion or failure can produce a result reminder. |
 | `activity-reminders.json` | Keeps at most one pending outcome per session across restarts. A matching read receipt or newer turn supersedes it. Ending a session alone leaves the reminder intact. |
-| `bridge-v1\` | Holds optional Bridge receipt hashes and temporary waits. Waits expire after eight seconds without an update. The widget requests titles separately on hover. |
+| `bridge-v1\` | Holds optional Bridge receipt hashes and temporary waits. Waits expire after eight seconds without an update. The widget requests titles separately for a hover or an open session list. |
 
 The relative file names above are under `%LOCALAPPDATA%\StellaTide`. The
 [recovery notes](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) describe
@@ -527,10 +573,12 @@ the listener stops, and verify trust before resuming log recovery.
 For the taskbar label, leave the widget running while switching between a
 full-screen app and a maximized window at different scales. Verify that only
 full screen hides the label, then wait for two positioning ticks. The label
-should stay 102 × 40 DIPs beside the notification area, without taking focus
+should stay 102 × 40 DIPs for Codex beside the notification area, without taking focus
 or covering an open menu. Check both a lower and a higher scale. A native
-resize can overwrite WPF's measured size, so each tick uses the original XAML
-dimensions. See [placement checks](../tests/StellaTide.Tests/TaskbarWindowInteropTests.cs).
+resize can overwrite WPF's measured size. Each tick uses the original XAML
+dimensions for Codex or the measured source label width for Antigravity.
+Check the longer shared-group label and the return to Codex width.
+See [placement checks](../tests/StellaTide.Tests/TaskbarWindowInteropTests.cs).
 
 The [usage preview](USAGE.md#build-and-test) simulates credits and skips token
 workers, Bridge input and saved reminders. `EnableActivityPreview` exposes a
@@ -556,7 +604,10 @@ Check the [protocol](ARCHITECTURE.md#bridge-protocol) and each affected path.
    the matching reminder clear while an unrelated one remains. Check that
    queued input defers acknowledgement. For failures, observe the run before
    it ends. Keep local receipts separate from Claudian's native read update.
-2. **Titles.** Rename an open tab and hover again. Close the tab and verify
+2. **Titles.** Rename an open tab and hover again. Click the top-left dots
+   and verify that the list includes the overflow rows and the new label.
+   Press Esc to dismiss it. Neither action should acknowledge a result.
+   Close the tab and verify
    the saved title or fallback. A missing title pipe can coexist with working
    receipts.
 3. **Waits.** Check approval and question indicators independently. Settle

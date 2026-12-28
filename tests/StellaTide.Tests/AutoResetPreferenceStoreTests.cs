@@ -37,7 +37,33 @@ public sealed class AutoResetPreferenceStoreTests : IDisposable
         File.WriteAllText(blocked, "already a file");
         var store = new AutoResetPreferenceStore(Path.Combine(blocked, "accounts.txt"));
         Assert.False(store.TrySetEnabled(First, true));
+        Assert.False(store.TryClearGrants());
         Assert.False(store.IsEnabled(First));
+    }
+
+    [Theory]
+    [InlineData(FileShare.Read)]
+    [InlineData(FileShare.None)]
+    public void ClearingGrantsReplacesTheEntireListOrReportsFailureWithoutPartialRevocation(FileShare share)
+    {
+        var path = Path.Combine(_directory, "accounts.txt");
+        var store = new AutoResetPreferenceStore(path);
+        Assert.True(store.TrySetEnabled(First, true));
+        Assert.True(store.TrySetEnabled(Second, true));
+        var original = File.ReadAllText(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, share))
+        {
+            Assert.False(store.TryClearGrants());
+        }
+        Assert.Equal(original, File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(_directory));
+
+        Assert.True(store.TryClearGrants());
+        Assert.True(store.TryClearGrants());
+        var reopened = new AutoResetPreferenceStore(path);
+        Assert.False(reopened.IsEnabled(First));
+        Assert.False(reopened.IsEnabled(Second));
+        Assert.Empty(File.ReadAllLines(path));
     }
 
     [Theory]

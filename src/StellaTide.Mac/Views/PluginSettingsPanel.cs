@@ -7,7 +7,7 @@ namespace StellaTide.Mac.Views;
 
 internal static class PluginSettingsPanel
 {
-    private static List<Part> Header(bool usage, bool handingOff)
+    private static List<Part> Header(bool usage, bool handingOff, bool codex = true)
     {
         var parts = new List<Part>
         {
@@ -21,28 +21,50 @@ internal static class PluginSettingsPanel
         parts.Add(usage
             ? new Control(new(14, 62, 154, 30), modules, Command.PluginSettings, Enabled: !handingOff)
             : new Caption(new(18, 67, 150, 21), modules, LabelStyle.Limit));
-        parts.Add(usage
-            ? new Caption(new(184, 67, 150, 21), usageTitle, LabelStyle.Limit, true)
-            : new Control(new(184, 62, 154, 30), usageTitle, Command.UsageSettings, Enabled: !handingOff));
+        if (codex)
+            parts.Add(usage
+                ? new Caption(new(184, 67, 150, 21), usageTitle, LabelStyle.Limit, true)
+                : new Control(new(184, 62, 154, 30), usageTitle, Command.UsageSettings, Enabled: !handingOff));
         return parts;
     }
 
-    internal static PanelLayout Build(PluginCatalog catalog, bool handingOff, MacActivityState? activity = null)
+    internal static PanelLayout Build(PluginCatalog catalog, bool handingOff, MacActivityState? activity = null,
+        SourcePanelState? sources = null)
     {
-        var parts = Header(usage: false, handingOff);
-        int y = 100;
+        var saved = sources?.Preferences ?? SourcePreferences.Legacy;
+        bool locked = handingOff || sources?.Busy == true;
+        var parts = Header(usage: false, locked, saved.CodexEnabled);
+        parts.Add(new Control(new(14, 99, 151, 30), SourceSettingsPanel.Title, Command.Sources, Enabled: !locked));
+        string status = saved.BothEnabled ? "Codex · Antigravity" : saved.CodexEnabled ? "Codex" :
+            saved.AntigravityEnabled ? "Antigravity" : Text("未启用", "None enabled");
+        parts.Add(new Caption(new(170, 105, 164, 20), status, LabelStyle.Note, true));
+        parts.Add(new Rule(new(18, 138, 316, 1)));
+        int y = 146;
         foreach (var option in catalog.Options)
         {
-            parts.Add(new PluginSwitch(new(18, y, 316, 26), option.Id, Localize(option.TitleResourceKey),
-                catalog.Selection.IsEnabled(option.Id), !handingOff));
+            bool codexOnly = option.Id != PluginOption.Overview.Id;
+            if (codexOnly && !saved.CodexEnabled) continue;
+            var name = Localize(option.TitleResourceKey);
+            if (codexOnly && saved.BothEnabled) name += " · Codex";
+            parts.Add(new PluginSwitch(new(18, y, 316, 26), option.Id, name,
+                catalog.Selection.IsEnabled(option.Id), !locked && saved.HasAny));
             y += 30;
         }
-        if (catalog.SessionActivity is { } monitoring)
+        if (saved.CodexEnabled && catalog.SessionActivity is { } monitoring)
         {
             parts.Add(new Rule(new(18, y + 4, 316, 1)));
-            ActivitySetupPanel.AddEntry(parts, y + 12, activity ?? new(monitoring.Enabled), handingOff);
+            ActivitySetupPanel.AddEntry(parts, y + 12, activity ?? new(monitoring.Enabled), locked);
             parts.Add(new Rule(new(18, y + 50, 316, 1)));
             y += 60;
+        }
+        if (!saved.CodexEnabled)
+        {
+            parts.Add(new Caption(new(18, y, 316, 54), saved.AntigravityEnabled
+                ? Text("Antigravity 仅提供额度概览。关闭概览后，菜单栏仍显示常显额度。",
+                    "Antigravity provides quota only. Hiding Overview keeps the menu bar reading.")
+                : Text("选择数据来源后即可设置首页模块。", "Choose a data source to customize the home panel."),
+                LabelStyle.Hint));
+            return new(y + 64, parts);
         }
         parts.Add(new Caption(new(18, y, 316, 48),
             Text("概览显示额度和重置时间。关闭后，菜单栏额度、错误提示和会话仍会显示。",

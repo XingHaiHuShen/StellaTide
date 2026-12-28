@@ -270,6 +270,28 @@ public sealed class MacManualResetTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task DisablingCodexAfterReservingTheKeyCancelsTheWriteWithoutReportingFailure()
+    {
+        await _monitor.StartAsync();
+        var card = Assert.Single(_shown!.ResetLimits.ResetCredits!.Credits!);
+        using var files = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder));
+        RateLimitResetUseCase? use = null;
+        int saves = 0;
+        var journal = new ResetAttemptJournal(files.ReadAttempts, content =>
+        {
+            files.WriteAttempts(content);
+            // Pause after preflight, before the Mac transport runs its final write guard.
+            if (++saves == 1) use!.TryDisableSource(() => true);
+        });
+        use = new RateLimitResetUseCase(new MacResetConsumer(journal), _monitor);
+
+        Assert.Null(await use.TryUseAsync(card.Id, Yes));
+        Assert.False(File.Exists(Trace));
+        Assert.Equal(2, saves);
+        Assert.Equal("[]", files.ReadAttempts());
+    }
+
+    [Fact]
     public async Task AFailedSaveAfterSuccessLeavesTheOriginalRequestForAConfirmedRetry()
     {
         await _monitor.StartAsync();
@@ -332,6 +354,87 @@ public sealed class MacManualResetTests : IAsyncDisposable
         Assert.NotSame(old, Controller);
         Assert.True(State.Automatic!.Enabled);
         Assert.False(File.Exists(Trace));
+    }
+
+    [Fact]
+    public async Task DisablingCodexRevokesEveryAccountAndPreservesAnUncertainRequest()
+    {
+        using (var seed = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder)))
+        {
+            var grants = new MacAutoResetPreferences(seed);
+            Assert.True(grants.TrySetEnabled(new string('A', 64), true));
+            Assert.True(grants.TrySetEnabled(new string('B', 64), true));
+            seed.WriteAccounts(revoked: true, JsonSerializer.Serialize(new[] { new string('C', 64) }));
+        }
+        await StartAsync("reset-disconnect");
+        Assert.True(Controller.SetAutomatic(true, State.Automatic!));
+        Assert.Equal(RateLimitResetUseStatus.Failed, await Controller.UseAsync(Choice(), Yes));
+        Assert.True(State.Pending);
+        var journal = Path.Combine(Folder, "pending-rate-limit-reset.json");
+        var before = File.ReadAllText(journal);
+        var detached = Assert.IsType<MacResetController>(_host.Detach());
+        await detached.StopAsync();
+        Assert.True(detached.Release(clean: false, revoke: true));
+        using (var saved = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder)))
+        {
+            Assert.Equal("[]", saved.ReadAccounts(revoked: false));
+            Assert.Contains(new string('C', 64), saved.ReadAccounts(revoked: true));
+            Assert.Equal(before, saved.ReadAttempts());
+        }
+        await using var replacement = new MacResetHost(_monitor, () => { }, Folder, MacSourceStore.ClearGrants);
+        replacement.Start();
+        await _monitor.RefreshAsync();
+        var state = replacement.Current!.State(_shown, fresh: true);
+        Assert.True(state.Pending);
+        Assert.False(state.Automatic!.Enabled);
+        Assert.Single(Writes());
+    }
+
+    [Fact]
+    public async Task DisablingTheRunningSourceDrainsAnInflightUseBeforeReleasingOwnership()
+    {
+        var provider = new MacUsageProvider(_ => new(CliSource.Path, "/synthetic/codex", true, false),
+            (_, arg) => arg == "--version" ? FakeCli.Launch("version") : FakeCli.Launch("reset-inflight", Trace));
+        var run = new MacCodexRun(() => _changed.Release(), _ => Assert.Fail(), provider, Folder);
+        var plugins = new MacPanelPlugins(7, _ => Assert.Fail(), _ => Assert.Fail(), run.Activity);
+        Task<RateLimitResetUseStatus?> request;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            run.Start(plugins, monitorSessions: false);
+            var controller = Assert.IsType<MacResetController>(run.Resets.Current);
+            MacResetState state;
+            while (!(state = controller.State(run.Reading.Snapshot, fresh: true)).Ready)
+                await _changed.WaitAsync(timeout.Token);
+            var credit = Assert.Single(state.Source!.ResetLimits.ResetCredits!.Credits!);
+            request = controller.UseAsync(Assert.IsType<ManualResetChoice>(state.Choice(credit, 1)), Yes);
+            while (!File.Exists(Trace)) await Task.Delay(20, timeout.Token);
+        }
+        finally { await run.StopAsync(plugins, clean: false, revoke: true); }
+
+        Assert.Equal(RateLimitResetUseStatus.TimedOut, await request);
+        using var replacement = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder));
+        Assert.Contains(Assert.Single(Writes()).GetProperty("idempotencyKey").GetString()!, replacement.ReadAttempts());
+        Assert.Equal("[]", replacement.ReadAccounts(revoked: false));
+    }
+
+    [Fact]
+    public async Task RollbackDoesNotStartAnInactiveResetService()
+    {
+        await _host.DuringUpdateAsync(_ => Task.FromResult(new InstallResult(UpdateStage.ManualInstall)));
+        Assert.Null(_host.Current);
+        Assert.False(Directory.Exists(Folder));
+        Assert.Equal(0, _reads);
+    }
+
+    [Fact]
+    public async Task RevocationMustSucceedBeforeReopeningTheResetService()
+    {
+        await using var host = new MacResetHost(_monitor, () => { }, Folder, _ => false);
+        host.Start();
+        Assert.Null(host.Current);
+        using var lease = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder));
+        Assert.Equal(0, _reads);
     }
 
     [Fact]

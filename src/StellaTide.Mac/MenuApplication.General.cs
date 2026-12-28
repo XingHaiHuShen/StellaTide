@@ -1,4 +1,6 @@
 using System.Globalization;
+using StellaTide.Application;
+using StellaTide.Domain;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
@@ -24,18 +26,38 @@ internal sealed partial class MenuApplication
         if (selected == 0) return;
         var value = Get(selected, "tag");
         if (!picker.Allows(value)) return;
+        // Restore the native selection first. A failed save leaves the
+        // existing layout unchanged, which would otherwise keep the new tag.
+        if (picker.Option is GeneralOption.Source or GeneralOption.Group or GeneralOption.Period or GeneralOption.Quota)
+            Flag(sender, "selectItemWithTag:", picker.Selected);
         ChangeGeneral(picker.Option, (int)value);
+        Render();
     }
 
     private void ChangeGeneral(GeneralOption option, int value)
     {
+        if (option is GeneralOption.Source or GeneralOption.Group or GeneralOption.Period or GeneralOption.Quota)
+        {
+            var updated = option switch
+            {
+                GeneralOption.Source => _sources.Pin((QuotaSource)value),
+                GeneralOption.Quota when _sources.Pinned == QuotaSource.Codex =>
+                    _sources.PinCodex(QuotaPanel.Window((MenuMode)value)),
+                GeneralOption.Group when _sources.Pinned == QuotaSource.Antigravity =>
+                    _sources.Pin((AntigravityGroup)value, _sources.Window),
+                GeneralOption.Period when _sources.Pinned == QuotaSource.Antigravity =>
+                    _sources.Pin(_sources.Group, (DisplayedLimitPreference)value),
+                _ => _sources
+            };
+            SaveSources(updated);
+            return;
+        }
         var next = _general.With(option, value);
         if (next == _general) return;
         _general = next;
         SavePreference(MacGeneralPreferences.Key(option), value);
         if (option == GeneralOption.Language) ApplyLanguage();
         if (option == GeneralOption.Theme) ApplyAppearance();
-        Render();
     }
 
     private void RefreshLoginStatus()

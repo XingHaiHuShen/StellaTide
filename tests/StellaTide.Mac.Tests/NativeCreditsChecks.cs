@@ -332,7 +332,7 @@ internal sealed class NativeCreditsChecks
 
     private static double FontSize(nint field) => PointSize(Get(field, "font"), Sel("pointSize"));
 
-    private void Click(nint button, Command expected)
+    internal void Click(nint button, Command expected)
     {
         Assert.True(Flag(button, "isEnabled"));
         Assert.Equal(Sel("performAction:"), Get(button, "action"));

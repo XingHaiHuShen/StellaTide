@@ -21,18 +21,21 @@ internal sealed class MacResetFiles : IDisposable
     private readonly (int Device, ulong Inode) _identity;
     private Mutex? _lease;
 
-    private MacResetFiles(string directory, Mutex lease)
+    private MacResetFiles(string directory, Mutex lease, bool create)
     {
         _directory = directory;
         _lease = lease;
-        MacActivityDirectory.CheckPath(directory);
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
-        else Directory.CreateDirectory(directory, PrivateDirectory);
+        if (create)
+        {
+            MacActivityDirectory.CheckPath(directory);
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
+            else Directory.CreateDirectory(directory, PrivateDirectory);
+        }
         _identity = CheckDirectory();
         OpenExisting(Path.Combine(_directory, Attempts))?.Dispose();
     }
 
-    internal static MacResetFiles? TryOpen(string? directory = null)
+    internal static MacResetFiles? TryOpen(string? directory = null, bool create = true)
     {
         Mutex? lease = null;
         try
@@ -50,11 +53,12 @@ internal sealed class MacResetFiles : IDisposable
                 directory = Path.TrimEndingDirectorySeparator(directory);
                 name += "." + Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(directory.ToUpperInvariant())));
             }
+            if (!create && !Directory.Exists(directory)) return null;
             // The handle's lifetime is the lease. No thread owns a mutex across awaits.
             lease = new Mutex(false, name,
                 new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false }, out bool created);
             if (!created) return null;
-            var files = new MacResetFiles(directory, lease);
+            var files = new MacResetFiles(directory, lease, create);
             lease = null;
             return files;
         }

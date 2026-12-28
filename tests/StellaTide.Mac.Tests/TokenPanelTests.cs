@@ -336,12 +336,12 @@ public sealed class TokenPanelTests
     }
 
     [Theory]
-    [InlineData(0, false, 6)]
-    [InlineData(1, false, 4)]
-    [InlineData(1, true, 3)]
-    [InlineData(2, false, 2)]
-    [InlineData(2, true, 1)]
-    public void SessionPagesUseTheRemainingHeightWithEveryModuleCombination(int rows, bool warning, int expected)
+    [InlineData(0, false, 600, 6)]
+    [InlineData(1, false, 280, 4)]
+    [InlineData(1, true, 250, 3)]
+    [InlineData(2, false, 200, 2)]
+    [InlineData(2, true, 160, 1)]
+    public void TheSessionListUsesItsOwnViewportRegardlessOfHomeModules(int rows, bool warning, int height, int expected)
     {
         var panel = Quota with { Rows = rows == 0 ? null : Enumerable.Repeat(Weekly, rows).ToArray(),
             Warning = warning ? "Check the connection" : "" };
@@ -349,24 +349,26 @@ public sealed class TokenPanelTests
         sessions.Update(new() { Sessions = Enumerable.Range(0, 11).Select(i =>
             new CodexSessionActivity($"s-{i}", "turn", CodexTurnStatus.Running)).ToArray() }, Now);
         var chart = TokenHistory.From(null, Today);
+        var home = PanelLayout.Build(panel, new(), false, null, false,
+            activity: new() { Sessions = sessions.Sessions }, tokens: (chart, new()), availableHeight: height);
+        CheckBounds(home);
+        Assert.True(Button(home, Command.Sessions).Enabled);
+        var tokens = Assert.Single(home.Parts.OfType<TokenPanel>());
+        Assert.All(home.Parts.OfType<Meter>(), meter => Assert.True(meter.Bounds.Y < tokens.Bounds.Y));
         var seen = new HashSet<string>();
         for (var number = 0; number < 11; number += expected)
         {
-            var page = PanelLayout.Build(panel, new(), false, null, false,
-                sessions: size => sessions.Page(Now, true, size), tokens: (chart, new()));
+            var page = PanelLayout.Sessions(size => sessions.Page(Now, true, size), height, false);
             CheckBounds(page);
-            var tokens = Assert.Single(page.Parts.OfType<TokenPanel>());
+            Assert.Empty(page.Parts.OfType<TokenPanel>());
             Assert.Equal(Math.Min(expected, 11 - number), page.Parts.OfType<SessionDot>().Count());
-            Assert.All(page.Parts.OfType<Meter>(), meter => Assert.True(meter.Bounds.Y < tokens.Bounds.Y));
-            Assert.All(page.Parts.OfType<SessionDot>(), dot => Assert.True(dot.Bounds.Y > tokens.Bounds.Y));
             foreach (var title in page.Parts.OfType<Caption>().Where(c => c.Style == LabelStyle.Session))
                 Assert.True(seen.Add(title.Value));
             if (number + expected >= 11) Assert.False(Button(page, Command.NextSessions).Enabled);
             else sessions.Move(1);
         }
         Assert.Equal(11, seen.Count);
-        var settings = PanelLayout.Build(panel, new(), true, null, false,
-            sessions: _ => throw new InvalidOperationException(), tokens: (chart, new()));
+        var settings = PanelLayout.Build(panel, new(), true, null, false, tokens: (chart, new()));
         Assert.Empty(settings.Parts.OfType<TokenPanel>());
     }
 

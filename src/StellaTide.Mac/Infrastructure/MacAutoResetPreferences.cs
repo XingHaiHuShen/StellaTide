@@ -10,6 +10,24 @@ internal sealed class MacAutoResetPreferences(MacResetFiles files) : IAutoResetP
 {
     private readonly Lock _gate = new();
 
+    // A Finder upgrade can leave only the old app's clean-exit grants.
+    // Inspect an existing private store without activating or changing a grant.
+    internal static bool HasLegacyGrant(string? directory = null)
+    {
+        using var files = MacResetFiles.TryOpen(directory, create: false);
+        if (files is null) return false;
+        var preferences = new MacAutoResetPreferences(files);
+        try
+        {
+            var revoked = preferences.Read(revoked: true);
+            return preferences.Read(revoked: false).Any(account => !revoked.Contains(account));
+        }
+        catch (Exception error) when (StorageFailure(error))
+        {
+            return false;
+        }
+    }
+
     public bool? IsEnabled(string accountKey)
     {
         if (!IsFingerprint(accountKey)) return false;

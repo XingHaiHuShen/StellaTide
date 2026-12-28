@@ -1,0 +1,80 @@
+<UserControl x:Class="StellaTide.Views.Controls.SourceSetupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:StellaTide.Views.Controls"
+             xmlns:localization="clr-namespace:StellaTide.Views.Localization"
+             FontFamily="{StaticResource UiFont}" FontSize="12"
+             Foreground="{DynamicResource TextPrimary}">
+    <UserControl.Resources>
+        <Style x:Key="SourceChoice" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Row" Padding="10,6" CornerRadius="7" BorderThickness="1"
+                                BorderBrush="Transparent" Background="Transparent">
+                            <DockPanel>
+                                <Border x:Name="Box" DockPanel.Dock="Right" CornerRadius="4"
+                                        Width="17" Height="17" Margin="10,0,0,0" VerticalAlignment="Center"
+                                        Background="{DynamicResource ControlBackgroundBrush}"
+                                        BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1">
+                                    <Path x:Name="Check" Data="M 0,4 L 3.5,7.5 L 10,1" StrokeThickness="1.6"
+                                          Stroke="{DynamicResource AccentForegroundBrush}" Visibility="Hidden"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel>
+                                    <ContentPresenter TextElement.FontWeight="SemiBold" />
+                                    <TextBlock Margin="0,2,0,0" Style="{StaticResource SupportingText}"
+                                               TextWrapping="Wrap" Text="{TemplateBinding AutomationProperties.HelpText}" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource AccentDataBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBorderBrush}" />
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer x:Name="SetupScrollViewer" Margin="16,0,10,4" Padding="0,0,6,0" VerticalAlignment="Center"
+                  Style="{StaticResource SlimScrollViewer}" HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+            <TextBlock Text="{localization:Loc Sources_SetupTitle}" Style="{StaticResource DialogTitle}" />
+            <TextBlock Text="{localization:Loc Sources_SetupHint}" TextWrapping="Wrap"
+                       Margin="0,2,0,6" Style="{StaticResource SupportingText}" />
+            <Border Style="{StaticResource SectionCard}" Padding="0" Margin="0,0,0,6">
+                <StackPanel>
+                    <CheckBox x:Name="ChooseCodex" Content="Codex" Style="{StaticResource SourceChoice}"
+                              AutomationProperties.HelpText="{localization:Loc Sources_CodexDescription}"
+                              Checked="Choice_OnChanged" Unchecked="Choice_OnChanged" />
+                    <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="10,0" />
+                    <CheckBox x:Name="ChooseAntigravity" Content="Antigravity" Style="{StaticResource SourceChoice}"
+                              AutomationProperties.HelpText="{localization:Loc Sources_AgyDescription}"
+                              Checked="Choice_OnChanged" Unchecked="Choice_OnChanged" />
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="SetupError" Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
+                       Style="{StaticResource SupportingText}" Foreground="{DynamicResource NoticeForegroundBrush}"
+                       Text="{localization:Loc Sources_SettingsError}" AutomationProperties.LiveSetting="Polite" />
+            <WrapPanel HorizontalAlignment="Right">
+                <Button x:Name="SetupLater" Content="{localization:Loc Sources_Later}" Style="{StaticResource DialogButton}"
+                        Click="Complete_OnClick" Margin="0,0,8,0" />
+                <controls:AccentButton x:Name="SetupDone" Content="{localization:Loc Sources_Done}" IsEnabled="False"
+                                       Style="{StaticResource PrimaryDialogButton}" Click="Complete_OnClick" />
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

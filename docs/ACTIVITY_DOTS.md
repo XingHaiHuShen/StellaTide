@@ -4,7 +4,7 @@
 
 This guide covers Windows. For the menu bar, see [Mac session activity](../src/StellaTide.Mac/README.md#session-activity).
 
-The taskbar shows how many sessions StellaTide is tracking. To find a specific session, open the panel and hover over a dot or `+N` beside **StellaTide**. The separate dot beside **Codex** on the next line shows [quota sync status](USAGE.md#sync-status).
+The taskbar shows how many sessions StellaTide is tracking. Open the panel and hover over a dot or `+N` to see session details. In development builds, click the dots at the top left to open the full list. The separate dot beside **Codex** shows [quota sync status](USAGE.md#sync-status).
 
 You can skip hook setup if you only want to see quota and token usage. Already set up? Jump to [session states](#session-states) or [troubleshooting](#troubleshooting).
 
@@ -73,6 +73,8 @@ When a turn needs both approval and an answer, the dot turns purple first. Once 
 
 Both **Compact** and **Detailed** layouts show up to six dots. StellaTide reserves one spot for each state currently present. With seven sessions running and one waiting for approval, you'll see five blue dots, one purple dot and `+2`. Hover over `+2` to see the other two sessions. Use the mouse wheel to scroll longer lists.
 
+In development builds, click any dot or `+N` to see **all** sessions. You can also press Tab to focus the group, press Enter to open it and use the arrow keys or Page Up and Page Down to scroll. Click the group again or press Esc to close the list. The list still shows Codex sessions while you view Antigravity quota.
+
 <p align="center">
   <img src="images/stella-approval-en.png" width="520" alt="Hovering over a purple dot shows Update the docs | Codex CLI | Waiting for approval for 2m">
 </p>
@@ -98,7 +100,7 @@ Hover over the dots or the number for a breakdown by state, including unread res
 
 ### Why is a green or red dot still there after I read the reply?
 
-Hover over the dot to check the title and source. Open the latest reply in the corresponding client. Opening the StellaTide panel or hovering over a dot leaves the conversation's read status unchanged.
+Check the title and source, then open the latest reply in the corresponding client. Viewing a dot or the full list in StellaTide leaves the conversation's read status unchanged.
 
 StellaTide clears the reminder when it receives a read receipt. Side chats in Codex Desktop have their own titles and read receipts. Open the side chat itself to review its reply. Reading the main chat alone leaves the side chat's reminder in place.
 
@@ -159,7 +161,7 @@ To remove StellaTide's hooks, run this command.
 
 ## Local data and privacy
 
-StellaTide looks up session titles and sources only on hover and discards them when the popup closes. It matches questions and replies by ID in memory without saving or uploading conversation text. Codex manages its own sign-in credentials, read state and approval decisions.
+StellaTide requests existing titles and sources only when you hover over a dot or `+N`, or open the list. It discards them when the popup closes. It matches questions and replies by ID in memory without saving or uploading conversation text. Codex manages its own sign-in credentials, read state and approval decisions.
 
 The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin sends a local receipt for the exact turn you viewed, so StellaTide can dismiss its green or red dot. Claudian handles Codex read status independently. If the latest turn failed, open the conversation in Codex to clear its unread badge.
 

@@ -121,7 +121,7 @@
   <data name="Settings_AboutName" xml:space="preserve"><value>星汐 StellaTide</value></data>
   <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT 许可证</value></data>
   <data name="Settings_AboutOrigin" xml:space="preserve"><value>基于 Ognjen Marinković 的 Codex Usage Widget</value></data>
-  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>星汐在本机运行，不上传对话内容、用量记录或诊断日志。&#10;Codex CLI 联网查询用量，星汐通过 GitHub 检查和下载更新。</value></data>
+  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>星汐在本机处理数据，不上传会话、用量记录或诊断日志。已启用的来源通过 Codex CLI 或 agy 联网查询额度。星汐会连接 GitHub 检查和下载更新。</value></data>
   <data name="Error_ResetPending" xml:space="preserve"><value>上次重置结果尚未确认，请先核对该次重置。</value></data>
   <data name="AutoReset_Title" xml:space="preserve"><value>临期自动重置</value></data>
   <data name="AutoReset_Description" xml:space="preserve"><value>在重置卡到期前 1 分钟自动使用，仅对当前账号生效。</value></data>
@@ -445,4 +445,67 @@
   <data name="Diagnostics_QuotaHelp" xml:space="preserve"><value>请在 Codex 中核对当前账号是否有可用的通用额度。</value></data>
   <data name="Diagnostics_TrustHelp" xml:space="preserve"><value>请在 Codex 中核对星汐 Hook 的命令与安装位置，确认一致后再信任。</value></data>
   <data name="Diagnostics_HooksHelp" xml:space="preserve"><value>请在「设置 → 运行 → 集成」中检查会话监测配置。</value></data>
+  <data name="Antigravity_Count" xml:space="preserve"><value>剩 {0} 次</value></data>
+  <data name="Antigravity_NotFound" xml:space="preserve"><value>未找到官方工具 agy。请选择文件或安装后重新检测。</value></data>
+  <data name="Antigravity_Untrusted" xml:space="preserve"><value>无法验证该工具，请选择官方 agy 1.6.4。</value></data>
+  <data name="Antigravity_SignedOut" xml:space="preserve"><value>请先登录 Antigravity CLI，再重新检测。</value></data>
+  <data name="Antigravity_Unavailable" xml:space="preserve"><value>当前登录方式未提供可用额度。</value></data>
+  <data name="Antigravity_Timeout" xml:space="preserve"><value>查询超时，请检查网络后重试。</value></data>
+  <data name="Antigravity_RateLimited" xml:space="preserve"><value>请求过于频繁，请稍后重试。</value></data>
+  <data name="Antigravity_Unsupported" xml:space="preserve"><value>无法识别额度格式，请检查 agy 版本。</value></data>
+  <data name="Antigravity_Failed" xml:space="preserve"><value>无法查询 Antigravity 额度，请检查网络后重试。</value></data>
+  <data name="Sources_Title" xml:space="preserve"><value>数据来源</value></data>
+  <data name="Sources_CodexDescription" xml:space="preserve"><value>额度、会话与 Token 活动</value></data>
+  <data name="Sources_AgyDescription" xml:space="preserve"><value>仅通过官方工具 agy 1.6.4 查询额度</value></data>
+  <data name="Sources_PinnedSource" xml:space="preserve"><value>常显来源</value></data>
+  <data name="Sources_Pinned" xml:space="preserve"><value>常显</value></data>
+  <data name="Sources_ModelGroup" xml:space="preserve"><value>模型组</value></data>
+  <data name="Sources_ThirdParty" xml:space="preserve"><value>第三方模型共享额度</value></data>
+  <data name="Sources_Period" xml:space="preserve"><value>额度周期</value></data>
+  <data name="Sources_Lowest" xml:space="preserve"><value>最低剩余比例</value></data>
+  <data name="Sources_ChooseAgy" xml:space="preserve"><value>选择 agy…</value></data>
+  <data name="Sources_AutoAgy" xml:space="preserve"><value>恢复默认</value></data>
+  <data name="Sources_CustomAgy" xml:space="preserve"><value>手动指定 · agy.exe</value></data>
+  <data name="Sources_AgyHelp" xml:space="preserve"><value>Google 的 Antigravity CLI 提供 agy.exe。</value></data>
+  <data name="Sources_Checking" xml:space="preserve"><value>正在检测 Antigravity…</value></data>
+  <data name="Sources_MissingSelection" xml:space="preserve"><value>此选择暂无读数，请核对模型组和额度周期。</value></data>
+  <data name="Sources_Fallback" xml:space="preserve"><value>暂时显示{0}，保留原来的选择。</value></data>
+  <data name="Sources_Empty" xml:space="preserve"><value>所有来源都已停用，仍可使用设置和软件更新。</value></data>
+  <data name="Sources_SettingsError" xml:space="preserve"><value>来源设置读写失败，请核对选择后重试。</value></data>
+  <data name="Sources_SetupTitle" xml:space="preserve"><value>选择数据来源</value></data>
+  <data name="Sources_SetupHint" xml:space="preserve"><value>可同时选择两个客户端。点击“完成”后，星汐才会连接所选来源。</value></data>
+  <data name="Sources_FinishSetup" xml:space="preserve"><value>请先返回主面板，选择“完成”或“稍后设置”，再到这里更改来源。</value></data>
+  <data name="Sources_SetupError" xml:space="preserve"><value>未能保存选择，请重试。</value></data>
+  <data name="Sources_Later" xml:space="preserve"><value>稍后设置</value></data>
+  <data name="Sources_Done" xml:space="preserve"><value>完成</value></data>
+  <data name="SourceHome_Pin" xml:space="preserve"><value>设为常显</value></data>
+  <data name="SourceHome_Pinned" xml:space="preserve"><value>已设为常显</value></data>
+  <data name="SourceHome_Gemini" xml:space="preserve"><value>Gemini 剩余额度</value></data>
+  <data name="SourceHome_ThirdParty" xml:space="preserve"><value>第三方模型共享额度</value></data>
+  <data name="SourceHome_Disabled" xml:space="preserve"><value>已停用</value></data>
+  <data name="SourceHome_Missing" xml:space="preserve"><value>未提供</value></data>
+  <data name="SourceHome_Empty" xml:space="preserve"><value>Antigravity 未提供此账号的额度。</value></data>
+  <data name="SourceHome_OverviewOff" xml:space="preserve"><value>在插件设置中开启「概览」即可查看 Antigravity 额度。</value></data>
+  <data name="SourceHome_SelectAnother" xml:space="preserve"><value>常显额度暂不可用。可固定其他额度或检查设置。</value></data>
+  <data name="SourceHome_Refresh" xml:space="preserve"><value>正在刷新 Antigravity 额度…</value></data>
+  <data name="SourceHome_Remaining" xml:space="preserve"><value>{0} · 剩余 {1}</value></data>
+  <data name="Sources_Brand" xml:space="preserve"><value>星汐</value></data>
+  <data name="Sources_ManagePlugins" xml:space="preserve"><value>管理插件</value></data>
+  <data name="Sources_Shared" xml:space="preserve"><value>反重力 · 共享</value></data>
+  <data name="Sources_FiveHours" xml:space="preserve"><value>5 小时</value></data>
+  <data name="Sources_Weekly" xml:space="preserve"><value>每周</value></data>
+  <data name="Sources_Minimum" xml:space="preserve"><value>最低剩余</value></data>
+  <data name="Sources_ShowingWeekly" xml:space="preserve"><value>（暂显每周）</value></data>
+  <data name="Sources_ShowingFiveHours" xml:space="preserve"><value>（暂显 5 小时）</value></data>
+  <data name="Sources_Unavailable" xml:space="preserve"><value>（暂无）</value></data>
+  <data name="Sources_OffCodex" xml:space="preserve"><value>停用 Codex？将停止额度查询、会话监测、Bridge 和 Token 统计。所有账号的自动用卡授权将撤销，重新启用后需再次授权。保留已安装的钩子、未读提醒和未决用卡记录。</value></data>
+  <data name="Sources_OffAgy" xml:space="preserve"><value>停用 Antigravity 并停止查询其额度？</value></data>
+  <data name="Sources_NextPin" xml:space="preserve"><value>任务栏将改为常显 {0}。</value></data>
+  <data name="Sources_NoPin" xml:space="preserve"><value>将保留星汐入口、设置和软件更新。</value></data>
+  <data name="Sources_PinError" xml:space="preserve"><value>保存常显设置失败，请检查数据来源设置后重试。</value></data>
+  <data name="Sources_SelectExe" xml:space="preserve"><value>选择官方 Antigravity CLI</value></data>
+  <data name="Sources_ChooseFilter" xml:space="preserve"><value>Antigravity CLI (agy.exe)|agy.exe|应用程序 (*.exe)|*.exe</value></data>
+  <data name="Sources_NoData" xml:space="preserve"><value>暂不可用</value></data>
+  <data name="Sources_ShortWeekly" xml:space="preserve"><value>周</value></data>
+  <data name="Activity_AllSessions" xml:space="preserve"><value>查看全部会话</value></data>
 </root>

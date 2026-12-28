@@ -82,22 +82,35 @@ public sealed class UsagePresenterTests : IDisposable
     }
 
     [Fact]
-    public async Task AnExplicitChoiceDuringFallbackSurvivesRecoveryAndRestart()
+    public async Task AnExplicitWindowDuringFallbackSurvivesRecoveryWithoutOverwritingTheLegacyFile()
     {
         var provider = new Provider { WeeklyOnly = true };
-        await using (var presenter = Create(provider))
-        {
-            await presenter.StartAsync();
-            Dispatch();
-            Assert.False(File.Exists(Path.Combine(_root.FullName, "limit.txt")));
-            presenter.SetDisplayedLimit(DisplayedLimitPreference.MostConstrained);
-        }
-
-        await using var next = Create(new Provider());
-        await next.StartAsync();
+        await using var presenter = Create(provider);
+        await presenter.StartAsync();
         Dispatch();
-        Assert.Equal(DisplayedLimitPreference.MostConstrained, next.DisplayedLimit);
-        Assert.Equal(35d, next.Current.HeadlineRemainingPercent);
+        presenter.SetDisplayedLimit(DisplayedLimitPreference.MostConstrained);
+        provider.WeeklyOnly = false;
+        await presenter.RefreshAsync();
+        Dispatch();
+        Assert.Equal(DisplayedLimitPreference.MostConstrained, presenter.DisplayedLimit);
+        Assert.Equal(35d, presenter.Current.HeadlineRemainingPercent);
+        Assert.False(File.Exists(Path.Combine(_root.FullName, "limit.txt")));
+    }
+
+    [Fact]
+    public async Task LanguageSwitchDoesNotStartAReadWhileWaitingForTheFirstResult()
+    {
+        var provider = new Provider();
+        await using var presenter = Create(provider);
+        presenter.UpdateLanguage();
+        Assert.Equal(0, provider.ReadCount);
+        await presenter.StartAsync();
+        _posts.Dequeue()();
+        presenter.UpdateLanguage();
+        Assert.True(presenter.IsSyncing);
+        Dispatch();
+        Assert.True(presenter.IsLive);
+        Assert.Equal(1, provider.ReadCount);
     }
 
     [Theory]

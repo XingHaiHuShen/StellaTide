@@ -513,23 +513,32 @@ internal sealed class AutoResetService : IAsyncDisposable
         }
     }
 
-    // The host calls this only when all workers have stopped on a clean exit.
-    internal bool SaveForCleanExit()
+    internal bool SaveForCleanExit() => SaveAfterStop(restoreGrants: true);
+
+    // The host clears saved grants separately, including accounts never seen here.
+    internal bool SaveAfterSourceDisabled() => SaveAfterStop(restoreGrants: false);
+
+    private bool SaveAfterStop(bool restoreGrants)
     {
-        if (_disposeTask?.IsCompletedSuccessfully != true) return false;
-        if (!_windowsRestored) RestoreWindows();
-        if (!_windowsRestored) return false;
-        // A manual receipt can matter after the next launch even when
-        // automatic use was off. Flush all guards before restoring grants.
-        var flushed = _reset.TrySaveResetGuards();
-        var saved = flushed;
-        foreach (var account in _activeOptIns)
+        lock (_gate)
         {
-            // Do not rearm an account while the next process could miss a live guard.
-            saved &= (flushed || _reset.TrySaveResetGuards(account)) &&
-                _preferences?.TrySetEnabled(account, true) != false;
+            if (_disposeTask?.IsCompletedSuccessfully != true) return false;
+            // Even a failed guard flush or a second shutdown must not rearm a disabled source.
+            if (!restoreGrants) _activeOptIns.Clear();
+            if (!_windowsRestored) RestoreWindows();
+            if (!_windowsRestored) return false;
+            // A manual receipt can matter after the next launch even when
+            // automatic use was off. Flush all guards before restoring grants.
+            var flushed = _reset.TrySaveResetGuards();
+            var saved = flushed;
+            foreach (var account in _activeOptIns)
+            {
+                // Do not rearm an account while the next process could miss a live guard.
+                saved &= (flushed || _reset.TrySaveResetGuards(account)) &&
+                    _preferences?.TrySetEnabled(account, true) != false;
+            }
+            return saved;
         }
-        return saved;
     }
 
     private readonly record struct Batch(string Account, DateTimeOffset ExpiresAt);

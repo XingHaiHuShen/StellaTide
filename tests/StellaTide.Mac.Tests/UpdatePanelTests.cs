@@ -13,12 +13,11 @@ public sealed class UpdatePanelTests
         ChineseNotes = "• 第一项改进\n• 第二项改进"
     };
 
-    private static PanelLayout Build(UpdateState state, bool settings = true, bool startup = true,
-        SessionPage? sessions = null)
+    private static PanelLayout Build(UpdateState state, bool settings = true, bool startup = true)
     {
         var panel = new QuotaPanel("50%", "", "Pro", "Updated", "", [], MenuMode.Weekly,
             [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
-        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup, sessions: _ => sessions);
+        return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup);
     }
 
     [Theory]
@@ -199,14 +198,15 @@ public sealed class UpdatePanelTests
         foreach (var stage in new[] { UpdateStage.Installing, UpdateStage.Installed })
         {
             var state = new UpdateState(stage, Offer);
-            foreach (var layout in new[] { Build(state), Build(state, settings: false),
-                         Build(state, settings: false, sessions: new(7, 0, 2, [])),
-                         Build(state, settings: false, sessions: new(7, 1, 2, [])) })
+            foreach (var layout in new[] { Build(state), Build(state, settings: false) })
             {
                 Assert.Equal(Command.Settings, Assert.Single(layout.Parts.OfType<Control>(), c => c.Enabled).Action);
                 Assert.DoesNotContain(layout.Parts.OfType<Control>(), c => c.Action == Command.ShowInFinder);
             }
             Assert.False(Button(Build(state), Command.RestartUpdate).Enabled);
+            foreach (var index in new[] { 0, 1 })
+                Assert.All(PanelLayout.Sessions(_ => new(7, index, 2, []), 600, state.HandingOff)
+                    .Parts.OfType<Control>(), c => Assert.False(c.Enabled));
         }
     }
 

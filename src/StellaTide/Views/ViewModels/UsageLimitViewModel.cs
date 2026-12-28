@@ -17,6 +17,12 @@ public sealed class UsageLimitViewModel
         DateTimeOffset? now = null)
     {
         Label = label;
+        PinWindow = window.WindowDurationMinutes switch
+        {
+            300 => DisplayedLimitPreference.FiveHour,
+            >= 10_000 => DisplayedLimitPreference.Weekly,
+            _ => null
+        };
         UsedPercent = window.UsedPercent;
         IsNormal = window.RemainingPercent > 25;
         UsedText = Strings.Format("Usage_UsedPercent", Math.Round(window.UsedPercent));
@@ -27,9 +33,7 @@ public sealed class UsageLimitViewModel
         ResetsAt = window.ResetsAt;
         var currentTime = now ?? DateTimeOffset.Now;
         ResetText = FormatResetText(currentTime, preciseCountdown: false);
-        ProgressBrush = new SolidColorBrush(
-            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(
-                UsageTextFormatter.ColorForRemaining(window.RemainingPercent)));
+        ProgressBrush = CreateProgressBrush(window.RemainingPercent);
 
         if (includeWeeklyReference && WeeklyUsage.From(window, currentTime) is { } weekly)
         {
@@ -49,6 +53,8 @@ public sealed class UsageLimitViewModel
     }
 
     public string Label { get; }
+
+    internal DisplayedLimitPreference? PinWindow { get; }
 
     public double UsedPercent { get; }
 
@@ -77,6 +83,10 @@ public sealed class UsageLimitViewModel
     public System.Windows.GridLength GapTrailing { get; }
 
     public System.Windows.Media.Brush ProgressBrush { get; }
+
+    internal static SolidColorBrush CreateProgressBrush(double remainingPercent) =>
+        new((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(
+            UsageTextFormatter.ColorForRemaining(remainingPercent)));
 
     internal string FormatResetText(DateTimeOffset now, bool preciseCountdown) =>
         ResetsAt is { } reset

@@ -56,6 +56,7 @@ internal sealed record Reading(UsageSnapshot? Snapshot = null, CheckReport? Repo
 
 internal sealed record QuotaRow(string Name, double Remaining, string Reset, WeeklyUsage? Weekly)
 {
+    internal MenuMode? Mode { get; init; }
     internal string Percent => FormatPercent(Remaining);
 
     internal double? Pace => Weekly?.ReferenceRemainingPercent;
@@ -80,7 +81,15 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, Wee
         string reset = window.ResetsAt is { } whenReset
             ? UsageTextFormatter.FormatReset(whenReset.ToLocalTime(), now, timeFormat, preciseCountdown: true)
             : Strings.Get("Usage_ResetUnavailable");
-        return new(NameFor(window), window.RemainingPercent, reset, WeeklyUsage.From(window, now));
+        return new(NameFor(window), window.RemainingPercent, reset, WeeklyUsage.From(window, now))
+        {
+            Mode = window.WindowDurationMinutes switch
+            {
+                300 => MenuMode.FiveHours,
+                >= 10_000 => MenuMode.Weekly,
+                _ => null
+            }
+        };
     }
 }
 
@@ -89,6 +98,13 @@ internal sealed record QuotaPanel(
     string Title, string Tooltip, string Plan, string Sync, string Warning,
     QuotaRow[]? Rows, MenuMode Selected, MenuMode[] Options, TimeFormatPreference TimeFormat = TimeFormatPreference.Automatic)
 {
+    internal static DisplayedLimitPreference Window(MenuMode mode) => mode switch
+    {
+        MenuMode.Weekly => DisplayedLimitPreference.Weekly,
+        MenuMode.Lowest => DisplayedLimitPreference.MostConstrained,
+        _ => DisplayedLimitPreference.FiveHour
+    };
+
     internal static QuotaPanel From(Reading reading, MenuMode mode, QuotaRow[]? overview = null,
         TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
@@ -102,13 +118,7 @@ internal sealed record QuotaPanel(
         options.Add(MenuMode.Icon);
 
         var selected = options.Contains(mode) ? mode : options[0];
-        var preference = selected switch
-        {
-            MenuMode.Weekly => DisplayedLimitPreference.Weekly,
-            MenuMode.Lowest => DisplayedLimitPreference.MostConstrained,
-            _ => DisplayedLimitPreference.FiveHour
-        };
-        var displayed = snapshot is null ? null : DisplayedUsageSelector.Select(snapshot, preference);
+        var displayed = snapshot is null ? null : DisplayedUsageSelector.Select(snapshot, Window(selected));
         string value = displayed is null ? "--%" : QuotaRow.FormatPercent(displayed.RemainingPercent);
         string warning = reading.Error is { } error ? Problem(error) : string.Empty;
         string sync = reading.Refreshing ? Text("正在刷新…", "Refreshing…")
@@ -129,7 +139,7 @@ internal sealed record QuotaPanel(
         _ => string.Empty
     };
 
-    private static string Problem(CheckResult result) => result switch
+    internal static string Problem(CheckResult result) => result switch
     {
         CheckResult.Missing => Text("未找到 Codex。请在设置中选择 CLI。", "Codex not found. Choose the CLI in Settings."),
         CheckResult.InvalidOverride or CheckResult.LaunchFailed or CheckResult.Disconnected =>

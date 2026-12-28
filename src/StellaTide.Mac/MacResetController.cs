@@ -104,6 +104,8 @@ internal sealed class MacResetController : IAsyncDisposable
 
     internal void Recheck() => _automatic.Recheck();
 
+    internal bool TryDisableSource(Func<bool> save) => _reset.TryDisableSource(save);
+
     internal MacResetState State(UsageSnapshot? shown, bool fresh)
     {
         var account = _monitor.AccountKey;
@@ -200,10 +202,21 @@ internal sealed class MacResetController : IAsyncDisposable
 
     // Only the host that witnessed a complete shutdown may save opt-ins. A
     // timeout or forced exit leaves the grants disarmed and the request intact.
-    internal bool Release(bool clean)
+    internal bool Release(bool clean, bool revoke = false)
     {
         if (_shutdown?.IsCompletedSuccessfully != true || Interlocked.Exchange(ref _released, 1) != 0) return false;
-        try { return !clean || _automatic.SaveForCleanExit(); }
+        try
+        {
+            if (revoke)
+            {
+                // Flush guards for already-sent requests even when opt-ins are
+                // withdrawn. A failed flush must never skip grant revocation.
+                bool saved = _automatic.SaveAfterSourceDisabled();
+                bool cleared = MacSourceStore.ClearGrants(_files);
+                return saved && cleared;
+            }
+            return !clean || _automatic.SaveForCleanExit();
+        }
         finally
         {
             _files.Dispose();

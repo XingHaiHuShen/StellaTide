@@ -219,22 +219,15 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
         return true;
     }
 
-    internal static void NotifyStarted()
+    // Retain the same handoff for migration and readiness. Do not pass the
+    // helper's environment variable on to any client started by this host.
+    internal static EventWaitHandle? TakeStartupSignal()
     {
         var id = Environment.GetEnvironmentVariable(StartupVariable);
-        if (id is null)
-        {
-            return;
-        }
+        if (id is null) return null;
         Environment.SetEnvironmentVariable(StartupVariable, null);
-        if (IsPortableBuild() && Guid.TryParseExact(id, "N", out _) &&
-            EventWaitHandle.TryOpenExisting(StartupEventPrefix + id, out var started))
-        {
-            using (started)
-            {
-                started.Set();
-            }
-        }
+        return IsPortableBuild() && Guid.TryParseExact(id, "N", out _) &&
+            EventWaitHandle.TryOpenExisting(StartupEventPrefix + id, out var started) ? started : null;
     }
 
     internal static bool ConsumeRollbackNotice()

@@ -38,13 +38,31 @@
         </DataTemplate>
     </UserControl.Resources>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <StackPanel x:Name="Dots" Orientation="Horizontal" />
-        <TextBlock x:Name="OverflowCount" VerticalAlignment="Center" Margin="3,0,0,0"
-                   FontFamily="{StaticResource UiFont}" FontSize="12" FontWeight="Medium"
-                   Background="Transparent" MouseEnter="OnDetailEnter" MouseLeave="OnDetailLeave"
-                   PreviewMouseWheel="OnOverflowWheel"
-                   Foreground="{DynamicResource TextSecondary}" Typography.NumeralAlignment="Tabular"
-                   Visibility="Collapsed" />
+        <Button x:Name="AllSessions" Background="Transparent" Cursor="Hand" MinWidth="24"
+                Click="ToggleSessionList" PreviewKeyDown="OnListKeyDown"
+                PreviewMouseWheel="OnListWheel" LostKeyboardFocus="OnListFocusLost">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Surface" CornerRadius="5" Padding="1,4" BorderThickness="1"
+                            Background="{TemplateBinding Background}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentDataBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+            <StackPanel Orientation="Horizontal">
+                <StackPanel x:Name="Dots" Orientation="Horizontal" />
+                <TextBlock x:Name="OverflowCount" VerticalAlignment="Center" Margin="3,0,0,0"
+                           FontFamily="{StaticResource UiFont}" FontSize="12" FontWeight="Medium"
+                           Background="Transparent" MouseEnter="OnDetailEnter" MouseLeave="OnDetailLeave"
+                           Foreground="{DynamicResource TextSecondary}" Typography.NumeralAlignment="Tabular"
+                           Visibility="Collapsed" />
+            </StackPanel>
+        </Button>
         <Popup x:Name="DetailPopup" Placement="Bottom" AllowsTransparency="True"
                StaysOpen="True" Focusable="False">
             <Grid Background="Transparent" MouseEnter="OnPopupEnter" MouseLeave="OnDetailLeave">

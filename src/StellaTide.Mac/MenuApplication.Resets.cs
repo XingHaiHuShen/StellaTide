@@ -14,12 +14,17 @@ internal sealed partial class MenuApplication
 
     private ResetDialog? _resetDialog;
 
-    private Task<InstallResult> InstallUpdateAsync(UpdateRelease release, string zip, CancellationToken token) =>
-        _resets.DuringUpdateAsync(transfer => MacUpdateInstaller.InstallAsync(release, zip, token, () =>
+    private async Task<InstallResult> InstallUpdateAsync(UpdateRelease release, string zip, CancellationToken token)
+    {
+        await _stoppingCodex.WaitAsync(token).ConfigureAwait(false);
+        if (_codex?.Resets is not { } resets)
+            return await MacUpdateInstaller.InstallAsync(release, zip, token, () => false).ConfigureAwait(false);
+        return await resets.DuringUpdateAsync(transfer => MacUpdateInstaller.InstallAsync(release, zip, token, () =>
         {
             transfer();
-            return _resets.GrantWarningPending;
-        }));
+            return resets.GrantWarningPending;
+        })).ConfigureAwait(false);
+    }
 
     private static void ShowGrantWarning() =>
         Dialogs.Alert(Text("自动用卡授权未保存", "Automatic reset permission not saved"),
@@ -30,7 +35,7 @@ internal sealed partial class MenuApplication
     private void HandleReset(nint sender)
     {
         if (_relaunch is not null || _updates.State.HandingOff || _resetDialog is not null ||
-            _resets.Current is not { } controller || _panel?.ResetControl(sender) is not { } control) return;
+            _codex?.Resets.Current is not { } controller || _panel?.ResetControl(sender) is not { } control) return;
         if (_page == Page.Usage && control.AutoReset is { } observed)
         {
             // NSButton optimistically toggles itself before invoking the target.
@@ -48,7 +53,7 @@ internal sealed partial class MenuApplication
             }
         }
         else if (_page == Page.Credits && control.ResetChoice is { } choice &&
-            _reading is { Refreshing: false, Failed: false } reading && ReferenceEquals(reading.Snapshot, choice.Source))
+            CurrentReading is { Refreshing: false, Failed: false } reading && ReferenceEquals(reading.Snapshot, choice.Source))
         {
             _ = RequestManualAsync(controller, choice);
         }
@@ -66,7 +71,7 @@ internal sealed partial class MenuApplication
             return answer.Task.WaitAsync(token);
         }).ConfigureAwait(false);
         if (status == RateLimitResetUseStatus.AccountUnverified &&
-            !ReferenceEquals(choice.Generation, _monitor.AccountGeneration) && !_stopping)
+            !ReferenceEquals(choice.Generation, _codex?.Monitor.AccountGeneration) && !_stopping)
             OnMainThread(_target, "resetInvalidated:");
     }
 
@@ -86,7 +91,7 @@ internal sealed partial class MenuApplication
         if (_resetDialog is not { } dialog) return;
         try
         {
-            if (_relaunch is not null || _updates.State.HandingOff || _resets.Current is not { } controller) return;
+            if (_relaunch is not null || _updates.State.HandingOff || _codex?.Resets.Current is not { } controller) return;
             Send(_application, "activate");
             bool accepted = Dialogs.ConfirmReset(dialog.Prompt) && !_stopping;
             if (dialog.Automatic is { } observed)

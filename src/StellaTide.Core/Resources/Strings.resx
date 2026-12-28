@@ -121,7 +121,7 @@
   <data name="Settings_AboutName" xml:space="preserve"><value>StellaTide</value></data>
   <data name="Settings_AboutLicense" xml:space="preserve"><value>MIT License</value></data>
   <data name="Settings_AboutOrigin" xml:space="preserve"><value>Based on Codex Usage Widget by Ognjen Marinković</value></data>
-  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>StellaTide processes data locally and does not upload conversations, usage records, or diagnostic logs. The Codex CLI checks account usage online. StellaTide contacts GitHub for update checks and downloads.</value></data>
+  <data name="Settings_AboutPrivacy" xml:space="preserve"><value>StellaTide processes data locally and does not upload conversations, usage records, or diagnostic logs. For enabled sources, the Codex CLI or agy checks quota online. StellaTide contacts GitHub for updates and downloads.</value></data>
   <data name="Error_ResetPending" xml:space="preserve"><value>Check the previous reset before retrying. Its outcome is still unknown.</value></data>
   <data name="AutoReset_Title" xml:space="preserve"><value>Auto-use expiring resets</value></data>
   <data name="AutoReset_Description" xml:space="preserve"><value>Use a reset 1 minute before it expires, for this account only.</value></data>
@@ -445,4 +445,67 @@
   <data name="Diagnostics_QuotaHelp" xml:space="preserve"><value>Check quota availability for the current account in Codex.</value></data>
   <data name="Diagnostics_TrustHelp" xml:space="preserve"><value>Review StellaTide’s hooks in Codex. Trust them only if the commands match your installation.</value></data>
   <data name="Diagnostics_HooksHelp" xml:space="preserve"><value>Review session monitoring in Settings → Run → Integration.</value></data>
+  <data name="Antigravity_Count" xml:space="preserve"><value>{0} left</value></data>
+  <data name="Antigravity_NotFound" xml:space="preserve"><value>Official agy tool not found. Choose the file or install it and try again.</value></data>
+  <data name="Antigravity_Untrusted" xml:space="preserve"><value>Couldn’t verify this tool. Select the official agy 1.6.4 binary.</value></data>
+  <data name="Antigravity_SignedOut" xml:space="preserve"><value>Sign in to the Antigravity CLI, then check again.</value></data>
+  <data name="Antigravity_Unavailable" xml:space="preserve"><value>No quota available for this sign-in method.</value></data>
+  <data name="Antigravity_Timeout" xml:space="preserve"><value>Quota check timed out. Check your connection and try again.</value></data>
+  <data name="Antigravity_RateLimited" xml:space="preserve"><value>Too many requests. Try again later.</value></data>
+  <data name="Antigravity_Unsupported" xml:space="preserve"><value>Unexpected quota format. Check your agy version.</value></data>
+  <data name="Antigravity_Failed" xml:space="preserve"><value>Couldn’t check Antigravity quota. Check your connection and try again.</value></data>
+  <data name="Sources_Title" xml:space="preserve"><value>DATA SOURCES</value></data>
+  <data name="Sources_CodexDescription" xml:space="preserve"><value>Quota, sessions and Token Activity</value></data>
+  <data name="Sources_AgyDescription" xml:space="preserve"><value>Read-only quota via the official agy 1.6.4 CLI</value></data>
+  <data name="Sources_PinnedSource" xml:space="preserve"><value>Pinned source</value></data>
+  <data name="Sources_Pinned" xml:space="preserve"><value>Pinned</value></data>
+  <data name="Sources_ModelGroup" xml:space="preserve"><value>Model group</value></data>
+  <data name="Sources_ThirdParty" xml:space="preserve"><value>Third-party models</value></data>
+  <data name="Sources_Period" xml:space="preserve"><value>Quota window</value></data>
+  <data name="Sources_Lowest" xml:space="preserve"><value>Lowest remaining %</value></data>
+  <data name="Sources_ChooseAgy" xml:space="preserve"><value>Choose agy…</value></data>
+  <data name="Sources_AutoAgy" xml:space="preserve"><value>Use default</value></data>
+  <data name="Sources_CustomAgy" xml:space="preserve"><value>Manual selection · agy.exe</value></data>
+  <data name="Sources_AgyHelp" xml:space="preserve"><value>Google’s Antigravity CLI includes agy.exe.</value></data>
+  <data name="Sources_Checking" xml:space="preserve"><value>Checking Antigravity…</value></data>
+  <data name="Sources_MissingSelection" xml:space="preserve"><value>No reading for this choice. Check the model group and quota window.</value></data>
+  <data name="Sources_Fallback" xml:space="preserve"><value>Showing {0} for now. Your saved choice stays the same.</value></data>
+  <data name="Sources_Empty" xml:space="preserve"><value>All sources are off. Settings and updates are still available.</value></data>
+  <data name="Sources_SettingsError" xml:space="preserve"><value>Check your choices. StellaTide couldn’t read or save your data source settings.</value></data>
+  <data name="Sources_SetupTitle" xml:space="preserve"><value>Choose data sources</value></data>
+  <data name="Sources_SetupHint" xml:space="preserve"><value>Choose either or both. Select Done to connect.</value></data>
+  <data name="Sources_FinishSetup" xml:space="preserve"><value>Return to the main panel and select Done or Set up later before changing sources here.</value></data>
+  <data name="Sources_SetupError" xml:space="preserve"><value>Couldn’t save your choices. Try again.</value></data>
+  <data name="Sources_Later" xml:space="preserve"><value>Set up later</value></data>
+  <data name="Sources_Done" xml:space="preserve"><value>Done</value></data>
+  <data name="SourceHome_Pin" xml:space="preserve"><value>Pin to taskbar</value></data>
+  <data name="SourceHome_Pinned" xml:space="preserve"><value>Pinned to taskbar</value></data>
+  <data name="SourceHome_Gemini" xml:space="preserve"><value>Gemini quota remaining</value></data>
+  <data name="SourceHome_ThirdParty" xml:space="preserve"><value>Shared quota for third-party models</value></data>
+  <data name="SourceHome_Disabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="SourceHome_Missing" xml:space="preserve"><value>Not provided</value></data>
+  <data name="SourceHome_Empty" xml:space="preserve"><value>Antigravity returned no quota for this account.</value></data>
+  <data name="SourceHome_OverviewOff" xml:space="preserve"><value>Turn on Overview in Plugins to see Antigravity quota here.</value></data>
+  <data name="SourceHome_SelectAnother" xml:space="preserve"><value>The pinned quota is unavailable. Pin another limit or check your settings.</value></data>
+  <data name="SourceHome_Refresh" xml:space="preserve"><value>Refreshing Antigravity quota…</value></data>
+  <data name="SourceHome_Remaining" xml:space="preserve"><value>{0} · {1} remaining</value></data>
+  <data name="Sources_Brand" xml:space="preserve"><value>StellaTide</value></data>
+  <data name="Sources_ManagePlugins" xml:space="preserve"><value>Plugins</value></data>
+  <data name="Sources_Shared" xml:space="preserve"><value>AG · Shared</value></data>
+  <data name="Sources_FiveHours" xml:space="preserve"><value>5h</value></data>
+  <data name="Sources_Weekly" xml:space="preserve"><value>Weekly</value></data>
+  <data name="Sources_Minimum" xml:space="preserve"><value>Lowest</value></data>
+  <data name="Sources_ShowingWeekly" xml:space="preserve"><value> (now weekly)</value></data>
+  <data name="Sources_ShowingFiveHours" xml:space="preserve"><value> (now 5h)</value></data>
+  <data name="Sources_Unavailable" xml:space="preserve"><value> (unavailable)</value></data>
+  <data name="Sources_OffCodex" xml:space="preserve"><value>Turn off Codex? Quota checks, session monitoring, Bridge and Token Activity will stop. Automatic resets will need your approval again for each account. Installed hooks, unread reminders and pending requests will be kept.</value></data>
+  <data name="Sources_OffAgy" xml:space="preserve"><value>Turn off Antigravity and stop checking its quota?</value></data>
+  <data name="Sources_NextPin" xml:space="preserve"><value>The taskbar will show {0}.</value></data>
+  <data name="Sources_NoPin" xml:space="preserve"><value>Only the StellaTide entry, settings and updates will remain.</value></data>
+  <data name="Sources_PinError" xml:space="preserve"><value>Couldn’t save this selection. Check the data source settings and try again.</value></data>
+  <data name="Sources_SelectExe" xml:space="preserve"><value>Choose the official Antigravity CLI</value></data>
+  <data name="Sources_ChooseFilter" xml:space="preserve"><value>Antigravity CLI (agy.exe)|agy.exe|Applications (*.exe)|*.exe</value></data>
+  <data name="Sources_NoData" xml:space="preserve"><value>No reading</value></data>
+  <data name="Sources_ShortWeekly" xml:space="preserve"><value>wk</value></data>
+  <data name="Activity_AllSessions" xml:space="preserve"><value>Show all sessions</value></data>
 </root>

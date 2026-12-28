@@ -1,6 +1,7 @@
 <UserControl x:Class="StellaTide.Views.Controls.UsageLimitRow"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:StellaTide.Views.Controls"
              MinHeight="56">
     <UserControl.Resources>
         <Style x:Key="LimitFooterText" TargetType="TextBlock" BasedOn="{StaticResource SupportingText}">
@@ -22,13 +23,22 @@
             </Style.Triggers>
         </Style>
     </UserControl.Resources>
-    <Grid Margin="0,2,0,4">
+    <Grid Margin="0,2,0,4" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid>
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Visibility, ElementName=WindowPin}" Value="Visible">
+                            <Setter Property="Margin" Value="0,0,26,0" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -45,6 +55,11 @@
                        Typography.NumeralAlignment="Tabular"
                        Margin="8,0,0,0" />
         </Grid>
+        <controls:UsagePinButton x:Name="WindowPin"
+                                 Margin="0,-3,0,-3" Height="21" Width="23"
+                                 HorizontalAlignment="Right"
+                                 Visibility="Collapsed"
+                                 Click="Pin_OnClick" />
         <Grid Grid.Row="1" Margin="0,7,0,6">
             <Grid.Style>
                 <Style TargetType="Grid">

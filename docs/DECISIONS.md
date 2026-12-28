@@ -34,7 +34,7 @@ and [Windows packaging](RELEASING.md#windows-widget).
 
 ## D03. Separate data sources from built-in plugins
 
-The shell always needs quota, even with every detail section disabled. Optional
+The shell needs its pinned quota even with every detail section disabled. Optional
 sources should stop when their last consumer leaves. Typed feeds let several
 sections share one worker and let a new reading type stay independent of Codex.
 Keeping subscriptions alive while the panel is hidden avoids repeated startup.
@@ -65,8 +65,8 @@ See [the extension guide](ARCHITECTURE.md#extending-the-app).
 The local app-server already owns account access. Use its supported requests
 and let Codex manage hook trust. When trusted hooks miss events, recover only
 the required task metadata locally. Treat logs as private. Match question IDs
-in memory and request existing titles on hover. Never derive a title from a
-prompt or preview.
+in memory and request existing titles only when the user inspects a dot or
+opens the session list. Never derive a title from a prompt or preview.
 
 Review any expansion of data access separately. GitHub update credentials
 have a different purpose and boundary under [D10](#d10-keep-updates-separate-from-codex).
@@ -115,7 +115,7 @@ and retried transient preflight checks (`4d77e7f`). Bridge 0.3.0 removed both
 the writer and its switch (`b4f41e0`) after [Claudian added native read synchronization](https://github.com/YishenTu/claudian/pull/2417).
 Two writers could race a new reply or a manual unread mark.
 
-Bridge still supplies local outcome receipts, waits and hover titles. A failed
+Bridge still supplies local outcome receipts, waits and titles on demand. A failed
 turn can clear locally while remaining unread in Codex. A delayed sidebar
 refresh alone is insufficient reason to add another writer. Recheck the
 [adapter](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js) when Claudian changes
@@ -390,3 +390,33 @@ Windows keeps its current-user startup entry. On Mac, use the system's
 main app login service. Reading its status after a change or a return from
 System Settings respects approval and revocation. A local on/off flag
 could misreport either and trigger unwanted registration on restart.
+
+## D18. Enable quota sources separately from display modules
+
+An enabled client has its own permissions, credentials managed by its CLI
+and background lifetime. A detail tab is temporary. Treating a tab switch
+as a client change would interrupt Codex reminders and automatic resets.
+A default-on plugin bit would silently opt existing users into a new CLI.
+Use [explicit source choices](ARCHITECTURE.md#data-sources) on both hosts,
+and save the pinned client and window in one operation. Read each platform's
+old Codex window until the user makes a new choice.
+
+Disabling Codex requires confirmation. Stop new redemptions before saving
+the change and revoke all automatic grants, including inactive accounts.
+Retain the existing request journal so uncertainty about a previous write
+survives an off/on cycle. No other source can supply an account, offer a
+credit or resume the schedule.
+
+Use Google's local [usage command](https://antigravity.google/docs/cli/commands/usage/)
+only for Antigravity quota. A shared allowance is one model group. Splitting
+it into provider-specific percentages would double count the same pool.
+An open conversation does not establish a running turn, and a conversation
+total cannot establish daily token counts. These capabilities require
+independent evidence before they can appear on the shared surfaces.
+
+The Windows 1.6.4 executable lacks product metadata and the Mac signing
+identifier is the generic `cli`. A publisher alone cannot identify this
+tool. Use a reviewed executable digest per platform and verify the Google
+signing requirement on Mac. This costs one sequential read per query and
+requires [reviewing each new build](MAINTENANCE.md#antigravity-quota).
+StellaTide never installs the CLI or searches inside unrelated app bundles.
