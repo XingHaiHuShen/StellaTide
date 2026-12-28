@@ -1,12 +1,14 @@
 using System.IO.Enumeration;
+using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Mac.Infrastructure.AppKit;
 
 namespace StellaTide.Mac.Infrastructure;
 
-// Owned by one Token Activity worker. No file handles or disk cache survive a scan.
-internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZoneInfo? timeZone = null)
+// Owned by one local usage worker. No file handles or disk cache survive a scan.
+internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZoneInfo? timeZone = null,
+    Func<string, FileStream>? openRollout = null)
 {
     private readonly Dictionary<string, Indexed> _indexes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Rollout> _files = new(StringComparer.OrdinalIgnoreCase);
@@ -19,8 +21,12 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
     private TimeZoneInfo? _zone;
     private string? _home;
     private byte[]? _buffer;
+    private bool _collectAnalysis;
 
-    private sealed record Indexed(Rollout File, LocalTokenIndex Index);
+    private sealed record Indexed(Rollout File, LocalTokenIndex Index, LocalTokenIndex? Previous = null)
+    {
+        public LocalTokenIndex Activity => Previous ?? Index;
+    }
     private readonly record struct Stamp(int Device, ulong Inode, long Seconds, long Nanoseconds)
     {
         internal static Stamp From(DarwinFile.StatData file) =>
@@ -36,10 +42,15 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
             Stamp.Inode == prior.Stamp.Inode && Written >= prior.Written && Length > prior.Length;
     }
 
-    internal IReadOnlyList<DailyTokenUsage> ReadRecent(DateOnly firstDay, DateOnly lastDay, CancellationToken token)
+    internal IReadOnlyList<DailyTokenUsage> ReadRecent(DateOnly firstDay, DateOnly lastDay, CancellationToken token) =>
+        ReadUsage(firstDay, lastDay, includeActivity: true, includeAnalysis: false, token).Daily;
+
+    internal LocalTokenReading ReadUsage(
+        DateOnly firstDay, DateOnly lastDay, bool includeActivity, bool includeAnalysis, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (firstDay > lastDay) return [];
+        if (!includeAnalysis) ClearAnalysis();
+        if (firstDay > lastDay || !includeActivity && !includeAnalysis) return new(QuotaSource.Codex, [], null);
 
         var zone = timeZone ?? TimeZoneInfo.Local;
         var home = codexHome ?? MacActivityPaths.Current().CodexHome;
@@ -47,10 +58,11 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
         _window.Begin(home, firstDay, lastDay);
         if (firstDay > _firstDay)
         {
-            foreach (var (file, index) in _indexes.Values)
+            foreach (var entry in _indexes.Values)
             {
+                var file = entry.File;
                 if (file.Written < _window.CutoffUtc)
-                    _window.Remember(file.Path, file.Created, file.Length, index);
+                    _window.Remember(file.Path, file.Created, file.Length, entry.Index);
             }
         }
         FindRollouts(home, token);
@@ -60,13 +72,33 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
             token.ThrowIfCancellationRequested();
             // Do not show an obsolete copy while a fresh scan waits for its byte budget.
             if (!_files.TryGetValue(name, out var file) || !file.CanResume(entry.File)) _indexes.Remove(name);
-            else if (firstDay > _firstDay) entry.Index.Prune(firstDay);
+            else
+            {
+                if (firstDay > _firstDay)
+                {
+                    entry.Index.Prune(firstDay);
+                    entry.Previous?.Prune(firstDay);
+                }
+                if (file != entry.File && entry.Previous is not null) _indexes[name] = entry with { Previous = null };
+            }
         }
+        if (includeAnalysis && !_collectAnalysis)
+        {
+            // The chart may use verified counts until the same file's details have caught up.
+            foreach (var (name, entry) in _indexes)
+            {
+                var file = _files[name];
+                var previous = file == entry.File && file.Length == entry.Index.Position ? entry.Index : null;
+                _indexes[name] = new(file, new LocalTokenIndex(collectAnalysis: true), previous);
+            }
+        }
+        _collectAnalysis = includeAnalysis;
         _firstDay = firstDay;
         _zone = zone;
         _home = home;
 
         int remaining = LocalTokenIndex.ScanByteLimit;
+        var scanning = false;
         byte[]? buffer = null;
         try
         {
@@ -75,9 +107,14 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
             foreach (var (name, file) in pending.OrderByDescending(item => item.Value.Written))
             {
                 token.ThrowIfCancellationRequested();
-                if (remaining == 0) break;
+                if (remaining == 0)
+                {
+                    scanning = true;
+                    break;
+                }
                 buffer = _buffer ??= new byte[LocalTokenIndex.ReadBufferSize];
                 remaining -= ReadRollout(name, file, zone, buffer, remaining, token);
+                scanning |= !_indexes.TryGetValue(name, out var entry) || entry.Index.Position != entry.File.Length;
             }
         }
         finally
@@ -86,7 +123,24 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
             _files.Clear();
         }
         token.ThrowIfCancellationRequested();
-        return LocalTokenIndex.Summarize(_indexes.Values.Select(entry => entry.Index), firstDay, lastDay);
+        var daily = includeActivity
+            ? LocalTokenIndex.Summarize(_indexes.Values.Select(entry => entry.Activity), firstDay, lastDay)
+            : [];
+        if (!includeAnalysis) return new(QuotaSource.Codex, daily, null);
+        var indexes = _indexes.Values.Select(entry => entry.Index);
+        return new(QuotaSource.Codex, daily, LocalTokenIndex.AnalysisSnapshot(indexes, firstDay, lastDay, scanning));
+    }
+
+    // Called by the owning worker, or after it has stopped.
+    internal void ClearAnalysis()
+    {
+        if (!_collectAnalysis) return;
+        foreach (var (name, entry) in _indexes)
+        {
+            if (entry.Previous is { } previous) _indexes[name] = new(entry.File, previous);
+            else entry.Index.ClearAnalysis();
+        }
+        _collectAnalysis = false;
     }
 
     private int ReadRollout(string name, Rollout file, TimeZoneInfo zone, byte[] buffer, int remaining,
@@ -97,7 +151,7 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
         long start = 0;
         try
         {
-            using var stream = MacActivityFiles.OpenRollout(file.Path);
+            using var stream = (openRollout ?? MacActivityFiles.OpenRollout)(file.Path);
             if (OperatingSystem.IsMacOS())
             {
                 // The log can grow between enumeration and open. Defer a different inode.
@@ -110,11 +164,21 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
                     };
             }
             index = prior != null && file.CanResume(prior.File) && prior.Index.MatchesPrefix(stream)
-                ? prior.Index : new LocalTokenIndex();
+                ? prior.Index : new LocalTokenIndex(collectAnalysis: _collectAnalysis);
             start = index.Position;
             var consumed = index.Read(stream, _firstDay, zone, buffer, remaining, token);
-            _indexes[name] = new(file, index);
+            var previous = index.Position < file.Length && prior is not null &&
+                prior.Index == index && prior.File == file ? prior.Previous : null;
+            _indexes[name] = new(file, index, previous);
             return consumed;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // An interrupted detail scan has no resumable fingerprint. Keep the
+            // already verified chart until the next pass rechecks file identity.
+            if (prior?.Previous is { } chart && file == prior.File && index == prior.Index)
+                _indexes[name] = new(file, new LocalTokenIndex(collectAnalysis: true), chart);
+            throw;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

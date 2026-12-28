@@ -21,17 +21,33 @@ internal static class SourceSettingsChecks
     {
         VerifySetup();
         var standalone = new SettingsView(ThemePreference.System, WidgetDensity.Compact,
-            DisplayedLimitPreference.FiveHour, false, false, null, null, null, [PluginOption.Overview]);
+            DisplayedLimitPreference.FiveHour, false, false, null, null, null, PluginOption.ForSource(QuotaSource.Antigravity));
         VerifySingleSource(standalone);
         standalone.ShowSourcesPage();
         standalone.RefreshSessionMonitoring();
         Assert.True(standalone.PluginsCategory.IsChecked);
         Assert.Null(standalone.ActivityDotsHost.Content);
         Assert.Equal(Visibility.Collapsed, standalone.ActivityDotsSection.Visibility);
+        var switches = standalone.DetailedSectionOptions.Children.OfType<CheckBox>().ToArray();
+        Assert.Equal([PluginOption.Overview.Id, PluginOption.TokenActivity.Id, PluginOption.UsageAnalysis.Id],
+            switches.Select(item => (int)item.Tag));
+        var activity = switches[1];
+        var analysis = switches[2];
+        Assert.Equal(Visibility.Visible, activity.Visibility);
+        Assert.Equal(Visibility.Visible, analysis.Visibility);
+        Assert.True(activity.IsChecked);
+        Assert.False(analysis.IsChecked);
+        ((IToggleProvider)new CheckBoxAutomationPeer(activity)).Toggle();
+        ((IToggleProvider)new CheckBoxAutomationPeer(analysis)).Toggle();
+        Assert.Equal(new TokenModules(false, true), TokenModules.From(standalone.Selection));
+        ((IToggleProvider)new CheckBoxAutomationPeer(activity)).Toggle();
+        Assert.Equal(new TokenModules(true, true), TokenModules.From(standalone.Selection));
         standalone.SourcesChanged += next => standalone.ShowSources(next, new(), false, false);
         ((IToggleProvider)new CheckBoxAutomationPeer(standalone.AgySource)).Toggle();
         Assert.False(standalone.AgySource.IsChecked);
         Assert.Equal(Visibility.Visible, standalone.NoSourcesHint.Visibility);
+        Assert.Equal(Visibility.Collapsed, activity.Visibility);
+        Assert.Equal(Visibility.Collapsed, analysis.Visibility);
 
         var changes = new List<SourcePreferences>();
         var limits = new List<DisplayedLimitPreference>();
@@ -229,12 +245,12 @@ internal static class SourceSettingsChecks
         Assert.Equal(Visibility.Collapsed, view.LayoutRow.Visibility);
         Assert.False(view.AutoResetOption.IsEnabled);
         view.AutoResetOption.IsChecked = true;
-        Click(view.ManageActivityButton);
         Click(view.SessionMonitoringOption);
         Assert.True(view.PluginsCategory.IsChecked);
         Assert.Equal(0, resets);
-        Assert.Equal([PluginOption.Overview.Id], view.DetailedSectionOptions.Children.OfType<CheckBox>()
-            .Where(option => option.Visibility == Visibility.Visible).Select(option => (int)option.Tag));
+        Assert.Equal([PluginOption.Overview.Id, PluginOption.TokenActivity.Id, PluginOption.UsageAnalysis.Id],
+            view.DetailedSectionOptions.Children.OfType<CheckBox>()
+                .Where(option => option.Visibility == Visibility.Visible).Select(option => (int)option.Tag));
         Assert.Equal(AntigravityDisplay.Problem(AntigravityError.NotFound), view.AgyStatus.Text);
         Assert.Equal(Visibility.Visible, view.AgyHelp.Visibility);
         Click(view.ChooseAgy);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Threading.Channels;
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
 using StellaTide.Diagnostics;
@@ -6,6 +7,7 @@ using StellaTide.Domain;
 using StellaTide.Localization;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Tests.PanelLayoutChecks;
 
 namespace StellaTide.Mac.Tests;
@@ -24,6 +26,10 @@ public sealed class TokenPanelTests
     private static TokenActivitySummary Usage(long tokens) =>
         new(tokens, null, null, null, null, [new(Today, tokens)]);
 
+    private static UsageAnalysisSnapshot Analysis(long cached) =>
+        new(QuotaSource.Codex, UsageAnalysisScope.Local, Today,
+            [new(Today, TokenSourceProfile.Codex.Analyze(new(110, 100, cached, 0, 10, 0), null))]);
+
     private static CheckReport Failure(CheckResult error) =>
         CheckReport.For(new(CliSource.Path, null, false, false), Program.VersionNumber) with { Result = error };
 
@@ -34,7 +40,7 @@ public sealed class TokenPanelTests
         var saves = new List<PluginSelection>();
         var reading = new Reading().Success(Snapshot(), null);
         int renders = 0;
-        Source Create(bool account)
+        Source Create(TokenModules modules, bool account)
         {
             var run = new Source(account);
             runs.Add(run);
@@ -97,7 +103,7 @@ public sealed class TokenPanelTests
         var snapshot = Snapshot() with { ReadOnlyDetails = new(null, null, new(3, []), []) };
         var reading = new Reading().Success(snapshot, null);
         plugins.Publish(reading);
-        plugins.StartTokens(allow => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { });
         var source = Assert.Single(runs);
         source.Push(Usage(123));
         plugins.Publish(reading);
@@ -130,7 +136,7 @@ public sealed class TokenPanelTests
         await using var plugins = new MacPanelPlugins(0, _ => Assert.Fail(), _ => Assert.Fail());
         var reading = new Reading().Success(Snapshot(), null);
         plugins.Publish(reading);
-        plugins.StartTokens(allow => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { });
         void Render(Reading update, string expected)
         {
             plugins.Publish(update);
@@ -196,7 +202,7 @@ public sealed class TokenPanelTests
         var runs = new List<Source>();
         int id = PluginOption.TokenActivity.Id;
         await using var plugins = new MacPanelPlugins(id, _ => { }, _ => Assert.Fail());
-        plugins.StartTokens(allow => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { });
         var reading = new Reading().Success(Snapshot(), null);
         plugins.Publish(reading);
         plugins.Publish(reading = reading.Failure(Failure(CheckResult.Network)));
@@ -222,7 +228,7 @@ public sealed class TokenPanelTests
         await using var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail());
         var reading = new Reading().Success(Snapshot(), null);
         plugins.Publish(reading);
-        plugins.StartTokens(_ => ++created == 1 ? old : next,
+        plugins.StartTokens((_, _) => ++created == 1 ? old : next,
             () => { if (release.Task.IsCompleted) restart.TrySetResult(); });
         try
         {
@@ -243,15 +249,295 @@ public sealed class TokenPanelTests
         Assert.Equal("92", plugins.Tokens(Now)!.Value.History.Metrics[0].Value);
     }
 
-    internal sealed class Source(bool account, Task? stop = null) : IDataSource<TokenActivitySummary?>
+    [Theory]
+    [InlineData(0, true, false)]
+    [InlineData(4, false, false)]
+    [InlineData(8, true, true)]
+    [InlineData(12, false, true)]
+    public async Task SavedTokenModulesShareOneWorkerAndOneRefreshAfterHandoff(int mask, bool activity, bool analysis)
     {
-        private Action<TokenActivitySummary?>? _publish;
+        var runs = new List<(TokenModules Modules, Source Worker)>();
+        var reading = new Reading().Success(Snapshot(), null);
+        await using var plugins = new MacPanelPlugins(mask, _ => Assert.Fail(), _ => Assert.Fail());
+        plugins.Publish(reading);
+        Assert.Null(plugins.Tokens(Now));
+        Assert.Null(plugins.Analysis(Now));
+        int renders = 0;
+        plugins.StartTokens((modules, allow) =>
+        {
+            var worker = new Source(allow);
+            runs.Add((modules, worker));
+            return worker;
+        }, () => renders++);
+        plugins.RequestRefreshAfterQuota();
+        plugins.Publish(reading);
+        Assert.Equal(activity, plugins.Tokens(Now).HasValue);
+        Assert.Equal(analysis, plugins.Analysis(Now) != null);
+        if (!activity && !analysis)
+        {
+            Assert.Empty(runs);
+            return;
+        }
+
+        var (requested, source) = Assert.Single(runs);
+        Assert.Equal(new TokenModules(activity, analysis), requested);
+        Assert.Equal(activity, source.Account);
+        Assert.Equal(1, source.Refreshes);
+        source.Push(activity ? Usage(900) : null, analysis ? Analysis(25) : null);
+        Assert.Equal(1, renders);
+        plugins.Publish(reading);
+        Assert.Equal(activity ? "900" : null, plugins.Tokens(Now)?.History.Metrics[0].Value);
+        Assert.Equal(analysis ? .25 : (double?)null, plugins.Analysis(Now)?.HitFraction);
+        Assert.Single(runs);
+    }
+
+    [Fact]
+    public async Task AnalysisOnlyKeepsItsLocalWorkerAndRangeAcrossAccountChangesAndFailedRefreshes()
+    {
+        var runs = new List<Source>();
+        var reading = new Reading();
+        await using var plugins = new MacPanelPlugins(12, _ => Assert.Fail(), _ => Assert.Fail());
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        var local = Assert.Single(runs);
+        Assert.False(local.Account);
+        local.Push(null, Analysis(25));
+        plugins.Publish(reading = reading.Success(Snapshot(), null));
+        plugins.SelectAnalysisRange(UsageAnalysisRange.Last7Days);
+        plugins.SelectAnalysisRange((UsageAnalysisRange)(-1));
+        plugins.RequestRefreshAfterQuota();
+        plugins.Publish(reading with { Refreshing = true });
+        Assert.Equal(0, local.Refreshes);
+        plugins.Publish(reading = reading.Failure(Failure(CheckResult.SignIn)));
+        Assert.Equal(1, local.Refreshes);
+        Assert.Equal(.25, plugins.Analysis(Now)!.HitFraction);
+        local.Push(null, Analysis(75));
+        plugins.Publish(reading = reading.Success(Snapshot("b"), null));
+        plugins.Publish(reading.Success(Snapshot(null), null));
+        Assert.Single(runs);
+        Assert.False(local.Stopped);
+        Assert.Null(plugins.Tokens(Now));
+        Assert.Equal(.75, plugins.Analysis(Now)!.HitFraction);
+        Assert.Equal(UsageAnalysisRange.Last7Days, plugins.Analysis(Now)!.Range);
+    }
+
+    [Fact]
+    public async Task SwitchingTokenModulesResetsOnlyDisabledSelectionsAndReleasesLocalDataAtLastStop()
+    {
+        var runs = new List<Source>();
+        var reading = new Reading().Success(Snapshot(), null);
+        int released = 0;
+        await using var plugins = new MacPanelPlugins(8, _ => { }, _ => Assert.Fail());
+        plugins.Publish(reading);
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { }, () => released++);
+        var (history, selection) = plugins.Tokens(Now)!.Value;
+        selection.Select(history, 9);
+        selection.Summary = true;
+        plugins.SelectAnalysisRange(UsageAnalysisRange.Last28Days);
+        var first = Assert.Single(runs);
+        first.Push(Usage(900), Analysis(30));
+        plugins.SetEnabled(PluginOption.UsageAnalysis.Id, false);
+        plugins.Publish(reading);
+        Assert.Null(plugins.Analysis(Now));
+        Assert.Same(selection, plugins.Tokens(Now)!.Value.Selection);
+        Assert.True(selection.Summary);
+        Assert.Equal(9, selection.Index(plugins.Tokens(Now)!.Value.History));
+        plugins.SetEnabled(PluginOption.UsageAnalysis.Id, true);
+        Assert.Equal(UsageAnalysisRange.Today, plugins.Analysis(Now)!.Range);
+        Assert.Null(plugins.Analysis(Now)!.HitFraction);
+        plugins.SelectAnalysisRange(UsageAnalysisRange.Last7Days);
+        plugins.SetEnabled(PluginOption.TokenActivity.Id, false);
+        Assert.Null(plugins.Tokens(Now));
+        Assert.Equal(UsageAnalysisRange.Last7Days, plugins.Analysis(Now)!.Range);
+        Assert.False(runs[^1].Account);
+        Assert.Equal(0, released);
+        runs[^1].Push(null, Analysis(50));
+        plugins.Publish(reading);
+        Assert.Equal(.5, plugins.Analysis(Now)!.HitFraction);
+        plugins.SetEnabled(PluginOption.UsageAnalysis.Id, false);
+        Assert.All(runs, run => Assert.True(run.Stopped));
+        Assert.Equal(1, released);
+        Assert.Null(plugins.Analysis(Now));
+        plugins.SetEnabled(PluginOption.TokenActivity.Id, true);
+        var restarted = plugins.Tokens(Now)!.Value;
+        Assert.True(runs[^1].Account);
+        Assert.False(restarted.Selection.Summary);
+        Assert.Equal(27, restarted.Selection.Index(restarted.History));
+        Assert.Equal("—", restarted.History.Metrics[0].Value);
+    }
+
+    [Fact]
+    public async Task SwitchingAnalysisOnTheLiveMonitorKeepsAccountHistoryAndRejectsQueuedAnalysis()
+    {
+        var reading = new Reading().Success(Snapshot(), null);
+        var changes = Channel.CreateUnbounded<int>();
+        var secondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await using var plugins = new MacPanelPlugins(0, _ => { }, _ => Assert.Fail());
+        int monitors = 0, accounts = 0, analyses = 0;
+        IAccountTokenSource CreateAccount()
+        {
+            Interlocked.Increment(ref accounts);
+            return new AccountHistory();
+        }
+        LocalTokenReading Read(DateOnly first, DateOnly last, bool chart, bool analysis, CancellationToken token)
+        {
+            int attempt = analysis ? Interlocked.Increment(ref analyses) : 0;
+            if (attempt == 2)
+            {
+                secondRead.TrySetResult();
+                resume.Wait(token);
+            }
+            return new(QuotaSource.Codex, chart ? [new(last.AddDays(-1), 17), new(last, 45)] : [],
+                analysis ? Analysis(attempt == 1 ? 25 : 75) : null);
+        }
+        plugins.Publish(reading);
+        plugins.StartTokens((modules, allow) =>
+        {
+            monitors++;
+            return new TokenActivityMonitor(QuotaSource.Codex, modules, allow ? CreateAccount : null, Read,
+                new TokenClock(), Timeout.InfiniteTimeSpan);
+        }, () => changes.Writer.TryWrite(Volatile.Read(ref analyses)));
+
+        async Task RenderUntilAsync(Func<bool> ready)
+        {
+            while (!ready())
+            {
+                await changes.Reader.ReadAsync(timeout.Token);
+                plugins.Publish(reading);
+            }
+        }
+        TokenHistory Chart() => plugins.Tokens(Now)!.Value.History;
+        void CheckHistory()
+        {
+            Assert.Equal("900", Chart().Metrics[0].Value);
+            Assert.Equal(Strings.Format("Token_Count", "0"), Chart().Days[^1].Value);
+            Assert.Equal(Strings.Format("Token_Count", "17"), Chart().Days[^2].Value);
+        }
+
+        await RenderUntilAsync(() => Chart().Metrics[0].Value == "900" && Chart().Days[^2].Fraction == 1);
+        CheckHistory();
+        int id = PluginOption.UsageAnalysis.Id;
+        try
+        {
+            plugins.SetEnabled(id, true);
+            CheckHistory();
+            // Leave the first analysis queued on the UI thread until the next
+            // opt-in. Block its replacement to expose any stale intermediate data.
+            while (await changes.Reader.ReadAsync(timeout.Token) < 1) { }
+            plugins.SetEnabled(id, false);
+            Assert.Null(plugins.Analysis(Now));
+            CheckHistory();
+            plugins.SetEnabled(id, true);
+            await secondRead.Task.WaitAsync(timeout.Token);
+            plugins.Publish(reading);
+            Assert.Null(plugins.Analysis(Now)!.HitFraction);
+            CheckHistory();
+        }
+        finally { resume.Set(); }
+        await RenderUntilAsync(() => plugins.Analysis(Now)!.HitFraction != null);
+        Assert.Equal(.75, plugins.Analysis(Now)!.HitFraction);
+        CheckHistory();
+        Assert.Equal(1, monitors);
+        Assert.Equal(1, Volatile.Read(ref accounts));
+    }
+
+    private sealed class AccountHistory : IAccountTokenSource
+    {
+        public Task<TokenActivitySummary?> ReadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<TokenActivitySummary?>(Usage(900) with { DailyUsage = [new(Today, 0)] });
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class TokenClock : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(Today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task SharedFeedRejectsRetiredAccountAndForeignReadingsForBothModules()
+    {
+        var runs = new List<Source>();
+        var reading = new Reading().Success(Snapshot(), null);
+        await using var plugins = new MacPanelPlugins(8, _ => Assert.Fail(), _ => Assert.Fail());
+        plugins.Publish(reading);
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        var original = Assert.Single(runs);
+        original.Push(Usage(10), Analysis(25));
+        plugins.Publish(reading);
+        Assert.Equal(.25, plugins.Analysis(Now)!.HitFraction);
+        original.Push(Usage(11), Analysis(35));
+        plugins.Publish(reading = reading.Success(Snapshot("b"), null));
+        Assert.True(original.Stopped);
+        Assert.Equal("—", plugins.Tokens(Now)!.Value.History.Metrics[0].Value);
+        Assert.Null(plugins.Analysis(Now)!.HitFraction);
+        runs[^1].Push(Usage(20), Analysis(50));
+        original.Push(Usage(12), Analysis(45));
+        plugins.Publish(reading);
+        Assert.Equal("20", plugins.Tokens(Now)!.Value.History.Metrics[0].Value);
+        Assert.Equal(.5, plugins.Analysis(Now)!.HitFraction);
+        runs[^1].Push(Usage(30), Analysis(75) with { Source = QuotaSource.Antigravity });
+        plugins.Publish(reading);
+        Assert.Equal("—", plugins.Tokens(Now)!.Value.History.Metrics[0].Value);
+        Assert.Null(plugins.Analysis(Now)!.HitFraction);
+    }
+
+    [Fact]
+    public async Task TurningOffCodexDuringAModuleChangeCancelsTheRestartAndClearsAnalysisOnReturn()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var old = new Source(true, release.Task);
+        var reading = new Reading().Success(Snapshot(), null);
+        int created = 0;
+        await using var plugins = new MacPanelPlugins(8, _ => { }, _ => Assert.Fail());
+        plugins.Publish(reading);
+        Task stopped;
+        try
+        {
+            plugins.StartTokens((_, allow) => ++created == 1 ? old : new Source(allow), () => { });
+            plugins.SelectAnalysisRange(UsageAnalysisRange.Last28Days);
+            old.Push(Usage(70), Analysis(25));
+            plugins.Publish(reading);
+            Assert.Equal(.25, plugins.Analysis(Now)!.HitFraction);
+            plugins.SetEnabled(PluginOption.TokenActivity.Id, false);
+            Assert.True(old.Stopped);
+            old.Push(Usage(71), Analysis(30));
+            stopped = plugins.DisposeAsync().AsTask();
+            Assert.False(stopped.IsCompleted);
+            Assert.Null(plugins.Analysis(Now));
+            Assert.Null(plugins.Tokens(Now));
+        }
+        finally { release.SetResult(); }
+        await stopped.WaitAsync(TimeSpan.FromSeconds(5));
+        plugins.Publish(reading);
+        Assert.Equal(1, created);
+
+        // The source switch creates a fresh catalog from the saved switches only.
+        await using var restored = new MacPanelPlugins(plugins.Catalog.Selection.DisabledMask,
+            _ => Assert.Fail(), _ => Assert.Fail());
+        restored.Publish(reading);
+        Assert.Null(restored.Analysis(Now));
+        var local = new Source(false);
+        restored.StartTokens((_, _) => local, () => { });
+        Assert.Equal(UsageAnalysisRange.Today, restored.Analysis(Now)!.Range);
+        Assert.Null(restored.Analysis(Now)!.HitFraction);
+        local.Push(null, Analysis(80));
+        old.Push(Usage(72), Analysis(35));
+        restored.Publish(reading);
+        Assert.Equal(.8, restored.Analysis(Now)!.HitFraction);
+    }
+
+    internal sealed class Source(bool account, Task? stop = null) : IDataSource<TokenReadings>
+    {
+        private Action<TokenReadings>? _publish;
         internal bool Account { get; } = account;
         internal bool Stopped { get; private set; }
         internal int Refreshes { get; private set; }
-        public void Start(Action<TokenActivitySummary?> publish) => _publish = publish;
+        public void Start(Action<TokenReadings> publish) => _publish = publish;
         public void RequestRefresh() => Refreshes++;
-        internal void Push(TokenActivitySummary? summary) => _publish!(summary);
+        internal void Push(TokenActivitySummary? summary, UsageAnalysisSnapshot? analysis = null) =>
+            _publish!(new(summary, analysis));
         public ValueTask DisposeAsync()
         {
             Stopped = true;

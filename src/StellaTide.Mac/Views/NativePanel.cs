@@ -170,6 +170,14 @@ internal sealed class NativePanel
             {
                 Send(child, "setState:", toggle.Checked ? 1 : 0);
             }
+            else if (layout.Parts[i] is AnalysisRangePicker range)
+            {
+                Send(child, "setSelectedSegment:", range.Selected);
+            }
+            else if (layout.Parts[i] is AnalysisHitBar hit)
+            {
+                hit.Update(child);
+            }
             else if (layout.Parts[i] is Control { SessionStates: { } states } icon &&
                 _layout.Parts[i] is Control { SessionStates: { } oldStates })
             {
@@ -243,6 +251,8 @@ internal sealed class NativePanel
                 Caption caption => Label(caption),
                 Control control => Button(control, page, layout.Height),
                 PluginSwitch toggle => ModuleCheckbox(toggle),
+                AnalysisRangePicker range => range.CreatePicker(_target),
+                AnalysisHitBar hit => hit.Create(),
                 ChannelPicker picker => UpdateChannel(picker, frame),
                 GeneralPicker picker => GeneralSettingsPanel.CreatePicker(picker, _target),
                 ScrollText notes => reader != 0 ? reader : ScrollingNotes(notes),

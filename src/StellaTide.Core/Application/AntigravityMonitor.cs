@@ -11,6 +11,8 @@ internal sealed class AntigravityMonitor : IAsyncDisposable
     private readonly Func<string?, Func<CancellationToken, Task<AntigravityQuota>>> _create;
     private readonly TimeProvider _clock;
     private readonly ITimer _timer;
+    private readonly LocalTokenFeed _tokens;
+    private TokenModules _modules;
     private SourcePreferences _sources = SourcePreferences.NewInstall;
     private Func<CancellationToken, Task<AntigravityQuota>>? _read;
     private AntigravityReading _current = new();
@@ -23,16 +25,34 @@ internal sealed class AntigravityMonitor : IAsyncDisposable
 
     internal AntigravityMonitor(
         Func<string?, Func<CancellationToken, Task<AntigravityQuota>>> create,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        Func<ReadLocalTokens>? createTokens = null)
     {
         _create = create;
         _clock = clock ?? TimeProvider.System;
+        _tokens = new(QuotaSource.Antigravity, createTokens, _clock, () => Changed?.Invoke());
         _timer = _clock.CreateTimer(_ => RefreshCore(force: false, background: true),
             null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     internal event Action? Changed;
     internal AntigravityReading Current { get { lock (_gate) return _current; } }
+    internal TokenReadings Tokens => _tokens.Current;
+
+    internal void SetTokenModules(TokenModules modules)
+    {
+        lock (_gate)
+        {
+            if (_disposed || modules == _modules) return;
+            _modules = modules;
+            ApplyTokenModules();
+        }
+        Changed?.Invoke();
+    }
+
+    // Changing a CLI path, pin or login does not invalidate desktop history.
+    private void ApplyTokenModules() =>
+        _tokens.Configure(_sources.SetupComplete && _sources.AntigravityEnabled ? _modules : default);
 
     internal void Configure(SourcePreferences preferences)
     {
@@ -43,6 +63,7 @@ internal sealed class AntigravityMonitor : IAsyncDisposable
             var replace = preferences.AntigravityEnabled != _sources.AntigravityEnabled ||
                 preferences.AgyPath != _sources.AgyPath;
             _sources = preferences;
+            ApplyTokenModules();
             if (replace)
             {
                 Retire();
@@ -58,7 +79,11 @@ internal sealed class AntigravityMonitor : IAsyncDisposable
         if (notify) Changed?.Invoke();
     }
 
-    internal void Refresh(bool force = true) => RefreshCore(force, background: false);
+    internal void Refresh(bool force = true)
+    {
+        if (force) _tokens.RequestRefresh();
+        RefreshCore(force, background: false);
+    }
 
     // Wake and wall-clock corrections can both make an existing reading stale.
     // An unpinned, hidden tab must not start a new process for either event.
@@ -187,7 +212,7 @@ internal sealed class AntigravityMonitor : IAsyncDisposable
                 _current = new();
                 Changed = null;
             }
-            return new(_tail);
+            return new(Task.WhenAll(_tail, _tokens.DisposeAsync().AsTask()));
         }
     }
 }

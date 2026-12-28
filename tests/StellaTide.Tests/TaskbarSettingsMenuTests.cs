@@ -170,7 +170,7 @@ public sealed class TaskbarSettingsMenuTests
                         new(1, "Usage_SectionOverview"),
                         new(2, "Usage_SectionCreditsLimits"),
                         new(4, "Usage_SectionTokenActivity"),
-                        new(8, "Settings_GroupDisplay")
+                        PluginOption.UsageAnalysis
                     ],
                     accentPalette: AccentPalette.Violet,
                     timeFormatPreference: TimeFormatPreference.TwentyFourHour,
@@ -647,10 +647,10 @@ public sealed class TaskbarSettingsMenuTests
         Assert.Equal(Assert.IsType<string>(tokenOption.Content), AutomationProperties.GetName(tokenOption));
         Assert.False(tokenOption.IsChecked);
         Assert.Equal(new PluginSelection(4 | 16), settings.Selection);
-        var extraOption = options[3];
-        Assert.True(extraOption.IsChecked);
-        Assert.Equal(Strings.Get("Settings_GroupDisplay"), extraOption.Content);
-        Assert.Equal(Strings.Get("Settings_GroupDisplay"), AutomationProperties.GetName(extraOption));
+        var analysis = options[3];
+        Assert.False(analysis.IsChecked);
+        Assert.Equal(Strings.Get("Usage_SectionUsageAnalysis"), analysis.Content);
+        Assert.Equal(Strings.Get("Usage_SectionUsageAnalysis"), AutomationProperties.GetName(analysis));
 
         var changes = new List<PluginSelection>();
         settings.SelectionChanged += changes.Add;
@@ -661,10 +661,10 @@ public sealed class TaskbarSettingsMenuTests
             option.IsChecked = false;
         }
 
-        Assert.Equal(new PluginSelection(1 | 2 | 4 | 8 | 16), settings.Selection);
+        Assert.Equal(new PluginSelection(1 | 2 | 4 | 16), settings.Selection);
         Assert.Equal(settings.Selection, changes[^1]);
-        extraOption.IsChecked = true;
-        Assert.Equal(new PluginSelection(1 | 2 | 4 | 16), changes[^1]);
+        analysis.IsChecked = true;
+        Assert.Equal(new PluginSelection(1 | 2 | 4 | 8 | 16), changes[^1]);
     }
 
     private static void VerifyGeneralAndSessionMonitoring(SettingsView settings, StubActivityPlugin activity)
@@ -677,12 +677,12 @@ public sealed class TaskbarSettingsMenuTests
             Assert.True(general.IsAncestorOf(Assert.IsAssignableFrom<UIElement>(settings.FindName(name))));
         var plugins = Assert.IsType<StackPanel>(settings.FindName("PluginsSection"));
         Assert.True(plugins.IsAncestorOf(Assert.IsType<CheckBox>(settings.FindName("AutoResetOption"))));
-        var manage = Assert.IsType<Button>(settings.FindName("ManageActivityButton"));
-        Assert.True(plugins.IsAncestorOf(manage));
+        Assert.Null(settings.FindName("ManageActivityButton"));
         var selection = settings.Selection;
-        manage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Assert.True(Assert.IsType<RadioButton>(settings.FindName("RuntimeCategory")).IsChecked);
+        var runtime = Assert.IsType<RadioButton>(settings.FindName("RuntimeCategory"));
+        runtime.IsChecked = true;
         var option = Assert.IsType<CheckBox>(settings.FindName("SessionMonitoringOption"));
+        Assert.False(plugins.IsAncestorOf(option));
         var host = Assert.IsType<ContentControl>(settings.FindName("ActivityDotsHost"));
         Assert.True(option.IsChecked);
         Assert.True(Assert.IsType<StackPanel>(settings.FindName("ActivityDotsSection")).IsAncestorOf(option));
@@ -710,7 +710,7 @@ public sealed class TaskbarSettingsMenuTests
         Assert.True(option.IsEnabled);
         Assert.Equal(Visibility.Visible, Assert.IsType<TextBlock>(settings.FindName("ActivityChangeError")).Visibility);
         settings.ShowPluginPage();
-        manage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        runtime.IsChecked = true;
         Assert.False(option.IsChecked);
         activity.FailSave = true;
         option.IsChecked = true;

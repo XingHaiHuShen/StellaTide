@@ -125,7 +125,7 @@ public sealed class MacLocalizationTests : IDisposable
         await using var plugins = new MacPanelPlugins(0, _ => Assert.Fail(), _ => Assert.Fail());
         var reading = new Reading().Success(MacResetPanelTests.Ready(Now).Source!, null);
         plugins.Publish(reading);
-        plugins.StartTokens(allow => { runs.Add(new(allow)); return runs[^1]; }, () => { });
+        plugins.StartTokens((_, allow) => { runs.Add(new(allow)); return runs[^1]; }, () => { });
         var source = Assert.Single(runs);
         source.Push(new(123, 12, 82_080, 0, 4, [new(DateOnly.FromDateTime(Now.DateTime), 12)]));
         plugins.Publish(reading);

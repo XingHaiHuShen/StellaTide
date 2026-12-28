@@ -331,7 +331,7 @@ public partial class MainWindow : Window
             _run?.Activity,
             _run?.Activity.Hooks,
             _run is null ? null : _codexLauncher,
-            _run?.Plugins.Options ?? [PluginOption.Overview],
+            _run?.Plugins.Options ?? PluginOption.ForSource(QuotaSource.Antigravity),
             _themeController.AccentPalette,
             _languageController.Preference,
             _timeFormat,
@@ -357,6 +357,7 @@ public partial class MainWindow : Window
             if (_run != null) _run.Plugins.Select(selection);
             else _sections.Save(selection);
             _selection = selection;
+            _sources.Antigravity.SetTokenModules(TokenModules.From(_selection));
             RenderAntigravity();
         };
         view.AutoResetChanged += SetAutoReset;

@@ -3,12 +3,19 @@ using StellaTide.Domain;
 
 namespace StellaTide.Application;
 
-internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
+internal delegate LocalTokenReading ReadLocalTokens(
+    DateOnly firstDay, DateOnly lastDay, bool includeActivity, bool includeAnalysis, CancellationToken token);
+
+internal sealed class TokenActivityMonitor : IDataSource<TokenReadings>
 {
     private static readonly TimeSpan AccountRequestTimeout = TimeSpan.FromSeconds(8);
 
     private readonly Func<IAccountTokenSource>? _createAccountSource;
-    private readonly Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> _readLocal;
+    private TokenModules _modules;
+    private readonly TokenSourceProfile _profile;
+    private CancellationTokenSource? _activeScan;
+    private Task _cancellingScan = Task.CompletedTask;
+    private readonly ReadLocalTokens _readLocal;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _localRefreshInterval;
     private readonly UsageMonitor? _usage;
@@ -21,28 +28,56 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
     private int _accountGeneration;
     private bool _accountQueued;
     private (string? Key, TokenActivitySummary? Summary) _account;
-    private IReadOnlyList<DailyTokenUsage> _local = [];
-    private TokenActivitySummary? _published;
-    private Action<TokenActivitySummary?>? _publish;
+    private LocalTokenReading _local;
+    private TokenReadings _published;
+    private Action<TokenReadings>? _publish;
     private Task? _shutdown;
 
     internal TokenActivityMonitor(
+        QuotaSource source,
+        TokenModules modules,
         Func<IAccountTokenSource>? createAccountSource,
-        Func<DateOnly, DateOnly, CancellationToken, IReadOnlyList<DailyTokenUsage>> readLocal,
+        ReadLocalTokens readLocal,
         TimeProvider? clock = null,
         TimeSpan? localRefreshInterval = null,
         UsageMonitor? usage = null)
     {
-        _createAccountSource = createAccountSource;
+        if (modules == default) throw new ArgumentException("No token module is enabled.", nameof(modules));
+        _modules = modules;
+        _profile = TokenSourceProfile.For(source);
+        _local = new(source, [], null);
+        _published = new(null, null, source);
+        var useAccount = modules.Activity && _profile.History == TokenHistoryMode.AccountWithLocalFallback;
+        _createAccountSource = useAccount ? createAccountSource : null;
         _readLocal = readLocal;
         _clock = clock ?? TimeProvider.System;
         _localRefreshInterval = localRefreshInterval ?? TimeSpan.FromSeconds(5);
-        _usage = usage;
+        _usage = useAccount ? usage : null;
     }
 
     public event EventHandler<string>? DiagnosticMessage;
 
-    public void Start(Action<TokenActivitySummary?> publish)
+    // Toggling the local breakdown cannot discard a verified account zero or
+    // trigger another account read. Replace the delivery before waking the worker.
+    internal static bool ChangeAnalysis(DataFeed<TokenReadings> feed, bool enabled) =>
+        feed.TryReconfigure<TokenActivityMonitor>((monitor, publish) => monitor.SetAnalysis(enabled, publish));
+
+    private TokenReadings SetAnalysis(bool enabled, Action<TokenReadings> publish)
+    {
+        lock (_stateLock)
+        {
+            _publish = publish;
+            _modules = _modules with { Analysis = enabled };
+            if (_activeScan is { IsCancellationRequested: false } scan)
+                _cancellingScan = scan.CancelAsync();
+            _local = _local with { Analysis = null };
+            _published = _published with { Analysis = null };
+            Wake(_localWake);
+            return _published;
+        }
+    }
+
+    public void Start(Action<TokenReadings> publish)
     {
         ArgumentNullException.ThrowIfNull(publish);
         lock (_stateLock)
@@ -142,22 +177,30 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             // Use the existing local tick for startup and calendar changes, including wake from sleep.
             // Record the attempt even if the account is unavailable to avoid a retry loop.
             DateOnly today;
+            TokenModules modules;
+            IReadOnlyList<DailyTokenUsage> priorDays;
+            using var scan = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             lock (_stateLock)
             {
+                modules = _modules;
+                priorDays = _local.Daily;
+                _activeScan = scan;
                 today = Today;
                 if (_accountRequestedOn != today)
                 {
                     RequestAccount(today);
                 }
             }
-            IReadOnlyList<DailyTokenUsage> local;
+            LocalTokenReading? local = null;
             try
             {
-                local = _readLocal(today.AddDays(1 - TokenActivitySummary.HistoryDays), today, stopping);
+                local = _readLocal(today.AddDays(1 - TokenActivitySummary.HistoryDays), today,
+                    modules.Activity, modules.Analysis, scan.Token);
+                localReadFailed = false;
             }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            catch (OperationCanceledException) when (scan.IsCancellationRequested)
             {
-                return;
+                // Scope changes wake the same worker with the new selection.
             }
             catch (Exception ex)
             {
@@ -167,17 +210,28 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
                 }
 
                 localReadFailed = true;
-                await _localWake.WaitAsync(_localRefreshInterval, stopping).ConfigureAwait(false);
-                continue;
+                var localOnly = _profile.History == TokenHistoryMode.LocalWindow;
+                if (modules.Analysis || localOnly)
+                {
+                    local = new(_profile.Id, localOnly ? [] : priorDays, modules.Analysis
+                        ? new(_profile.Id, UsageAnalysisScope.Local, today, [], IsPartial: true) : null);
+                }
             }
 
-            localReadFailed = false;
+            Task cancelled;
             lock (_stateLock)
             {
-                _local = local;
-                Publish();
+                _activeScan = null;
+                cancelled = _cancellingScan;
+                _cancellingScan = Task.CompletedTask;
+                if (local != null && !scan.IsCancellationRequested)
+                {
+                    _local = local;
+                    Publish();
+                }
             }
 
+            await cancelled.ConfigureAwait(false);
             await _localWake.WaitAsync(_localRefreshInterval, stopping).ConfigureAwait(false);
         }
     }
@@ -257,10 +311,8 @@ internal sealed class TokenActivityMonitor : IDataSource<TokenActivitySummary?>
             return;
         }
 
-        var next = TokenActivitySummary.CombineDailyUsage(_account.Summary, _local, Today);
-        if (next is null ? _published is null :
-            _published is { } previous && (next with { DailyUsage = previous.DailyUsage }) == previous &&
-            next.DailyUsage.SequenceEqual(previous.DailyUsage))
+        var next = _profile.Project(_modules, _local, Today, _account.Summary);
+        if (next.HasSameData(_published))
         {
             return;
         }

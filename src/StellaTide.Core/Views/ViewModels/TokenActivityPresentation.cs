@@ -33,6 +33,12 @@ internal static class TokenActivityPresentation
     }
 
     internal static (string Label, string? Value)[] Metrics(TokenActivitySummary? activity) =>
+        activity?.WindowMetrics is { } window ?
+    [
+        (Strings.Get("Token_WindowTotal"), Number(window.Total) ?? "—"),
+        (Strings.Get("Token_WindowPeak"), Number(window.Peak) ?? "—"),
+        (Strings.Get("Token_WindowActive"), Days(window.ActiveDays) ?? "—")
+    ] :
     [
         (Strings.Get("Token_Lifetime"), Number(activity?.LifetimeTokens)),
         (Strings.Get("Token_PeakDaily"), Number(activity?.PeakDailyTokens)),

@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -54,7 +57,7 @@ internal static class DetailedPluginChecks
     {
         var posts = new Queue<Action>();
         var errors = new List<Exception>();
-        var sensor = new Sensor();
+        var sensor = new Sensor<Temperature>();
         var feed = new DataFeed<Temperature>(() => sensor, posts.Enqueue, errors.Add);
         var views = new List<ReadingView>();
         ReadingView CreateView()
@@ -64,16 +67,16 @@ internal static class DetailedPluginChecks
             return view;
         }
 
-        var current = new DetailedPluginDefinition(new(8, "Settings_GroupDisplay"),
+        var current = new DetailedPluginDefinition(new(16, "Settings_GroupDisplay"),
             PluginSection.Bind(feed, CreateView, reading => reading));
-        var trend = new DetailedPluginDefinition(new(16, "Settings_GroupDisplay"),
+        var trend = new DetailedPluginDefinition(new(32, "Settings_GroupDisplay"),
             PluginSection.Bind(feed, CreateView, reading => reading.Celsius));
         Assert.Throws<ArgumentException>(() => new DetailedPluginCatalog(default, _ => { }, errors.Add, current, current));
         Assert.Throws<ArgumentException>(() => new DetailedPluginCatalog(default, _ => { }, errors.Add,
-            new DetailedPluginDefinition(new(32, "Settings_GroupDisplay"))));
+            new DetailedPluginDefinition(new(64, "Settings_GroupDisplay"))));
         var saved = new List<PluginSelection>();
-        var catalog = new DetailedPluginCatalog(new(8 | 16), saved.Add, errors.Add, current, trend);
-        Assert.Equal([8, 16], catalog.Options.Select(option => option.Id));
+        var catalog = new DetailedPluginCatalog(new(16 | 32), saved.Add, errors.Add, current, trend);
+        Assert.Equal([16, 32], catalog.Options.Select(option => option.Id));
         var host = new DetailedUsageView { DataContext = UsageWidgetViewModel.Loading() };
         var disabled = Assert.IsType<StackPanel>(host.FindName("AllDisabledPanel"));
         var noData = Assert.IsType<TextBlock>(host.FindName("NoDataMessage"));
@@ -88,16 +91,16 @@ internal static class DetailedPluginChecks
             disabled.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(opened);
 
-            catalog.Select(new(16));
+            catalog.Select(new(32));
             var first = Assert.Single(views);
             Assert.Null(first.DataContext);
             Assert.Equal(Visibility.Visible, noData.Visibility);
-            sensor.Send(20);
+            sensor.Send(new(20));
             posts.Dequeue()();
             Assert.Equal(new Temperature(20), first.DataContext);
             Assert.Equal(Visibility.Collapsed, noData.Visibility);
 
-            catalog.Select(new(8));
+            catalog.Select(new(16));
             Assert.True(first.Disposed);
             Assert.Null(first.DataContext);
             Assert.Equal(20, views[1].DataContext);
@@ -108,8 +111,8 @@ internal static class DetailedPluginChecks
             catalog.RequestRefresh();
             Assert.Equal(1, sensor.Refreshes);
             Assert.Equal(new Temperature(20), views[2].DataContext);
-            sensor.Send(21);
-            catalog.Select(new(8 | 16));
+            sensor.Send(new(21));
+            catalog.Select(new(16 | 32));
             posts.Dequeue()();
             Assert.Equal(1, sensor.Stops);
             Assert.All(views, view =>
@@ -135,12 +138,12 @@ internal static class DetailedPluginChecks
         var broken = new ReadingView { FailOnDispose = true };
         var healthy = new ReadingView();
         var catalog = new DetailedPluginCatalog(default, _ => { }, errors.Add,
-            new DetailedPluginDefinition(new(8, "Settings_GroupDisplay"),
-                PluginSection.Bind(feed, () => throw new InvalidOperationException("create"), value => value)),
             new DetailedPluginDefinition(new(16, "Settings_GroupDisplay"),
+                PluginSection.Bind(feed, () => throw new InvalidOperationException("create"), value => value)),
+            new DetailedPluginDefinition(new(32, "Settings_GroupDisplay"),
                 PluginSection.Bind(feed, () => broken, value =>
                     value == 1 ? value : throw new InvalidOperationException("project"))),
-            new DetailedPluginDefinition(new(32, "Settings_GroupDisplay"),
+            new DetailedPluginDefinition(new(64, "Settings_GroupDisplay"),
                 PluginSection.Bind(feed, () => healthy, value => value)));
         var host = new DetailedUsageView();
         host.Attach(catalog);
@@ -169,7 +172,7 @@ internal static class DetailedPluginChecks
         var monitor = new UsageMonitor(fake);
         var errors = new List<Exception>();
         var quota = new DataFeed<UsageWidgetViewModel>(UsageWidgetViewModel.Loading(), errors.Add);
-        var tokens = new DataFeed<TokenActivitySummary?>(null, errors.Add);
+        var tokens = new DataFeed<TokenReadings>(() => new Sensor<TokenReadings>(), post => post(), errors.Add);
         var catalog = BuiltInPlugins.Create(preferences, quota, tokens,
             new RateLimitResetController(new RateLimitResetUseCase(fake, monitor), () => TimeFormatPreference.Automatic),
             errors.Add);
@@ -179,7 +182,9 @@ internal static class DetailedPluginChecks
         host.Attach(catalog);
         try
         {
-            Assert.Equal([1, 2, 4], catalog.Options.Select(option => option.Id));
+            var original = catalog.Selection;
+            Assert.Equal([1, 2, 4, 8], catalog.Options.Select(option => option.Id));
+            Assert.False(original.IsEnabled(PluginOption.UsageAnalysis.Id));
             Assert.Equal(4, panel.Children.Count);
             var overview = Assert.IsType<DetailedOverviewSection>(panel.Children[0]);
             var credits = Assert.IsType<DetailedCreditsAndLimitsSection>(panel.Children[1]);
@@ -188,8 +193,22 @@ internal static class DetailedPluginChecks
             Assert.Equal(Visibility.Collapsed, warning.Visibility);
             Assert.Equal(Visibility.Collapsed, chart.Visibility);
 
+            // The first scan hasn't delivered anything yet. Analysis still offers a range picker.
+            catalog.Select(original.WithEnabled(PluginOption.UsageAnalysis.Id, true));
+            var analysis = Assert.IsType<DetailedUsageAnalysisSection>(panel.Children[3]);
+            Assert.Equal(Visibility.Visible, analysis.Visibility);
+            Assert.Same(models, panel.Children[4]);
+            Assert.Same(tokens, catalog.Sections[2].Section.Feed);
+            Assert.Same(tokens, catalog.Sections[3].Section.Feed);
+            VerifyAnalysis(host, analysis, tokens, catalog);
+            catalog.Select(original);
+            Assert.Null(analysis.DataContext);
+            analysis.Period.IsChecked = true; // A retired control must not overwrite the next range.
+
             var day = new DateOnly(2030, 8, 31);
-            tokens.Publish(new(123, null, null, null, null, [new(day, 123)]));
+            tokens.Publish(ChartReading(day, 123) with { Source = QuotaSource.Antigravity });
+            Assert.Null(chart.DataContext);
+            tokens.Publish(ChartReading(day, 123));
             var activity = Assert.IsType<TokenActivityViewModel>(chart.DataContext);
             Assert.Equal(28, activity.DailyBars.Count);
             Assert.True(activity.DailyBars[^1].HasUsage);
@@ -213,21 +232,28 @@ internal static class DetailedPluginChecks
             Assert.Equal(Visibility.Collapsed, credits.Visibility);
             Assert.Equal(Visibility.Visible, models.Visibility);
 
-            catalog.Select(new(1));
+            catalog.Select(original.WithEnabled(PluginOption.Overview.Id, false));
             Assert.Equal(Visibility.Visible, warning.Visibility);
             Assert.Same(chart, panel.Children[1]);
-            catalog.Select(new(1 | 2));
+            catalog.Select(catalog.Selection.WithEnabled(PluginOption.CreditsAndLimits.Id, false));
             Assert.Same(chart, Assert.Single(panel.Children.Cast<FrameworkElement>()));
-            Assert.Equal(new PluginSelection(3), preferences.Load());
+            Assert.Equal(catalog.Selection, preferences.Load());
             catalog.Replay();
             Assert.NotSame(activity, chart.DataContext);
             Assert.True(Assert.IsType<TokenActivityViewModel>(chart.DataContext).HasDailyUsage);
-            tokens.Publish(null);
+            tokens.Publish(default);
             Assert.Equal(Visibility.Visible, Assert.IsType<TextBlock>(host.FindName("NoDataMessage")).Visibility);
-            catalog.Select(default);
+            catalog.Select(original);
             Assert.IsType<DetailedOverviewSection>(panel.Children[0]);
             Assert.Same(chart, panel.Children[2]);
             Assert.IsType<DetailedModelLimitsSection>(panel.Children[3]);
+
+            catalog.Select(original.WithEnabled(PluginOption.TokenActivity.Id, false)
+                .WithEnabled(PluginOption.UsageAnalysis.Id, true));
+            Assert.Null(chart.DataContext);
+            var remounted = Assert.IsType<DetailedUsageAnalysisSection>(panel.Children[2]);
+            Assert.True(remounted.Today.IsChecked);
+            Assert.Equal(Visibility.Visible, remounted.Visibility);
         }
         finally
         {
@@ -239,8 +265,92 @@ internal static class DetailedPluginChecks
         Assert.Empty(errors);
     }
 
+    private static TokenReadings ChartReading(DateOnly day, long count) =>
+        new(new(count, null, null, null, null, [new(day, count)]), null);
+
+    private static void VerifyAnalysis(DetailedUsageView host, DetailedUsageAnalysisSection section,
+        DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog)
+    {
+        using var source = new HwndSource(new HwndSourceParameters("StellaTide analysis test")
+        {
+            WindowStyle = 0, Width = 360, Height = 500
+        });
+        source.RootVisual = host;
+        var original = Strings.Current.Culture;
+        var selection = catalog.Selection;
+        UsageAnalysisPresentation Current() =>
+            Assert.IsType<UsageAnalysisPresentation>(section.AnalysisContent.DataContext);
+        static void SelectRange(RadioButton button)
+        {
+            Assert.True(button.Focusable && button.IsTabStop);
+            var peer = new RadioButtonAutomationPeer(button);
+            Assert.IsAssignableFrom<ISelectionItemProvider>(peer.GetPattern(PatternInterface.SelectionItem)).Select();
+        }
+
+        try
+        {
+            var size = new Size(298, 500);
+            section.Measure(size);
+            section.Arrange(new Rect(size));
+            section.UpdateLayout();
+            Assert.True(section.Today.IsChecked);
+            Assert.Equal(QuotaSource.Codex, Current().Source);
+            Assert.Equal(UsageAnalysisRange.Today, Current().Range);
+            Assert.Null(Current().HitFraction);
+            Assert.Equal(Visibility.Hidden, section.HitProgress.Visibility);
+            SelectRange(section.Period);
+            Assert.Equal(UsageAnalysisRange.Last28Days, Current().Range);
+
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            var snapshot = new UsageAnalysisSnapshot(QuotaSource.Codex, UsageAnalysisScope.Local, today,
+            [
+                new(today, TokenSourceProfile.Codex.Analyze(new(105000, 100000, 80000, 0, 5000, 1200), "gpt-6.3-astra")),
+                new(today.AddDays(-9), TokenSourceProfile.Codex.Analyze(new(105000, 100000, 20000, 0, 5000, 1200), "gpt-6.3-astra"))
+            ]);
+            tokens.Publish(new(null, snapshot));
+            Assert.Equal(.5, Current().HitFraction);
+            Assert.Equal(Visibility.Visible, section.HitProgress.Visibility);
+            Assert.Equal(.5, section.HitProgress.Value);
+            SelectRange(section.Week);
+            Assert.Equal(UsageAnalysisRange.Last7Days, Current().Range);
+            Assert.Equal(.8, section.HitProgress.Value);
+            Assert.Equal(8, section.MetricRows.Items.Count);
+            Assert.Equal(selection, catalog.Selection);
+            var title = Current().Title;
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
+            catalog.Replay();
+            Assert.NotEqual(title, Current().Title);
+            Assert.Equal(Current().WeekLabel, section.Week.Content);
+            Assert.True(section.Week.IsChecked);
+            Assert.Equal(.8, Current().HitFraction);
+
+            tokens.Publish(new(null, snapshot with { Source = QuotaSource.Antigravity }));
+            Assert.Null(Current().HitFraction);
+            tokens.Publish(new(null, snapshot, QuotaSource.Antigravity));
+            Assert.Null(Current().HitFraction);
+            tokens.Publish(new(null, snapshot));
+            Assert.Equal(.8, Current().HitFraction);
+            tokens.Restart(default);
+            Assert.Equal(UsageAnalysisRange.Last7Days, Current().Range);
+            Assert.Null(Current().HitFraction);
+            tokens.Publish(new(null, snapshot));
+
+            host.Visibility = Visibility.Collapsed;
+            tokens.Publish(default);
+            Assert.Null(section.AnalysisContent.DataContext);
+            host.Visibility = Visibility.Visible;
+            Assert.Equal(UsageAnalysisRange.Last7Days, Current().Range);
+            Assert.Null(Current().HitFraction);
+        }
+        finally
+        {
+            Strings.Current.SetCulture(original);
+            source.RootVisual = null;
+        }
+    }
+
     private static void VerifyHiddenChart(DetailedUsageView host, DetailedTokenActivitySection chart,
-        DataFeed<TokenActivitySummary?> tokens, DetailedPluginCatalog catalog, DateOnly day)
+        DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog, DateOnly day)
     {
         var content = Assert.IsType<Border>(chart.Content);
         Assert.Null(content.DataContext);
@@ -252,13 +362,13 @@ internal static class DetailedPluginChecks
         Assert.True(chart.IsVisible);
         var initial = Assert.IsType<TokenActivityViewModel>(content.DataContext);
         Assert.Same(chart.DataContext, initial);
-        VerifyDailyToolTips(chart, initial);
+        VerifyDailyToolTips(chart, initial, 298);
 
         var changes = 0;
         content.DataContextChanged += (_, _) => changes++;
         host.Visibility = Visibility.Collapsed;
-        tokens.Publish(new(456, null, null, null, null, [new(day, 456)]));
-        tokens.Publish(new(789, null, null, null, null, [new(day, 789)]));
+        tokens.Publish(ChartReading(day, 456));
+        tokens.Publish(ChartReading(day, 789));
         catalog.Replay();
         Assert.Same(initial, content.DataContext);
         Assert.NotSame(initial, chart.DataContext);
@@ -266,34 +376,45 @@ internal static class DetailedPluginChecks
         host.Visibility = Visibility.Visible;
         Assert.Same(chart.DataContext, content.DataContext);
         Assert.Equal(1, changes);
-        VerifyDailyToolTips(chart, Assert.IsType<TokenActivityViewModel>(content.DataContext));
-        tokens.Publish(new(900, null, null, null, null, [new(day, 900)]));
+        VerifyDailyToolTips(chart, Assert.IsType<TokenActivityViewModel>(content.DataContext), 360);
+        tokens.Publish(ChartReading(day, 900));
         Assert.Equal(2, changes);
         host.Visibility = Visibility.Hidden;
-        tokens.Publish(null);
+        tokens.Publish(default);
         Assert.Null(content.DataContext);
         Assert.Equal(Visibility.Collapsed, chart.Visibility);
-        tokens.Publish(new(123, null, null, null, null, [new(day, 123)]));
+        tokens.Publish(ChartReading(day, 123));
         Assert.Null(content.DataContext);
         host.Visibility = Visibility.Visible;
         Assert.Same(chart.DataContext, content.DataContext);
         source.RootVisual = null;
     }
 
-    private static void VerifyDailyToolTips(DetailedTokenActivitySection chart, TokenActivityViewModel model)
+    private static void VerifyDailyToolTips(DetailedTokenActivitySection chart, TokenActivityViewModel model, double width)
     {
-        var size = new Size(360, 500);
-        chart.Measure(size);
-        chart.Arrange(new Rect(size));
+        // HwndSource sizes are physical pixels. Pin this child in DIPs so a high-DPI
+        // parent layout cannot remeasure it to a much smaller width during UpdateLayout.
+        chart.Width = width;
+        chart.UseLayoutRounding = true;
         chart.UpdateLayout();
         var panel = Assert.IsType<StackPanel>(Assert.IsType<Border>(chart.Content).Child);
         var bars = panel.Children.OfType<ItemsControl>().First();
         Assert.Equal(28, bars.Items.Count);
+        Assert.InRange(chart.ActualWidth, width - 1, width + 1);
+        Assert.InRange(Math.Abs(Math.Min(280, panel.ActualWidth) - bars.ActualWidth), 0, 1);
         var template = Assert.IsType<DataTemplate>(chart.FindResource("DailyUsageTip"));
-        foreach (var index in new[] { 0, 27 })
+        for (var index = 0; index < bars.Items.Count; index++)
         {
             var container = bars.ItemContainerGenerator.ContainerFromIndex(index);
             var target = Assert.IsType<Grid>(VisualTreeHelper.GetChild(container, 0));
+            Assert.False(target.Focusable);
+            Assert.Equal(bars.ActualWidth / 28, target.ActualWidth, precision: 2);
+            foreach (var offset in new[] { .1, target.ActualWidth - .1 })
+            {
+                var hit = target.TranslatePoint(new Point(offset, 1), bars);
+                Assert.InRange(hit.X, 0, bars.ActualWidth);
+                Assert.Same(target, bars.InputHitTest(hit));
+            }
             var tip = Assert.IsType<ToolTip>(target.ToolTip);
             Assert.Same(template, tip.ContentTemplate);
             Assert.Null(tip.Content);
@@ -302,6 +423,8 @@ internal static class DetailedPluginChecks
             tip.PlacementTarget = null;
             Assert.Null(tip.Content);
         }
+        chart.ClearValue(FrameworkElement.WidthProperty);
+        chart.ClearValue(FrameworkElement.UseLayoutRoundingProperty);
     }
 
     private sealed record Temperature(int Celsius);
@@ -320,20 +443,20 @@ internal static class DetailedPluginChecks
         }
     }
 
-    private sealed class Sensor : IDataSource<Temperature>
+    private sealed class Sensor<T> : IDataSource<T>
     {
-        private Action<Temperature>? _publish;
+        private Action<T>? _publish;
         public int Starts { get; private set; }
         public int Stops { get; private set; }
         public int Refreshes { get; private set; }
 
-        public void Start(Action<Temperature> publish)
+        public void Start(Action<T> publish)
         {
             _publish = publish;
             Starts++;
         }
 
-        public void Send(int celsius) => _publish!(new Temperature(celsius));
+        public void Send(T value) => _publish!(value);
         public void RequestRefresh() => Refreshes++;
         public ValueTask DisposeAsync()
         {

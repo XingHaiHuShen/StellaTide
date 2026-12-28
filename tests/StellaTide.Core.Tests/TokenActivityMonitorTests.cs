@@ -1,6 +1,7 @@
 using System.IO;
 using System.Threading.Channels;
 using StellaTide.Application;
+using StellaTide.Application.Plugins;
 using StellaTide.Domain;
 
 namespace StellaTide.Tests;
@@ -42,10 +43,10 @@ public sealed class TokenActivityMonitorTests
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var errors = new List<string>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(null,
-            (first, last, _) => [new(first, 20), new(last, 45)], clock, Timeout.InfiniteTimeSpan);
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false), null,
+            (first, last, _, _, _) => new(QuotaSource.Codex, [new(first, 20), new(last, 45)], null), clock, Timeout.InfiniteTimeSpan);
         monitor.DiagnosticMessage += (_, message) => errors.Add(message);
-        monitor.Start(value => updates.Writer.TryWrite(value));
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         foreach (var day in new[] { today, today.AddDays(2) })
         {
             if (day != today)
@@ -64,16 +65,130 @@ public sealed class TokenActivityMonitorTests
     }
 
     [Fact]
+    public async Task AnalysisOnlyHasNoAccountWorkerAndRecoversFromAReadErrorAcrossMidnight()
+    {
+        var today = new DateOnly(2026, 12, 31);
+        var clock = new TestClock(today);
+        var calls = Channel.CreateUnbounded<(DateOnly First, DateOnly Last, TokenModules Modules)>();
+        var updates = Channel.CreateUnbounded<TokenReadings>();
+        var failures = new List<string>();
+        var accounts = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        LocalTokenReading Local(DateOnly first, DateOnly last, bool chart, bool analysis, CancellationToken token)
+        {
+            calls.Writer.TryWrite((first, last, new(chart, analysis)));
+            if (last == today) throw new IOException("private text");
+            return new(QuotaSource.Codex, [new(last, 123)], new(QuotaSource.Codex, UsageAnalysisScope.Local, last,
+                [new(last, TokenSourceProfile.Codex.Analyze(new(30, 20, 10, 0, 10, 0), null))]));
+        }
+        var only = new TokenModules(false, true);
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, only, () =>
+        {
+            Interlocked.Increment(ref accounts);
+            throw new InvalidOperationException();
+        }, Local, clock, Timeout.InfiniteTimeSpan);
+        monitor.DiagnosticMessage += (_, message) => failures.Add(message);
+        monitor.Start(value => updates.Writer.TryWrite(value));
+        var error = await updates.Reader.ReadAsync(timeout.Token);
+        Assert.Equal((today.AddDays(-27), today, only), await calls.Reader.ReadAsync(timeout.Token));
+        Assert.Null(error.Activity);
+        Assert.True(error.Analysis?.IsPartial);
+        Assert.DoesNotContain("private text", Assert.Single(failures));
+
+        clock.SetDay(today.AddDays(1));
+        monitor.RequestRefresh();
+        var next = await updates.Reader.ReadAsync(timeout.Token);
+        Assert.Equal((today.AddDays(-26), today.AddDays(1), only), await calls.Reader.ReadAsync(timeout.Token));
+        Assert.Null(next.Activity);
+        Assert.False(next.Analysis!.IsPartial);
+        Assert.Equal(30, Assert.Single(next.Analysis.Days).Totals.Total);
+        await monitor.DisposeAsync();
+        Assert.Equal(0, Volatile.Read(ref accounts));
+    }
+
+    [Fact]
+    public async Task DisablingAnalysisCancelsAnActiveScanAndDropsALateReadingWithoutRestartingTheChart()
+    {
+        var today = new DateOnly(2026, 12, 28);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var posts = Channel.CreateUnbounded<Action>();
+        var deliveries = new List<TokenReadings>();
+        var errors = new List<Exception>();
+        int runs = 0;
+        LocalTokenReading Read(DateOnly first, DateOnly last, bool activity, bool analysis, CancellationToken token)
+        {
+            if (analysis)
+            {
+                started.TrySetResult(token);
+                release.Wait(timeout.Token);
+            }
+            return new(QuotaSource.Codex, [new(last, analysis ? 42 : 90)],
+                analysis ? new(QuotaSource.Codex, UsageAnalysisScope.Local, last, []) : null);
+        }
+        await using var feed = new DataFeed<TokenReadings>(() =>
+        {
+            runs++;
+            return new TokenActivityMonitor(QuotaSource.Codex, new(true, true), null,
+                Read, new TestClock(today), Timeout.InfiniteTimeSpan);
+        }, action => posts.Writer.TryWrite(action), errors.Add);
+        using var subscription = feed.Subscribe(deliveries.Add);
+        try
+        {
+            var active = await started.Task.WaitAsync(timeout.Token);
+            Assert.True(TokenActivityMonitor.ChangeAnalysis(feed, false));
+            Assert.True(active.IsCancellationRequested);
+        }
+        finally { release.Set(); }
+        (await posts.Reader.ReadAsync(timeout.Token))();
+        Assert.Equal(90, Assert.Single(deliveries[^1].Activity!.DailyUsage).Tokens);
+        Assert.All(deliveries, value => Assert.Null(value.Analysis));
+        Assert.Equal(1, runs);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task LocalWindowUsesOneScanForBothModulesAndNeverConsultsTheAccountDelegate()
+    {
+        var today = new DateOnly(2026, 12, 31);
+        var delivered = new TaskCompletionSource<TokenReadings>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int accounts = 0, scans = 0;
+        const QuotaSource client = QuotaSource.Antigravity;
+        var modules = new TokenModules(true, true);
+        TokenModules requested = default;
+        await using var monitor = new TokenActivityMonitor(client, modules, () =>
+        {
+            Interlocked.Increment(ref accounts);
+            return new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(AccountSummary()));
+        }, (_, day, chart, analysis, _) =>
+        {
+            Interlocked.Increment(ref scans);
+            requested = new(chart, analysis);
+            return new(client, [new(day, 15)], new(client, UsageAnalysisScope.Local, day,
+                [new(day, TokenSourceProfile.Antigravity.Analyze(new(15, 10, 3, null, 5, null), null))]));
+        }, new TestClock(today), Timeout.InfiniteTimeSpan);
+        monitor.Start(value => delivered.TrySetResult(value));
+        var result = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await monitor.DisposeAsync();
+        Assert.Equal(modules, requested);
+        Assert.Equal(1, scans);
+        Assert.Equal(0, accounts);
+        Assert.Equal(15, result.Activity!.WindowMetrics!.Total);
+        Assert.Equal(15, Assert.Single(result.Analysis!.Days).Totals.Total);
+    }
+
+    [Fact]
     public async Task ExplicitSignOutRestoresLocalDaysAndClearsSummaryUntilNextSuccess()
     {
         var day = new DateOnly(2026, 12, 10);
         var replies = Channel.CreateUnbounded<Task<TokenActivitySummary?>>();
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
             () => new AccountSource(async token => await (await replies.Reader.ReadAsync(token)).WaitAsync(token)),
-            (_, _, _) => [new(day, 45)], new TestClock(day));
-        monitor.Start(value => updates.Writer.TryWrite(value));
+            (_, _, _, _, _) => new(QuotaSource.Codex, [new(day, 45)], null), new TestClock(day));
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         replies.Writer.TryWrite(Task.FromResult<TokenActivitySummary?>(AccountSummary(new DailyTokenUsage(day, 0))));
         var account = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
@@ -100,14 +215,14 @@ public sealed class TokenActivityMonitorTests
         var accountResponses = Channel.CreateUnbounded<Task<TokenActivitySummary?>>();
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var accountFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var monitor = new TokenActivityMonitor(
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
             () => new AccountSource(async stopping => await (await accountResponses.Reader.ReadAsync(stopping)).WaitAsync(stopping)),
-            (_, _, _) => Volatile.Read(ref local),
+            (_, _, _, _, _) => new(QuotaSource.Codex, Volatile.Read(ref local), null),
             clock);
         monitor.DiagnosticMessage += (_, _) => accountFailed.TrySetResult();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
-        monitor.Start(activity => updates.Writer.TryWrite(activity));
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
 
         var localOnly = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         Assert.Null(localOnly.LifetimeTokens);
@@ -138,10 +253,10 @@ public sealed class TokenActivityMonitorTests
         await using var usage = new UsageMonitor(new QuotaProvider { Account = quotaKey });
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
             () => new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(AccountSummary()), historyKey),
-            (_, _, _) => [], usage: usage);
-        monitor.Start(value => updates.Writer.TryWrite(value));
+            (_, _, _, _, _) => new(QuotaSource.Codex, [], null), usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         Assert.Equal(10_000, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
 
         await usage.StartAsync();
@@ -163,15 +278,15 @@ public sealed class TokenActivityMonitorTests
         var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var attempts = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(() => ++attempts switch
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false), () => ++attempts switch
         {
             1 => new AccountSource(token => first.Task.WaitAsync(token), "first"),
             2 => new AccountSource(_ => Task.FromException<TokenActivitySummary?>(new IOException())),
             3 => new AccountSource(_ => Task.FromResult(hasMetrics ? AccountSummary(zero) : null), "other"),
             _ => new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(AccountSummary(zero)), "first")
-        }, (_, _, _) => [new(today, 45)], new TestClock(today), usage: usage);
+        }, (_, _, _, _, _) => new(QuotaSource.Codex, [new(today, 45)], null), new TestClock(today), usage: usage);
         monitor.DiagnosticMessage += (_, _) => failed.TrySetResult();
-        monitor.Start(value => updates.Writer.TryWrite(value));
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
 
         var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         first.SetResult(AccountSummary(zero));
@@ -211,13 +326,13 @@ public sealed class TokenActivityMonitorTests
         var second = AccountSummary(new DailyTokenUsage(today, 18)) with { LifetimeTokens = 456 };
         var attempts = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(() => ++attempts switch
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false), () => ++attempts switch
         {
             1 => new AccountSource(token => first.Task.WaitAsync(token), initialKey),
             2 => empty,
             _ => new AccountSource(_ => Task.FromResult<TokenActivitySummary?>(second), "second")
-        }, (_, _, _) => [new(today, 42)], new TestClock(today), usage: usage);
-        monitor.Start(value => updates.Writer.TryWrite(value));
+        }, (_, _, _, _, _) => new(QuotaSource.Codex, [new(today, 42)], null), new TestClock(today), usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         first.SetResult(AccountSummary(new DailyTokenUsage(today, 0)) with { LifetimeTokens = 123 });
         var initial = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
@@ -249,10 +364,10 @@ public sealed class TokenActivityMonitorTests
         var updates = Channel.CreateUnbounded<TokenActivitySummary?>();
         var reads = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(() => new AccountSource(_ =>
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false), () => new AccountSource(_ =>
             Task.FromResult<TokenActivitySummary?>(AccountSummary() with { LifetimeTokens = ++reads })),
-            (_, _, _) => [], usage: usage);
-        monitor.Start(value => updates.Writer.TryWrite(value));
+            (_, _, _, _, _) => new(QuotaSource.Codex, [], null), usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         Assert.Equal(1, (await updates.Reader.ReadAsync(timeout.Token))?.LifetimeTokens);
         quota.SignedOut = true;
         if (quotaFirst) await usage.RefreshAsync();
@@ -283,11 +398,11 @@ public sealed class TokenActivityMonitorTests
         var replies = Channel.CreateUnbounded<Task<TokenActivitySummary?>>();
         var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
             () => new AccountSource(async token => await (await replies.Reader.ReadAsync(token)).WaitAsync(token)),
-            (_, _, _) => [new(today, 45)], new TestClock(today), usage: usage);
+            (_, _, _, _, _) => new(QuotaSource.Codex, [new(today, 45)], null), new TestClock(today), usage: usage);
         monitor.DiagnosticMessage += (_, _) => failed.TrySetResult();
-        monitor.Start(activity => updates.Writer.TryWrite(activity));
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
 
         var local = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         var zero = new DailyTokenUsage(today, 0);
@@ -325,15 +440,15 @@ public sealed class TokenActivityMonitorTests
         var slow = new AccountSource(token => slowReply.Task.WaitAsync(token), "first");
         var attempts = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
             () =>
             {
                 var attempt = Interlocked.Increment(ref attempts);
                 return attempt == 2 ? slow : new AccountSource(_ =>
                     Task.FromResult<TokenActivitySummary?>(AccountSummary() with { LifetimeTokens = attempt }));
             },
-            (_, _, _) => [], usage: usage);
-        monitor.Start(activity => updates.Writer.TryWrite(activity));
+            (_, _, _, _, _) => new(QuotaSource.Codex, [], null), usage: usage);
+        monitor.Start(value => updates.Writer.TryWrite(value.Activity));
         var first = Assert.IsType<TokenActivitySummary>(await updates.Reader.ReadAsync(timeout.Token));
         Assert.Equal(1, first.LifetimeTokens);
         monitor.RequestRefresh();
@@ -375,7 +490,7 @@ public sealed class TokenActivityMonitorTests
         var localDays = Channel.CreateUnbounded<DateOnly>();
         var attempts = 0;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
             () =>
             {
                 var attempt = Interlocked.Increment(ref attempts);
@@ -388,10 +503,10 @@ public sealed class TokenActivityMonitorTests
                 sources.Writer.TryWrite(source);
                 return source;
             },
-            (_, day, _) =>
+            (_, day, _, _, _) =>
             {
                 localDays.Writer.TryWrite(day);
-                return [];
+                return new(QuotaSource.Codex, [], null);
             },
             clock, TimeSpan.FromMilliseconds(10), usage);
 
@@ -443,14 +558,14 @@ public sealed class TokenActivityMonitorTests
             return AccountSummary();
         });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var monitor = new TokenActivityMonitor(() => source, (_, _, stopping) =>
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false), () => source, (_, _, _, _, stopping) =>
         {
             readStarted.TrySetResult();
             if (stopping.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
             {
                 localCancelled.TrySetResult();
             }
-            return [new DailyTokenUsage(DateOnly.FromDateTime(DateTime.Today), 42)];
+            return new(QuotaSource.Codex, [new DailyTokenUsage(DateOnly.FromDateTime(DateTime.Today), 42)], null);
         });
         monitor.Start(_ => Interlocked.Increment(ref updates));
         try

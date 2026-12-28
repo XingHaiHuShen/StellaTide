@@ -3,6 +3,7 @@ using StellaTide.Application.Plugins;
 using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.Mac.Views;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 using static StellaTide.Mac.Views.MacText;
 
@@ -13,6 +14,8 @@ internal sealed partial class MenuApplication
     private SourcePreferences _sources = SourcePreferences.NewInstall;
     private SourcePreferences _draft = SourcePreferences.NewInstall;
     private QuotaSource _viewing;
+    private TokenChart? _antigravityChart;
+    private UsageAnalysisRange _antigravityRange;
     private bool _geminiExpanded = true;
     private bool? _thirdPartyExpanded;
     private bool _iconOnly;
@@ -92,6 +95,7 @@ internal sealed partial class MenuApplication
     private void ApplySources()
     {
         _general = _general.WithPin(_sources);
+        ApplyTokenModules();
         _antigravity.Configure(_sources);
         if (_sources.CodexEnabled == (_codex != null)) return;
         var previous = _codex;
@@ -112,6 +116,30 @@ internal sealed partial class MenuApplication
             oldPlugins.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _codex!.Start(_plugins, MacSourceStore.MonitorSessions(), _codexPath);
         }
+    }
+
+    private bool AnalysisEnabled => _plugins.Catalog.Selection.IsEnabled(PluginOption.UsageAnalysis.Id);
+
+    private void ApplyTokenModules()
+    {
+        var modules = TokenModules.From(_plugins.Catalog.Selection);
+        _antigravity.SetTokenModules(modules);
+        bool enabled = _sources.SetupComplete && _sources.AntigravityEnabled;
+        if (enabled && modules.Activity) _antigravityChart ??= new(QuotaSource.Antigravity);
+        else _antigravityChart = null;
+        if (!enabled || !modules.Analysis) _antigravityRange = UsageAnalysisRange.Today;
+    }
+
+    private ((TokenHistory History, TokenSelection Selection)? Chart, UsageAnalysisPresentation? Analysis)
+        HomeTokens(DateTimeOffset now)
+    {
+        if (_page != Page.Home || !_sources.SetupComplete || !_sources.IsEnabled(_viewing)) return default;
+        if (_viewing == QuotaSource.Codex) return (_plugins.Tokens(now), _plugins.Analysis(now));
+        var tokens = _antigravity.Tokens.For(QuotaSource.Antigravity);
+        var today = DateOnly.FromDateTime(now.DateTime);
+        return (_antigravityChart?.Show(tokens.Activity, today), AnalysisEnabled
+            ? UsageAnalysisPresentation.From(tokens.Analysis, _antigravityRange, today, QuotaSource.Antigravity)
+            : null);
     }
 
     private static async Task StopCodexAsync(MacCodexRun previous, MacPanelPlugins plugins)

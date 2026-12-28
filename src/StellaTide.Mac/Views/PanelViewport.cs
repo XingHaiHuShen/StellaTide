@@ -35,6 +35,7 @@ internal static class PanelViewport
                 old.Checked.HasValue == button.Checked.HasValue,
             (Control old, Control { Enabled: true } button) => old.Action == button.Action,
             (PluginSwitch old, PluginSwitch { Enabled: true } toggle) => old.Id == toggle.Id,
+            (AnalysisRangePicker old, AnalysisRangePicker { Enabled: true } picker) => old.Source == picker.Source,
             (ChannelPicker, ChannelPicker { Enabled: true }) => true,
             (GeneralPicker old, GeneralPicker { Enabled: true } picker) => old.Option == picker.Option,
             (CreditLink, CreditLink { Enabled: true }) => true,

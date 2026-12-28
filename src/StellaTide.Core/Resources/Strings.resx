@@ -101,6 +101,31 @@
   <data name="Usage_SectionOverview" xml:space="preserve"><value>OVERVIEW</value></data>
   <data name="Usage_SectionCreditsLimits" xml:space="preserve"><value>CREDITS &amp; LIMITS</value></data>
   <data name="Usage_SectionTokenActivity" xml:space="preserve"><value>TOKEN ACTIVITY</value></data>
+  <data name="Usage_SectionUsageAnalysis" xml:space="preserve"><value>Usage analysis</value></data>
+  <data name="Analysis_Today" xml:space="preserve"><value>Today</value></data>
+  <data name="Analysis_Week" xml:space="preserve"><value>7 days</value></data>
+  <data name="Analysis_Period" xml:space="preserve"><value>28 days</value></data>
+  <data name="Analysis_HitRate" xml:space="preserve"><value>Cache hit rate</value></data>
+  <data name="Analysis_Input" xml:space="preserve"><value>Input tokens</value></data>
+  <data name="Analysis_Read" xml:space="preserve"><value>Cache reads</value></data>
+  <data name="Analysis_Miss" xml:space="preserve"><value>Uncached input</value></data>
+  <data name="Analysis_Write" xml:space="preserve"><value>Cache writes</value></data>
+  <data name="Analysis_Output" xml:space="preserve"><value>Output tokens</value></data>
+  <data name="Analysis_Reasoning" xml:space="preserve"><value>Of which reasoning</value></data>
+  <data name="Analysis_Cost" xml:space="preserve"><value>Est. API equivalent</value></data>
+  <data name="Analysis_Savings" xml:space="preserve"><value>Est. net cache savings</value></data>
+  <data name="Analysis_Scope" xml:space="preserve"><value>Codex · This device</value></data>
+  <data name="Analysis_Empty" xml:space="preserve"><value>No local records for this period</value></data>
+  <data name="Analysis_Priced" xml:space="preserve"><value>Requests priced  {0:N0}/{1:N0}</value></data>
+  <data name="Analysis_Partial" xml:space="preserve"><value>Partial data · {0}</value></data>
+  <data name="Analysis_Incomplete" xml:space="preserve"><value>Local data is incomplete</value></data>
+  <data name="Analysis_Assumptions" xml:space="preserve"><value>Standard API rates in USD, assuming 30-min cache writes. Actual charges may differ.</value></data>
+  <data name="Analysis_AgyScope" xml:space="preserve"><value>Antigravity · Desktop app</value></data>
+  <data name="Analysis_AgyPriced" xml:space="preserve"><value>Records priced  {0:N0}/{1:N0}</value></data>
+  <data name="Analysis_AgyAssumptions" xml:space="preserve"><value>Standard text API rates in USD, assuming 5-min Claude writes. Actual charges may differ.</value></data>
+  <data name="Token_WindowTotal" xml:space="preserve"><value>Tokens in 28 days</value></data>
+  <data name="Token_WindowPeak" xml:space="preserve"><value>28-day daily peak</value></data>
+  <data name="Token_WindowActive" xml:space="preserve"><value>Active days in 28 days</value></data>
   <data name="Usage_NotQuotaConsumption" xml:space="preserve"><value>Not quota consumption</value></data>
   <data name="Usage_SectionModelLimits" xml:space="preserve"><value>MODEL-SPECIFIC LIMITS</value></data>
   <data name="Token_Lifetime" xml:space="preserve"><value>Lifetime tokens</value></data>
@@ -208,7 +233,6 @@
   <data name="Settings_PageApplied" xml:space="preserve"><value>Changes apply immediately</value></data>
   <data name="Settings_TabGeneral" xml:space="preserve"><value>General</value></data>
   <data name="Settings_SessionActivity" xml:space="preserve"><value>Session monitoring</value></data>
-  <data name="Settings_ManageActivity" xml:space="preserve"><value>Manage</value></data>
   <data name="Settings_ActivityHint" xml:space="preserve"><value>Turning this off stops monitoring and keeps your hooks and unread reminders.</value></data>
   <data name="Settings_ActivityUnsaved" xml:space="preserve"><value>The change applies now. Saving failed, so the previous setting may return on restart.</value></data>
   <data name="Settings_ActivityFailed" xml:space="preserve"><value>Couldn’t change session monitoring. Please try again.</value></data>
@@ -455,8 +479,8 @@
   <data name="Antigravity_Unsupported" xml:space="preserve"><value>Unexpected quota format. Check your agy version.</value></data>
   <data name="Antigravity_Failed" xml:space="preserve"><value>Couldn’t check Antigravity quota. Check your connection and try again.</value></data>
   <data name="Sources_Title" xml:space="preserve"><value>DATA SOURCES</value></data>
-  <data name="Sources_CodexDescription" xml:space="preserve"><value>Quota, sessions and Token Activity</value></data>
-  <data name="Sources_AgyDescription" xml:space="preserve"><value>Read-only quota via the official agy 1.6.4 CLI</value></data>
+  <data name="Sources_CodexDescription" xml:space="preserve"><value>Quota, sessions and token usage</value></data>
+  <data name="Sources_AgyDescription" xml:space="preserve"><value>Quota via agy 1.6.4, local token activity and optional usage analysis</value></data>
   <data name="Sources_PinnedSource" xml:space="preserve"><value>Pinned source</value></data>
   <data name="Sources_Pinned" xml:space="preserve"><value>Pinned</value></data>
   <data name="Sources_ModelGroup" xml:space="preserve"><value>Model group</value></data>
@@ -498,8 +522,8 @@
   <data name="Sources_ShowingWeekly" xml:space="preserve"><value> (now weekly)</value></data>
   <data name="Sources_ShowingFiveHours" xml:space="preserve"><value> (now 5h)</value></data>
   <data name="Sources_Unavailable" xml:space="preserve"><value> (unavailable)</value></data>
-  <data name="Sources_OffCodex" xml:space="preserve"><value>Turn off Codex? Quota checks, session monitoring, Bridge and Token Activity will stop. Automatic resets will need your approval again for each account. Installed hooks, unread reminders and pending requests will be kept.</value></data>
-  <data name="Sources_OffAgy" xml:space="preserve"><value>Turn off Antigravity and stop checking its quota?</value></data>
+  <data name="Sources_OffCodex" xml:space="preserve"><value>Turn off Codex? Quota checks, session monitoring, Bridge and token statistics will stop. Automatic resets will need your approval again for each account. Installed hooks, unread reminders and pending requests will be kept.</value></data>
+  <data name="Sources_OffAgy" xml:space="preserve"><value>Turn off Antigravity and stop quota checks and token statistics for this source?</value></data>
   <data name="Sources_NextPin" xml:space="preserve"><value>The taskbar will show {0}.</value></data>
   <data name="Sources_NoPin" xml:space="preserve"><value>Only the StellaTide entry, settings and updates will remain.</value></data>
   <data name="Sources_PinError" xml:space="preserve"><value>Couldn’t save this selection. Check the data source settings and try again.</value></data>

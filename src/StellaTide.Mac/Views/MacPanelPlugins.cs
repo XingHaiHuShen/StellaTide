@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
 using StellaTide.Domain;
-using StellaTide.Localization;
+using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Mac.Views;
 
@@ -11,15 +11,18 @@ namespace StellaTide.Mac.Views;
 internal sealed class MacPanelPlugins : IAsyncDisposable
 {
     private readonly DataFeed<UsageSnapshot?> _quota;
-    private readonly DataFeed<TokenActivitySummary?> _tokens;
+    private readonly DataFeed<TokenReadings> _tokens;
     private readonly ConcurrentQueue<Action> _pending = new();
-    private Func<bool, IDataSource<TokenActivitySummary?>>? _createTokens;
+    private Func<TokenModules, bool, IDataSource<TokenReadings>>? _createTokens;
+    private Action? _releaseLocal;
+    private TokenModules _modules;
     private Action? _changed;
     private object? _accountScope;
     private IDisposable? _tokenSubscription;
     private TokenActivitySummary? _activity;
-    private TokenHistory? _history;
-    private TokenSelection _selection = new();
+    private UsageAnalysisSnapshot? _analysis;
+    private UsageAnalysisRange _range;
+    private TokenChart _chart = new(QuotaSource.Codex);
     private bool _refreshRequested;
     private Reading _reading = new();
     private IDisposable? _overviewSubscription;
@@ -33,7 +36,7 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         ISessionActivityPlugin? sessionActivity = null)
     {
         _quota = new(null, reportError);
-        _tokens = new(() => _createTokens!(_accountScope != null), action =>
+        _tokens = new(() => _createTokens!(_modules, _accountScope != null), action =>
         {
             _pending.Enqueue(action);
             _changed!();
@@ -42,7 +45,8 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         Catalog = new(selection, save,
             new PluginRegistration(PluginOption.Overview, _quota),
             new PluginRegistration(PluginOption.CreditsAndLimits, _quota),
-            new PluginRegistration(PluginOption.TokenActivity, _tokens))
+            new PluginRegistration(PluginOption.TokenActivity, _tokens),
+            new PluginRegistration(PluginOption.UsageAnalysis, _tokens))
         {
             SessionActivity = sessionActivity
         };
@@ -51,10 +55,12 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
     }
 
     // A replacement app must finish its launch handshake before any optional reads.
-    internal void StartTokens(Func<bool, IDataSource<TokenActivitySummary?>> createTokens, Action changed)
+    internal void StartTokens(Func<TokenModules, bool, IDataSource<TokenReadings>> createTokens,
+        Action changed, Action? releaseLocal = null)
     {
         _changed = changed;
         _createTokens = createTokens;
+        _releaseLocal = releaseLocal;
         ApplySelection();
     }
 
@@ -86,15 +92,17 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
             _creditsSubscription = null;
             _credits = null;
         }
-        if (Catalog.Selection.IsEnabled(PluginOption.TokenActivity.Id))
+        var next = TokenModules.From(Catalog.Selection);
+        if (next != _modules)
         {
-            SubscribeTokens();
+            if (!_modules.Activity || !next.Activity || !TokenActivityMonitor.ChangeAnalysis(_tokens, next.Analysis))
+                StopTokens();
+            _modules = next;
+            if (!next.Activity) _chart = new(QuotaSource.Codex);
+            if (!next.Analysis) _range = UsageAnalysisRange.Today;
+            if (next == default) _releaseLocal?.Invoke();
         }
-        else
-        {
-            StopTokens();
-            _selection = new();
-        }
+        if (_modules != default) SubscribeTokens();
     }
 
     private void SubscribeTokens()
@@ -102,15 +110,16 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         if (_createTokens == null) return;
         // A transient failure may keep an existing subscription, but enabling
         // during an outage must wait for fresh quota before opening a new one.
-        var scope = _reading.AccountScope;
+        var scope = _modules.Activity ? _reading.AccountScope : null;
         if (!ReferenceEquals(scope, _accountScope) && (_reading.Failed || _reading.Refreshing)) scope = null;
         if (_tokenSubscription != null && ReferenceEquals(scope, _accountScope)) return;
         StopTokens();
         _accountScope = scope;
-        _tokenSubscription = _tokens.Subscribe(activity =>
+        _tokenSubscription = _tokens.Subscribe(reading =>
         {
-            _activity = activity;
-            _history = null;
+            reading = reading.For(QuotaSource.Codex);
+            _activity = reading.Activity;
+            _analysis = reading.Analysis;
         });
     }
 
@@ -120,7 +129,8 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
         _tokenSubscription = null;
         _accountScope = null;
         _activity = null;
-        _history = null;
+        _analysis = null;
+        _chart.Clear();
         _refreshRequested = false;
     }
 
@@ -140,7 +150,7 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
             _refreshRequested = false;
             // A failed quota refresh can leave an old balance visible. Do
             // not pair it with an unconfirmed new account's history.
-            if (!reading.Failed) Catalog.RequestRefresh();
+            if (!reading.Failed || !_modules.Activity) Catalog.RequestRefresh();
         }
     }
 
@@ -165,17 +175,26 @@ internal sealed class MacPanelPlugins : IAsyncDisposable
 
     internal (TokenHistory History, TokenSelection Selection)? Tokens(DateTimeOffset now)
     {
-        if (_tokenSubscription == null) return null;
-        var today = DateOnly.FromDateTime(now.DateTime);
-        if (_history?.Today != today || _history.Language != Strings.Current.Culture.Name)
-            _history = TokenHistory.From(_activity, today);
-        return (_history, _selection);
+        if (_tokenSubscription == null || !_modules.Activity) return null;
+        return _chart.Show(_activity, DateOnly.FromDateTime(now.DateTime));
+    }
+
+    internal UsageAnalysisPresentation? Analysis(DateTimeOffset now) =>
+        _tokenSubscription != null && _modules.Analysis
+            ? UsageAnalysisPresentation.From(_analysis, _range, DateOnly.FromDateTime(now.DateTime))
+            : null;
+
+    internal void SelectAnalysisRange(UsageAnalysisRange range)
+    {
+        if (_modules.Analysis && Enum.IsDefined(range)) _range = range;
     }
 
     public ValueTask DisposeAsync()
     {
         Catalog.SelectionChanged -= ApplySelection;
         StopTokens();
+        _createTokens = null;
+        _releaseLocal = null;
         _overviewSubscription?.Dispose();
         _overviewSubscription = null;
         _creditsSubscription?.Dispose();

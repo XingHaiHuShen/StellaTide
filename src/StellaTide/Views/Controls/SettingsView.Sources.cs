@@ -90,7 +90,7 @@ public partial class SettingsView
         for (var i = 0; i < children.Count; i++)
         {
             if (children[i] is not CheckBox { Tag: int id } option) continue;
-            var visible = _sources.CodexEnabled || (_sources.AntigravityEnabled && id == PluginOption.Overview.Id);
+            var visible = PluginOption.IsAvailable(id, _sources);
             if (i > 0) children[i - 1].Visibility = Shown(any && visible);
             option.Visibility = Shown(visible);
             option.IsEnabled = visible && !busy;

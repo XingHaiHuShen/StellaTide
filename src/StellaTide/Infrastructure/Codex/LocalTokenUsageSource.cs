@@ -2,6 +2,7 @@ using System.IO;
 using System.IO.Enumeration;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
+using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Windows;
 
@@ -19,6 +20,7 @@ internal sealed class LocalTokenUsageSource(
     private long _nextSave;
     private bool _cacheDirty;
     private bool _scanning;
+    private bool _collectAnalysis;
     private byte[]? _readBuffer;
     private readonly Dictionary<string, Rollout> _rollouts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RolloutFile> _files = new(StringComparer.OrdinalIgnoreCase);
@@ -35,56 +37,98 @@ internal sealed class LocalTokenUsageSource(
     public IReadOnlyList<DailyTokenUsage> ReadRecent(
         DateOnly firstDay,
         DateOnly lastDay,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ReadUsage(firstDay, lastDay, includeActivity: true, includeAnalysis: false, cancellationToken).Daily;
+
+    public LocalTokenReading ReadUsage(
+        DateOnly firstDay, DateOnly lastDay, bool includeActivity, bool includeAnalysis, CancellationToken token)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (firstDay > lastDay)
-        {
-            return [];
-        }
+        token.ThrowIfCancellationRequested();
+        if (!includeAnalysis) ClearAnalysis();
+        if (firstDay > lastDay || !includeActivity && !includeAnalysis) return new(QuotaSource.Codex, [], null);
 
         var localZone = _timeZone ?? TimeZoneInfo.Local;
         var reset = firstDay < _firstScannedDay || !Equals(_scannedTimeZone, localZone);
         var prune = !reset && firstDay > _firstScannedDay;
-        FindRecentRollouts(firstDay, lastDay, cancellationToken);
+        var useCache = includeActivity && _cache is not null;
+        FindRecentRollouts(firstDay, lastDay, token);
         if (reset)
         {
             _rollouts.Clear();
-            if (_cache is not null)
-            {
-                _cacheScope = LocalTokenUsageCache.ScopeFor(codexHome, localZone);
-                Restore(firstDay, lastDay, cancellationToken);
-                _nextSave = 0;
-            }
+            _collectAnalysis = false;
+        }
+        if (!useCache) _cacheScope = string.Empty;
+        else if (reset || _cacheScope.Length == 0)
+        {
+            _cacheScope = LocalTokenUsageCache.ScopeFor(codexHome, localZone);
+            if (reset) Restore(firstDay, lastDay, token);
+            else _cacheDirty = true; // Token Activity joined an in-memory analysis scan.
+            _nextSave = 0;
         }
         _firstScannedDay = firstDay;
         _scannedTimeZone = localZone;
 
-        foreach (var missingName in _rollouts.Keys.Where(name => !_files.ContainsKey(name)).ToArray())
+        foreach (var (name, rollout) in _rollouts)
         {
-            _rollouts.Remove(missingName);
-            prune = true;
+            if (!_files.TryGetValue(name, out var file))
+            {
+                _rollouts.Remove(name);
+                prune = true;
+            }
+            else if (includeAnalysis && !_collectAnalysis)
+            {
+                // A complete daily checkpoint can still feed the chart while we
+                // rebuild details from byte zero within the usual scan budget.
+                _rollouts[name] = new(new LocalTokenIndex(collectAnalysis: true))
+                {
+                    Previous = rollout.IsUpToDate(file) ? rollout : null
+                };
+            }
+            else if (rollout.Previous is { } previous && !previous.IsUpToDate(file))
+            {
+                rollout.Previous = null;
+            }
         }
+        _collectAnalysis = includeAnalysis;
 
-        var scanning = ReadPending(firstDay, localZone, cancellationToken);
+        var scanning = ReadPending(firstDay, localZone, token);
         if (prune)
         {
             foreach (var rollout in _rollouts.Values)
             {
                 rollout.Index.Prune(firstDay);
+                rollout.Previous?.Index.Prune(firstDay);
             }
         }
 
         // Batch appends rather than rewriting the entire index on each five-second tick.
-        if (_cache is not null && lastDay.DayNumber - firstDay.DayNumber < TokenActivitySummary.HistoryDays &&
+        if (useCache && lastDay.DayNumber - firstDay.DayNumber < TokenActivitySummary.HistoryDays &&
             (prune || _cacheDirty && (Environment.TickCount64 >= _nextSave || _scanning && !scanning)))
         {
-            _cacheDirty = !TrySave(firstDay, lastDay, cancellationToken);
+            _cacheDirty = !TrySave(firstDay, lastDay, token);
             _nextSave = Environment.TickCount64 + SaveIntervalMs;
         }
         _scanning = scanning;
 
-        return LocalTokenIndex.Summarize(_rollouts.Values.Select(rollout => rollout.Index), firstDay, lastDay);
+        token.ThrowIfCancellationRequested();
+        var daily = includeActivity
+            ? LocalTokenIndex.Summarize(_rollouts.Values.Select(rollout => rollout.Activity.Index), firstDay, lastDay)
+            : [];
+        if (!includeAnalysis) return new(QuotaSource.Codex, daily, null);
+        var indexes = _rollouts.Values.Select(rollout => rollout.Index);
+        return new(QuotaSource.Codex, daily, LocalTokenIndex.AnalysisSnapshot(indexes, firstDay, lastDay, scanning));
+    }
+
+    // Called by the owning worker, or after it has stopped.
+    public void ClearAnalysis()
+    {
+        if (!_collectAnalysis) return;
+        foreach (var (name, rollout) in _rollouts)
+        {
+            if (rollout.Previous is { } previous) _rollouts[name] = previous;
+            else rollout.Index.ClearAnalysis();
+        }
+        _collectAnalysis = false;
     }
 
     private bool ReadPending(DateOnly firstDay, TimeZoneInfo localZone, CancellationToken cancellationToken)
@@ -105,13 +149,14 @@ internal sealed class LocalTokenUsageSource(
                 }
                 if (!_rollouts.TryGetValue(file.Name, out var rollout))
                 {
-                    rollout = new Rollout();
+                    rollout = new Rollout(new LocalTokenIndex(collectAnalysis: _collectAnalysis));
                     _rollouts.Add(file.Name, rollout);
                 }
                 buffer = _readBuffer ??= new byte[LocalTokenIndex.ReadBufferSize];
                 remaining -= ReadRollout(file, rollout, firstDay, localZone, buffer,
                     remaining, cancellationToken);
-                scanning |= rollout.Index.Position < file.Length;
+                if (rollout.IsUpToDate(file)) rollout.Previous = null;
+                else scanning = true;
                 _cacheDirty = true;
             }
             return scanning;
@@ -149,7 +194,7 @@ internal sealed class LocalTokenUsageSource(
         foreach (var file in _files.Values.OrderByDescending(f => f.LastWriteTimeUtc))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_rollouts.TryGetValue(file.Name, out var rollout) && rollout.Checkpoint(file, lastDay) is { } entry)
+            if (_rollouts.TryGetValue(file.Name, out var rollout) && rollout.Activity.Checkpoint(file, lastDay) is { } entry)
             {
                 entries.Add(LocalTokenUsageCache.KeyFor(file.Name), entry);
                 if (entries.Count == LocalTokenUsageCache.MaximumEntries)
@@ -173,11 +218,12 @@ internal sealed class LocalTokenUsageSource(
         _window.Begin(codexHome, firstDay, lastDay);
         if (firstDay > _firstScannedDay)
         {
-            foreach (var (name, prior) in _rollouts)
+            foreach (var (name, rollout) in _rollouts)
             {
+                var prior = rollout.Activity;
                 if (prior.LastWriteTimeUtc < _window.CutoffUtc && prior.Directory is not null)
                     _window.Remember(Path.Combine(prior.Directory, name), prior.CreationTimeUtc,
-                        prior.Observed.Length, prior.Index);
+                        prior.Observed.Length, rollout.Index);
             }
         }
         _files.Clear();
@@ -251,9 +297,15 @@ internal sealed class LocalTokenUsageSource(
             using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan);
             var before = Observation.Read(stream, _readRevision);
+            if (rollout.Previous is { } previous &&
+                (previous.Observed.Length != before.Length || !previous.Observed.MatchesStamp(before)))
+            {
+                rollout.Previous = null;
+            }
             if (!rollout.CanResume(file, stream, before))
             {
                 rollout.Index.Reset();
+                rollout.Previous = null;
                 start = 0;
             }
             rollout.LastWriteTimeUtc = file.LastWriteTimeUtc;
@@ -267,6 +319,7 @@ internal sealed class LocalTokenUsageSource(
             if (after.Length < before.Length || after.Length == before.Length && !before.MatchesStamp(after))
             {
                 rollout.Index.Reset();
+                rollout.Previous = null;
             }
             else
             {
@@ -298,10 +351,12 @@ internal sealed class LocalTokenUsageSource(
             Changed == other.Changed && Revision.AsSpan().SequenceEqual(other.Revision);
     }
 
-    private sealed class Rollout(LocalTokenIndex? index = null)
+    private sealed class Rollout(LocalTokenIndex index)
     {
         public Observation Observed { get; set; }
-        public LocalTokenIndex Index { get; } = index ?? new();
+        public LocalTokenIndex Index { get; } = index;
+        public Rollout? Previous { get; set; }
+        public Rollout Activity => Previous ?? this;
         public DateTime LastWriteTimeUtc { get; set; }
         public DateTime CreationTimeUtc { get; set; }
         public string? Directory { get; set; }

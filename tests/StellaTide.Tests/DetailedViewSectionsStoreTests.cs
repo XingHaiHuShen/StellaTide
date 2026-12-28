@@ -13,18 +13,19 @@ public sealed class DetailedViewSectionsStoreTests : IDisposable
     private string PreferencePath => Path.Combine(_directory, "detail-modules.txt");
 
     [Fact]
-    public void LoadEnablesAllSectionsWhenPreferenceIsMissing()
+    public void LoadUsesDefaultsWhenPreferenceIsMissing()
     {
         var store = new DetailedViewSectionsStore(PreferencePath);
 
         Assert.Equal(default(PluginSelection), store.Load());
+        Assert.False(store.Load().IsEnabled(PluginOption.UsageAnalysis.Id));
     }
 
     [Theory]
     [InlineData("n/a")]
     [InlineData("-1")]
     [InlineData("2147483648")]
-    public void LoadEnablesAllSectionsWhenPreferenceIsInvalid(string content)
+    public void LoadUsesDefaultsWhenPreferenceIsInvalid(string content)
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(PreferencePath, content);
@@ -36,7 +37,7 @@ public sealed class DetailedViewSectionsStoreTests : IDisposable
     public void EditingAKnownPluginPreservesUnknownDisabledBits()
     {
         Directory.CreateDirectory(_directory);
-        File.WriteAllText(PreferencePath, "9");
+        File.WriteAllText(PreferencePath, "17");
         var store = new DetailedViewSectionsStore(PreferencePath);
         var selection = store.Load();
 
@@ -46,12 +47,12 @@ public sealed class DetailedViewSectionsStoreTests : IDisposable
 
         store.Save(selection.WithEnabled(1, true).WithEnabled(2, false));
 
-        Assert.Equal("10", File.ReadAllText(PreferencePath));
-        Assert.False(store.Load().IsEnabled(8));
+        Assert.Equal("18", File.ReadAllText(PreferencePath));
+        Assert.False(store.Load().IsEnabled(16));
     }
 
     [Fact]
-    public void LegacyAllDisabledMaskLeavesNewPluginsEnabled()
+    public void AllDisabledMaskDoesNotStartAnalysisUntilExplicitlySelected()
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(PreferencePath, "7");
@@ -60,7 +61,12 @@ public sealed class DetailedViewSectionsStoreTests : IDisposable
         Assert.False(selection.IsEnabled(1));
         Assert.False(selection.IsEnabled(2));
         Assert.False(selection.IsEnabled(4));
-        Assert.True(selection.IsEnabled(8));
+        Assert.False(selection.IsEnabled(8));
+        var store = new DetailedViewSectionsStore(PreferencePath);
+        store.Save(selection.WithEnabled(8, true));
+        Assert.True(store.Load().IsEnabled(8));
+        Assert.False(store.Load().IsEnabled(4));
+        Assert.Equal("15", File.ReadAllText(PreferencePath));
     }
 
     [Theory]

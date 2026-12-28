@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using StellaTide.Application;
 using StellaTide.Domain;
@@ -18,6 +20,7 @@ internal static class SourceHomeChecks
         VerifyCodexPin();
         VerifyGroups();
         VerifyMessages();
+        VerifyTokenModules();
     }
 
     private static void VerifyCodexPin()
@@ -162,6 +165,119 @@ internal static class SourceHomeChecks
         Assert.Equal(0, requests);
         Click(settings);
         Assert.Equal(1, requests);
+    }
+
+    private static void VerifyTokenModules()
+    {
+        var view = new AntigravityUsageView();
+        var codex = new DetailedUsageAnalysisSection(QuotaSource.Codex);
+        using var source = new HwndSource(new HwndSourceParameters("StellaTide source token test")
+        {
+            WindowStyle = 0, Width = 340, Height = 500
+        });
+        source.RootVisual = new StackPanel { Children = { view, codex } };
+        var preferences = new SourcePreferences(false, true, QuotaSource.Antigravity);
+        var bucket = new AntigravityBucket("gemini-5h", AntigravityPeriod.FiveHours, .5, null, null, false);
+        var reading = new AntigravityReading(new([bucket], []));
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var snapshot = new UsageAnalysisSnapshot(QuotaSource.Antigravity, UsageAnalysisScope.Local, today,
+            [new(today, TokenSourceProfile.Antigravity.Analyze(new(1200, 1000, 250, null, 200, null), null))]);
+        var both = new TokenModules(true, true);
+        var chartOnly = new TokenModules(true, false);
+        var analysisOnly = new TokenModules(false, true);
+        var tokens = TokenSourceProfile.For(QuotaSource.Antigravity).Project(both,
+            new LocalTokenReading(QuotaSource.Antigravity, [new(today, 1200)], snapshot), today);
+        codex.ShowReading(null);
+        codex.Period.IsChecked = true;
+        view.ShowReading(reading, preferences, default, true, analysisOnly);
+        view.UpdateLayout();
+        var section = Assert.IsType<DetailedUsageAnalysisSection>(view.AnalysisHost.Child);
+        UsageAnalysisPresentation Current() =>
+            Assert.IsType<UsageAnalysisPresentation>(section.AnalysisContent.DataContext);
+        Assert.True(view.QuotaCard.IsVisible);
+        Assert.True(section.Today.IsChecked);
+        Assert.Null(Current().HitFraction);
+        section.Week.IsChecked = true;
+        Assert.True(codex.Period.IsChecked);
+
+        view.ShowReading(reading, preferences, default, false, analysisOnly, tokens);
+        Assert.Null(view.ActivityHost.Child);
+        Assert.False(view.QuotaCard.IsVisible);
+        Assert.False(view.Notice.IsVisible);
+        Assert.Equal(QuotaSource.Antigravity, Current().Source);
+        Assert.Equal(UsageAnalysisRange.Last7Days, Current().Range);
+        Assert.Equal(.25, Current().HitFraction);
+        Assert.Equal(Strings.Get("Analysis_AgyScope"), Current().ScopeNote);
+
+        view.ShowReading(reading, preferences, default, true, both, tokens);
+        view.UpdateLayout();
+        var chart = Assert.IsType<DetailedTokenActivitySection>(view.ActivityHost.Child);
+        var model = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
+        Assert.True(view.QuotaCard.IsVisible && chart.IsVisible && section.IsVisible);
+        Assert.Equal(Strings.Get("Token_ChartSourceLocal"), chart.ChartScope.Text);
+        Assert.Equal(28, model.DailyBars.Count);
+        Assert.Equal(Strings.Get("Token_ChartSourceLocal"), model.DailyBars[^1].SourceText);
+        Assert.Equal(3, model.Metrics.Count);
+        Assert.Equal(TokenActivityPresentation.Metrics(tokens.Activity).Select(metric => metric.Value),
+            model.Metrics.Select(metric => metric.Value));
+
+        view.ShowReading(new(Error: AntigravityError.SignedOut), preferences, default, true, both, tokens);
+        Assert.True(view.Notice.IsVisible);
+        Assert.True(chart.IsVisible);
+        Assert.Same(model, chart.ChartContent.DataContext);
+        Assert.True(section.IsVisible);
+        Assert.Equal(.25, Current().HitFraction);
+        var original = Strings.Current.Culture;
+        try
+        {
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo(original.Name == "zh-CN" ? "en-US" : "zh-CN"));
+            view.ShowReading(reading, preferences, default, false, both, tokens);
+            view.UpdateLayout();
+            var translated = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
+            Assert.Equal(Strings.Get("Token_ChartSourceLocal"), chart.ChartScope.Text);
+            Assert.NotEqual(model.DailyBars[^1].SourceText, translated.DailyBars[^1].SourceText);
+            Assert.Equal(Strings.Get("Token_ChartSourceLocal"), translated.DailyBars[^1].SourceText);
+            Assert.True(section.Week.IsChecked);
+        }
+        finally
+        {
+            Strings.Current.SetCulture(original);
+        }
+
+        view.Visibility = Visibility.Collapsed;
+        view.ShowReading(reading, preferences, default, true, both, tokens with { Source = QuotaSource.Codex });
+        Assert.Null(view.ActivityHost.Child);
+        Assert.Null(chart.ChartContent.DataContext);
+        view.Visibility = Visibility.Visible;
+        Assert.Null(Current().HitFraction);
+        Assert.True(section.Week.IsChecked);
+        Assert.True(codex.Period.IsChecked);
+
+        view.ShowReading(reading, preferences, default, false, chartOnly);
+        Assert.Equal(Strings.Get("DetailPlugins_NoData"), view.Message.Text);
+        Assert.Null(view.AnalysisHost.Child);
+        Assert.Null(section.DataContext);
+        view.ShowReading(reading, preferences, default, false, chartOnly, tokens);
+        Assert.True(Assert.IsType<DetailedTokenActivitySection>(view.ActivityHost.Child).IsVisible);
+        Assert.False(view.Notice.IsVisible);
+        Assert.False(view.QuotaCard.IsVisible);
+        Assert.Null(view.AnalysisHost.Child);
+
+        var empty = TokenSourceProfile.For(QuotaSource.Antigravity).Project(chartOnly, new(QuotaSource.Antigravity, [], null), today);
+        view.ShowReading(reading, preferences, default, false, chartOnly, empty);
+        var emptyChart = Assert.IsType<DetailedTokenActivitySection>(view.ActivityHost.Child);
+        var emptyModel = Assert.IsType<TokenActivityViewModel>(emptyChart.ChartContent.DataContext);
+        Assert.Equal(28, emptyModel.DailyBars.Count);
+        Assert.False(emptyModel.HasDailyUsage);
+        Assert.Equal(3, emptyModel.Metrics.Count);
+        Assert.All(emptyModel.Metrics, metric => Assert.Equal("—", metric.Value));
+
+        view.ShowReading(reading, preferences, default, true, both, tokens);
+        Assert.True(Assert.IsType<DetailedUsageAnalysisSection>(view.AnalysisHost.Child).Today.IsChecked);
+        view.ShowReading(reading, SourcePreferences.Legacy, default, true, both, tokens);
+        Assert.Null(view.ActivityHost.Child);
+        Assert.Null(view.AnalysisHost.Child);
+        source.RootVisual = null;
     }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

@@ -13,7 +13,7 @@ internal sealed class NativeTokenPanel
     // alive even while hidden, so all weak control targets remain valid.
     private static readonly Dictionary<nint, NativeTokenPanel> Active = [];
     private readonly nint[] _ticks = new nint[Ticks.Length];
-    private readonly (nint Label, nint Value)[] _metrics = new (nint, nint)[5];
+    private (nint Label, nint Value)[] _metrics = [];
     private TokenPanel? _panel;
     private nint _chart, _sections, _daily, _summary, _count, _previous, _picker, _next;
 
@@ -54,9 +54,11 @@ internal sealed class NativeTokenPanel
             Send(_ticks[i], "setAlignment:", i == 0 ? 0 : i == Ticks.Length - 1 ? 2 : 1);
             Set(_ticks[i], "setAccessibilityElement:", false);
         }
+        _metrics = new (nint, nint)[panel.History.Metrics.Length];
+        int rowHeight = 130 / Math.Max(1, _metrics.Length);
         for (int i = 0; i < _metrics.Length; i++)
         {
-            var y = 119 - i * 26;
+            var y = 132 - rowHeight / 2 - i * rowHeight;
             var label = Label(_summary, new(0, y, 132, 18), "", 12, 0);
             Send(label, "setTextColor:", Get(Class("NSColor"), "secondaryLabelColor"));
             var value = Label(_summary, new(134, y, 182, 18), "", 12, .18);
@@ -65,7 +67,7 @@ internal sealed class NativeTokenPanel
             if (i == 0) continue;
             var rule = Get(New("NSBox"), "autorelease");
             Send(rule, "setBoxType:", 2);
-            Frame(rule, new(0, y + 22, frame.Width, 1));
+            Frame(rule, new(0, y + 9 + rowHeight / 2, frame.Width, 1));
             Send(_summary, "addSubview:", rule);
         }
         Active.Add(_chart, this);
@@ -102,6 +104,7 @@ internal sealed class NativeTokenPanel
         {
             var metric = history.Metrics[i];
             Send(_metrics[i].Label, "setStringValue:", Str(metric.Label));
+            FitFont(_metrics[i].Label, 132, 12, 0);
             FitValue(_metrics[i].Value, metric.Value, 182, 12);
         }
         ShowSection(panel);
@@ -154,11 +157,16 @@ internal sealed class NativeTokenPanel
     {
         Send(label, "setStringValue:", Str(text));
         Send(label, "setToolTip:", Str(tooltip ?? text));
+        FitFont(label, width, size, .23);
+    }
+
+    private static void FitFont(nint label, int width, double size, double weight)
+    {
         // The system font's optical sizing changes with its point size. Check
         // the result again before displaying a full 64-bit count plus unit.
         while (true)
         {
-            Send(label, "setFont:", Font(size, .23));
+            Send(label, "setFont:", Font(size, weight));
             var natural = IntrinsicSize(label).X;
             if (!double.IsFinite(natural) || natural <= width || size <= 8) return;
             size = Math.Max(8, Math.Floor(size * (width - 4) / natural));

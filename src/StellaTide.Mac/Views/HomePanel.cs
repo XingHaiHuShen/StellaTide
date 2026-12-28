@@ -11,7 +11,7 @@ internal sealed partial record PanelLayout
 {
     private static PanelLayout Home(QuotaPanel panel, Reading reading, SourcePanelState state,
         UpdateState update, MacActivityState? activity, (TokenHistory History, TokenSelection Selection)? tokens,
-        CreditDetails? credits, DateTimeOffset now, int availableHeight)
+        UsageAnalysisPresentation? analysis, CreditDetails? credits, DateTimeOffset now, int availableHeight)
     {
         var sources = state.Preferences;
         bool agy = state.ViewingAntigravity;
@@ -53,9 +53,13 @@ internal sealed partial record PanelLayout
             return new(y + 114, parts);
         }
 
+        var viewing = agy ? QuotaSource.Antigravity : QuotaSource.Codex;
+        if (tokens?.History.Source != viewing) tokens = null;
+        if (analysis?.Source != viewing) analysis = null;
         bool busy = agy ? state.Antigravity.Refreshing : reading.Refreshing;
-        var refresh = agy ? Text("刷新 Antigravity 额度", "Refresh Antigravity quota") :
-            tokens == null ? Text("刷新额度", "Refresh quota") : Text("刷新额度和 Token 活动", "Refresh quota and token activity");
+        var refresh = analysis != null ? Text("刷新额度和用量数据", "Refresh quota and usage data") :
+            tokens != null ? Text("刷新额度和 Token 活动", "Refresh quota and token activity") :
+            agy ? Text("刷新 Antigravity 额度", "Refresh Antigravity quota") : Text("刷新额度", "Refresh quota");
         parts.Add(new Control(new(271, 11, 32, 32), refresh, Command.Refresh, "arrow.clockwise", edit && !busy));
         if (sources.BothEnabled)
         {
@@ -106,13 +110,14 @@ internal sealed partial record PanelLayout
                     y += CreditHeight;
                 }
             }
-            if (tokens is { } section)
-            {
-                parts.Add(new Rule(new(Inset, y, Inner, 1)));
-                parts.Add(new TokenPanel(new(Inset, y + 1, Inner, TokenHeight - 1), section.History, section.Selection));
-                y += TokenHeight;
-            }
         }
+        if (tokens is { } section)
+        {
+            parts.Add(new Rule(new(Inset, y, Inner, 1)));
+            parts.Add(new TokenPanel(new(Inset, y + 1, Inner, TokenHeight - 1), section.History, section.Selection));
+            y += TokenHeight;
+        }
+        if (analysis != null) y = AddAnalysis(parts, y, analysis, edit);
         if (start == y)
         {
             parts.Add(new Caption(new(Inset, y + 5, 175, 21), Text("当前没有可见模块", "No visible modules"), LabelStyle.Limit));

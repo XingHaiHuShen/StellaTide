@@ -158,6 +158,8 @@
                     </Expander>
                 </StackPanel>
             </Border>
+            <Decorator x:Name="ActivityHost" />
+            <Decorator x:Name="AnalysisHost" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

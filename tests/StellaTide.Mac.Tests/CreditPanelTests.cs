@@ -5,6 +5,7 @@ using StellaTide.Diagnostics;
 using StellaTide.Domain;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck;
+using StellaTide.Views.ViewModels;
 using static StellaTide.Mac.Tests.PanelLayoutChecks;
 
 namespace StellaTide.Mac.Tests;
@@ -266,9 +267,10 @@ public sealed class CreditPanelTests
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
             var chart = TokenHistory.From(null, DateOnly.FromDateTime(Now.DateTime));
+            var analysis = UsageAnalysisPanelTests.Sample(UsageAnalysisRange.Today);
             var selection = new TokenSelection();
             var reading = new Reading().Success(Snapshot(Full), null);
-            foreach (int mask in Enumerable.Range(0, 8))
+            foreach (int mask in Enumerable.Range(0, 16))
             foreach (bool warning in new[] { false, true })
             foreach (bool both in new[] { false, true })
             foreach (int total in new[] { 0, 1, 14 })
@@ -277,6 +279,7 @@ public sealed class CreditPanelTests
                 bool showOverview = enabled.IsEnabled(PluginOption.Overview.Id);
                 bool showCredits = enabled.IsEnabled(PluginOption.CreditsAndLimits.Id);
                 bool showTokens = enabled.IsEnabled(PluginOption.TokenActivity.Id);
+                bool showAnalysis = enabled.IsEnabled(PluginOption.UsageAnalysis.Id);
                 var quota = Quota with
                 {
                     Rows = !showOverview ? null : both ? Quota.Rows : [Quota.Rows![1]],
@@ -289,11 +292,13 @@ public sealed class CreditPanelTests
                 };
                 var page = PanelLayout.Build(quota, reading, false, null, false, activity: activity,
                     tokens: showTokens ? (chart, selection) : null,
-                    credits: showCredits ? Full : null, now: Now);
-                CheckBounds(page);
+                    credits: showCredits ? Full : null, now: Now, analysis: showAnalysis ? analysis : null);
+                if (showAnalysis) CheckDocumentBounds(page);
+                else CheckBounds(page);
                 Assert.Equal(showOverview ? both ? 2 : 1 : 0, page.Parts.OfType<Meter>().Count());
                 Assert.Equal(showCredits ? 1 : 0, page.Parts.OfType<CreditLink>().Count());
                 Assert.Equal(showTokens ? 1 : 0, page.Parts.OfType<TokenPanel>().Count());
+                Assert.Equal(showAnalysis ? 1 : 0, page.Parts.OfType<AnalysisRangePicker>().Count());
                 Assert.Empty(page.Parts.OfType<SessionDot>());
                 var entry = page.Parts.OfType<Control>().SingleOrDefault(item => item.Action == Command.Sessions);
                 Assert.Equal(total, entry?.SessionStates?.Length ?? 0);

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using StellaTide.Mac.Infrastructure.AppKit;
+using StellaTide.Mac.Views;
 using static StellaTide.Mac.Infrastructure.AppKit.ObjC;
 
 namespace StellaTide.Mac.Tests;
@@ -18,13 +19,12 @@ internal static class NativeTokenPanelChecks
     [DllImport(Runtime, EntryPoint = "objc_msgSend")]
     private static extern byte SendAction(nint control, nint selector, nint action, nint target);
 
-    internal static void Check(nint root)
+    internal static void Check(nint root, TokenHistory history, TokenSelection selection)
     {
         var sections = Assert.Single(Children(root), v => Is(v, "NSSegmentedControl"));
         var chart = Assert.Single(Children(root).SelectMany(Children), v => Is(v, "NSSlider"));
         var daily = Get(chart, "superview");
         var picker = Assert.Single(Children(daily), v => Is(v, "NSPopUpButton"));
-        var count = Assert.Single(Children(daily), HasValue);
         var arrows = Children(daily).Where(v => Is(v, "NSButton") && v != picker).ToArray();
         Assert.Equal(2, arrows.Length);
         Assert.Equal(2, (int)Get(sections, "segmentCount"));
@@ -41,8 +41,12 @@ internal static class NativeTokenPanelChecks
         }
 
         var originalSection = Get(sections, "selectedSegment");
+        Assert.Equal(selection.Summary ? 1 : 0, (int)originalSection);
         Switch(0);
+        var count = Assert.Single(Children(daily), HasValue);
         var originalDay = Get(chart, "integerValue");
+        Assert.Equal(selection.PinnedIndex(history), (int)originalDay);
+        Assert.Equal(history.Days[(int)originalDay].Value, Managed(Get(count, "stringValue")));
         var window = Get(chart, "window");
         var focus = Get(window, "firstResponder");
         try
@@ -85,12 +89,20 @@ internal static class NativeTokenPanelChecks
             Move("mouseDown:", 1, 1);
             Switch(1);
             Assert.True(Flag(daily, "isHidden"));
-            var summary = Assert.Single(Children(root), view =>
-                Children(view).Count(child => Is(child, "NSTextField")) == 10);
+            var summary = Assert.Single(Children(root), view => view != daily &&
+                Children(view).Count(child => Is(child, "NSTextField")) == 2 * history.Metrics.Length);
             Assert.False(Flag(summary, "isHidden"));
+            var labels = Children(summary).Where(child => Is(child, "NSTextField") && !HasValue(child)).ToArray();
             var values = Children(summary).Where(HasValue).ToArray();
-            Assert.Equal(5, values.Length);
-            foreach (var value in values) CheckValue(value, 182);
+            Assert.Equal(history.Metrics.Length, labels.Length);
+            Assert.Equal(history.Metrics.Length, values.Length);
+            foreach (var (index, metric) in history.Metrics.Index())
+            {
+                Assert.Equal(metric.Label, Managed(Get(labels[index], "stringValue")));
+                Assert.InRange(IntrinsicSize(labels[index]).X, 1, 132);
+                Assert.Equal(metric.Value, Managed(Get(values[index], "stringValue")));
+                CheckValue(values[index], 182);
+            }
             Switch(0);
             Assert.True(Flag(summary, "isHidden"));
             Assert.False(Flag(daily, "isHidden"));

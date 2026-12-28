@@ -1,5 +1,5 @@
+using StellaTide.Application;
 using StellaTide.Application.Plugins;
-using StellaTide.Domain;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Views.ViewModels;
 
@@ -10,7 +10,7 @@ internal static class BuiltInPlugins
     public static DetailedPluginCatalog Create(
         DetailedViewSectionsStore preferences,
         DataFeed<UsageWidgetViewModel> quota,
-        DataFeed<TokenActivitySummary?> tokens,
+        DataFeed<TokenReadings> tokens,
         RateLimitResetController resets,
         Action<Exception> reportError,
         ISessionActivityPlugin? sessionActivity = null) => new(
@@ -31,7 +31,11 @@ internal static class BuiltInPlugins
             new DetailedPluginDefinition(
                 PluginOption.TokenActivity,
                 PluginSection.Bind(tokens, () => new DetailedTokenActivitySection(),
-                    summary => summary is null ? null : new TokenActivityViewModel(summary))))
+                    reading => reading.For(QuotaSource.Codex).Activity is { } activity
+                        ? new TokenActivityViewModel(activity) : null)),
+            new DetailedPluginDefinition(
+                PluginOption.UsageAnalysis,
+                DetailedUsageAnalysisSection.Bind(tokens)))
         {
             SessionActivity = sessionActivity
         };

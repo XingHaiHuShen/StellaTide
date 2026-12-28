@@ -1,5 +1,8 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
 
@@ -13,6 +16,167 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
     private static readonly TimeZoneInfo UtcPlusEight = TimeZoneInfo.CreateCustomTimeZone(
         "Token usage test UTC+08", TimeSpan.FromHours(8), "UTC+08", "UTC+08");
     private readonly string _directory = Directory.CreateTempSubdirectory("StellaTide.Tests.TokenUsage.").FullName;
+
+    [Fact]
+    public void AnalysisUsesLocalDatesAndOnlyActivityCanCreateOrUpdateTheTotalsCache()
+    {
+        var path = WriteRollout("sessions", "analysis", DetailedCount(10, 10), DetailedCount(10, 10));
+        var cachePath = Path.Combine(_directory, "token-activity.cache");
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight, cachePath);
+        LocalTokenReading Read(bool activity) => source.ReadUsage(December8, December9, activity, true, default);
+
+        var local = Read(false);
+        Assert.Empty(local.Daily);
+        var analysis = Assert.IsType<UsageAnalysisSnapshot>(local.Analysis);
+        Assert.Equal(QuotaSource.Codex, analysis.Source);
+        Assert.Equal(UsageAnalysisScope.Local, analysis.Scope);
+        Assert.Equal(December9, analysis.ThroughDate);
+        var day = Assert.Single(analysis.Days);
+        Assert.Equal(December9, day.Date);
+        Assert.Equal(10L, day.Totals.Total);
+        Assert.Equal(8L, day.Totals.Input);
+        Assert.Equal(5L, day.Totals.CachedInput);
+        Assert.Equal(2L, day.Totals.Output);
+        Assert.False(File.Exists(cachePath));
+
+        var combined = Read(true);
+        Assert.Equal(new DailyTokenUsage(December9, 10), Assert.Single(combined.Daily));
+        Assert.Equal(day, Assert.Single(combined.Analysis!.Days));
+        var bytes = File.ReadAllBytes(cachePath);
+        using var document = JsonDocument.Parse(bytes.AsMemory(SHA256.HashSizeInBytes));
+        var entry = Assert.Single(document.RootElement.GetProperty("Files").EnumerateObject()).Value;
+        Assert.Equal(["Baseline", "Changed", "Created", "Days", "Length", "Revision", "Sample", "Written"],
+            entry.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(10L, Assert.Single(entry.GetProperty("Days").EnumerateObject()).Value.GetInt64());
+
+        File.AppendAllText(path, DetailedCount(30, 20) + "\n");
+        File.SetLastWriteTimeUtc(path, FixtureLastWrite);
+        Assert.Equal(30L, Assert.Single(Read(false).Analysis!.Days).Totals.Total);
+        Assert.Equal(bytes, File.ReadAllBytes(cachePath));
+        Assert.Equal(30L, Assert.Single(Read(true).Daily).Tokens);
+        var saved = new LocalTokenUsageCache(cachePath).Load(
+            LocalTokenUsageCache.ScopeFor(_directory, UtcPlusEight), December8, December9);
+        Assert.Equal(30L, Assert.Single(saved!.Files.Values).Days[December9]);
+    }
+
+    [Fact]
+    public void NativeRecordsStayInMemoryWhenTheFileCrossesTheTimeWindowCutoff()
+    {
+        var path = WriteRollout("sessions", "native",
+            """{"type":"session_meta","payload":{"id":"test-thread"}}""",
+            JsonSerializer.Serialize(new
+            {
+                type = "token_usage_record",
+                timestamp = "2026-12-09T00:00:00Z",
+                payload = new
+                {
+                    thread_id = "test-thread", response_id = "test-response", model = "gpt-5.4",
+                    usage = Breakdown(30), thread_token_usage = Breakdown(30)
+                }
+            }));
+        File.SetLastWriteTimeUtc(path, December8.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        var cachePath = Path.Combine(_directory, "token-activity.cache");
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight, cachePath);
+        foreach (var firstDay in new[] { December8, December9 })
+        {
+            var reading = source.ReadUsage(firstDay, firstDay.AddDays(1), true, true, default);
+            Assert.Empty(reading.Daily);
+            var day = Assert.Single(reading.Analysis!.Days);
+            Assert.Equal(December9, day.Date);
+            Assert.Equal(30L, day.Totals.Total);
+            var saved = new LocalTokenUsageCache(cachePath).Load(
+                LocalTokenUsageCache.ScopeFor(_directory, UtcPlusEight), firstDay, firstDay.AddDays(1));
+            Assert.Empty(Assert.Single(saved!.Files.Values).Days);
+        }
+    }
+
+    [Fact]
+    public void InheritedUsageMarksAnalysisPartialUntilTheAffectedDayExpires()
+    {
+        WriteRollout("sessions", "inherited", Count("2026-12-08T02:00:00Z", 50, 10), DetailedCount(60, 10));
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        var both = source.ReadUsage(December8, December9, true, true, default);
+        Assert.Equal(10L, Assert.Single(both.Daily).Tokens);
+        Assert.True(both.Analysis!.IsPartial);
+        Assert.Equal(10L, Assert.Single(both.Analysis.Days).Totals.Total);
+        Assert.False(source.ReadUsage(December9, December9, false, true, default).Analysis!.IsPartial);
+    }
+
+    [Fact]
+    public void RestoredCountsStayVisibleWhileAnalysisRebuildsOncePerPassAndCanBeReleased()
+    {
+        var path = WriteRollout("sessions", "large", DetailedCount(10, 10));
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = LocalTokenIndex.RolloutByteLimit - 1;
+            stream.WriteByte((byte)'\n');
+            stream.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20) + "\n"));
+        }
+        File.SetLastWriteTimeUtc(path, FixtureLastWrite);
+        var cachePath = Path.Combine(_directory, "token-activity.cache");
+        var revision = SHA256.HashData("fixture revision"u8);
+        var probes = 0;
+        using var stop = new CancellationTokenSource();
+        var cancelOnOpen = false;
+        LocalTokenUsageSource Open() => new(_directory, UtcPlusEight, cachePath, _ =>
+        {
+            if (cancelOnOpen) stop.Cancel();
+            probes++;
+            return revision;
+        });
+        var cold = Open();
+        Assert.Equal(10L, Assert.Single(cold.ReadRecent(December9, December9, default)).Tokens);
+        Assert.Equal(30L, Assert.Single(cold.ReadRecent(December9, December9, default)).Tokens);
+
+        var source = Open();
+        LocalTokenReading Both() => source.ReadUsage(December9, December9, true, true, default);
+        var rebuilding = Both();
+        Assert.Equal(30L, Assert.Single(rebuilding.Daily).Tokens);
+        Assert.True(rebuilding.Analysis!.IsPartial);
+        Assert.Equal(10L, Assert.Single(rebuilding.Analysis.Days).Totals.Total);
+        var complete = Both();
+        Assert.False(complete.Analysis!.IsPartial);
+        Assert.Equal(30L, Assert.Single(complete.Analysis.Days).Totals.Total);
+        source.ClearAnalysis();
+        Assert.Equal(30L, Assert.Single(source.ReadRecent(December9, December9, default)).Tokens);
+        Assert.True(Both().Analysis!.IsPartial);
+        var activity = source.ReadUsage(December9, December9, true, false, default);
+        Assert.Null(activity.Analysis);
+        Assert.Equal(30L, Assert.Single(activity.Daily).Tokens);
+        cancelOnOpen = true;
+        Assert.Throws<OperationCanceledException>(() => source.ReadUsage(December9, December9, true, true, stop.Token));
+        cancelOnOpen = false;
+        Assert.Equal(30L, Assert.Single(source.ReadRecent(December9, December9, default)).Tokens);
+
+        var independent = Open();
+        probes = 0;
+        var disabled = independent.ReadUsage(December9, December9, false, false, default);
+        Assert.Empty(disabled.Daily);
+        Assert.Null(disabled.Analysis);
+        Assert.Equal(0, probes);
+        var analysisOnly = independent.ReadUsage(December9, December9, false, true, default);
+        Assert.Empty(analysisOnly.Daily);
+        Assert.True(analysisOnly.Analysis!.IsPartial);
+        Assert.Equal(2, probes); // Before and after the bounded read. Restoring the cache would also probe.
+    }
+
+    private static string DetailedCount(long total, long last) =>
+        JsonSerializer.Serialize(new
+        {
+            timestamp = "2026-12-08T16:00:00Z",
+            type = "event_msg",
+            payload = new
+            {
+                type = "token_count",
+                info = new { total_token_usage = Breakdown(total), last_token_usage = Breakdown(last) }
+            }
+        });
+
+    private static object Breakdown(long count) => new
+    {
+        total_tokens = count, input_tokens = count * 8 / 10, cached_input_tokens = count / 2,
+        cache_write_input_tokens = 0, output_tokens = count / 5, reasoning_output_tokens = 0
+    };
 
     [Fact]
     public void ContinuedActivitySurvivesTheDayItsFileTimestampAgesOutOfTheWindow()

@@ -114,19 +114,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
 
-    private void ManageActivity_OnClick(object sender, RoutedEventArgs e)
-    {
-        if (!_sources.CodexEnabled || !ManageActivityButton.IsEnabled) return;
-        CloseOpenPicker();
-        RuntimeCategory.IsChecked = true;
-        Dispatcher.InvokeAsync(() =>
-        {
-            if (!IsLoaded || !_sources.CodexEnabled || RuntimeCategory.IsChecked != true) return;
-            SessionMonitoringOption.BringIntoView();
-            SessionMonitoringOption.Focus();
-        }, System.Windows.Threading.DispatcherPriority.Loaded);
-    }
-
     internal void RefreshSessionMonitoring(bool starting = false, bool startFailed = false)
     {
         if (_changingActivity || !_sources.CodexEnabled || _sessionActivity is null || _hookSetup is null || _launcher is null)
