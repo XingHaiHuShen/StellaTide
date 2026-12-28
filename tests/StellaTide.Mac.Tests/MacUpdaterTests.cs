@@ -9,10 +9,12 @@ public sealed partial class MacUpdaterTests : IDisposable
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(5);
     private static readonly Version HostVersion = new(typeof(MacUpdater).Assembly.GetName().Version!.ToString(3));
-    private static readonly Version Newer = new(0, HostVersion.Minor + 1, 0);
+    // The migration build must hand off to 2.0.0. Once on stable, always exercise an actual upgrade.
+    internal static readonly Version Newer = HostVersion.Major == 0
+        ? new(2, 0, 0) : new(HostVersion.Major, HostVersion.Minor + 1, 0);
     private static readonly byte[] Payload = [1, 2, 3, 4];
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("StellaTide.Tests.MacUpdater.");
-    private string Target => Path.Combine(_folder.FullName, MacGitHubUpdates.Package(Newer));
+    private string Target => Path.Combine(_folder.FullName, $"StellaTide-Mac-{Newer}-arm64.zip");
 
     public void Dispose()
     {
@@ -26,10 +28,10 @@ public sealed partial class MacUpdaterTests : IDisposable
     [InlineData("none")]
     public async Task CurrentOrMissingReleaseClearsAnEarlierOfferAndNeverDownloads(string scenario)
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : scenario switch
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : scenario switch
         {
-            "older" => Preview(new Version(0, 0, 0)),
-            "same" => Preview(HostVersion),
+            "older" => ReleaseList(new Version(0, 0, 0)),
+            "same" => ReleaseList(HostVersion),
             _ => new(HttpStatusCode.OK) { Content = new StringContent("[]") }
         });
         await using var updater = Create(handler);
@@ -54,7 +56,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     {
         using var handler = new Handler(call => call == 2
             ? new(status) { Content = new StringContent("invalid metadata") }
-            : Preview(Newer));
+            : ReleaseList(Newer));
         await using var updater = Create(handler);
         await updater.CheckAsync();
         await updater.CheckAsync();
@@ -77,7 +79,7 @@ public sealed partial class MacUpdaterTests : IDisposable
         {
             started.TrySetResult();
             await resume.Task.WaitAsync(token);
-            return Preview(Newer);
+            return ReleaseList(Newer);
         });
         await using var updater = Create(handler);
         var stages = new List<UpdateStage>();
@@ -108,7 +110,7 @@ public sealed partial class MacUpdaterTests : IDisposable
             using var registration = token.Register(() => cancelling.TrySetResult());
             // Simulate a reply already in flight when shutdown cancelled the request.
             await finish.Task.WaitAsync(WaitLimit, CancellationToken.None);
-            return Preview(Newer);
+            return ReleaseList(Newer);
         });
         await using var updater = Create(handler);
         var stages = new List<UpdateStage>();
@@ -138,7 +140,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     {
         using var handler = new Handler(call => call switch
         {
-            1 => Preview(Newer),
+            1 => ReleaseList(Newer),
             2 => corrupt ? Download([4, 3, 2, 1]) : new(HttpStatusCode.ServiceUnavailable),
             3 when !corrupt => new(HttpStatusCode.ServiceUnavailable),
             _ => Download(Payload)
@@ -165,7 +167,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task BrokenResponseStreamIsADownloadErrorAndNotADiskFailure()
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) :
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) :
             new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedTransfer()) });
         await using var updater = Create(handler);
         await updater.CheckAsync();
@@ -187,7 +189,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     {
         using var handler = new Handler(call =>
         {
-            if (call == 1) return Preview(Newer);
+            if (call == 1) return ReleaseList(Newer);
             if (call == 2)
             {
                 if (reset) return new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedTransfer()) };
@@ -216,7 +218,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task CancellingWhileReconnectingStopsTheSecondRequest()
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) :
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) :
             new(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedTransfer()) });
         await using var updater = Create(handler);
         var cancelled = false;
@@ -240,7 +242,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     {
         using var handler = new Handler(call => call switch
         {
-            1 => Preview(Newer),
+            1 => ReleaseList(Newer),
             2 => throw new OperationCanceledException(),
             _ => Download(Payload)
         });
@@ -264,7 +266,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     {
         using var handler = new Handler(call =>
         {
-            if (call == 1) return Preview(Newer);
+            if (call == 1) return ReleaseList(Newer);
             var response = new HttpResponseMessage(code);
             if (code == HttpStatusCode.ServiceUnavailable) response.Headers.RetryAfter = new(TimeSpan.FromMinutes(5));
             return response;
@@ -281,7 +283,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task QuarantineFailureRemainsASaveError()
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         await using var updater = Create(handler, (_, _, _) => throw new IOException("synthetic private path"));
         await updater.CheckAsync();
         await updater.DownloadAsync();
@@ -295,7 +297,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task CancellingDuringQuarantineDoesNotPublishOrRevealTheFile()
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var updater = Create(handler, (temporary, target, token) =>
         {
@@ -317,7 +319,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task AFileCreatedDuringTransferSurvivesAndManualInstallUsesTheRetriedZip()
     {
-        using var handler = new Handler(call => call is 1 or 4 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call is 1 or 4 ? ReleaseList(Newer) : Download(Payload));
         var attempts = new List<string>();
         await using var updater = Create(handler, (temporary, target, _) =>
         {
@@ -369,7 +371,7 @@ public sealed partial class MacUpdaterTests : IDisposable
         using var stream = new PausedTransfer(resetOnCancel);
         using var handler = new Handler(call => call switch
         {
-            1 => Preview(Newer),
+            1 => ReleaseList(Newer),
             2 => new(HttpStatusCode.OK) { Content = new StreamContent(stream) },
             _ => Download(Payload)
         });
@@ -425,7 +427,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [InlineData(true)]
     public async Task RestartRequiresExplicitActionAndClosesCommandsAfterSuccessOrRecovery(bool recovery)
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         var started = new TaskCompletionSource<(UpdateRelease Release, string Zip, CancellationToken Token)>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -453,6 +455,9 @@ public sealed partial class MacUpdaterTests : IDisposable
         var restart = updater.RestartAsync();
         var request = await started.Task.WaitAsync(WaitLimit);
         Assert.Same(offer, request.Release);
+        Assert.Equal(Newer, request.Release.Version);
+        Assert.True(request.Release.Version > HostVersion);
+        MacGitHubUpdates.ValidateSource(request.Release);
         Assert.Equal(Target, request.Zip);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(request.Zip));
         Assert.Equal(UpdateStage.Installing, updater.State.Stage);
@@ -482,7 +487,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [InlineData(true)]
     public async Task FailedInstallVerificationHidesTheFileAndRequiresAnotherDownload(bool throws)
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         var attempts = new List<string>();
         await using var updater = Create(handler, install: (_, zip, _) =>
         {
@@ -510,12 +515,12 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task RecheckingCannotPairANewerOfferWithThePreviousZip()
     {
-        var newer = new Version(0, Newer.Minor, 1);
+        var newer = new Version(Newer.Major, Newer.Minor, Newer.Build + 1);
         using var handler = new Handler(call => call switch
         {
-            1 => Preview(Newer),
+            1 => ReleaseList(Newer),
             2 => Download(Payload),
-            _ => Preview(newer)
+            _ => ReleaseList(newer)
         });
         await using var updater = Create(handler);
         await updater.CheckAsync();
@@ -533,7 +538,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [InlineData(false)]
     public async Task UnsupportedLocationValidatesForFinderWithoutStoppingTheRunningApp(bool translocated)
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         var location = translocated ? InstallIssue.Translocated : InstallIssue.Location;
         int installs = 0, validations = 0;
         await using var updater = new MacUpdater(new(handler), () => _folder.FullName,
@@ -574,7 +579,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task MovingAfterDownloadCannotStartAnUnsafeHandoff()
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         var location = InstallIssue.None;
         int installs = 0;
         await using var updater = new MacUpdater(new(handler), () => _folder.FullName,
@@ -597,7 +602,7 @@ public sealed partial class MacUpdaterTests : IDisposable
     [Fact]
     public async Task QuitWaitsForInstallerCleanupAndRejectsALateManualFallback()
     {
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var updater = Create(handler, install: async (_, _, token) =>
@@ -639,7 +644,7 @@ public sealed partial class MacUpdaterTests : IDisposable
             return Task.FromResult(new InstallResult(UpdateStage.Installed));
         }
 
-        using var handler = new Handler(call => call == 1 ? Preview(Newer) : Download(Payload));
+        using var handler = new Handler(call => call == 1 ? ReleaseList(Newer) : Download(Payload));
         await using var updater = Create(handler, install: Install);
         await updater.CheckAsync();
         await updater.DownloadAsync();
@@ -648,7 +653,7 @@ public sealed partial class MacUpdaterTests : IDisposable
         await updater.RestartAsync();
         Assert.Null(updater.FinderPath);
 
-        using var fresh = new Handler(_ => Preview(Newer));
+        using var fresh = new Handler(_ => ReleaseList(Newer));
         await using var reopened = Create(fresh, install: Install);
         await reopened.CheckAsync();
         await reopened.RestartAsync();
@@ -666,12 +671,13 @@ public sealed partial class MacUpdaterTests : IDisposable
     private static HttpResponseMessage Download(byte[] data) =>
         new(HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
 
-    private static HttpResponseMessage Preview(Version version)
+    private static HttpResponseMessage ReleaseList(Version version)
     {
         const string releases = "https://github.com/XingHaiHuShen/StellaTide/releases";
-        var name = MacGitHubUpdates.Package(version);
+        var preview = version.Major == 0;
+        var name = preview ? $"StellaTide-Mac-Preview-{version}-arm64.zip" : $"StellaTide-Mac-{version}-arm64.zip";
         var json = $$"""
-            [{"tag_name":"mac-v{{version}}","draft":false,"prerelease":true,
+            [{"tag_name":"mac-v{{version}}","draft":false,"prerelease":{{(preview ? "true" : "false")}},
               "html_url":"{{releases}}/tag/mac-v{{version}}",
               "assets":[{"name":"{{name}}","state":"uploaded","size":{{Payload.Length}},
                 "digest":"sha256:{{Convert.ToHexStringLower(SHA256.HashData(Payload))}}",

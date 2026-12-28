@@ -13,12 +13,12 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     private const string First = $"{Api}?per_page=50&page=1";
     private const string Second = $"{Api}?per_page=50&page=2";
     private const string TestToken = "github_pat_example";
-    private const string Download = $"{Releases}/download/mac-v0.1.2/StellaTide-Mac-Preview-0.1.2-arm64.zip";
+    private const string Download = $"{Releases}/download/mac-v2.1.2/StellaTide-Mac-2.1.2-arm64.zip";
     private static readonly byte[] Payload = new byte[123_456];
     private static readonly string Hash = Convert.ToHexStringLower(SHA256.HashData(Payload));
-    private static readonly UpdateRelease Package = new(new Version(0, 1, 2), "", Payload.Length, Hash, new Uri(Download));
+    private static readonly UpdateRelease Package = new(new Version(2, 1, 2), "", Payload.Length, Hash, new Uri(Download));
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("StellaTide.Tests.MacUpdate.");
-    private string Target => Path.Combine(_folder.FullName, "preview.zip");
+    private string Target => Path.Combine(_folder.FullName, "download.zip");
 
     public void Dispose()
     {
@@ -29,9 +29,9 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     [Fact]
     public async Task ScansAllPagesAndSelectsByNumericVersionWithBothLanguages()
     {
-        var old = Preview("0.9.9");
+        var old = Release("2.9.9");
         old["assets"] = new JsonArray();
-        var current = Preview("0.10.1");
+        var current = Release("2.10.1");
         current["assets"]!.AsArray().Insert(0, new JsonObject { ["name"] = "StellaTide-win-x64.zip" });
         var requests = 0;
         using var source = Source(request =>
@@ -45,20 +45,59 @@ public sealed class MacGitHubUpdatesTests : IDisposable
                     $"<{Api}?per_page=50&page=2>; rel=\"next\", <{Api}?page=3&per_page=50>; rel=\"last\""),
                 2 => WithLinks(List(current),
                     "<https://api.github.com/repositories/1494087089/releases?page=3&per_page=50>; rel=\"next\""),
-                3 => WithLinks(List(Preview("0.10.0")), $"<{Api}?per_page=50&page=2>; rel=\"prev\""),
+                3 => WithLinks(List(Release("2.10.0")), $"<{Api}?per_page=50&page=2>; rel=\"prev\""),
                 _ => throw new InvalidOperationException()
             };
         });
 
         var latest = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
         Assert.Equal(3, requests);
-        Assert.Equal(new Version(0, 10, 1), latest.Version);
+        Assert.Equal(new Version(2, 10, 1), latest.Version);
         Assert.Equal("• Updated", latest.EnglishNotes);
         Assert.Equal("• 更新", latest.ChineseNotes);
         Assert.Equal(Payload.Length, latest.Size);
         Assert.Equal(Hash, latest.Sha256);
-        Assert.Equal($"{Releases}/download/mac-v0.10.1/StellaTide-Mac-Preview-0.10.1-arm64.zip",
+        Assert.Equal($"{Releases}/download/mac-v2.10.1/StellaTide-Mac-2.10.1-arm64.zip",
             latest.DownloadUri.OriginalString);
+    }
+
+    [Fact]
+    public async Task MigrationPreviewKeepsItsOriginalDownloadUntilAStableReleaseIsAvailable()
+    {
+        using var source = Source(_ => List(Preview("0.6.2"), Preview("0.6.1")));
+        var release = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
+        Assert.Equal(new Version(0, 6, 2), release.Version);
+        Assert.Equal($"{Releases}/download/mac-v0.6.2/StellaTide-Mac-Preview-0.6.2-arm64.zip",
+            release.DownloadUri.OriginalString);
+        MacGitHubUpdates.ValidateSource(release);
+    }
+
+    [Fact]
+    public async Task SelectsTheFirstStableMacReleaseOverTheMigrationPreviewAndWindows()
+    {
+        const string stable = $"{Releases}/download/mac-v2.0.0/StellaTide-Mac-2.0.0-arm64.zip";
+        var windows = new JsonObject { ["tag_name"] = "v2.0.0", ["draft"] = false, ["prerelease"] = false };
+        using var source = Source(request => request.RequestUri!.OriginalString switch
+        {
+            First => WithLinks(List(Preview("0.6.2"), windows), $"<{Second}>; rel=\"next\""),
+            Second => List(Release("2.0.0"), Preview("0.6.1")),
+            stable => new(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) },
+            _ => throw new InvalidOperationException("Unexpected network request.")
+        });
+        var release = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
+        Assert.Equal(new Version(2, 0, 0), release.Version);
+        Assert.Equal(stable, release.DownloadUri.OriginalString);
+        await source.DownloadAsync(release, Target, null, CancellationToken.None);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
+    }
+
+    [Fact]
+    public async Task LaterStableMajorsRemainEligible()
+    {
+        using var source = Source(_ => List(Release("2.20.9"), Release("3.0.0"), Preview("3.1.0")));
+        var release = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
+        Assert.Equal(new Version(3, 0, 0), release.Version);
+        MacGitHubUpdates.ValidateSource(release);
     }
 
     [Fact]
@@ -74,7 +113,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
                 Assert.Equal(calls == 1 ? First : Second, url);
                 Assert.Equal($"Bearer {TestToken}", request.Headers.Authorization?.ToString());
                 return calls == 1
-                    ? WithLinks(Personal(List(Preview()), "4999"),
+                    ? WithLinks(Personal(List(Release()), "4999"),
                         "<https://api.github.com/repositories/1494087089/releases?page=2&per_page=50>; rel=\"next\"")
                     : Personal(List(), "4998");
             }
@@ -133,7 +172,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         {
             Assert.Equal($"Bearer {TestToken}", request.Headers.Authorization?.ToString());
             Assert.Equal(++calls == 1 ? First : Second, request.RequestUri!.OriginalString);
-            if (calls == 1) return WithLinks(Personal(List(Preview()), "4999"), $"<{Second}>; rel=\"next\"");
+            if (calls == 1) return WithLinks(Personal(List(Release()), "4999"), $"<{Second}>; rel=\"next\"");
             var response = new HttpResponseMessage(status) { ReasonPhrase = TestToken, Content = new StringContent("[]") };
             response.Headers.Add("X-RateLimit-Limit", "60");
             return response;
@@ -171,38 +210,41 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     }
 
     [Fact]
-    public async Task ReturnsNullForNoPublishedMacPreview()
+    public async Task ReturnsNullForNoPublishedMacRelease()
     {
-        var draft = Preview("0.2.0");
+        var draft = Release("2.0.0");
         draft["draft"] = true;
-        var stable = Preview("0.3.0");
-        stable["prerelease"] = false;
-        var windows = new JsonObject { ["tag_name"] = "v1.2.3", ["draft"] = false, ["prerelease"] = false };
+        var previewDraft = Preview("0.6.2");
+        previewDraft["draft"] = true;
+        var preview = Release("2.1.0");
+        preview["prerelease"] = true;
+        var windows = new JsonObject { ["tag_name"] = "v2.0.0", ["draft"] = false, ["prerelease"] = false };
         using var empty = Source(_ => List());
         Assert.Null(await empty.CheckAsync(CancellationToken.None));
-        using var source = Source(_ => List(draft, stable, windows, Preview("1.0.0")));
+        using var source = Source(_ => List(draft, previewDraft, preview, windows, Release("0.6.3"),
+            Release("1.0.0"), Preview("1.0.1")));
         Assert.Null(await source.CheckAsync(CancellationToken.None));
     }
 
     [Theory]
-    [InlineData("mac-v0.2")]
-    [InlineData("mac-v0.2.3.4")]
-    [InlineData("mac-v0.2.3-beta")]
-    [InlineData("mac-v0.02.3")]
-    [InlineData("mac-v0.2.3 ")]
-    [InlineData("mac-v0.2147483648.3")]
-    [InlineData("mac-v1.0.0")]
-    [InlineData("Mac-v0.2.3")]
-    [InlineData("v0.2.3")]
+    [InlineData("mac-v2.2")]
+    [InlineData("mac-v2.2.3.4")]
+    [InlineData("mac-v2.2.3-beta")]
+    [InlineData("mac-v02.2.3")]
+    [InlineData("mac-v2.02.3")]
+    [InlineData("mac-v2.2.3 ")]
+    [InlineData("mac-v2.2147483648.3")]
+    [InlineData("Mac-v2.2.3")]
+    [InlineData("v2.2.3")]
     public async Task OnlyCanonicalMacTagsCompeteForUpdates(string tag)
     {
-        var other = Preview();
+        var other = Release();
         other["tag_name"] = tag;
-        var release = Preview("0.1.0");
+        var release = Release("2.1.0");
         release["body"] = "## What's Changed\n* Original";
         using var source = Source(_ => List(other, release));
         var result = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
-        Assert.Equal(new Version(0, 1, 0), result.Version);
+        Assert.Equal(new Version(2, 1, 0), result.Version);
         Assert.Empty(result.EnglishNotes);
         Assert.Empty(result.ChineseNotes);
     }
@@ -210,21 +252,23 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     [Theory]
     [InlineData("draft", null)]
     [InlineData("prerelease", "true")]
-    [InlineData("html_url", "https://github.com/Other/StellaTide/releases/tag/mac-v0.1.2")]
-    [InlineData("name", "StellaTide-Mac-Preview-0.1.2-x64.zip")]
+    [InlineData("html_url", "https://github.com/Other/StellaTide/releases/tag/mac-v2.1.2")]
+    [InlineData("name", "StellaTide-Mac-2.1.2-x64.zip")]
+    [InlineData("name", "StellaTide-Mac-Preview-2.1.2-arm64.zip")]
+    [InlineData("name", "StellaTide-win-x64.zip")]
     [InlineData("state", "open")]
     [InlineData("size", "123456")]
     [InlineData("browser_download_url", Download + "?sig=example")]
-    [InlineData("browser_download_url", Releases + "/download/mac-v0.1.1/StellaTide-Mac-Preview-0.1.2-arm64.zip")]
+    [InlineData("browser_download_url", Releases + "/download/mac-v2.1.1/StellaTide-Mac-2.1.2-arm64.zip")]
     [InlineData("digest", null)]
     [InlineData("digest", "sha256:deadbeef")]
     [InlineData("digest", "sha256:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
-    public async Task MalformedNewestPreviewDoesNotOfferAnOlderZip(string key, string? value)
+    public async Task MalformedNewestStableReleaseDoesNotOfferAnOlderZip(string key, string? value)
     {
-        var item = Preview();
+        var item = Release();
         var field = item.ContainsKey(key) ? item : item["assets"]![0]!;
         field[key] = value;
-        using var source = Source(_ => List(Preview("0.1.1"), item));
+        using var source = Source(_ => List(Preview("0.6.2"), Release("2.1.1"), item));
         await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
     }
 
@@ -234,7 +278,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     [InlineData(268435457)]
     public async Task RejectsInvalidPackageSizes(long size)
     {
-        var item = Preview();
+        var item = Release();
         item["assets"]![0]!["size"] = size;
         using var source = Source(_ => List(item));
         await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
@@ -243,9 +287,9 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     [Fact]
     public async Task RejectsDuplicateTagsAndAmbiguousPackages()
     {
-        using var tags = Source(_ => List(Preview(), Preview()));
+        using var tags = Source(_ => List(Release(), Release()));
         await Assert.ThrowsAsync<InvalidDataException>(() => tags.CheckAsync(CancellationToken.None));
-        var item = Preview();
+        var item = Release();
         var assets = item["assets"]!.AsArray();
         assets.Add(assets[0]!.DeepClone());
         using var packages = Source(_ => List(item));
@@ -265,7 +309,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         using var source = Source(request =>
         {
             Assert.Equal(First, request.RequestUri!.OriginalString);
-            return WithLinks(List(Preview()), $"<{link}>; rel=\"next\"");
+            return WithLinks(List(Release()), $"<{link}>; rel=\"next\"");
         });
         await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
     }
@@ -274,13 +318,13 @@ public sealed class MacGitHubUpdatesTests : IDisposable
     public async Task IncompleteScansNeverReturnPartialResults()
     {
         var page = 0;
-        using var source = Source(_ => WithLinks(List(Preview($"0.0.{++page}")),
+        using var source = Source(_ => WithLinks(List(Release($"2.0.{++page}")),
             $"<{Api}?page={page + 1}&per_page=50>; rel=\"next\""));
         await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
         Assert.Equal(10, page);
 
         using var limited = Source(request => request.RequestUri!.OriginalString == First
-            ? WithLinks(List(Preview()), $"<{Api}?page=2&per_page=50>; rel=\"next\"")
+            ? WithLinks(List(Release()), $"<{Api}?page=2&per_page=50>; rel=\"next\"")
             : new HttpResponseMessage(HttpStatusCode.TooManyRequests));
         var failure = await Assert.ThrowsAsync<UpdateQueryException>(() => limited.CheckAsync(CancellationToken.None));
         Assert.Equal(UpdateQueryFailure.RateLimited, failure.Failure);
@@ -295,7 +339,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
             using var source = Source(request =>
             {
                 Assert.Equal(First, request.RequestUri!.OriginalString);
-                return WithLinks(List(Preview()), header);
+                return WithLinks(List(Release()), header);
             });
             await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
         }
@@ -351,7 +395,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         using var source = Source(request =>
         {
             var url = request.RequestUri!.OriginalString;
-            if (url == First) return List(Preview());
+            if (url == First) return List(Release());
             Assert.Empty(request.Headers.Accept);
             Assert.False(request.Headers.Contains("X-GitHub-Api-Version"));
             if (url == Download) return Redirect(location);
@@ -365,16 +409,21 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         Assert.Equal(Payload, await File.ReadAllBytesAsync(Target));
     }
 
-    [Fact]
-    public async Task RefusesFutureMajorVersionsEvenWithMatchingUrls()
+    [Theory]
+    [InlineData("1.0.0", "StellaTide-Mac-Preview-1.0.0-arm64.zip")]
+    [InlineData("1.0.0", "StellaTide-Mac-1.0.0-arm64.zip")]
+    [InlineData("0.6.2", "StellaTide-Mac-0.6.2-arm64.zip")]
+    [InlineData("2.0.0", "StellaTide-Mac-Preview-2.0.0-arm64.zip")]
+    [InlineData("2.0.0", "StellaTide-win-x64.zip")]
+    public async Task RejectsUnsupportedVersionsAndMismatchedPackagesBeforeDownloading(string version, string name)
     {
-        var future = Package with
+        var invalid = Package with
         {
-            Version = new Version(1, 0, 0),
-            DownloadUri = new Uri($"{Releases}/download/mac-v1.0.0/StellaTide-Mac-Preview-1.0.0-arm64.zip")
+            Version = Version.Parse(version),
+            DownloadUri = new Uri($"{Releases}/download/mac-v{version}/{name}")
         };
         using var source = Source(_ => throw new InvalidOperationException("Unexpected network request."));
-        await Assert.ThrowsAsync<InvalidDataException>(() => source.DownloadAsync(future, Target, null, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.DownloadAsync(invalid, Target, null, CancellationToken.None));
         Assert.Empty(_folder.GetFileSystemInfos());
     }
 
@@ -389,7 +438,7 @@ public sealed class MacGitHubUpdatesTests : IDisposable
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(corrupt) };
         });
         await Assert.ThrowsAsync<InvalidDataException>(() => source.DownloadAsync(
-            Package with { Version = new Version(0, 1, 3) }, Target, null, CancellationToken.None));
+            Package with { Version = new Version(2, 1, 3) }, Target, null, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidDataException>(() => source.DownloadAsync(Package, Target, null, CancellationToken.None));
         Assert.Empty(_folder.GetFileSystemInfos());
     }
@@ -442,14 +491,16 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         Assert.Empty(_folder.GetFileSystemInfos());
     }
 
-    private static JsonObject Preview(string version = "0.1.2")
+    private static JsonObject Preview(string version) => Release(version, prerelease: true);
+
+    private static JsonObject Release(string version = "2.1.2", bool prerelease = false)
     {
-        string name = $"StellaTide-Mac-Preview-{version}-arm64.zip";
+        string name = prerelease ? $"StellaTide-Mac-Preview-{version}-arm64.zip" : $"StellaTide-Mac-{version}-arm64.zip";
         return new JsonObject
         {
             ["tag_name"] = $"mac-v{version}",
             ["draft"] = false,
-            ["prerelease"] = true,
+            ["prerelease"] = prerelease,
             ["html_url"] = $"{Releases}/tag/mac-v{version}",
             ["body"] = "## 更新内容\n- 更新\n\n## What’s new\n- Updated\n\n## 安装\n- Extract",
             ["assets"] = new JsonArray(new JsonObject

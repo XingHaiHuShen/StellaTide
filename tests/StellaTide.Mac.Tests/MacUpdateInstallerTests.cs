@@ -50,14 +50,14 @@ public sealed class MacUpdateInstallerTests
             Assert.Equal(InstallIssue.Location, MacBundleVerifier.CheckLocation(path));
     }
 
-    private static UpdateRelease Preview(Version version) => new(version, "", 50, new string('0', 64),
+    private static UpdateRelease Release(Version version) => new(version, "", 50, new string('0', 64),
         new Uri($"https://github.com/XingHaiHuShen/StellaTide/releases/download/mac-v{version}/{MacGitHubUpdates.Package(version)}"));
 
     [Fact]
     public async Task NeverInstallsOrOffersAnOlderOrForeignPackage()
     {
-        var newer = Preview(new Version(0, Program.VersionNumber.Minor + 1, 0));
-        foreach (var offer in new[] { Preview(new(0, 0, 0)), Preview(Program.VersionNumber),
+        var newer = Release(MacUpdaterTests.Newer);
+        foreach (var offer in new[] { Release(new(0, 0, 0)), Release(Program.VersionNumber),
             newer with { DownloadUri = new Uri("https://example.invalid/wrong.zip") } })
         {
             await Assert.ThrowsAsync<InvalidDataException>(() =>
@@ -70,16 +70,24 @@ public sealed class MacUpdateInstallerTests
     [Fact]
     public void ManualRecoveryRechecksTheZipEvenAfterRollback()
     {
-        var release = Preview(new Version(0, Program.VersionNumber.Minor + 1, 0));
+        var release = Release(MacUpdaterTests.Newer);
+        Assert.True(release.Version > Program.VersionNumber);
+        MacGitHubUpdates.ValidateSource(release);
         var folder = Directory.CreateTempSubdirectory("stellatide-finder-");
         try
         {
             var zip = Path.Combine(folder.FullName, MacGitHubUpdates.Package(release.Version));
             File.WriteAllBytes(zip, new byte[release.Size]);
+            // Require the archive check itself to fail, not an earlier version or URL check.
+            var invalidZip = Assert.Throws<InvalidDataException>(() =>
+                MacUpdateArchive.VerifyDownload(zip, release, CancellationToken.None));
             foreach (var issue in new[] { InstallIssue.Location, InstallIssue.Translocated, InstallIssue.Preparation,
                 InstallIssue.Launch, InstallIssue.LaunchTimeout, InstallIssue.Connection, InstallIssue.Identity })
-                Assert.Throws<InvalidDataException>(() =>
+            {
+                var failure = Assert.Throws<InvalidDataException>(() =>
                     MacUpdateInstaller.PrepareForFinder(release, zip, issue, CancellationToken.None));
+                Assert.Equal(invalidZip.Message, failure.Message);
+            }
             Assert.Equal(zip, Assert.Single(Directory.EnumerateFileSystemEntries(folder.FullName)));
         }
         finally { folder.Delete(recursive: true); }

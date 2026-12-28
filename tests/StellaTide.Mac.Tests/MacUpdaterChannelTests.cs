@@ -16,7 +16,7 @@ public sealed partial class MacUpdaterTests
     public async Task DefaultAndUnknownPreferencesNeverReadOrDeleteCredentials(int choice)
     {
         var storage = new Storage { Choice = choice };
-        using var handler = new ChannelHandler(_ => Preview(Newer));
+        using var handler = new ChannelHandler(_ => ReleaseList(Newer));
         await using var app = Open(handler, storage);
         app.SelectChannel(UpdateChannel.GitHubPersonal);
         await app.RemoveTokenAsync();
@@ -33,7 +33,7 @@ public sealed partial class MacUpdaterTests
     public async Task VerifyOnceSwitchWithoutReadingRelaunchAndRemove()
     {
         var storage = new Storage { Choice = 0, Secret = null };
-        using var first = new ChannelHandler(_ => Personal(Preview(Newer)));
+        using var first = new ChannelHandler(_ => Personal(ReleaseList(Newer)));
         await using (var app = Open(first, storage))
         {
             await app.VerifyAndSaveAsync(Candidate);
@@ -50,7 +50,7 @@ public sealed partial class MacUpdaterTests
             await app.DownloadAsync();
             Assert.Single(first.Credentials);
         }
-        using var second = new ChannelHandler(_ => Preview(HostVersion));
+        using var second = new ChannelHandler(_ => ReleaseList(HostVersion));
         await using (var app = Open(second, storage))
         {
             await app.CheckAsync(atLaunch: true);
@@ -61,7 +61,7 @@ public sealed partial class MacUpdaterTests
             Assert.Equal(1, storage.Choice);
             Assert.Equal(UpdateStage.Idle, app.State.Stage);
         }
-        using var third = new ChannelHandler(_ => Personal(Preview(HostVersion)));
+        using var third = new ChannelHandler(_ => Personal(ReleaseList(HostVersion)));
         await using (var app = Open(third, storage))
         {
             await app.CheckAsync(atLaunch: true);
@@ -108,9 +108,9 @@ public sealed partial class MacUpdaterTests
         var storage = new Storage();
         using var handler = new ChannelHandler(n => n switch
         {
-            1 => NextPage(Personal(Preview(Newer))),
-            2 => rejected ? new(HttpStatusCode.Unauthorized) : Preview(Newer),
-            _ => Preview(HostVersion)
+            1 => NextPage(Personal(ReleaseList(Newer))),
+            2 => rejected ? new(HttpStatusCode.Unauthorized) : ReleaseList(Newer),
+            _ => ReleaseList(HostVersion)
         });
         await using var app = Open(handler, storage);
         await app.CheckAsync();
@@ -154,13 +154,13 @@ public sealed partial class MacUpdaterTests
     public async Task FailedEditsKeepThePreviousTokenChannelAndOffer(string mode, string failure, int requests)
     {
         var storage = new Storage { Choice = 2, RejectWrites = true };
-        using var handler = new ChannelHandler(n => n == 1 ? Preview(Newer) : mode switch
+        using var handler = new ChannelHandler(n => n == 1 ? ReleaseList(Newer) : mode switch
         {
             "refused" => new(HttpStatusCode.Unauthorized),
-            "anonymous" => Preview(Newer),
+            "anonymous" => ReleaseList(Newer),
             "rate" => new(HttpStatusCode.TooManyRequests),
             "network" => throw new HttpRequestException(Candidate),
-            _ => Personal(Preview(HostVersion))
+            _ => Personal(ReleaseList(HostVersion))
         });
         await using var app = Open(handler, storage);
         await app.CheckAsync();
@@ -187,7 +187,7 @@ public sealed partial class MacUpdaterTests
         {
             sent.SetResult();
             await finish.Task.WaitAsync(WaitLimit, CancellationToken.None);
-            return Personal(Preview(Newer));
+            return Personal(ReleaseList(Newer));
         });
         await using var app = Open(handler, storage);
         var verification = app.VerifyAndSaveAsync(Candidate);
@@ -209,7 +209,7 @@ public sealed partial class MacUpdaterTests
     public async Task VerifiedDownloadRemainsCredentialFreeAndCannotBeLostByEditingSettings()
     {
         var storage = new Storage();
-        using var handler = new ChannelHandler(n => n == 1 ? Personal(Preview(Newer)) : Download(Payload));
+        using var handler = new ChannelHandler(n => n == 1 ? Personal(ReleaseList(Newer)) : Download(Payload));
         await using var app = Open(handler, storage);
         await app.CheckAsync();
         await app.DownloadAsync();
