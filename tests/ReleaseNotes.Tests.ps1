@@ -20,9 +20,11 @@ Set-Alias -Name Get-Content -Value Read-FixtureNotes -Scope Script
 foreach ($fixture in $valid, ($valid.Replace("`n", "`r`n") + "`r`n")) {
     $body = & $render
     if (!$body.Contains("https://example.org/app/releases/download/v2.3.4/StellaTide-win-x64.zip)**`n`n$valid`n`n## 安装") -or
+        !$body.Contains('Codex、Google Antigravity 或两者') -or
+        !$body.Contains('Codex, Google Antigravity or both') -or
         !$body.Contains('StellaTide-Bridge/blob/main/README.zh-CN.md#安装与更新') -or
         !$body.Contains('StellaTide-Bridge#install-and-update')) {
-        throw 'Expected the tagged download, both change lists and both Bridge links.'
+        throw 'Expected the tagged download, bilingual changes and source choices, and both Bridge links.'
     }
 }
 

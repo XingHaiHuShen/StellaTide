@@ -120,7 +120,7 @@ the [daily merge](../src/StellaTide.Core/Domain/TokenActivitySummary.cs) and
 Each host selects files, validates their identity and draws its own chart.
 Only Windows persists a rebuildable index.
 
-## Apple silicon preview
+## Apple silicon Mac
 
 [StellaTide.Mac](../src/StellaTide.Mac/) is a separate AppKit
 menu bar application. [MenuApplication](../src/StellaTide.Mac/MenuApplication.cs)
@@ -226,11 +226,12 @@ run independently.
 [MacUpdater](../src/StellaTide.Mac/MacUpdater.cs) serializes checks,
 downloads and installation independently of quota refreshes. At launch (by
 default) or on request, [MacGitHubUpdates](../src/StellaTide.Mac/Infrastructure/MacGitHubUpdates.cs)
-reads the GitHub releases list anonymously by default. The 0.6.2 transition
-build selects the highest numeric Mac version, excluding drafts. It accepts
-`mac-v0.Y.Z` prereleases with a `StellaTide-Mac-Preview` ZIP and root, and
-stable `mac-vX.Y.Z` releases starting at 2.0.0 with a `StellaTide-Mac` ZIP
-and root. A package for one channel cannot supply the other. The scan is limited to
+reads the GitHub releases list anonymously by default. It selects the highest
+numeric stable `mac-vX.Y.Z` version starting at 2.0.0, excluding drafts,
+prereleases and Windows tags. The installer requires the matching
+`StellaTide-Mac-X.Y.Z-arm64.zip` and `StellaTide-Mac/` root. Only the
+[0.6.2 transition build](RELEASING.md#upgrades-from-mac-previews) accepts
+both the old preview format and stable Mac releases. The scan is limited to
 ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
 invalid newest package fails the check. Only a higher version lights the
 gear. Settings displays the current language's plain-text change list.
@@ -308,8 +309,8 @@ that directory for inspection.
 
 Bridge remains a Windows feature.
 See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
-[D13](DECISIONS.md#d13-ship-mac-previews-independently) and
-[hardware checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+[D13](DECISIONS.md#d13-ship-mac-releases-independently) and
+[hardware checks](MAINTENANCE.md#apple-silicon-menu-bar-app).
 
 ## Startup and data ownership
 
@@ -643,7 +644,7 @@ and requests a new reading before enabling actions.
 
 ## Software updates
 
-The following describes Windows. The [Mac preview](#apple-silicon-preview)
+The following describes Windows. The [Mac app](#apple-silicon-mac)
 has a separate release feed and handoff.
 
 The [update gate](../src/StellaTide/Infrastructure/Windows/WindowsUpdateGate.cs)

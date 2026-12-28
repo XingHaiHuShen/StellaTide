@@ -10,13 +10,13 @@
     <RootNamespace>StellaTide</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\brand\StellaTide.ico</ApplicationIcon>
-    <Version>1.4.1</Version>
+    <Version>2.0.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>XingHaiHuShen</Authors>
     <Company>XingHaiHuShen</Company>
     <Product>StellaTide</Product>
     <Copyright>Copyright (c) 2026 Ognjen Marinković and XingHaiHuShen</Copyright>
-    <Description>StellaTide · Local Windows widget for Codex usage</Description>
+    <Description>StellaTide · Windows quota monitor for Codex and Google Antigravity</Description>
     <RepositoryUrl>https://github.com/XingHaiHuShen/StellaTide</RepositoryUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <DefineConstants Condition="'$(EnableActivityPreview)' == 'true'">$(DefineConstants);ACTIVITY_PREVIEW</DefineConstants>

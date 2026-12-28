@@ -144,7 +144,7 @@ log. Keep sharing writes with Codex even when Windows coalesces revisions.
 
 On Mac, rebuild the log index in bounded passes after launch and reuse it
 only in memory. This avoids persisting another copy of usage data and tying
-the preview to the Windows cache format. Large histories can take longer
+the Mac app to the Windows cache format. Large histories can take longer
 to fill after restart. Measure that cost before adding a persistent cache.
 
 Before increasing polling or animation frequency, compare the same visible
@@ -191,8 +191,8 @@ final minutes cannot trigger the next automatic credit. See `0a901b0`,
 Shared IP limits can block anonymous GitHub checks. Optional personal checks
 use the account's shared API quota. The current Windows user protects the saved
 token through DPAPI. Only the project's latest-release request may carry it
-on Windows. The [Mac preview](#d13-ship-mac-previews-independently) needs
-the project's release list to find prereleases.
+on Windows. The [Mac app](#d13-ship-mac-releases-independently) needs
+the project's release list to find stable Mac tags.
 Downloads and redirects stay credential-free. A new channel must preserve
 source identity, package verification and rollback.
 
@@ -248,24 +248,24 @@ cost on the target machine before changing that policy.
 The SDK signs the executable before the packer adds Finder metadata and the
 icon. In 0.1.0 the ZIP was intact but macOS rejected the app because it had
 no signed resource manifest. Keep cross-platform tests and the standalone
-diagnostic, but assemble and sign the completed preview on Apple silicon.
+diagnostic, but assemble and sign the completed bundle on Apple silicon.
 Verify the extracted copy with Apple tools. An ad hoc signature protects
 bundle integrity. Gatekeeper also evaluates developer identity and
-notarization. See [the preview checks](MAINTENANCE.md#apple-silicon-menu-bar-preview).
+notarization. See [the Mac checks](MAINTENANCE.md#apple-silicon-menu-bar-app).
 
-## D13. Ship Mac previews independently
+## D13. Ship Mac releases independently
 
 Keep both platforms on `main` so changes to shared code receive Windows
 and Apple silicon checks on the same pull request. Limit publication input
 to a verified build of the exact main-branch commit. A pull request build
 can exercise installation but cannot supply a release artifact.
 
-Mac trials iterate more frequently than Windows releases. Use a
-[separate tag and workflow](RELEASING.md#mac-prereleases) in this repository.
-Publish the exact tested ZIP as a prerelease with Latest disabled. This
-keeps the Windows `/releases/latest` contract intact and avoids rebuilding
-a different binary for testers. Actions artifacts alone expire and require
-a GitHub sign-in.
+Version 2.0.0 marks support for multiple quota sources on both platforms
+and the first stable Mac release. Subsequent versions can ship independently.
+Use a [separate tag and workflow](RELEASING.md#mac-releases) for Mac. Publish
+the exact tested ZIP as a stable release with Latest disabled. This keeps
+the Windows `/releases/latest` contract intact and avoids a second Mac build.
+Actions artifacts alone expire and require a GitHub sign-in.
 
 The last preview, 0.6.2, connects existing installations to the stable Mac
 channel starting at 2.0.0. Earlier updaters require both a 0.x tag and a
@@ -275,7 +275,7 @@ root for the target version. It preserves the existing bundle identifier,
 preferences and keychain service. Users confirm each installation separately.
 
 Default to anonymous checks. Personal checks use the same verification rules
-as Windows on each release page. The ad hoc preview has no provisioned
+as Windows on each release page. The ad hoc signed app has no provisioned
 keychain access group. Use the current user's local file-based keychain with
 its default access controls ([Apple TN3137](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)).
 A new build can need fresh approval. Keep the legacy interaction switch
@@ -303,7 +303,7 @@ quit and power loss still require [manual recovery](../src/StellaTide.Mac/README
 apps with dedicated EdDSA keys. It would add a framework, a separate
 appcast and a release signing key lifecycle. The [2.11.0 installer](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Autoupdate/AppInstaller.m#L838-L856)
 retires the old version without waiting for our menu bar readiness check.
-For the arm64 trial, keep the exchange in the existing process with
+For the arm64 app, keep the exchange in the existing process with
 no privileged helper. This relies on GitHub over HTTPS for the asset
 digest. Neither the ad hoc seal nor the local handoff authenticates the
 publisher. Reassess independent update signing and Sparkle before wider
@@ -384,7 +384,7 @@ Language and local time can follow different system preferences. Reuse
 the same English and Simplified Chinese sources and format cached values
 again on changes. Embed the Chinese resource in the Mac single-file app
 so it remains available when satellite resolution fails. Check both
-languages on the extracted, signed preview.
+languages on the extracted, signed app.
 
 Windows keeps its current-user startup entry. On Mac, use the system's
 main app login service. Reading its status after a change or a return from

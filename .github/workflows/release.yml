@@ -97,5 +97,6 @@ jobs:
           gh release create $env:GITHUB_REF_NAME `
             ".\artifacts\release\StellaTide-win-x64.zip" `
             --verify-tag `
+            --latest `
             --notes-file ".\artifacts\release\release-notes.md" `
             --title "StellaTide $env:GITHUB_REF_NAME"
