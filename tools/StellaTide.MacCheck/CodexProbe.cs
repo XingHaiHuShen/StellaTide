@@ -106,7 +106,7 @@ internal static class CodexProbe
             quotaTimer.CancelAfter(testTimeout ?? TimeSpan.FromSeconds(20));
             var response = await rpc.RequestAsync("account/rateLimits/read", null, quotaTimer.Token).ConfigureAwait(false);
             var elapsed = CodexCheck.Elapsed(watch);
-            var quota = CodexCheck.Summarize(response);
+            var quota = CodexCheck.Summarize(response, keepPartialReading: !diagnostic);
             return (report with
             {
                 QuotaMs = elapsed, Result = quota.Result, FiveHours = quota.FiveHours,

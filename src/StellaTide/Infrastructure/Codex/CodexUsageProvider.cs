@@ -36,7 +36,7 @@ public sealed class CodexUsageProvider : IUsageProvider, IResetSessionProvider
             JsonRpcConnection? verified = null;
             var snapshot = await provider.ReadUsageAsync(connection => verified = connection, cancellationToken)
                 .ConfigureAwait(false);
-            _connection = verified;
+            _connection = snapshot.RateLimits.HasMalformedWindows ? null : verified;
             return snapshot;
         }
 

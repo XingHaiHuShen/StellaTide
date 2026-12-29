@@ -104,6 +104,23 @@ public sealed class ResetCreditSelectionTests
     }
 
     [Fact]
+    public void MalformedModelWindowMakesEvenAnIdentifiedGeneralReadingDisplayOnly()
+    {
+        var raw = Parse("""
+            {"accountId":"test","rateLimitsByLimitId":{
+                "codex":{"primary":{"usedPercent":49}},
+                "model":{"primary":{"usedPercent":"bad"}}},
+             "rateLimitResetCredits":{"availableCount":1}}
+            """);
+        Assert.True(raw.HasMalformedWindows);
+        Assert.Equal(51, Assert.Single(new UsageSnapshot(raw, Now).GeneralWindows).RemainingPercent);
+        var safe = Project(raw);
+        Assert.Equal(raw.AccountKey, safe.AccountKey);
+        Assert.Null(safe.ResetCredits);
+        Assert.Empty(safe.Limits);
+    }
+
+    [Fact]
     public void MissingAndInvalidCountsAuthorizeNothing()
     {
         Assert.Null(Project(Limits(1) with { ResetCredits = null }).ResetCredits);
@@ -184,6 +201,7 @@ public sealed class ResetCreditSelectionTests
 
     [Theory]
     [InlineData("""{"usedPercent":49}""", true)]
+    [InlineData("""{"usedPercent":49,"windowDurationMins":null}""", true)]
     [InlineData("""{"usedPercent":49,"resetsAt":null}""", true)]
     [InlineData("""{"usedPercent":49,"resetsAt":1900000001}""", true)]
     [InlineData("""{"usedPercent":49,"resetsAt":1900000000}""", false)]
@@ -196,7 +214,7 @@ public sealed class ResetCreditSelectionTests
     {
         var raw = Parse("{\"rateLimits\":{\"primary\":" + window + "}}");
         var normalized = Assert.Single(Assert.Single(raw.Limits).Windows);
-        var filtered = Assert.Single(Project(raw).Limits).Windows;
+        var filtered = Project(raw).Limits.SelectMany(bucket => bucket.Windows);
         if (eligible) Assert.Same(normalized, Assert.Single(filtered));
         else Assert.Empty(filtered);
         Assert.Same(normalized, Assert.Single(new UsageSnapshot(raw, Now).GeneralWindows));

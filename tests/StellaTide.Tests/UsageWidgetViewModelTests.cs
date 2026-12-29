@@ -1,5 +1,6 @@
 using StellaTide.Application;
 using StellaTide.Domain;
+using StellaTide.Localization;
 using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Tests;
@@ -17,6 +18,24 @@ public sealed class UsageWidgetViewModelTests
         var snapshot = new UsageSnapshot(new UsageRateLimits([bucket], plan, null), DateTimeOffset.Now);
 
         Assert.Equal($"{label} · Synced", UsageWidgetViewModel.FromSnapshot(snapshot, weekly).StatusText);
+    }
+
+    [Fact]
+    public void PartialQuotaDoesNotMaskLimitWarningsOrSurviveAnOutageOrRecovery()
+    {
+        var window = new UsageWindow("Weekly limit", 2, 10_080, null);
+        var general = new UsageLimitBucket("codex", "Codex", true, [window], null, null, null, true);
+        var limits = new UsageRateLimits([general], "plus", null) { HasMalformedWindows = true };
+        var view = UsageWidgetViewModel.FromSnapshot(new(limits, DateTimeOffset.Now), window);
+        Assert.Contains(Strings.Get("Warning_SpendControlReached"), view.WarningText);
+        Assert.Contains(Strings.Get("Warning_PartialQuota"), view.WarningText);
+        Assert.Equal("Partial quota", view.StatusText);
+        Assert.Equal("Offline", view.Stale("Offline").WarningText);
+        var recovered = UsageWidgetViewModel.FromSnapshot(CreateSnapshot(general with { SpendControlReached = false }), window);
+        Assert.Null(recovered.WarningText);
+        var empty = UsageWidgetViewModel.FromSnapshot(new(limits with { Limits = [] }, DateTimeOffset.Now), null);
+        Assert.Equal(Strings.Get("Diagnostics_InvalidReply"), empty.WarningText);
+        Assert.Null(empty.HeadlineRemainingPercent);
     }
 
     [Fact]

@@ -69,7 +69,7 @@ internal static class CodexCheck
         }
     }
 
-    internal static QuotaCheck Summarize(JsonElement data)
+    internal static QuotaCheck Summarize(JsonElement data, bool keepPartialReading = false)
     {
         bool IsBucket(string key) => data.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.Object;
         if (data.ValueKind != JsonValueKind.Object || (!IsBucket("rateLimits") && !IsBucket("rateLimitsByLimitId")))
@@ -79,12 +79,16 @@ internal static class CodexCheck
         try
         {
             var parsed = CodexRateLimitsParser.Parse(data);
-            // Distinguish missing limits from a partially unreadable response.
-            if (parsed.Limits.Sum(limit => limit.Windows.Count) != CountDeclaredWindows(data))
-            {
-                return new(CheckResult.InvalidReply);
-            }
             var windows = parsed.Limits.Where(limit => limit.IsGeneral).SelectMany(limit => limit.Windows).ToArray();
+            if (parsed.HasMalformedWindows)
+            {
+                // The report stays strict and carries no quota flags on failure.
+                // The running app may still show the verified general windows.
+                return new(CheckResult.InvalidReply)
+                {
+                    Limits = keepPartialReading && windows.Length > 0 ? parsed : null
+                };
+            }
             if (windows.Length == 0) return new(CheckResult.NoGeneralQuota);
             return new(CheckResult.Ready,
                 FiveHours: windows.Any(w => w.WindowDurationMinutes == 300),
@@ -99,24 +103,6 @@ internal static class CodexCheck
         {
             return new(CheckResult.InvalidReply);
         }
-    }
-
-    private static int CountDeclaredWindows(JsonElement data)
-    {
-        static int Count(JsonElement bucket)
-        {
-            bool Present(string key) => bucket.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null;
-            return (Present("primary") ? 1 : 0) + (Present("secondary") ? 1 : 0);
-        }
-
-        // Match the shared parser's precedence. The legacy bucket can duplicate the named one.
-        if (data.TryGetProperty("rateLimitsByLimitId", out var named) &&
-            named.ValueKind == JsonValueKind.Object && named.EnumerateObject().Any())
-        {
-            return named.EnumerateObject().Sum(property => Count(property.Value));
-        }
-        return data.TryGetProperty("rateLimits", out var legacy) && legacy.ValueKind == JsonValueKind.Object
-            ? Count(legacy) : 0;
     }
 
     internal static CheckResult Classify(Exception error)

@@ -96,6 +96,7 @@ internal static class FakeCli
             "no-windows" => """{"result":{"rateLimits":{"primary":null,"secondary":null}}}""",
             "unknown-window" => """{"result":{"rateLimits":{"primary":[]}}}""",
             "partial" => """{"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":"37"},"secondary":{"usedPercent":2,"windowDurationMins":10080}}}}}""",
+            "broken-model" => """{"result":{"rateLimitsByLimitId":{"model":null,"codex":{"secondary":{"usedPercent":2,"windowDurationMins":10080}}}}}""",
             "empty" => """{"result":{}}""",
             "unauthorized" => """{"error":{"code":401,"message":"synthetic-private-value"}}""",
             "authentication" => """{"error":{"code":-1,"message":"ChatGPT authentication is required"}}""",
@@ -142,10 +143,18 @@ internal static class FakeCli
                 expiresAt = scenario == "reset-adjacent" && id != card ? expires + 60 : expires
             })
         };
+        object? secondary = scenario switch
+        {
+            "reset-partial" => new { usedPercent = "37" },
+            "reset-bad-duration" => new { usedPercent = 37, windowDurationMins = "invalid" },
+            "reset-bad-time" => new { usedPercent = 37, resetsAt = "invalid" },
+            "reset-overflow" => new { usedPercent = 101 },
+            _ => null
+        };
         var result = new
         {
             accountId = scenario switch { "reset-no-account" => null, "reset-other-account" => "other", _ => Marker },
-            rateLimits = new { primary = new { usedPercent = 20, windowDurationMins = 300 } },
+            rateLimits = new { primary = new { usedPercent = 20, windowDurationMins = 300 }, secondary },
             rateLimitResetCredits = credits
         };
         Console.WriteLine(JsonSerializer.Serialize(new { id = 2, result }));

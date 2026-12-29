@@ -194,6 +194,11 @@ reset. Confirm the account again after the dialog and check for revocation
 before writing to Codex. Older clients with a count alone can still support
 manual use if they identify the account.
 
+A weekly-only reply is normal. A malformed sibling window makes the whole
+snapshot unsafe for redemption even when one limit is usable for display.
+Keep that distinction in the shared parser. A warning preserves the useful
+reading without weakening preflight or reporting a successful diagnostic.
+
 Mac separates [display details](../src/StellaTide.Core/Domain/CreditDetails.cs)
 from [verified candidates](../src/StellaTide.Core/Domain/ResetCreditSelection.cs).
 Two cards may expire at the same instant. A date or row number cannot identify

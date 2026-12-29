@@ -99,7 +99,7 @@ internal sealed partial record PanelLayout
             if (credits != null)
             {
                 var link = CreditPanel.Link(new(Inset, y + 2, Inner, CreditHeight - 4), credits,
-                    now, panel.Warning.Length != 0, edit, panel.TimeFormat);
+                    now, reading.Failed, edit, panel.TimeFormat);
                 if (y + CreditHeight + (tokens == null ? 0 : TokenHeight) + FooterHeight > Math.Min(600, availableHeight))
                     parts.Add(new Control(new(238, 11, 32, 32), $"{link.Title} · {link.Value}",
                         Command.Credits, "creditcard", link.Enabled));

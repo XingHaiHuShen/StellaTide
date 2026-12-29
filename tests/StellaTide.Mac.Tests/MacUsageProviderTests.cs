@@ -3,6 +3,7 @@ using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Diagnostics;
 using StellaTide.Domain;
+using StellaTide.Localization;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck;
@@ -153,9 +154,39 @@ public sealed class MacUsageProviderTests
     }
 
     [Theory]
+    [InlineData("partial")]
+    [InlineData("broken-model")]
+    public async Task PartialQuotaKeepsTheValidWindowAndHistoryButTheReportStillFlagsTheReply(string scenario)
+    {
+        await using var provider = new MacUsageProvider(Locate, (_, argument) =>
+            scenario == "history" ? FakeCli.Launch("--token-cli", "normal") : Start(argument, scenario));
+        var snapshot = await provider.ReadUsageAsync();
+        Assert.Equal(98, Assert.Single(snapshot.GeneralWindows).RemainingPercent);
+        var report = Assert.IsType<CheckReport>(provider.LastReport);
+        Assert.Equal(CheckResult.InvalidReply, report.Result);
+        Assert.False(report.FiveHours || report.Weekly || report.Other || report.ResetTime);
+        Assert.DoesNotContain("usedPercent", report.ToJson());
+        var reading = new Reading().Success(snapshot, report);
+        var panel = QuotaPanel.From(reading, MenuMode.FiveHours);
+        Assert.Equal("98%", panel.Title);
+        Assert.Equal(MenuMode.Weekly, panel.Selected);
+        Assert.Equal(Strings.GetForCulture("Warning_PartialQuota", System.Globalization.CultureInfo.CurrentUICulture), panel.Warning);
+        Assert.Contains(panel.Warning, panel.Tooltip);
+        scenario = "history";
+        await using (var history = provider.CreateAccountTokenSource())
+            Assert.NotNull(await history.ReadAsync());
+        scenario = "weekly";
+        var next = await provider.ReadUsageAsync();
+        Assert.Equal(CheckResult.Ready, provider.LastReport!.Result);
+        var recovered = QuotaPanel.From(reading.Success(next, provider.LastReport), MenuMode.FiveHours);
+        Assert.Equal("100%", recovered.Title);
+        Assert.Empty(recovered.Warning);
+    }
+
+    [Theory]
     [InlineData("model", "Quota.NoGeneralQuota")]
     [InlineData("no-windows", "Quota.NoGeneralQuota")]
-    [InlineData("partial", "Quota.InvalidReply")]
+    [InlineData("unknown-window", "Quota.InvalidReply")]
     [InlineData("bad-init", "Initialize.InvalidReply")]
     [InlineData("unauthorized", "Quota.SignIn")]
     [InlineData("network", "Quota.Network")]

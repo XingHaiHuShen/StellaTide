@@ -21,7 +21,7 @@ internal sealed record CreditDetails(
             DisplayText(spend.Used) is { } used && DisplayText(spend.Limit) is { } maximum)
             spending = spend with { Used = used, Limit = maximum };
 
-        var resets = ResetCreditSelection.ForDisplay(limits.ResetCredits, now);
+        var resets = limits.HasMalformedWindows ? null : ResetCreditSelection.ForDisplay(limits.ResetCredits, now);
         var models = new List<ModelLimit>();
         foreach (var bucket in limits.Limits.Where(bucket => !bucket.IsGeneral))
         {

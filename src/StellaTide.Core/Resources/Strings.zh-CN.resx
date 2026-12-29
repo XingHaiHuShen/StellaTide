@@ -45,6 +45,7 @@
   <data name="Status_Retry" xml:space="preserve"><value>点击刷新重试</value></data>
   <data name="Status_Syncing" xml:space="preserve"><value>正在同步…</value></data>
   <data name="Status_SyncedPlan" xml:space="preserve"><value>{0} · 已同步</value></data>
+  <data name="Status_PartialQuota" xml:space="preserve"><value>部分额度不可用</value></data>
   <data name="Status_HeadlineRemaining" xml:space="preserve"><value>剩余 {0}</value></data>
   <data name="Status_Updated" xml:space="preserve"><value>更新于 {0}</value></data>
   <data name="Status_NoLimits" xml:space="preserve"><value>未返回订阅用量限制。请先运行 codex login。</value></data>
@@ -57,6 +58,7 @@
   <data name="Warning_WorkspaceUsageLimitReached" xml:space="preserve"><value>已达到工作区用量限制。</value></data>
   <data name="Warning_UsageLimitReached" xml:space="preserve"><value>已达到 Codex 用量限制。</value></data>
   <data name="Warning_SpendControlReached" xml:space="preserve"><value>已达到个人消费限制。</value></data>
+  <data name="Warning_PartialQuota" xml:space="preserve"><value>部分额度不可用。</value></data>
   <data name="Usage_FiveHourLimit" xml:space="preserve"><value>5 小时限制</value></data>
   <data name="Usage_WeeklyLimit" xml:space="preserve"><value>每周限制</value></data>
   <data name="Usage_DayLimit" xml:space="preserve"><value>{0} 天限制</value></data>

@@ -116,6 +116,13 @@ separately to the nearest integer (ties to even), then subtract actual from
 reference. Keep the full precision for drawing. A missing or expired
 deadline has no comparison. A weekly-only response is valid.
 
+[CodexRateLimitsParser](../src/StellaTide.Core/Infrastructure/Codex/CodexRateLimitsParser.cs)
+distinguishes absent or null windows from damaged ones. A nonempty named
+map takes precedence over the legacy bucket. A bad bucket, percentage,
+duration or reset time marks the reply as partial. Both apps can present
+remaining general readings with a warning. Diagnostics still return
+`InvalidReply` and the reset projection withholds all offers.
+
 The [token monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
 accepts a [source profile](../src/StellaTide.Core/Application/TokenReadings.cs),
 the enabled token modules, one local reader, an optional account reader and a clock.

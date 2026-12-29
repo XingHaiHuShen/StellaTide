@@ -3,11 +3,35 @@ using System.Threading.Channels;
 using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
+using StellaTide.Localization;
+using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Tests;
 
 public sealed class CodexUsageProviderTests
 {
+    [Theory]
+    [InlineData("""{"usedPercent":"37"}""", "{}", true)]
+    [InlineData("null", "[]", true)]
+    [InlineData("null", "{}", false)]
+    public async Task AValidWeeklyWindowSurvivesAnUnreadableOrMissingSibling(string primary, string model, bool partial)
+    {
+        var json = $$"""
+            {"accountId":"example","rateLimitsByLimitId":{"codex":{"primary":{{primary}},
+              "secondary":{"usedPercent":2,"windowDurationMins":10080} }, "model":{{model}} },
+             "rateLimitResetCredits":{"availableCount":1} }
+            """;
+        await using var usage = new CodexUsageProvider(new FakeCodexAppServerSession(quotaReply: json));
+        var snapshot = await usage.ReadUsageAsync();
+        var window = Assert.Single(snapshot.GeneralWindows);
+        Assert.Equal(10_080, window.WindowDurationMinutes);
+        var view = UsageWidgetViewModel.FromSnapshot(snapshot, window);
+        Assert.Equal("98%", view.HeadlineRemainingText);
+        Assert.Equal(partial ? Strings.Get("Warning_PartialQuota") : null, view.WarningText);
+        Assert.Equal(!partial, view.HasResetCredits);
+        Assert.Equal(!partial, snapshot.CanUseNextReset);
+    }
+
     [Theory]
     [InlineData("Codex app-server error 401: login required")]
     [InlineData("Codex app-server error -32000: not logged in")]

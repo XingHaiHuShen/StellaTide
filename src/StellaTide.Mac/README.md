@@ -48,7 +48,7 @@ With both sources enabled, switch tabs to check either source. The refresh butto
 
 Open **Settings → General**. Theme, language and time format default to **System**. Changes take effect immediately and persist across launches.
 
-- **Displayed limit.** For Codex, choose **5-hour remaining** (the default), **Weekly remaining** or **Lowest remaining quota**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference.
+- **Displayed limit.** For Codex, choose **5-hour remaining** (the default), **Weekly remaining** or **Lowest remaining quota**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference. If a Codex quota window contains invalid data, StellaTide shows a warning alongside the available readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply.
 - **Show only the menu bar icon.** Select this checkbox to hide the number while keeping your quota selection.
 - **Theme.** Choose **System**, **Light** or **Dark** for the panel and StellaTide alerts. The menu bar icon follows macOS.
 - **Language.** **System** uses the language macOS selects for StellaTide. Choose **简体中文** or **English** to override it in the app. Check the reset labels, weekly margin and **Token Activity → Summary** if the panel previously mixed languages.

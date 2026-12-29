@@ -225,6 +225,19 @@ public sealed class WindowsDiagnosticServiceTests(Xunit.Abstractions.ITestOutput
     }
 
     [Fact]
+    public async Task UsableWeeklyQuotaDoesNotHideAMalformedSiblingInTheReport()
+    {
+        InstallFakeCli();
+        File.WriteAllText(FilePath("2.json"), """
+            {"id":2,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":"37"},"secondary":{"usedPercent":2,"windowDurationMins":10080}}}}}
+            """);
+        var report = await Service().CheckConnectionAsync(CancellationToken.None);
+        Assert.Equal("Quota.InvalidReply", report.ErrorCode);
+        Assert.False(report.Weekly);
+        Assert.DoesNotContain("usedPercent", report.ToJson());
+    }
+
+    [Fact]
     public async Task InvalidHandshakeStopsBeforeAccountAndTrustQueries()
     {
         InstallFakeCli();
