@@ -483,6 +483,10 @@ On Mac, local counts start independently of session hooks. An account read
 starts after quota success. Manual refresh checks quota first. A quota reply
 without an account ID starts a new history read even on routine refresh.
 An explicit sign-out or conflicting history ID drops account totals.
+With no quota account ID, cross midnight with account A reporting zero
+for yesterday, then account B reporting its ID alone. The old lifetime
+total must disappear and yesterday must show its local count. Compare
+with a temporary read failure for the same account.
 
 For each of the chart's 28 local calendar dates, an account entry wins even when it
 is zero. Only dates missing from the account use local counts. The two sources

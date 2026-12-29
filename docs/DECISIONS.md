@@ -94,6 +94,9 @@ Mac checks quota and history using separate short-lived clients. Wait for
 quota success before starting an account read. If the CLI omits the quota
 account ID, a later success may represent another user. Read history afresh
 in that case. When both replies carry IDs, reject a conflicting pair.
+Two history reads can also identify a switch before the next quota refresh.
+Pass in-memory fingerprints through even if a reply has no totals. Otherwise
+old account zeroes could continue to hide local usage after a switch.
 
 Revisit the merge rule if Codex distinguishes partial daily totals from final
 ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs).

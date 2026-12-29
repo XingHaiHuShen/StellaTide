@@ -532,7 +532,9 @@ and keeps machine-local counts available while the new account is pending.
 The Windows history and quota connections can finish in either order. If
 both report a fingerprint and they differ, discard the account totals and
 all daily overrides, including explicit zeroes. Compare only in memory on
-receipt of either reading. This needs no extra startup request.
+receipt of either reading. Both platforms also compare consecutive history
+fingerprints, even when the latest history contains no metrics. This needs
+no extra startup request.
 
 For an auto-detected npm installation, `CodexNpmLauncher` checks the Windows shim,
 JavaScript launcher and matching package layout before starting the bundled binary

@@ -88,7 +88,7 @@ Within one log, repeated step numbers at different times count separately and tr
 
 **Codex** uses account totals first, including an explicit zero. Missing dates use logs in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`). Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. **Summary** uses only account data for lifetime tokens, peak daily tokens, longest turn and usage streaks. Missing values show **—**. Turning off the chart stops account history queries.
 
-When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
+When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents. StellaTide skips identifiable history copied into a fork. If account history identifies a different account, previous account totals and daily overrides are cleared, even when the new account has no totals yet. Local dates can fill the gaps.
 
 If local Codex counts are missing, check that `CODEX_HOME` uses an absolute path without symbolic links. StellaTide skips symbolic links, hard-linked logs and files owned by another user or writable by a group or others.
 

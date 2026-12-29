@@ -13,10 +13,13 @@ internal static class TokenCli
         var hello = Read();
         var options = hello.GetProperty("params");
         var client = options.GetProperty("clientInfo");
+        var capabilities = options.GetProperty("capabilities");
         if (hello.GetProperty("method").GetString() != "initialize" ||
             client.GetProperty("name").GetString() != "stellatide" ||
+            client.GetProperty("title").GetString() != "StellaTide" ||
             client.GetProperty("version").GetString() != Program.VersionNumber.ToString() ||
-            !options.GetProperty("capabilities").GetProperty("experimentalApi").GetBoolean())
+            !capabilities.GetProperty("experimentalApi").GetBoolean() ||
+            capabilities.GetProperty("optOutNotificationMethods").GetArrayLength() != 0)
             return 1;
 
         Console.Error.WriteLine(FakeCli.Marker);
@@ -43,10 +46,19 @@ internal static class TokenCli
             signal.Flush();
             if (signal.ReadByte() != 1) return 1;
         }
-        if (mode is "sign-in" or "unsupported")
+        if (mode is "sign-in" or "unsupported" or "network")
         {
-            var error = new { code = mode == "sign-in" ? 401 : -32601, message = FakeCli.Marker };
+            var error = new
+            {
+                code = mode switch { "sign-in" => 401, "unsupported" => -32601, _ => -1 },
+                message = mode == "network" ? "Network failure" : FakeCli.Marker
+            };
             Console.WriteLine(JsonSerializer.Serialize(new { id, error }));
+        }
+        else if (mode is "empty-same" or "empty-other")
+        {
+            var result = new { accountId = mode == "empty-same" ? FakeCli.Marker : "another" };
+            Console.WriteLine(JsonSerializer.Serialize(new { id, result }));
         }
         else
         {
