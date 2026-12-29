@@ -6,7 +6,7 @@
 
 ## 第一次运行
 
-1. 从 [Mac 2.1.0 正式版发布页](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.0)下载 **`StellaTide-Mac-2.1.0-arm64.zip`**。GitHub 的 **Latest** 链接指向 Windows 版。在终端输入 `shasum -a 256`，留一个空格，拖入 ZIP 并回车。首段值应与 GitHub 附件旁的 SHA-256 相同。
+1. 从 [Mac 2.1.1 正式版发布页](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.1)下载 **`StellaTide-Mac-2.1.1-arm64.zip`**。GitHub 的 **Latest** 链接指向 Windows 版。在终端输入 `shasum -a 256`，留一个空格，拖入 ZIP 并回车。首段值应与 GitHub 附件旁的 SHA-256 相同。
 2. 解压后，用访达将 **`StellaTide-Mac/`** 文件夹中的 **StellaTide.app** 拖到自己可写的固定目录，例如个人目录下的「应用程序」（`~/Applications`）。保留原文件名，从新位置双击打开，方便以后原地更新。菜单栏会出现星汐图标。启动时没有主窗口或程序坞图标。
 3. [选择数据来源](#数据来源)并点击「完成」。单击菜单栏图标可查看剩余额度和重置时间。每周额度的「余量 −1%」表示按一周均匀使用额度计算，当前剩余额度比预期少 1 个百分点。差距较大时，进度条还会用斜纹标出差距。
 4. 点齿轮进入「设置 → 通用」，选择菜单栏显示的内容，再依次点「返回」「完成」。屏幕空间不足时可在面板内滚动。若图标被刘海遮住，重新双击已安装的应用，可切换到「仅图标」或退出。首页底部的电源按钮会退出星汐。
