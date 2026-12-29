@@ -16,6 +16,9 @@ public sealed class AntigravityTranscriptIndexTests
     private const string Counts = """ "input_tokens":10,"cache_read_tokens":40,"output_tokens":6 """;
     private const string Data = """ "model":"gemini-4-hydrogen-tiered-high", """ + Counts;
     private const string Desktop = """ "model":"example","input_tokens":120,"cache_read_tokens":300,"output_tokens":80 """;
+    private const string Pro = """
+        "model":"gemini-3.1-pro-preview","input_tokens":150000,"cache_read_tokens":50000,"output_tokens":1000
+        """;
 
     [Theory]
     [InlineData(false, false)]
@@ -101,7 +104,7 @@ public sealed class AntigravityTranscriptIndexTests
         Assert.True(index.MatchesPrefix(stream));
         Assert.Equal(Encoding.UTF8.GetByteCount(first), index.Position);
         Assert.Equal(Encoding.UTF8.GetByteCount(Row(2)),
-            index.Read(stream, Yesterday, Zone, new byte[509], int.MaxValue, default));
+            index.Read(stream, Yesterday, Zone, new byte[509], int.MaxValue, default).Consumed);
         var chart = AntigravityTranscriptIndex.SummarizeUsage([index], Yesterday, Today, true, false);
         Assert.Equal(112, Assert.Single(chart.Daily).Tokens);
         Assert.Empty(Summary(index).Days);
@@ -256,6 +259,65 @@ public sealed class AntigravityTranscriptIndexTests
         Assert.Null(totals.ReasoningOutput);
     }
 
+    [Theory]
+    [InlineData(""","cache_write_tokens":1,"cache_creation_input_tokens":2""")]
+    [InlineData(""","cache_write_tokens":-1""")]
+    [InlineData(""","cache_creation_input_tokens":"1","cache_write_tokens":1""")]
+    [InlineData(""","cache_creation_input_tokens":1.5""")]
+    public void UntrustedWritesPreserveTheSubtotalButCannotSelectAPriceTier(string writes)
+    {
+        var index = Read(Row(1, fields: Pro + writes));
+        var reading = AntigravityTranscriptIndex.SummarizeUsage([index], Today, Today, true, true);
+        Assert.Equal(201_000, Assert.Single(reading.Daily).Tokens);
+        Assert.True(reading.Analysis!.IsPartial);
+        Assert.Equal(Today, reading.Analysis.MissingThrough);
+        var totals = Assert.Single(reading.Analysis.Days).Totals;
+        Assert.Equal(200_000, totals.Input);
+        Assert.Equal(50_000, totals.CachedInput);
+        Assert.Null(totals.CacheWriteInput);
+        Assert.Equal(1, totals.Samples);
+        Assert.Equal(0, totals.PricedSamples);
+        Assert.Null(totals.CostUsd);
+        Assert.Null(totals.SavingsUsd);
+    }
+
+    [Fact]
+    public void OmittedWritesRetainTheModelDefaultAndTrustedWritesCanChangeThePriceTier()
+    {
+        var summary = Summary(Read(Row(1, fields: Pro) +
+            Row(2, fields: Pro + ""","cache_write_tokens":1""") +
+            Row(3, fields: Pro + ""","cache_creation_input_tokens":2""")));
+        Assert.False(summary.IsPartial);
+        var totals = Assert.Single(summary.Days).Totals;
+        Assert.Equal(3, totals.PricedSamples);
+        Assert.Equal(0.322m + 0.638004m + 0.638008m, totals.CostUsd);
+    }
+
+    [Fact]
+    public void ConflictingWritesInACopyCannotRestoreAPriceOrDoubleCountTheStep()
+    {
+        var omitted = Row(1, fields: Pro);
+        var conflict = Row(1, fields: Pro + ""","cache_write_tokens":1,"cache_creation_input_tokens":2""");
+        var priced = Read(omitted);
+        var unpriced = Read(conflict);
+        var first = omitted + Row(-1); // A dated gap already exists before the price changes.
+        var appended = Read(first);
+        using var stream = Log(first + conflict);
+        Assert.True(appended.Read(stream, Yesterday, Zone, new byte[509], int.MaxValue, default).SummaryChanged);
+        var cases = new[] { Summary(priced, unpriced), Summary(unpriced, priced),
+            Summary(appended), Summary(Read(conflict + omitted)) };
+        foreach (var summary in cases)
+        {
+            var totals = Assert.Single(summary.Days).Totals;
+            Assert.Equal(201_000, totals.Total);
+            Assert.Equal(1, totals.Samples);
+            Assert.Equal(0, totals.PricedSamples);
+            Assert.Null(totals.CostUsd);
+        }
+        appended.Prune(Today.AddDays(1));
+        Assert.Empty(Summary(appended).Days);
+    }
+
     [Fact]
     public void ExactForkCopiesCoalesceButEqualStepNumbersAreLocalToEachFile()
     {
@@ -367,7 +429,7 @@ public sealed class AntigravityTranscriptIndexTests
         var buffer = new byte[13];
         var index = new AntigravityTranscriptIndex(collectAnalysis: true);
         var budget = (int)stream.Length - 1;
-        Assert.Equal(budget, index.Read(stream, Yesterday, Zone, buffer, budget, default));
+        Assert.Equal(budget, index.Read(stream, Yesterday, Zone, buffer, budget, default).Consumed);
         Assert.Equal(budget, index.Position);
         Assert.True(index.HasPartialLine);
         Assert.True(index.MatchesPrefix(stream));
@@ -376,12 +438,12 @@ public sealed class AntigravityTranscriptIndexTests
         Assert.All(buffer, value => Assert.Equal(0, value));
 
         Assert.Equal(Encoding.UTF8.GetByteCount(second),
-            index.Read(stream, Yesterday, Zone, buffer, AntigravityTranscriptIndex.MinimumReadBudget, default));
+            index.Read(stream, Yesterday, Zone, buffer, AntigravityTranscriptIndex.MinimumReadBudget, default).Consumed);
         Assert.Equal(stream.Length, index.Position);
         Assert.False(index.HasPartialLine);
         Assert.False(Summary(index).IsPartial);
         Assert.Equal(112, Assert.Single(Summary(index).Days).Totals.Total);
-        Assert.Equal(0, index.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default));
+        Assert.Equal(0, index.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default).Consumed);
         stream.Position = 0;
         stream.WriteByte((byte)'x');
         Assert.False(index.MatchesPrefix(stream));
@@ -399,7 +461,7 @@ public sealed class AntigravityTranscriptIndexTests
         var buffer = new byte[AntigravityTranscriptIndex.ReadBufferSize];
         var index = new AntigravityTranscriptIndex(collectAnalysis: true);
         var firstBudget = AntigravityTranscriptIndex.MinimumReadBudget;
-        Assert.Equal(firstBudget, index.Read(stream, Yesterday, Zone, buffer, firstBudget, default));
+        Assert.Equal(firstBudget, index.Read(stream, Yesterday, Zone, buffer, firstBudget, default).Consumed);
         Assert.True(index.HasPartialLine);
         index.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default);
         Assert.True(index.IsIncomplete);
@@ -411,7 +473,7 @@ public sealed class AntigravityTranscriptIndexTests
 
         index.Reset();
         using var lines = Log(new string('\n', 32_768) + Row(3));
-        Assert.Equal(lines.Length, index.Read(lines, Yesterday, Zone, buffer, int.MaxValue, default));
+        Assert.Equal(lines.Length, index.Read(lines, Yesterday, Zone, buffer, int.MaxValue, default).Consumed);
         Assert.Equal(32_768, index.Position);
         Assert.Empty(Summary(index).Days);
         index.Read(lines, Yesterday, Zone, buffer, int.MaxValue, default);

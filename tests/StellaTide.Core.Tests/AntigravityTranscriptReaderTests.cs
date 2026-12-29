@@ -151,6 +151,145 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
         Assert.NotSame(result, Analyze(reader, Day, Day));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void AppendsReuseOnlyUnchangedSummariesAndMatchAFullScan(bool activity, bool analysis)
+    {
+        const string tool = "{\"source\":\"TOOL\",\"type\":\"TOOL_RESULT\"}\n";
+        var path = Write(First, Step(1) + Step(2) + Step(3));
+        Write(Second, Step(1));
+        var reader = Reader();
+        LocalTokenReading Read(AntigravityTranscriptReader source) =>
+            source.ReadUsage(Day, Day, activity, analysis, default);
+        LocalTokenReading Append(string text)
+        {
+            File.AppendAllText(path, text);
+            File.SetLastWriteTimeUtc(path, Written);
+            var result = Read(reader);
+            var cold = Read(Reader());
+            Assert.Equal(cold.Daily, result.Daily);
+            if (analysis) Assert.True(cold.Analysis!.HasSameData(result.Analysis));
+            else Assert.Null(result.Analysis);
+            return result;
+        }
+
+        var initial = Read(reader);
+        Assert.Same(initial, Append(tool));
+        Assert.Same(initial, Append(Step(2)));
+        var split = Append(tool[..8]);
+        if (analysis) Assert.True(split.Analysis!.IsPartial);
+        var complete = Append(tool[8..]);
+        if (analysis) Assert.False(complete.Analysis!.IsPartial);
+        var added = Append(Step(4));
+        Assert.NotSame(complete, added);
+        var dated = Append(Step(-1));
+        if (analysis) Assert.Equal(Day, dated.Analysis!.MissingThrough);
+        Append(Step(2, 20));
+        // A second conflict changes the counts without changing the latest gap date.
+        var conflict = Append(Step(3, 20));
+        if (activity) Assert.Equal(112, Assert.Single(conflict.Daily).Tokens);
+        if (analysis) Assert.Equal(Day, conflict.Analysis!.MissingThrough);
+        Assert.Same(conflict, Append(tool));
+        var undated = Append(Step(5, timestamp: "unknown"));
+        if (analysis) Assert.Null(undated.Analysis!.MissingThrough);
+        Write(First, Step(6, 20) + new string(' ', 4096) + "\n");
+        var rewritten = Append(tool);
+        if (activity) Assert.Equal(122, Assert.Single(rewritten.Daily).Tokens);
+        if (analysis) Assert.False(rewritten.Analysis!.IsPartial);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    [InlineData(true, 2)]
+    public void AnalysisRebuildKeepsOnlyAVerifiedChartPrefixAcrossAppends(bool rewrite, int appendAtInspection)
+    {
+        // The line budget gives three passes without a large file.
+        var padding = new string('\n', 65_536);
+        var path = Write(First, Step(1) + padding + Step(2) + Step(3));
+        var countdown = 0;
+        var reader = new AntigravityTranscriptReader(Home,
+            name => new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+            _ =>
+            {
+                if (--countdown == 0) Append();
+                return new(1, 2, 3, _revision);
+            }, timeZone: () => _zone);
+        void Append()
+        {
+            if (rewrite) Write(First, Step(1) + padding + Step(2) + Step(3, 20));
+            File.AppendAllText(path, Step(4));
+            File.SetLastWriteTimeUtc(path, Written);
+            _revision++;
+        }
+        LocalTokenReading Read(bool analysis) => reader.ReadUsage(Day, Day, true, analysis, default);
+        Read(false);
+        Read(false);
+        Assert.Equal(168, Assert.Single(Read(false).Daily).Tokens);
+        var first = Read(true);
+        Assert.Equal(168, Assert.Single(first.Daily).Tokens);
+        Assert.True(first.Analysis!.IsPartial);
+
+        // Before enumeration, at the initial handle check, or at the final one.
+        countdown = appendAtInspection;
+        if (countdown == 0) Append();
+        var second = Read(true);
+        Assert.Equal(rewrite ? 56 : 168, Assert.Single(second.Daily).Tokens);
+        Assert.True(second.Analysis!.IsPartial);
+        var last = Read(true);
+        Assert.Equal(rewrite ? 234 : 224, Assert.Single(last.Daily).Tokens);
+        Assert.False(last.Analysis!.IsPartial);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(10, false)]
+    [InlineData(20, true)]
+    public void AnalysisRebuildCannotReviveAConflictOrHideAValidStepInAnotherFile(int? otherInput, bool badWrites)
+    {
+        var first = Step(1);
+        if (badWrites) first = first.Replace("}", ",\"cache_write_tokens\":-1}", StringComparison.Ordinal);
+        Write(First, first + new string('\n', 65_536) + Step(1, 20) + Step(2));
+        var reader = Reader();
+        LocalTokenReading Read(bool analysis) => reader.ReadUsage(Day, Day, true, analysis, default);
+        Read(false);
+        Read(false);
+        Assert.Equal(56, Assert.Single(Read(false).Daily).Tokens);
+
+        // Only the first file has a checkpoint. A new file can use the same step number and time.
+        if (otherInput is { } input) Write(Second, Step(1, input));
+        var other = otherInput + 46 ?? 0;
+        for (var pass = 1; pass <= 3; pass++)
+        {
+            var reading = Read(true);
+            Assert.Equal(56 + other, Assert.Single(reading.Daily).Tokens);
+            Assert.True(reading.Analysis!.IsPartial);
+            Assert.Equal(pass < 3 ? null : Day, reading.Analysis.MissingThrough);
+            Assert.Equal((pass < 3 ? 0 : 56) + other, reading.Analysis.Days.Sum(day => day.Totals.Total));
+        }
+    }
+
+    [Fact]
+    public void AChangedStampDuringAnIrrelevantAppendInvalidatesTheReusableSummary()
+    {
+        var path = Write(First, Step(1));
+        var inspections = 0;
+        var reader = new AntigravityTranscriptReader(Home, File.OpenRead,
+            _ => new(1, 2, 0, ++inspections < 4 ? 1 : 2), timeZone: () => TimeZoneInfo.Utc);
+        var initial = Analyze(reader, Day, Day);
+        Assert.Equal(56, Assert.Single(initial.Days).Totals.Total);
+        File.AppendAllText(path, "{\"source\":\"TOOL\"}\n");
+        var changed = Analyze(reader, Day, Day);
+        Assert.True(changed.IsPartial);
+        Assert.Empty(changed.Days);
+        Assert.True(initial.HasSameData(Analyze(reader, Day, Day)));
+    }
+
     [Fact]
     public void SplitRowsAppendOnceAndOldOrDeletedTranscriptsStopContributing()
     {
@@ -189,6 +328,30 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
         Assert.Equal(152L, Total());
         Write(First, Step(3, 40));
         Assert.Equal(86L, Total());
+    }
+
+    [Fact]
+    public void TruncationBeforeOpenInvalidatesAnIndexEvenIfTheWriterRegrowsTheFile()
+    {
+        // The changed step sits between sample regions. The observed shorter
+        // length is conclusive even when all three prefix samples still match.
+        var start = new string(' ', 1024) + "\n";
+        var end = new string(' ', 4096) + "\n";
+        Write(First, start + Step(1) + end);
+        var regrow = false;
+        var reader = Reader(() =>
+        {
+            if (!regrow) return;
+            regrow = false;
+            Write(First, start + Step(1, 20) + end + Step(2));
+            _revision++;
+        });
+        Assert.Equal(56, Assert.Single(Analyze(reader, Day, Day).Days).Totals.Total);
+        Write(First, start);
+        regrow = true;
+        var result = Analyze(reader, Day, Day);
+        Assert.Equal(122, Assert.Single(result.Days).Totals.Total);
+        Assert.True(result.HasSameData(Analyze(Reader(), Day, Day)));
     }
 
     [Fact]
@@ -322,8 +485,10 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
         Assert.Equal(56L * (limit + 1), Assert.Single(second.Days).Totals.Total);
     }
 
-    [Fact]
-    public void AFileLargerThanOnePassResumesWithoutReplayingAlreadyCountedSteps()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileLargerThanOnePassResumesWithoutReplayingAlreadyCountedSteps(bool appendBeforeCancellation)
     {
         var path = Write(First, Step(1));
         using (var writer = File.AppendText(path))
@@ -354,10 +519,17 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
         Assert.Equal(112L, Assert.Single(Read(false).Daily).Tokens);
         Assert.True(Read(true).Analysis!.IsPartial);
         Assert.Equal(112L, Assert.Single(Read(false).Daily).Tokens);
+        // The next analysis rebuild sees a newer revision before cancellation.
+        // Reverting to chart-only should append to the older verified checkpoint.
+        if (appendBeforeCancellation)
+        {
+            File.AppendAllText(path, Step(3));
+            _revision++;
+        }
         cancelOnOpen = true;
         Assert.Throws<OperationCanceledException>(() => reader.ReadUsage(Day, Day, true, true, stopping.Token));
         cancelOnOpen = false;
-        Assert.Equal(112L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(appendBeforeCancellation ? 168L : 112L, Assert.Single(Read(false).Daily).Tokens);
         reader.ReadUsage(Day, Day, false, false, default);
         Assert.Equal(56L, Assert.Single(Read(false).Daily).Tokens);
     }

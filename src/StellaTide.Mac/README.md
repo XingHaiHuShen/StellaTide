@@ -107,7 +107,7 @@ Estimates use public standard text rates as of December 28, 2026, based on the e
 
 Estimates exclude storage, tool and speed surcharges. They don't reconstruct past bills or show actual subscription charges.
 
-A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far.
+A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far. An invalid date can affect every range. A missing price alone only reduces coverage. Antigravity records with invalid or conflicting cache write counts keep their known totals and are excluded from both estimates.
 
 ### Viewing and using resets
 

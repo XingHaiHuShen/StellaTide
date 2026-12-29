@@ -520,11 +520,17 @@ to check both modules against the same 28 local dates.
   expect 500 known tokens. Report 200 writes in `cache_write_tokens`,
   `cache_creation_input_tokens` or both. Expect 620 input and 700 total
   in all three cases. Missing writes stay unknown. Thinking is part of output.
+  Conflicting or invalid writes keep the known subtotal but exclude that
+  record from pricing, including at a long-context threshold.
 - Within one transcript, retain a repeated step at a different timestamp
   and flag partial analysis. Suppress conflicting versions at the same
   step and timestamp. Count identical copies across forks once.
 - Check total, daily peak and days with positive usage over the visible
   window. Never label them as account lifetime statistics.
+- Append a tool result to a fully scanned log. Both modules should reuse
+  the summary. Compare an unfinished line, a conflict, a model record and
+  a changed prefix with a fresh scan. A chart checkpoint must still
+  exclude a conflicting record during an analysis rebuild.
 
 ### Checking usage analysis
 

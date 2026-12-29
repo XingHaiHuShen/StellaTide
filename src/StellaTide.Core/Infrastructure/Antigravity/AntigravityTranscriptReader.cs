@@ -163,14 +163,12 @@ internal sealed class AntigravityTranscriptReader(
         _modules = modules;
     }
 
-    private IEnumerable<AntigravityTranscriptIndex> ActiveIndexes()
+    private IEnumerable<(AntigravityTranscriptIndex Index, AntigravityTranscriptIndex? Checkpoint)> ActiveIndexes()
     {
         foreach (var file in _files.Values)
         {
-            if (file.Index is { } current) yield return current;
-            // The same deduplication as for a copied transcript keeps the
-            // chart complete without counting the rebuilt prefix twice.
-            if (file.PreviousActivity is { } previous) yield return previous;
+            if (file.Index is { } current) yield return (current, file.PreviousActivity);
+            if (file.PreviousActivity is { } previous) yield return (previous, null);
         }
     }
 
@@ -236,25 +234,43 @@ internal sealed class AntigravityTranscriptReader(
 
         using var stream = open(info.FullName);
         var stamp = inspect(stream);
-        if (stream.Length != current.Length)
+        var openedLength = stream.Length;
+        if (openedLength < current.Length)
         {
             Forget(file, pending: true);
             return;
         }
-        var same = prior == current && file.Stamp == stamp;
+        // A busy writer can append between enumeration and open. Use the
+        // checked handle's boundary and still require identity and prefix matches.
+        var same = prior == current && file.Stamp == stamp && openedLength == current.Length;
+        if (openedLength > current.Length)
+        {
+            // An observed truncation still invalidates the earlier index, even
+            // if the writer has already grown the file past the previous EOF.
+            grew |= prior is { } before && current.Created == before.Created && current.Length == before.Length;
+            current = current with { Length = openedLength, Written = File.GetLastWriteTimeUtc(stream.SafeFileHandle) };
+            file.Observed = current;
+            if (grew) file.RelevantThrough = lastDay;
+        }
         var index = file.Index;
         if (same && index?.Position == current.Length)
         {
             file.Pending = false;
             return;
         }
-        var previous = same ? file.PreviousActivity : null;
-        if (index is null || !(same || grew && file.Stamp.SameFile(stamp)) || !index.MatchesPrefix(stream))
+        var append = grew && file.Stamp.SameFile(stamp);
+        var previous = file.PreviousActivity;
+        if (!same && (!append || previous?.MatchesPrefix(stream) != true)) previous = null;
+        if (index is null || !(same || append) || !index.MatchesPrefix(stream))
         {
             if (index is not null) previous = null;
             index = new(collectAnalysis: _modules.Analysis);
         }
 
+        // Only a complete, verified prefix can reuse the cross-file summary.
+        // Keep it detached until the appended bytes and final stamp both check out.
+        var reusable = append && !file.Pending && file.PreviousActivity is null &&
+            index == file.Index && index.Position == prior?.Length ? _summary : null;
         // Do not let cancellation, a short read or a concurrent replacement certify
         // a partially updated index. Charge an interrupted read its full allowance.
         Forget(file, pending: true);
@@ -262,25 +278,31 @@ internal sealed class AntigravityTranscriptReader(
         var budget = Math.Min(remaining, AntigravityTranscriptIndex.RolloutByteLimit);
         remaining -= budget;
         buffer ??= new byte[AntigravityTranscriptIndex.ReadBufferSize];
-        int consumed;
         try
         {
-            consumed = index.Read(stream, _firstDay, zone, buffer, budget, token);
+            var (consumed, changed) = index.Read(stream, _firstDay, zone, buffer, budget, token);
+            remaining += budget - consumed;
+            if (changed) reusable = null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // A switch back to chart-only mode can reuse the verified checkpoint.
+            if (previous is not null) file.Observed = prior;
             file.PreviousActivity = previous;
             throw;
         }
-        remaining += budget - consumed;
         var after = inspect(stream);
         var length = stream.Length;
         if (!stamp.SameFile(after) || length < current.Length || length == current.Length && stamp != after) return;
+        // A concurrent append also requires rechecking the old chart's longer
+        // prefix. Never publish a mixed read after a detectable rewrite.
+        if (length > current.Length && !index.MatchesPrefix(stream)) return;
         file.Index = index;
         file.Stamp = after;
         file.Pending = index.Position < length || length != current.Length;
-        if (file.Pending && length == current.Length) file.PreviousActivity = previous;
+        if (!file.Pending) _summary = reusable;
+        else if (previous is not null && index.Position < previous.Position &&
+                 (length == current.Length || previous.MatchesPrefix(stream))) file.PreviousActivity = previous;
         var relevant = file.Pending ? lastDay : index.LastIndexedDay;
         if (relevant > file.RelevantThrough) file.RelevantThrough = relevant;
     }

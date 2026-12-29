@@ -428,6 +428,10 @@ day and adds ordinary input, cache reads and explicit writes once. It uses
 step number, UTC time and a digest of model and counters to suppress copied
 branch history. A reused step at another time counts with an uncertainty flag.
 Contradictory values at the same step and time within one file are excluded.
+Malformed or conflicting write counters leave known subtotals unpriced,
+including matching copies that omit the write count. A verified, complete
+append can reuse the aggregate when the index reports no change in counts,
+corrections, gaps or unfinished-line state.
 The [local feed](../src/StellaTide.Core/Application/LocalTokenFeed.cs)
 outlives quota errors and path changes, and drains before replacement.
 
