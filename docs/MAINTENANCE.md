@@ -493,7 +493,12 @@ For [Codex analysis](../tests/StellaTide.Core.Tests/CodexUsageAnalysisIndexTests
 pair a `token_usage_record` with a delayed `token_count` snapshot across midnight.
 Count the current thread's response once on its local day. Exercise legacy snapshots, inherited
 prefixes, replayed records, missing counters and a model change within a log.
-Account overrides must leave local analysis unchanged.
+Account overrides must leave local analysis unchanged. With 110 tokens in
+the parent, an inherited snapshot of 110 and a child increment of 110,
+expect 220 locally. Repeat with the chart alone, across read boundaries
+and after a Windows cache restart. The reader examines up to 16 KiB of
+an oversized header or settings line. A parent ID beyond that prefix
+can go unrecognized if no other field identifies a fork.
 
 ### Antigravity desktop history
 
@@ -552,6 +557,12 @@ usage. It skips duplicates and context estimates. Each scan processes up to
 128 MiB of events, with a 16 MiB limit per file. Cache validation reads samples
 separately.
 
+For both hosts, load a log over 32 MiB with an early count of 10 and
+a final count of 30. Enable analysis, then append a valid increment of 10.
+Expect the chart to show 30, 30, then 40 while the analysis catches up.
+Change the old tail before appending and verify the old chart is rejected.
+Also disable analysis while a read is pending.
+
 On Mac, [the reader](../src/StellaTide.Mac/Infrastructure/MacLocalTokenUsageSource.cs)
 checks file ownership, permissions and identity. Use the physical absolute
 Codex home path. Symlinks, hard-linked logs and files writable by other users
@@ -564,7 +575,8 @@ daily counts for fully indexed files, file metadata and validation hashes. Its
 limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
 
 The reader checks the cache format, checksum, Codex home, time zone and date
-range. Format 2 replaces the old index on first use. The samples cover all bytes
+range. Format 3 replaces earlier indexes on first use. It adds the inherited
+state without saving a session ID. The samples cover all bytes
 through 768 bytes. For larger logs, an equal-length restore also requires a
 matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded
@@ -581,7 +593,9 @@ The Windows restart check
 covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
 while a handle remains open. Closing all handles before checking again lets
 NTFS finish the record. Growing files still use the append-only convention.
-A rewrite outside the samples followed by an append may escape detection.
+A detected truncation discards the old index even if the file grows again
+before it opens. A rewrite outside the samples followed by an append may
+escape detection if no scan observes a shorter file.
 
 If the original logs were edited or local counts still look wrong after the scan,
 exit StellaTide, remove only `%LOCALAPPDATA%\StellaTide\token-activity.cache`

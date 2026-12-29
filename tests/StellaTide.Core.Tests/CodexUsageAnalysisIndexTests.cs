@@ -129,6 +129,255 @@ public sealed class CodexUsageAnalysisIndexTests
             Entry("event_msg", new { type = "thread_settings_applied", thread_id = Owner }) + Count(220));
         Assert.Equal(TokenSourceProfile.Codex.Analyze(Request, null), Assert.Single(Analysis(index)).Totals);
         Assert.False(index.AnalysisIncomplete);
+        Assert.Equal(110, index.DailyTokens[Today]);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ForksAdvanceTheSnapshotBaselineWithoutRecountingParentDays(bool analyze, bool oversized)
+    {
+        var parent = Read(Entry("session_meta", new { id = Parent }) + Count(110));
+        var copied = Entry("session_meta", new
+        {
+            id = Owner, forked_from_id = Parent, base_instructions = oversized ? new string('x', 35_000) : null
+        }) + Count(110);
+        var owned = Entry("event_msg", new { type = "thread_settings_applied", thread_id = Owner }) + Count(220);
+        using var stream = Log(copied + owned);
+        var child = new LocalTokenIndex(analyze);
+        var buffer = new byte[127];
+        child.Read(stream, Yesterday, Zone, buffer, Encoding.UTF8.GetByteCount(copied), default);
+        Assert.Empty(child.DailyTokens);
+        child.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default);
+        Assert.Equal(110, Assert.Single(child.DailyTokens).Value);
+        var chart = LocalTokenIndex.Summarize([parent, child], Yesterday, Today);
+        Assert.Equal(220, Assert.Single(chart).Tokens);
+        var account = new TokenActivitySummary(null, null, null, null, null, [new(Today, 0)]);
+        Assert.Equal(0, Assert.Single(TokenActivitySummary.CombineDailyUsage(account, chart, Today)!.DailyUsage).Tokens);
+        if (analyze)
+            Assert.Equal(220, Assert.Single(LocalTokenIndex.SummarizeAnalysis([parent, child], Yesterday, Today)).Totals.Total);
+        else
+            Assert.Empty(Analysis(child));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DamagedResponseTimeMarksEveryRangeButDoesNotHideTheNextValidResponse(bool append)
+    {
+        var index = Read(Header() + Response("one", 110) + Response("two", 220, timestamp: "invalid") +
+            (append ? Response("three", 330) : ""));
+        var summary = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+        Assert.True(summary.IsPartial);
+        Assert.Null(summary.MissingThrough);
+        var totals = Assert.Single(summary.Days).Totals;
+        Assert.Equal(append ? 220 : 110, totals.Total);
+        Assert.Equal(append ? 2 : 1, totals.PricedSamples);
+    }
+
+    [Fact]
+    public void TheFirstOwnedNativeResponseEndsTheCopiedPrefixWithoutSettings()
+    {
+        var copied = Header(parent: Parent) + Response("other", 110, timestamp: "invalid", thread: Parent) + Count(110);
+        var own = Response("own", 220) + Count(220);
+        var index = Read(copied + own);
+        Assert.False(index.AnalysisIncomplete);
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+        using var stream = Log(copied + own);
+        var plain = new LocalTokenIndex();
+        plain.Read(stream, Yesterday, Zone, new byte[257], int.MaxValue, default);
+        Assert.Equal(index.DailyTokens, plain.DailyTokens);
+        Assert.Empty(Analysis(plain));
+    }
+
+    [Theory]
+    [InlineData(false, 83)]
+    [InlineData(true, 83)]
+    [InlineData(false, LocalTokenIndex.ReadBufferSize)]
+    [InlineData(true, LocalTokenIndex.ReadBufferSize)]
+    public void OversizedSettingsCanEndACopiedPrefixWithoutReadingTheLargeField(bool analyze, int bufferSize)
+    {
+        var settings = Entry("event_msg", new
+        {
+            type = "thread_settings_applied", thread_id = Owner, instructions = new string('x', 35_000)
+        });
+        using var stream = Log(Header(parent: Parent) + Context("old", "gpt-5.4") + Count(110) + settings + Count(220));
+        var index = new LocalTokenIndex(analyze);
+        index.Read(stream, Yesterday, Zone, new byte[bufferSize], int.MaxValue, default);
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        if (analyze) Assert.Equal(TokenSourceProfile.Codex.Analyze(Request, null), Assert.Single(Analysis(index)).Totals);
+        else Assert.Empty(Analysis(index));
+        Assert.False(index.AnalysisIncomplete);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InvalidEscapedThreadIdsCannotEndAForkPrefixOrInterruptALaterCount(bool analyze)
+    {
+        var broken = Owner[..^1] + @"\uD800";
+        var settings = Entry("event_msg", new { type = "thread_settings_applied", thread_id = Owner });
+        var invalid = settings.Replace(Owner, broken, StringComparison.Ordinal) +
+            Response("broken", 110).Replace(Owner, broken, StringComparison.Ordinal) +
+            Count(110).Replace("\"info\":", $"\"thread_id\":\"{broken}\",\"info\":", StringComparison.Ordinal);
+        using var stream = Log(Header(parent: Parent) + invalid + settings + Count(220));
+        var index = new LocalTokenIndex(analyze);
+        index.Read(stream, Yesterday, Zone, new byte[83], int.MaxValue, default);
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        if (analyze)
+        {
+            Assert.True(index.AnalysisIncomplete);
+            Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+        }
+        else
+            Assert.Empty(Analysis(index));
+    }
+
+    [Fact]
+    public void InvalidEscapesInHeadersAndTypesDoNotInterruptRecovery()
+    {
+        var broken = Header().Replace(Owner, @"\uDC00", StringComparison.Ordinal);
+        var noise = Count(110).Replace("event_msg", @"event_ms\uD800", StringComparison.Ordinal);
+        var index = Read(broken + Header() + noise + Response("valid", 110) + Count(110));
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+    }
+
+    [Fact]
+    public void InvalidSnapshotOwnershipCannotAuthorizeAnEstimate()
+    {
+        var broken = Count(110).Replace("\"info\":", "\"thread_id\":\"\\uD800\",\"info\":", StringComparison.Ordinal);
+        var index = Read(Header() + Context("old", "gpt-5.4") + broken + Count(220));
+        Assert.Equal(220, Assert.Single(index.DailyTokens).Value);
+        Assert.True(index.AnalysisIncomplete);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+    }
+
+    [Fact]
+    public void InvalidEscapesInPropertyNamesCannotSwitchTheThread()
+    {
+        var settings = Entry("event_msg", new { type = "thread_settings_applied", thread_id = Owner });
+        var broken = settings.Replace("thread_id", @"thread_i\uD800", StringComparison.Ordinal);
+        var index = Read(Header(parent: Parent) + broken + Count(110) + settings + Count(220));
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+    }
+
+    [Fact]
+    public void InvalidEscapesInCompleteResponseTimesPreserveTheCumulativeBaseline()
+    {
+        var damaged = Response("two", 220).Replace(AfterMidnight, @"2026-12-08T15:59:59\uD800", StringComparison.Ordinal);
+        var index = Read(Header() + Response("one", 110) + damaged + Response("three", 330));
+        var summary = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+        Assert.True(summary.IsPartial);
+        Assert.Null(summary.MissingThrough);
+        Assert.Equal(220, Assert.Single(summary.Days).Totals.Total);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("17")]
+    [InlineData("false")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("\"2026-12-08T15:59:59\\uD800\"")]
+    public void TruncatedUsageWithAnInvalidTimestampStillMarksAnUndatedGap(string timestamp)
+    {
+        var response = "{\"timestamp\":" + timestamp + ",\"type\":\"token_usage_record\",\"payload\":\n";
+        var count = "{\"timestamp\":" + timestamp + ",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":\n";
+        foreach (var damaged in new[] { response, count })
+        {
+            var index = Read(Header() + damaged + Response("valid", 110));
+            var summary = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+            Assert.True(summary.IsPartial);
+            Assert.Null(summary.MissingThrough);
+            Assert.Equal(110, Assert.Single(summary.Days).Totals.Total);
+        }
+    }
+
+    [Fact]
+    public void AnUnattributedNativeResponseCannotTurnItsSnapshotIntoAnAnalyzedRequest()
+    {
+        var unknown = Response("no-header", 110) + Count(110);
+        var index = Read(unknown);
+        Assert.True(index.AnalysisIncomplete);
+        Assert.Empty(Analysis(index));
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        var malformed = Response("no-thread", 110)
+            .Replace($"\"thread_id\":\"{Owner}\"", "\"thread_id\":null", StringComparison.Ordinal);
+        var settings = Entry("event_msg", new { type = "thread_settings_applied", thread_id = Owner });
+        var recovered = Read(Header() + malformed + Count(110) + settings + Count(220));
+        Assert.True(recovered.AnalysisIncomplete);
+        Assert.Equal(110, Assert.Single(Analysis(recovered)).Totals.Total);
+    }
+
+    [Fact]
+    public void UnattributedLegacySnapshotsUseTheirBaselineAndKnownForeignSnapshotsDoNotCount()
+    {
+        var foreign = Count(110).Replace("\"info\":", $"\"thread_id\":\"{Parent}\",\"info\":", StringComparison.Ordinal);
+        var index = Read(Header() + foreign + Count(220));
+        Assert.Equal(110, Assert.Single(index.DailyTokens).Value);
+        Assert.Equal(110, Assert.Single(Analysis(index)).Totals.Total);
+        Assert.False(index.AnalysisIncomplete);
+        var unverified = Read(foreign);
+        Assert.Equal(110, Assert.Single(unverified.DailyTokens).Value);
+        Assert.Empty(Analysis(unverified));
+        index.Reset();
+        using var legacy = Log(Count(110) + Count(220));
+        index.Read(legacy, Yesterday, Zone, new byte[64], int.MaxValue, default);
+        Assert.Equal(220, Assert.Single(index.DailyTokens).Value);
+        Assert.Equal(220, Assert.Single(Analysis(index)).Totals.Total);
+    }
+
+    [Fact]
+    public void DamagedSnapshotsAndTruncatedRecordsReportGapsButRateOnlyMessagesDoNot()
+    {
+        var rate = Entry("event_msg", new { type = "token_count", info = (object?)null });
+        var noise = """{"type":"response_item","payload":{"type":"token_usage_record","content":""" + "\n";
+        var unrelated = """{"type":"event_msg","metadata":{"type":"token_count"},"payload":""" + "\n";
+        var ok = Read(Count(110) + rate + noise + unrelated);
+        Assert.False(ok.AnalysisIncomplete);
+
+        var unknown = Read(Count(110) + Count(220, "invalid") + Count(330));
+        Assert.True(unknown.AnalysisIncomplete);
+        Assert.Equal(220, Assert.Single(unknown.DailyTokens).Value);
+        Assert.Equal(220, Assert.Single(Analysis(unknown)).Totals.Total);
+
+        var damaged = """{"payload":{"type":"token_count"},"type":"event_msg","timestamp":"2026-12-08T15:59:59Z","bad":""" + "\n";
+        var snapshot = LocalTokenIndex.AnalysisSnapshot([Read(damaged)], Yesterday, Today, scanning: false);
+        Assert.True(snapshot.IsPartial);
+        Assert.Equal(Yesterday, snapshot.MissingThrough);
+
+        var truncated = Response("bad", 110, timestamp: BeforeMidnight)[..^8] + "\n";
+        var dated = Read(Header() + truncated + Response("known", 220));
+        var summary = LocalTokenIndex.AnalysisSnapshot([dated, ok], Yesterday, Today, scanning: false);
+        Assert.True(summary.IsPartial);
+        Assert.Equal(Yesterday, summary.MissingThrough);
+        var global = LocalTokenIndex.AnalysisSnapshot([dated, unknown], Yesterday, Today, scanning: false);
+        Assert.True(global.IsPartial);
+        Assert.Null(global.MissingThrough);
+        unknown.Reset();
+        Assert.False(unknown.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void InvalidCountsMarkOnlyTheAffectedDayWhileUnpricedModelsAreComplete()
+    {
+        var broken = Response("bad", 110, timestamp: BeforeMidnight)
+            .Replace("\"output_tokens\":10", "\"output_tokens\":9", StringComparison.Ordinal);
+        var index = Read(Header() + broken + Response("unpriced", 220, "unknown-model") + Response("valid", 330));
+        var summary = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+        Assert.True(summary.IsPartial);
+        Assert.Equal(Yesterday, summary.MissingThrough);
+        Assert.Equal(110, summary.Days[0].Totals.Total);
+        Assert.Null(summary.Days[0].Totals.CostUsd);
+        Assert.Equal(1, summary.Days[1].Totals.PricedSamples);
+        Assert.Equal(2, summary.Days[1].Totals.Samples);
+        index.Prune(Today);
+        Assert.False(index.AnalysisIncomplete);
     }
 
     [Fact]

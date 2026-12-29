@@ -157,7 +157,7 @@ For example, if account history ends yesterday, today's bar initially shows the 
 - **Local statistics** update about every five seconds. When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Once the account reports a total for today, choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 
-Token Activity checks the local Codex log cache when it starts and rebuilds it the first time it runs after upgrading to 1.3.6. If the file system cannot provide a reliable revision, StellaTide rereads the affected logs in batches each time collection starts. Large histories may take several refreshes to fill in.
+StellaTide skips identifiable history copied into a Codex fork. It rebuilds older chart caches on first use. If the file system cannot provide a reliable revision, the reader checks the affected logs in batches at each start. This can take several refreshes. Turning on analysis keeps a verified chart visible while the reader catches up with an unchanged or growing log.
 
 ## Usage analysis
 

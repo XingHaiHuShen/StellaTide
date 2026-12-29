@@ -15,8 +15,80 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
     private static readonly DateOnly Today = new(2026, 12, 9);
     private static readonly byte[] TestRevision = SHA256.HashData("test revision"u8);
     private static readonly string Padding = new string('x', 1024) + "\n";
+    private const string ForkHeader =
+        """{"type":"session_meta","payload":{"id":"private-child","parent_thread_id":"private-parent"}}""" + "\n";
+    private const string OwnSettings =
+        """{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"private-child"}}""" + "\n";
     private readonly string _home = Directory.CreateTempSubdirectory("StellaTide.Tests.TokenCache.").FullName;
     private string CacheFile => Path.Combine(_home, "token-activity.cache");
+
+    [Fact]
+    public void RestartKeepsOnlyOwnedForkTotalsAndNeverCachesThreadIds()
+    {
+        var path = Write(ForkHeader + Count(110, 110) + OwnSettings + Count(220, 110));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "rollout-parent.jsonl"), Count(110, 110));
+        var cold = Tokens(Open());
+        var restored = Tokens(Open());
+        Assert.Equal((220L, 220L), (cold, restored));
+        Assert.Equal(2, SavedEntries().Count);
+        Assert.DoesNotContain("private-", Encoding.UTF8.GetString(File.ReadAllBytes(CacheFile)), StringComparison.Ordinal);
+        File.AppendAllText(path, Count(330, 110));
+        Assert.Equal(330, Tokens(Open()));
+    }
+
+    [Fact]
+    public void RestartInsideAForkPrefixWaitsForItsOwnSettingsEvenWithAnOversizedHeader()
+    {
+        var path = Write(JsonSerializer.Serialize(new
+        {
+            type = "session_meta",
+            payload = new { id = "private-child", forked_from_id = "private-parent", base_instructions = new string('x', 35_000) }
+        }) + "\n" + Count(110, 110));
+        LocalTokenUsageSource Reader() => new(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        Assert.Empty(Read(Reader()));
+        Assert.True(Assert.Single(SavedEntries().Values).Inherited);
+        File.AppendAllText(path, Count(220, 110));
+        Assert.Empty(Read(Reader()));
+        File.AppendAllText(path, OwnSettings + Count(330, 110));
+        Assert.Equal(110, Tokens(Reader()));
+        Assert.False(Assert.Single(SavedEntries().Values).Inherited);
+        Assert.DoesNotContain("private-", Encoding.UTF8.GetString(File.ReadAllBytes(CacheFile)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnAppendWithANonInitialHeaderFallsBackToABudgetedRebuild()
+    {
+        var path = Write(Padding + ForkHeader + Count(110, 110));
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = LocalTokenIndex.RolloutByteLimit;
+            stream.WriteByte((byte)'\n');
+            stream.Write(Encoding.UTF8.GetBytes(OwnSettings + Count(220, 110)));
+        }
+        LocalTokenUsageSource Reader() => new(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        var cold = Reader();
+        Assert.Empty(Read(cold));
+        Assert.Equal(110, Tokens(cold));
+        var restored = Reader();
+        Assert.Equal(110, Tokens(restored));
+        File.AppendAllText(path, Count(330, 110));
+        Assert.Empty(Read(restored));
+        Assert.Equal(220, Tokens(restored));
+    }
+
+    [Fact]
+    public void RejectsAPreOwnershipCacheEvenWithAValidChecksum()
+    {
+        Write(Count(110, 110));
+        Assert.Equal(110, Tokens(Open()));
+        var files = SavedEntries();
+        Assert.Single(files.Values).Days[Today.AddDays(-1)] = 330;
+        var obsolete = JsonSerializer.SerializeToUtf8Bytes(new LocalTokenUsageCache.Snapshot(
+            2, LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc),
+            Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today, files));
+        File.WriteAllBytes(CacheFile, [.. SHA256.HashData(obsolete), .. obsolete]);
+        Assert.Equal(110, Tokens(Open()));
+    }
 
     [Fact]
     public void LargeRolloutRestartsInOneScanAndCountsTheFirstAppendExactlyOnce()

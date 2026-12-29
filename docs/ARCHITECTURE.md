@@ -412,7 +412,11 @@ from the same byte stream as daily totals. Prefer owned `token_usage_record`
 responses. Check their cumulative baseline, suppress short ID replays and
 compare delayed `token_count` snapshots against the highest response total.
 For older logs, use the last usage only when the cumulative delta agrees.
-Inherited or estimated context costs do not establish a new request.
+[Rollout ownership](../src/StellaTide.Core/Infrastructure/Codex/CodexRolloutOwnership.cs)
+tracks the session header and switches on explicit thread evidence. Inherited
+snapshots advance the cumulative baseline without adding daily usage.
+Estimated context costs do not establish a new request. Chart-only reads
+skip model and price analysis.
 
 The [Antigravity reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 opens only the [desktop transcript](https://antigravity.google/docs/hooks/#common-input-fields)
@@ -539,7 +543,17 @@ bounded scan. When a timestamp crosses the cutoff, carry over the indexed
 length and last relevant day. Active and archived copies have separate
 observations. Event dates still determine which counts appear.
 
+Both sources use [the same sample](../src/StellaTide.Core/Infrastructure/TokenLogSample.cs)
+for an indexed prefix. Each host verifies file identity. During an analysis
+rebuild a previously completed chart can cover a shorter detail cursor
+while the old chart prefix remains verifiable. A shorter file, replacement
+or sample mismatch invalidates the checkpoint. The current index takes
+over once it catches up, even if its totals are lower.
+
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
+Format 3 adds a nullable inherited flag. On the first append to a restored
+entry with a known header, the reader reloads ownership in memory from
+the bounded prefix or rebuilds the index. Thread IDs stay out of the cache.
 The reader matches the current Codex home, time zone and 28-day window, then checks
 each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)
 supplement timestamps when the samples leave gaps. Only a completed file with

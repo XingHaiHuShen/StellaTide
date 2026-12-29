@@ -9,9 +9,11 @@ namespace StellaTide.Infrastructure.Windows;
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct WindowsFileIdentity(ulong Volume, ulong IdLow, ulong IdHigh)
 {
-    internal static WindowsFileIdentity Read(SafeFileHandle file) =>
+    internal static WindowsFileIdentity Read(SafeFileHandle file) => TryRead(file) ?? throw new SecurityException();
+
+    internal static WindowsFileIdentity? TryRead(SafeFileHandle file) =>
         GetFileInformationByHandleEx(file, 18 /* FileIdInfo */, out var identity, Marshal.SizeOf<WindowsFileIdentity>()) &&
-        (identity.IdLow | identity.IdHigh) != 0 ? identity : throw new SecurityException();
+        (identity.IdLow | identity.IdHigh) != 0 ? identity : null;
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

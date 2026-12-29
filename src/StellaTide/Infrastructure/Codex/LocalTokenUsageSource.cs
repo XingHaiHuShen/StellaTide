@@ -70,7 +70,9 @@ internal sealed class LocalTokenUsageSource(
 
         foreach (var (name, rollout) in _rollouts)
         {
-            if (!_files.TryGetValue(name, out var file))
+            // A writer can truncate and regrow a log between enumeration and
+            // opening it. A matching sample at open cannot undo that truncation.
+            if (!_files.TryGetValue(name, out var file) || file.Length < rollout.Observed.Length)
             {
                 _rollouts.Remove(name);
                 prune = true;
@@ -81,10 +83,10 @@ internal sealed class LocalTokenUsageSource(
                 // rebuild details from byte zero within the usual scan budget.
                 _rollouts[name] = new(new LocalTokenIndex(collectAnalysis: true))
                 {
-                    Previous = rollout.IsUpToDate(file) ? rollout : null
+                    Previous = rollout.IsComplete && rollout.SameOrGrowing(file) ? rollout : null
                 };
             }
-            else if (rollout.Previous is { } previous && !previous.IsUpToDate(file))
+            else if (rollout.Previous is { } previous && !previous.SameOrGrowing(file))
             {
                 rollout.Previous = null;
             }
@@ -145,7 +147,13 @@ internal sealed class LocalTokenUsageSource(
                 cancellationToken.ThrowIfCancellationRequested();
                 if (remaining == 0)
                 {
-                    return true;
+                    // A changed file that did not get a chance to validate its
+                    // old prefix must not keep displaying the old checkpoint.
+                    if (_rollouts.TryGetValue(file.Name, out var waiting) && waiting.Previous is { } chart &&
+                        !chart.IsUpToDate(file) && !waiting.MatchesFile(file))
+                        waiting.Previous = null;
+                    scanning = true;
+                    continue;
                 }
                 if (!_rollouts.TryGetValue(file.Name, out var rollout))
                 {
@@ -297,8 +305,7 @@ internal sealed class LocalTokenUsageSource(
             using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan);
             var before = Observation.Read(stream, _readRevision);
-            if (rollout.Previous is { } previous &&
-                (previous.Observed.Length != before.Length || !previous.Observed.MatchesStamp(before)))
+            if (rollout.Previous is { } previous && !previous.MatchesObservation(file, before))
             {
                 rollout.Previous = null;
             }
@@ -315,6 +322,8 @@ internal sealed class LocalTokenUsageSource(
             // read with the revision of a rewrite that occurred during the scan.
             var available = (int)Math.Min(budget, before.Length - start);
             var consumed = rollout.Index.Read(stream, firstDay, localZone, buffer, available, cancellationToken);
+            if (rollout.Previous is { } chart && !rollout.Index.CanRetainChart(chart.Index, stream))
+                rollout.Previous = null;
             var after = Observation.Read(stream, _readRevision);
             if (after.Length < before.Length || after.Length == before.Length && !before.MatchesStamp(after))
             {
@@ -334,17 +343,20 @@ internal sealed class LocalTokenUsageSource(
         catch (UnauthorizedAccessException)
         {
         }
+        if (rollout.Previous is { } old && !old.IsUpToDate(file)) rollout.Previous = null;
         return (int)(rollout.Index.Position - start);
     }
 
     // Length is the observed EOF, even if the scan budget stopped far short of it.
-    private readonly record struct Observation(long Length, long Changed, byte[]? Revision)
+    private readonly record struct Observation(long Length, long Changed, byte[]? Revision,
+        WindowsFileIdentity? Identity = null)
     {
         public static Observation Read(FileStream stream, Func<SafeFileHandle, byte[]?> readRevision)
         {
             var length = stream.Length;
             return new(length, FileChangeStamp.Read(stream.SafeFileHandle),
-                length > LocalTokenIndex.FullySampledLength ? readRevision(stream.SafeFileHandle) : null);
+                length > LocalTokenIndex.FullySampledLength ? readRevision(stream.SafeFileHandle) : null,
+                WindowsFileIdentity.TryRead(stream.SafeFileHandle));
         }
 
         public bool MatchesStamp(Observation other) =>
@@ -361,11 +373,19 @@ internal sealed class LocalTokenUsageSource(
         public DateTime CreationTimeUtc { get; set; }
         public string? Directory { get; set; }
 
-        public bool IsUpToDate(RolloutFile file) =>
-            Index.Fingerprint is not null && Index.Position == file.Length && Observed.Length == file.Length &&
+        public bool IsComplete => Index.Fingerprint is not null && Index.Position == Observed.Length;
+
+        public bool IsUpToDate(RolloutFile file) => IsComplete && MatchesFile(file);
+
+        public bool MatchesFile(RolloutFile file) =>
+            Observed.Length == file.Length &&
             LastWriteTimeUtc == file.LastWriteTimeUtc &&
             CreationTimeUtc == file.CreationTimeUtc &&
             Directory == file.Directory;
+
+        public bool SameOrGrowing(RolloutFile file) =>
+            MatchesFile(file) || file.Length > Observed.Length && file.LastWriteTimeUtc >= LastWriteTimeUtc &&
+            CreationTimeUtc == file.CreationTimeUtc && Directory == file.Directory;
 
         public static Rollout? Restore(RolloutFile file, LocalTokenUsageCache.Entry entry, DateOnly firstDay,
             DateOnly lastDay, Func<SafeFileHandle, byte[]?> readRevision)
@@ -380,7 +400,7 @@ internal sealed class LocalTokenUsageSource(
                 return null;
             }
 
-            var restored = new Rollout(new LocalTokenIndex(entry.Length, entry.Sample, entry.Baseline))
+            var restored = new Rollout(new LocalTokenIndex(entry.Length, entry.Sample, entry.Baseline, entry.Inherited))
             {
                 Directory = file.Directory,
                 CreationTimeUtc = file.CreationTimeUtc,
@@ -391,10 +411,12 @@ internal sealed class LocalTokenUsageSource(
             {
                 using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.RandomAccess);
-                if (!restored.CanResume(file, stream, Observation.Read(stream, readRevision)))
+                var current = Observation.Read(stream, readRevision);
+                if (!restored.CanResume(file, stream, current))
                 {
                     return null;
                 }
+                restored.Observed = restored.Observed with { Identity = current.Identity };
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -420,25 +442,17 @@ internal sealed class LocalTokenUsageSource(
                 return null;
             }
             return new(Index.Position, CreationTimeUtc.Ticks, LastWriteTimeUtc.Ticks,
-                Observed.Changed, Observed.Revision, sample, Index.Baseline, Index.DailyTokens);
+                Observed.Changed, Observed.Revision, sample, Index.Baseline, Index.Inherited, Index.DailyTokens);
         }
 
-        public bool CanResume(RolloutFile file, FileStream stream, Observation current)
-        {
-            if (Index.Position == 0)
-            {
-                return true;
-            }
-            if (CreationTimeUtc != file.CreationTimeUtc ||
-                file.LastWriteTimeUtc < LastWriteTimeUtc || current.Changed < Observed.Changed ||
-                current.Length < Observed.Length ||
-                current.Length == Observed.Length &&
-                    (LastWriteTimeUtc != file.LastWriteTimeUtc || !Observed.MatchesStamp(current)))
-            {
-                return false;
-            }
+        public bool CanResume(RolloutFile file, FileStream stream, Observation current) =>
+            Index.Position == 0 || MatchesObservation(file, current) && Index.MatchesPrefix(stream);
 
-            return Index.MatchesPrefix(stream);
-        }
+        public bool MatchesObservation(RolloutFile file, Observation current) =>
+            CreationTimeUtc == file.CreationTimeUtc && Directory == file.Directory &&
+            (Observed.Identity is null || Observed.Identity == current.Identity) &&
+            file.LastWriteTimeUtc >= LastWriteTimeUtc && current.Changed >= Observed.Changed &&
+            (current.Length > Observed.Length || current.Length == Observed.Length &&
+                LastWriteTimeUtc == file.LastWriteTimeUtc && Observed.MatchesStamp(current));
     }
 }

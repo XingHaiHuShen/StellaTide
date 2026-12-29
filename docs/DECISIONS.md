@@ -175,6 +175,13 @@ expensive reads and race the first one on growing files.
 
 Before increasing polling or animation frequency, compare the same visible
 and hidden workloads, including child processes, using consistent memory metrics.
+Daily counts and analysis share fork detection because a copied snapshot
+can look like a valid increment in isolation. An older chart cache cannot
+prove which counts came from the child. Rebuild it and store only whether
+the checkpoint belongs to an inherited segment. Keeping the validated
+chart during a detail rebuild avoids showing the file's first few batches
+as the total. Taking the larger total would also hide genuine corrections.
+
 See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 
 ## D09. Treat credit redemption as irreversible
