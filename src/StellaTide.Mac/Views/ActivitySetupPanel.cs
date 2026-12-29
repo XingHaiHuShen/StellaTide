@@ -1,5 +1,4 @@
 using StellaTide.Application;
-using StellaTide.Localization;
 using static StellaTide.Mac.Views.MacText;
 
 namespace StellaTide.Mac.Views;
@@ -56,12 +55,7 @@ internal static class ActivitySetupPanel
                 Text("预览移除…", "Review removal…"), Command.PreviewRemoval, Enabled: !busy));
         }
         if (install || remove) y += 36;
-        parts.Add(new Rule(new(18, y + 6, 316, 1)));
-        parts.Add(new Caption(new(18, y + 19, 316, 21), Text("本机数据", "Local data"), LabelStyle.Limit));
-        parts.Add(new Caption(new(18, y + 46, 316, Program.Chinese ? 80 : 120), Strings.Get("Activity_Privacy") +
-            Text("仅查看列表时读取当前页已有的会话标题，关闭后清除。", " Existing titles are read only for the visible page and cleared on close."),
-            LabelStyle.Hint));
-        return new(y + (Program.Chinese ? 133 : 176), parts);
+        return new(y + 8, parts);
     }
 
     private static PanelLayout Preview(List<Part> parts, ActivityHookChangePreview preview, bool busy)

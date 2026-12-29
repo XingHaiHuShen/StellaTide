@@ -207,7 +207,8 @@ public sealed class ActivityPanelTests
                 CheckBounds(page);
                 Assert.Contains(page.Parts.OfType<Caption>(), x => x.Value == heading);
                 Assert.DoesNotContain(page.Parts.OfType<Caption>(), x => x.Value.Contains("private value", StringComparison.Ordinal));
-                Assert.Contains(page.Parts.OfType<Control>(), x => x.Action == Command.PreviewRemoval);
+                var removal = Button(page, Command.PreviewRemoval).Bounds;
+                Assert.InRange(page.Height - removal.Y - removal.Height, 0, 20);
                 if (status == ActivityHookSetupState.ApprovalRequired)
                     Assert.Contains(page.Parts.OfType<Caption>(), x => x.Value.Contains("/hooks", StringComparison.Ordinal));
                 if (status == ActivityHookSetupState.HooksDisabled)

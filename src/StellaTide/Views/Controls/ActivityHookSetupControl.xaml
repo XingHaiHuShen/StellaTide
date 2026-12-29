@@ -28,7 +28,7 @@
             </StackPanel>
         </Grid>
 
-        <Border Margin="0,14,0,8"
+        <Border Margin="0,14,0,0"
                 Style="{StaticResource SectionCard}">
             <StackPanel>
                 <StackPanel Orientation="Horizontal">
@@ -47,18 +47,6 @@
                            LineHeight="17"
                            Style="{StaticResource SupportingText}" />
             </StackPanel>
-        </Border>
-
-        <Border Padding="11,9"
-                Background="{DynamicResource SubtleSurfaceBrush}"
-                BorderBrush="{DynamicResource DividerBrush}"
-                BorderThickness="1"
-                CornerRadius="8">
-            <TextBlock Text="{localization:Loc Activity_Privacy}"
-                       TextWrapping="Wrap"
-                       LineHeight="16"
-                       Style="{StaticResource SupportingText}"
-                       Foreground="{DynamicResource TextTertiary}" />
         </Border>
 
         <TextBlock x:Name="InstructionText"
