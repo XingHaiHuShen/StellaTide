@@ -516,7 +516,12 @@ exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
 
 The quota and token readers each use a `CodexReadSession` to cancel and drain their own
 requests before disposing their session. `CodexAppServerSession` manages connection
-initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
+initialization and recovery. On Windows, lookup and launch run off the UI
+thread. A cancelled caller can leave a read-only lookup in flight for another
+caller on that session. Only a waiting caller can start a process. Mac history
+and activity reuse [initialization](../src/StellaTide.Mac/Infrastructure/MacCodexHandshake.cs)
+while retaining separate connection lifetimes and deadlines.
+`JsonRpcConnection` owns the process and matches stdin/stdout
 requests with replies. It ignores malformed envelopes without a matching ID.
 A malformed error for a pending ID fails only that request. Endpoint-specific
 parsers convert payloads into domain records.

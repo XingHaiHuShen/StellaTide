@@ -8,8 +8,15 @@ namespace StellaTide.Infrastructure.Codex;
 public sealed class CodexAppServerSession : ICodexAppServerSession
 {
     private readonly SemaphoreSlim _startLock = new(1, 1);
+    private readonly Func<(ProcessStartInfo StartInfo, string? Fallback)> _resolve;
+    private Task<(ProcessStartInfo StartInfo, string? Fallback)>? _lookup;
     private volatile JsonRpcConnection? _connection;
-    private bool _disposed;
+    private volatile bool _disposed;
+
+    public CodexAppServerSession() : this(CodexProcessStartInfoFactory.Resolve) { }
+
+    internal CodexAppServerSession(Func<(ProcessStartInfo StartInfo, string? Fallback)> resolve) =>
+        _resolve = resolve;
 
     public event EventHandler<string>? NotificationReceived;
 
@@ -103,21 +110,39 @@ public sealed class CodexAppServerSession : ICodexAppServerSession
         await _startLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_connection is { IsRunning: true } connectionStartedByAnotherRequest)
             {
                 return connectionStartedByAnotherRequest;
             }
 
             await DisposeConnectionAsync().ConfigureAwait(false);
-            var (startInfo, fallback) = CodexProcessStartInfoFactory.Resolve();
+            cancellationToken.ThrowIfCancellationRequested();
+            // A PATH lookup can block on a share. Keep at most one read-only
+            // lookup in flight even if its original caller has timed out.
+            if (_lookup is not { IsCompleted: false })
+            {
+                _lookup = Task.Run(_resolve, CancellationToken.None);
+                _ = ObserveLookupFailureAsync(_lookup);
+            }
+            // Only the waiting request may launch. Keep Process.Start off the
+            // dispatcher even when the lookup completes before this await.
+            var (startInfo, fallback) = await _lookup.WaitAsync(cancellationToken)
+                .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            ObjectDisposedException.ThrowIf(_disposed, this);
             _connection = await StartConnectionAsync(startInfo, fallback, cancellationToken).ConfigureAwait(false);
             return _connection;
         }
         finally
         {
+            if (_lookup is { IsCompleted: true }) _lookup = null;
             _startLock.Release();
         }
     }
+
+    // The last waiter can cancel before the OS reports a lookup error.
+    private static async Task ObserveLookupFailureAsync(Task lookup) =>
+        await lookup.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     internal Task<JsonRpcConnection> StartConnectionAsync(
         ProcessStartInfo startInfo, string? fallback, CancellationToken cancellationToken) =>

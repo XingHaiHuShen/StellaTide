@@ -36,10 +36,11 @@ public sealed class CodexAppServerStartupTests
             var script = Path.Combine(temp.FullName, "codex.cmd");
             // cmd's "set /p" can consume both the initialized notification and the
             // next request in one pipe read. Use one buffered reader for the session.
+            // cmd drops inherited PATH values longer than 8191 characters.
             await File.WriteAllTextAsync(script, """
                 @echo off
                 if not "%~1"=="app-server" exit /b 1
-                powershell.exe -NoLogo -NoProfile -NonInteractive -Command "while ($null -ne ($line = [Console]::ReadLine())) { $r = ConvertFrom-Json -InputObject $line; if ($null -ne $r.id) { [Console]::WriteLine((ConvertTo-Json -Compress -InputObject @{id=$r.id;result=@{ok=$true}})) } }"
+                "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "while ($null -ne ($line = [Console]::ReadLine())) { $r = ConvertFrom-Json -InputObject $line; if ($null -ne $r.id) { [Console]::WriteLine((ConvertTo-Json -Compress -InputObject @{id=$r.id;result=@{ok=$true}})) } }"
                 """, Encoding.ASCII);
             var first = Path.Combine(temp.FullName, failsDuringHandshake ? "bad-init.cmd" : "missing.exe");
             if (failsDuringHandshake)
@@ -62,6 +63,44 @@ public sealed class CodexAppServerStartupTests
         {
             temp.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task BlockedDiscoveryCanBeCancelledAndSharedOnlyWhilePending()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancel = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var missing = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var calls = 0;
+        await using var session = new CodexAppServerSession(() =>
+        {
+            Interlocked.Increment(ref calls);
+            started.TrySetResult();
+            release.Wait(timeout.Token);
+            return (CodexProcessStartInfoFactory.Create(missing), null);
+        });
+
+        Task retry;
+        try
+        {
+            var first = session.RequestAsync("test", null, cancel.Token);
+            await started.Task.WaitAsync(timeout.Token);
+            await cancel.CancelAsync();
+            var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(timeout.Token));
+            Assert.Equal(cancel.Token, cancelled.CancellationToken);
+            retry = session.RequestAsync("test", null, timeout.Token);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Assert.ThrowsAsync<Win32Exception>(() => retry);
+        Assert.Equal(1, calls);
+        await Assert.ThrowsAsync<Win32Exception>(() => session.RequestAsync("test", null, timeout.Token));
+        Assert.Equal(2, calls);
     }
 
     [Fact]
