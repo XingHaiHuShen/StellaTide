@@ -202,21 +202,12 @@ public partial class MainWindow : Window
         _settingsView?.SetFiveHourLimitAvailability(_run.Usage.FiveHourAvailable);
         _settingsView?.SetDisplayedLimitPreference(_run.Usage.DisplayedLimit);
         RefreshPinned();
-        if (_run.Usage.IsSyncing)
+        // A live reading can resize Compact. Detailed keeps the reader's
+        // position until they reopen the panel or switch pages.
+        if (_run.Usage.IsLive && _settingsView is null && _viewing == QuotaSource.Codex &&
+            _density == WidgetDensity.Compact)
         {
-            return;
-        }
-
-        if (_run.Usage.IsLive && _settingsView is null && _viewing == QuotaSource.Codex)
-        {
-            if (_density == WidgetDensity.Detailed)
-            {
-                DetailedView.ScrollToTop();
-            }
-            else
-            {
-                ApplyDensity(repositionBottomEdge: true);
-            }
+            ApplyDensity(repositionBottomEdge: true);
         }
     }
 

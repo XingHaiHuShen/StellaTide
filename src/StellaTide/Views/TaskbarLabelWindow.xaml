@@ -97,23 +97,24 @@
                 </MenuItem>
             </ContextMenu>
         </Border.ContextMenu>
-        <TextBlock HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontFamily="{StaticResource UiFont}"
-                   FontSize="12"
-                   TextOptions.TextFormattingMode="Ideal">
-            <InlineUIContainer BaselineAlignment="Center">
-                <controls:ActivityDotsIndicator x:Name="ActivityDots" Margin="0,0,6,0" />
-            </InlineUIContainer><Run x:Name="SourceText"
-                Text="Codex"
-                FontWeight="Medium"
-                Foreground="{DynamicResource TaskbarTextPrimaryBrush}" /><Run
-                x:Name="Spacing" Text=" " /><Run
-                x:Name="UsageText"
-                Text="--%"
-                FontWeight="SemiBold"
-                Typography.NumeralAlignment="Tabular"
-                Foreground="{DynamicResource TaskbarTextSecondaryBrush}" />
-        </TextBlock>
+        <StackPanel x:Name="LabelContent" Orientation="Horizontal"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+            <controls:ActivityDotsIndicator x:Name="ActivityDots" Margin="0,0,6,0" />
+            <Viewbox StretchDirection="DownOnly">
+                <TextBlock x:Name="LabelText" FontFamily="{StaticResource UiFont}" FontSize="12"
+                           TextOptions.TextFormattingMode="Ideal">
+                    <Run x:Name="SourceText"
+                         Text="Codex"
+                         FontWeight="Medium"
+                         Foreground="{DynamicResource TaskbarTextPrimaryBrush}" /><Run
+                         x:Name="Spacing" Text=" " /><Run
+                         x:Name="UsageText"
+                         Text="--%"
+                         FontWeight="SemiBold"
+                         Typography.NumeralAlignment="Tabular"
+                         Foreground="{DynamicResource TaskbarTextSecondaryBrush}" />
+                </TextBlock>
+            </Viewbox>
+        </StackPanel>
     </Border>
 </Window>

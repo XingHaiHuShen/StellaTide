@@ -17,6 +17,7 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
     private CodexSessionActivity[] _sessions = [];
     private CodexTurnStatus[] _states = [];
     private Dot[] _layout = [];
+    private string? _readingHint;
 
     public ActivityDotsIndicator()
     {
@@ -73,10 +74,18 @@ public partial class ActivityDotsIndicator : System.Windows.Controls.UserControl
         RefreshBreathing();
     }
 
+    internal void SetReadingHint(string? hint)
+    {
+        if (_readingHint == hint) return;
+        _readingHint = hint;
+        RefreshLabels();
+    }
+
     internal void RefreshLabels()
     {
         var summary = SessionActivityIndicator.Summary(_sessions);
-        ToolTip = _sessions.Length == 0 ? null : summary;
+        ToolTip = _sessions.Length == 0 ? _readingHint :
+            _readingHint == null ? summary : $"{_readingHint}\n{summary}";
         AutomationProperties.SetName(this, summary);
     }
 

@@ -676,7 +676,19 @@ Move the open Settings page between monitors with different scales and
 negative coordinates, then back. Check its height, focus and scroll position.
 On a short work area, scroll Compact to the second limit and reset time
 with and without visible scroll bars. Confirm the full height returns on
-the larger display.
+the larger display. Scroll down in Detailed, refresh, then open and close
+Settings. Both actions should preserve the offset. Reopen Detailed from
+Compact to start at the top.
+
+Lock a disposable `detail-modules.txt` against replacement. Turn off
+analysis, switch sources and rebuild Codex. Check that analysis stays off
+and the retry remains available. Release the lock and test both **Retry
+saving** and clean exit, then reopen and verify the selection.
+
+With one invalid window and a valid weekly limit, expect a warning,
+a visible reading, an invalid diagnostic and no manual or automatic reset.
+Repeat with a null window. Expect normal weekly-only behavior.
+
 Open **Run → Integration** and verify the session controls are available
 only there. Expand hook details during a delayed start. Check
 the transition, failure and retry, including a locked preference file.
@@ -686,11 +698,15 @@ the listener stops, and verify trust before resuming log recovery.
 For the taskbar label, leave the widget running while switching between a
 full-screen app and a maximized window at different scales. Verify that only
 full screen hides the label, then wait for two positioning ticks. The label
-should stay 102 × 40 DIPs for Codex beside the notification area, without taking focus
+should stay 102 × 40 DIPs for Codex on a horizontal taskbar, without taking focus
 or covering an open menu. Check both a lower and a higher scale. A native
 resize can overwrite WPF's measured size. Each tick uses the original XAML
 dimensions for Codex or the measured source label width for Antigravity.
 Check the longer shared-group label and the return to Codex width.
+On Windows 10, move the taskbar to each side with a neighboring display.
+A narrow bar stacks the dots above the reading. Hover over each part to
+check the source. Widen the bar and verify that the full row returns.
+Check auto-hide and a change of primary display at different DPI settings.
 See [placement checks](../tests/StellaTide.Tests/TaskbarWindowInteropTests.cs).
 
 The [usage preview](USAGE.md#build-and-test) simulates credits and skips token

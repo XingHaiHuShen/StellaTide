@@ -84,6 +84,8 @@ With Codex pinned, go to **Settings → General → Display → Displayed limit*
 
 The dot on the tray icon shows how much of the selected limit remains. It's green above 25%, turns amber at 25% and turns red at 10%. The [dots beside the taskbar label](ACTIVITY_DOTS.md#taskbar) show session states.
 
+On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row.
+
 ### Read the weekly margin
 
 StellaTide uses the next reset time to calculate how much of the seven-day cycle has passed. That percentage is the reference for an even pace. Hover over the weekly bar to see **Actual used** and **Reference used**.
@@ -192,7 +194,7 @@ Click the gear to open **Settings**. Changes take effect immediately. If your fi
 
 Under **General**, choose a light, dark or system theme, one of five accent colors and the **Compact** or **Detailed** layout. You can also [choose the displayed limit](#choose-a-limit). Language and time format can follow Windows independently, or you can select English or Simplified Chinese and a 12-hour or 24-hour clock.
 
-When you move the panel between displays, the current page stays open and adjusts to the available height. On a short screen, scroll within **Compact** to see the second limit and its reset time. You can still scroll the panel and Settings with the mouse wheel or touchpad when **Hide scroll bars** is on.
+When you move the panel between displays, the current page stays open and adjusts to the available height. On a short screen, scroll within **Compact** to see the second limit and its reset time. You can still scroll the panel and Settings with the mouse wheel or touchpad when **Hide scroll bars** is on. Routine Codex refreshes preserve the scroll position in Detailed.
 
 Under **General → Startup**, turn on **Start with Windows** to launch StellaTide when you sign in. Each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
 
