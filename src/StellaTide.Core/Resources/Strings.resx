@@ -251,6 +251,8 @@
   <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>All detail modules are turned off.</value></data>
   <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>Open plugin settings</value></data>
   <data name="DetailPlugins_NoData" xml:space="preserve"><value>The selected detail modules have no data to display.</value></data>
+  <data name="DetailPlugins_SaveFailed" xml:space="preserve"><value>Your module changes took effect but could not be saved. Previous settings may return after restart.</value></data>
+  <data name="DetailPlugins_RetrySave" xml:space="preserve"><value>Retry saving</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>STARTUP</value></data>
   <data name="Settings_GroupCodex" xml:space="preserve"><value>INTEGRATION</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>System</value></data>

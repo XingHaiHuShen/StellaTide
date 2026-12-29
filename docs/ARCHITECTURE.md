@@ -634,6 +634,10 @@ Bit `8` enables Usage analysis. A missing preference defaults to `0`. Legacy
 masks `0` through `7` preserve their selections and leave analysis off. The
 platforms save separate preferences. Within each app the same switches apply
 to all enabled sources. A host changes only the bits it registers.
+[WindowsModuleSelection](../src/StellaTide/WindowsModuleSelection.cs) owns
+the live selection across source changes and reconstructed catalogs. Failed
+writes leave that selection in force. The module page offers a retry, and
+a clean exit retries the latest pending selection once.
 
 The [catalog](../src/StellaTide.Core/Application/Plugins/PluginCatalog.cs)
 starts and drains one `ISessionActivityPlugin` independently of that mask.

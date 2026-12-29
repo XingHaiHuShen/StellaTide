@@ -207,6 +207,8 @@ Under **Plugins → Modules**, you can switch each module on or off. **Credits &
 
 **Token Activity** and **Usage analysis** each have one switch for all enabled sources. The chart alone skips cost estimates and keeps no extra breakdown. **Usage analysis** works with the chart off. When both are on, they share one scan per source. Turn both off to stop scanning for token usage, or disable a source to stop just its scan.
 
+If a module change cannot be saved, it still applies across sources for this run. Release any lock on `detail-modules.txt`, then choose **Retry saving**. StellaTide tries again on normal exit. If the save still fails, the previous settings may return after restart.
+
 Session monitoring has its own switch. Enabled modules keep running when you switch to Compact or hide the panel.
 
 Open **Settings → Run → Integration** to [manage session monitoring, check its status and configure hooks](ACTIVITY_DOTS.md#session-monitoring). Turning monitoring off keeps installed hooks and saved unread reminders.

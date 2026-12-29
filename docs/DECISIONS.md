@@ -59,6 +59,9 @@ Keep the original three disable bits. Use the fourth bit as explicit consent
 for analysis. That preserves every previous chart selection and prevents an
 upgrade from silently starting detailed collection. Changing analysis alone
 must preserve the chart's account data during a network outage.
+On Windows the active selection belongs to the app, since rebuilding a
+source from a locked preference file could silently restart analysis.
+Let the user retry the latest selection without enabling any source.
 
 The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
 exercises the same contract with a source unrelated to Codex. Revisit the

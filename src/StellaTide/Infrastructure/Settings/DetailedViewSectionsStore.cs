@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Security;
 using StellaTide.Application.Plugins;
 
 namespace StellaTide.Infrastructure.Settings;
@@ -26,14 +27,14 @@ public sealed class DetailedViewSectionsStore
                 return new PluginSelection(disabledMask);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
         }
 
         return default;
     }
 
-    internal void Save(PluginSelection selection)
+    internal bool TrySave(PluginSelection selection)
     {
         var directory = Path.GetDirectoryName(_path)!;
         var temporaryPath = Path.Combine(
@@ -46,9 +47,11 @@ public sealed class DetailedViewSectionsStore
                 temporaryPath,
                 selection.DisabledMask.ToString(CultureInfo.InvariantCulture));
             File.Move(temporaryPath, _path, overwrite: true);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
+            return false;
         }
         finally
         {
@@ -62,7 +65,7 @@ public sealed class DetailedViewSectionsStore
         {
             File.Delete(path);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
         }
     }

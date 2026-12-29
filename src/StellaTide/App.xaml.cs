@@ -28,6 +28,7 @@ public partial class App : System.Windows.Application, IDisposable
     private AppThemeController? _themeController;
     private TrayIconService? _trayIcon;
     private WindowsSources? _sources;
+    private WindowsModuleSelection? _sections;
     private SystemClockMonitor? _clockMonitor;
     private GitHubUpdateSource? _updateSource;
     private UpdateService? _updates;
@@ -64,6 +65,7 @@ public partial class App : System.Windows.Application, IDisposable
             using var updateStarted = WindowsUpdateInstaller.TakeStartupSignal();
             var initial = usagePreviewEnabled ? (SourcePreferences.Legacy, false)
                 : sourceStore.LoadForStartup(updateStarted != null, AppPaths.LegacyDataDirectory);
+            _sections = new WindowsModuleSelection(new DetailedViewSectionsStore());
             var language = _languageController ?? new AppLanguageController(new LanguagePreferenceStore());
             _updateSource = new GitHubUpdateSource();
             _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(),
@@ -156,7 +158,7 @@ public partial class App : System.Windows.Application, IDisposable
                         new CodexHookConfigurationManager(), preview));
                 var manual = new RateLimitResetController(resetUseCase, () => usage.TimeFormat);
                 var plugins = BuiltInPlugins.Create(
-                    new DetailedViewSectionsStore(), usage.Quota, tokens,
+                    _sections, usage.Quota, tokens,
                     manual, ReportError, sessionActivity);
                 modules = TokenModules.From(plugins.Selection);
                 plugins.SelectionChanged += () =>
@@ -208,7 +210,7 @@ public partial class App : System.Windows.Application, IDisposable
                 _closeState,
                 _sources,
                 new TimeFormatPreferenceStore(),
-                new DetailedViewSectionsStore(),
+                _sections,
                 new CodexCliLauncher(),
                 new DisplayModeStore(),
                 new WidgetDensityStore(),
@@ -316,6 +318,10 @@ public partial class App : System.Windows.Application, IDisposable
         _exceptionHandler = null;
         _themeController?.Dispose();
         _themeController = null;
+        if (normalExit && _sections?.RetrySave() == false)
+        {
+            _logger?.LogError("Module preferences could not be saved for the next start.");
+        }
         if (normalExit && _sources?.SaveForCleanExit() == false)
         {
             _logger?.LogError("Automatic reset preferences could not be restored for the next start.");

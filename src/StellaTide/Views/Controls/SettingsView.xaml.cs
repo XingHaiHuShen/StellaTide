@@ -80,6 +80,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal event Action<PluginSelection>? SelectionChanged;
 
+    internal event Action? RetryModuleSaveRequested;
+
     internal event Action<bool, AutoResetState>? AutoResetChanged;
 
     internal event Action<bool>? UpdateOnStartupChanged;
@@ -113,6 +115,15 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     internal PluginSelection Selection { get; private set; }
 
     internal void ShowPluginPage() => PluginsCategory.IsChecked = true;
+
+    internal void ShowModuleSaveFailure(bool failed)
+    {
+        ModuleSaveWarning.Visibility = Shown(failed);
+        if (failed && ModuleSaveWarning.IsVisible)
+            ModuleSaveWarning.BringIntoView();
+    }
+
+    private void RetryModuleSave_OnClick(object sender, RoutedEventArgs e) => RetryModuleSaveRequested?.Invoke();
 
     internal void RefreshSessionMonitoring(bool starting = false, bool startFailed = false)
     {

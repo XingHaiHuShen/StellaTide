@@ -251,6 +251,8 @@
   <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>详情模块已全部关闭。</value></data>
   <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>打开插件设置</value></data>
   <data name="DetailPlugins_NoData" xml:space="preserve"><value>所选详情模块暂无可显示的数据。</value></data>
+  <data name="DetailPlugins_SaveFailed" xml:space="preserve"><value>模块设置本次已生效，但未能保存。重启后可能恢复原设置。</value></data>
+  <data name="DetailPlugins_RetrySave" xml:space="preserve"><value>重试保存</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>启动</value></data>
   <data name="Settings_GroupCodex" xml:space="preserve"><value>集成</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>跟随系统</value></data>
