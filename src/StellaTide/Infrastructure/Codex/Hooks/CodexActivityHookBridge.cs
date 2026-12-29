@@ -33,7 +33,60 @@ public static class CodexActivityHookBridge
                "}}catch{};exit 0";
     }
 
-    public static string BuildCommand(string pipeName, string? stateDirectory = null)
+    // The exact v1.3.2–2.1.0 script is needed for reviewed upgrades only.
+    internal static string BeforeAtomicState => BuildCommand(CodexActivityPipeClient.DefaultPipeName, null,
+        "$o=$null;if([IO.File]::Exists($f)){$o=[IO.File]::ReadAllText($f)|ConvertFrom-Json};" +
+        "if(($null-eq$o-or$k-ne1-or$o.TurnId-eq$t)-and($null-eq$o-or$o.TimestampTicks-lt$n)){[IO.File]::WriteAllText($f,$m)}");
+
+    // Run under the per-session mutex. IO failures skip persistence and leave
+    // pipe delivery intact. Only a successful read can establish corruption.
+    // PowerShell normally ignores property case and can unwrap single-element
+    // arrays. Match the shape and tick range used by the widget's JSON reader.
+    // PowerShell binds $null to an empty path in File.Replace on both hosts.
+    private static readonly string SaveState = string.Join(' ', """
+        if (($k -ne 2 -and $t.Length -gt 256) -or
+            ([IO.File]::GetAttributes($q) -band [IO.FileAttributes]::ReparsePoint)) { throw };
+        $o=$null; $exists=[IO.File]::Exists($f);
+        if ($exists) {
+            $file=[IO.FileInfo]::new($f);
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw };
+            $reader=[IO.StreamReader]::new([IO.File]::OpenRead($f));
+            try { $raw=if ($reader.BaseStream.Length -le 4096) { $reader.ReadToEnd() } }
+            finally { $reader.Dispose() };
+            try {
+                if ($raw.TrimStart()[0] -ne '{') { throw };
+                $o=$raw|ConvertFrom-Json;
+                $keys=$o.PSObject.Properties.Name;
+                foreach ($key in 'Kind','SessionId','TimestampTicks') {
+                    if ($keys -cnotcontains $key) { throw }
+                }
+            } catch { $o=$null };
+            if ($o.SessionId -isnot [string] -or $o.SessionId -ne $s -or
+                ($o.Kind -isnot [long] -and $o.Kind -isnot [int]) -or $o.Kind -notin 0,1,2 -or
+                ($null -ne $o.TurnId -and $o.TurnId -isnot [string]) -or
+                ($o.Kind -ne 2 -and ($keys -cnotcontains 'TurnId' -or $o.TurnId.Length -gt 256 -or
+                    [string]::IsNullOrWhiteSpace($o.TurnId))) -or
+                ($o.TimestampTicks -isnot [long] -and $o.TimestampTicks -isnot [int]) -or
+                $o.TimestampTicks -le 0 -or $o.TimestampTicks -gt [DateTime]::MaxValue.Ticks) {
+                $o=$null
+            };
+            if ($null -eq $o -and $file.LastWriteTimeUtc.Ticks -gt $n) { throw }
+        };
+        if ($null -eq $o -or (($k -ne 1 -or $o.TurnId -ceq $t) -and $o.TimestampTicks -lt $n)) {
+            $temp=$f+'.'+[guid]::NewGuid().ToString('N')+'.tmp';
+            $writer=[IO.StreamWriter]::new([IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write));
+            try {
+                try { $writer.Write($m) } finally { $writer.Dispose() };
+                if ($exists) { [IO.File]::Replace($temp,$f,[NullString]::Value) }
+                else { [IO.File]::Move($temp,$f) }
+            } finally { [IO.File]::Delete($temp) }
+        }
+        """.Split('\n', StringSplitOptions.TrimEntries));
+
+    public static string BuildCommand(string pipeName, string? stateDirectory = null) =>
+        BuildCommand(pipeName, stateDirectory, SaveState);
+
+    private static string BuildCommand(string pipeName, string? stateDirectory, string saveState)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         var escapedPipeName = pipeName.Replace("'", "''", StringComparison.Ordinal);
@@ -45,8 +98,7 @@ public static class CodexActivityHookBridge
             ? "$q=" + statePathExpression + ";" +
               "try{if($s-match'^[a-zA-Z0-9_-]{1,128}$'){[IO.Directory]::CreateDirectory($q)|Out-Null;" +
               "$f=[IO.Path]::Combine($q,$s+'.json');$x=[Threading.Mutex]::new($false,('Local\\StellaTide.ActivityState.'+$s));" +
-              "try{if($x.WaitOne(200)){try{$o=$null;if([IO.File]::Exists($f)){$o=[IO.File]::ReadAllText($f)|ConvertFrom-Json};" +
-              "if(($null-eq$o-or$k-ne1-or$o.TurnId-eq$t)-and($null-eq$o-or$o.TimestampTicks-lt$n)){[IO.File]::WriteAllText($f,$m)}}finally{$x.ReleaseMutex()}}}finally{$x.Dispose()}}}catch{};"
+              "try{if($x.WaitOne(200)){try{" + saveState + "}finally{$x.ReleaseMutex()}}}finally{$x.Dispose()}}}catch{};"
             : string.Empty;
         return "$ErrorActionPreference='Stop';try{" +
                ReadInput +

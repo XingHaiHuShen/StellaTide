@@ -876,7 +876,12 @@ The menu bar tooltip contains counts and states only alongside quota.
    in their existing slots. Only the new definitions count toward trust. The
    current-user pipe `StellaTide.Activity.v1` accepts parallel clients, bounds
    each read and processes accepted events in order. The four lifecycle hooks
-   also keep the last event per session in `activity-state`. On Mac, the
+   also keep the last event per session in `activity-state`. Under the session
+   mutex the hook checks turn and timestamp order, writes a sibling file,
+   then replaces the old record atomically. A busy file is left alone.
+   The reader backs off repeated invalid records from one to 30 seconds
+   and rechecks any changed length or modification time on the next poll.
+   On Mac, the
    installed executable handles `--activity-hook` and `--activity-permission`
    before AppKit. A short-lived [Unix socket](../src/StellaTide.Mac/Infrastructure/MacActivitySignals.cs)
    carries event type, thread ID, optional turn ID and time. A permission

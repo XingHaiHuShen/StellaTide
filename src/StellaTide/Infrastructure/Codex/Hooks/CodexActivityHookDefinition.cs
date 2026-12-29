@@ -9,10 +9,15 @@ internal static class CodexActivityHookDefinition
         CodexActivityHookBridge.PermissionCommand,
         CodexActivityHookBridge.HookTimeoutSeconds);
 
-    // v1.3.1 used the same scripts apart from the reader. Match the entire
-    // original command only for reviewed edits, never for runtime trust.
+    // Match the entire original command only for reviewed edits, never for runtime trust.
+    internal static CodexHookDefinition BeforeAtomicState { get; } = new(
+        CodexActivityHookBridge.BeforeAtomicState, Current.PermissionCommand, 3);
+
     internal static CodexHookDefinition BeforeUtf8 { get; } = new(
-        WithConsoleReader(Current.Command), WithConsoleReader(Current.PermissionCommand), 3);
+        WithConsoleReader(BeforeAtomicState.Command), WithConsoleReader(BeforeAtomicState.PermissionCommand), 3);
+
+    internal static bool IsPreviousCommand(string name, string command) =>
+        command == BeforeAtomicState.CommandFor(name) || command == BeforeUtf8.CommandFor(name);
 
     private static string WithConsoleReader(string command) =>
         command.Replace(CodexActivityHookBridge.ReadInput, "$h=[Console]::In.ReadToEnd()|ConvertFrom-Json;",

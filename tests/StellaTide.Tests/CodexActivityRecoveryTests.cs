@@ -14,6 +14,16 @@ public sealed class CodexActivityRecoveryTests : IDisposable
     private string StateFile => Path.Combine(_directory.FullName, _start.SessionId + ".json");
 
     [Fact]
+    public async Task ImpossibleTicksNeverSetThePipeOrderingBoundary()
+    {
+        var last = _start with { TurnId = "future", TimestampTicks = DateTime.MaxValue.Ticks };
+        var received = await DeliverAsync(_start with { TimestampTicks = -1 },
+            _start with { TimestampTicks = long.MaxValue },
+            _start with { TimestampTicks = DateTime.MaxValue.Ticks + 1 }, _start, last);
+        Assert.Equal([_start, last], received);
+    }
+
+    [Fact]
     public async Task PermissionSignalDoesNotSuppressDelayedStartOrStopForTheSameTurn()
     {
         var approval = _start with
@@ -170,6 +180,168 @@ public sealed class CodexActivityRecoveryTests : IDisposable
         Save(_start);
         File.SetLastWriteTimeUtc(StateFile, written);
         Assert.Equal(_start with { Recovered = true }, await received.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Theory]
+    [InlineData(false, 1_000)]
+    [InlineData(true, 3_000)]
+    [InlineData(false, 61_000)]
+    public async Task UnchangedInvalidStateBacksOffButEventuallyRetries(bool permission, int due)
+    {
+        var valid = JsonSerializer.Serialize(_start);
+        // Neither a truncated document nor a live-only permission prompt can supply a saved start.
+        var invalid = permission
+            ? JsonSerializer.Serialize(_start with { Kind = CodexActivitySignalKind.PermissionRequested })
+            : valid[..^1] + " ";
+        Assert.Equal(valid.Length, invalid.Length);
+        File.WriteAllText(StateFile, invalid);
+        var written = File.GetLastWriteTimeUtc(StateFile);
+        await using var source = CreateSource();
+        List<CodexActivitySignal> received = [];
+        source.SignalReceived += received.Add;
+        foreach (var tick in new[] { 0, 1_000, 3_000, 7_000, 15_000, 31_000 })
+        {
+            if (tick < due) await source.PollStateFilesAsync(tick);
+        }
+
+        File.WriteAllText(StateFile, valid);
+        File.SetLastWriteTimeUtc(StateFile, written);
+        await source.PollStateFilesAsync(due - 500);
+        Assert.Empty(received);
+        await source.PollStateFilesAsync(due);
+        Assert.Equal(_start with { Recovered = true }, Assert.Single(received));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewStateVersionBypassesInvalidFileBackoff(bool changeLength)
+    {
+        var valid = JsonSerializer.Serialize(_start);
+        File.WriteAllText(StateFile, changeLength ? "{" : valid[..^1] + " ");
+        var written = File.GetLastWriteTimeUtc(StateFile);
+        await using var source = CreateSource();
+        List<CodexActivitySignal> received = [];
+        source.SignalReceived += received.Add;
+        await source.PollStateFilesAsync(0);
+
+        File.WriteAllText(StateFile, valid);
+        File.SetLastWriteTimeUtc(StateFile, changeLength ? written : written.AddSeconds(1));
+        await source.PollStateFilesAsync(500);
+        Assert.Equal(_start with { Recovered = true }, Assert.Single(received));
+    }
+
+    [Fact]
+    public async Task BusyFileCanRecoverOnTheNextTickWithoutAChange()
+    {
+        Save(_start);
+        await using var source = CreateSource();
+        List<CodexActivitySignal> received = [];
+        source.SignalReceived += received.Add;
+        using (File.Open(StateFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await source.PollStateFilesAsync(0);
+            Assert.Empty(received);
+        }
+        await source.PollStateFilesAsync(500);
+        Assert.Equal(_start with { Recovered = true }, Assert.Single(received));
+    }
+
+    [Theory]
+    [InlineData("powershell.exe")]
+    [InlineData("pwsh.exe")]
+    public async Task LifecycleHookReplacesTruncatedStateAtomically(string shell)
+    {
+        // A sharing reader keeps the old bytes. Only a replacement can publish a new snapshot.
+        const string truncated = """{"Kind":""";
+        File.WriteAllText(StateFile, truncated);
+        using var old = new StreamReader(File.Open(StateFile, FileMode.Open, FileAccess.Read,
+            FileShare.Read | FileShare.Delete));
+        var started = await RunLifecycleHookAsync(shell, "UserPromptSubmit");
+        Assert.Equal(CodexActivitySignalKind.TurnStarted, started.Kind);
+        Assert.Equal(truncated, await old.ReadToEndAsync());
+        Assert.Equal(started, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
+
+        File.WriteAllText(StateFile, truncated);
+        var stopped = await RunLifecycleHookAsync(shell, "Stop");
+        Assert.Equal(CodexActivitySignalKind.TurnStopped, stopped.Kind);
+        Assert.Equal(stopped, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
+        Assert.Empty(_directory.EnumerateFiles("*.tmp"));
+    }
+
+    [Fact]
+    public async Task LifecycleHookHonorsANewerSnapshotAndAnotherTurnsStart()
+    {
+        var newer = _start with { TimestampTicks = DateTime.UtcNow.AddDays(1).Ticks };
+        Save(newer);
+        await RunLifecycleHookAsync("powershell.exe", "UserPromptSubmit");
+        Assert.Equal(newer, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
+
+        var other = _start with { TurnId = "other" };
+        Save(other);
+        await RunLifecycleHookAsync("pwsh.exe", "Stop");
+        Assert.Equal(other, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
+    }
+
+    [Fact]
+    public async Task InvalidTurnMetadataCannotBlockANewStop()
+    {
+        File.WriteAllText(StateFile, JsonSerializer.Serialize(new
+        {
+            _start.Kind, _start.SessionId, TurnId = 42, _start.TimestampTicks
+        }));
+        var stopped = await RunLifecycleHookAsync("pwsh.exe", "Stop");
+        Assert.Equal(stopped, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
+    }
+
+    [Theory]
+    [InlineData("powershell.exe", false)]
+    [InlineData("powershell.exe", true)]
+    [InlineData("pwsh.exe", false)]
+    [InlineData("pwsh.exe", true)]
+    public async Task ImpossibleTimeOrMisnamedKindCannotSuppressANewStop(string shell, bool misnamed)
+    {
+        var invalid = misnamed
+            ? JsonSerializer.Serialize(new { kind = _start.Kind, _start.SessionId, TurnId = "other", _start.TimestampTicks })
+            : JsonSerializer.Serialize(_start with { TimestampTicks = long.MaxValue });
+        File.WriteAllText(StateFile, invalid);
+        await using var source = CreateSource();
+        List<CodexActivitySignal> received = [];
+        source.SignalReceived += received.Add;
+        await source.PollStateFilesAsync(0);
+        Assert.Empty(received);
+
+        var stopped = await RunLifecycleHookAsync(shell, "Stop");
+        await source.PollStateFilesAsync(1_000);
+        Assert.Equal(stopped with { Recovered = true }, Assert.Single(received));
+    }
+
+    [Theory]
+    [InlineData(FileShare.Delete)]
+    [InlineData(FileShare.Read)]
+    public async Task BusySnapshotIsNeverTreatedAsCorruptAndPipeDeliveryContinues(FileShare share)
+    {
+        Save(_start);
+        using (File.Open(StateFile, FileMode.Open, FileAccess.Read, share))
+            await RunLifecycleHookAsync("powershell.exe", "Stop");
+        Assert.Equal(_start, JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(StateFile)));
+        Assert.Empty(_directory.EnumerateFiles("*.tmp"));
+    }
+
+    private async Task<CodexActivitySignal> RunLifecycleHookAsync(string shell, string eventName)
+    {
+        var pipe = $"StellaTide.Tests.{Guid.NewGuid():N}";
+        await using var listener = new CodexActivityPipeSignalSource(pipe);
+        var live = new TaskCompletionSource<CodexActivitySignal>(TaskCreationOptions.RunContinuationsAsynchronously);
+        listener.SignalReceived += signal => live.TrySetResult(signal);
+        await listener.StartAsync();
+        var result = await CodexActivityPipeTests.RunHookAsync(shell,
+            CodexActivityHookBridge.BuildCommand(pipe, _directory.FullName),
+            JsonSerializer.Serialize(new { hook_event_name = eventName, session_id = _start.SessionId, turn_id = _start.TurnId }));
+        Assert.Equal(0, result.Exit);
+        Assert.Equal("""{"continue":true}""", result.Output.Trim());
+        Assert.Empty(result.Error);
+        return await live.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
     [Fact]

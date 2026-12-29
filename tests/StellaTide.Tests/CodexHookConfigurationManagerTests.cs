@@ -143,9 +143,9 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
     }
 
     [Fact]
-    public void PreviousCommandsExactlyMatchWindows131()
+    public void PreviousCommandsExactlyMatchReleasedWindowsHooks()
     {
-        // Captured from the generated v1.3.1 commands. Future edits to the
+        // Captured from the generated v1.3.1 and v2.1.0 commands. Future edits to the
         // shared script must not silently change which old hooks we recognize.
         static string Digest(string command) => Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(command)));
@@ -153,14 +153,20 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         Assert.Equal("C69A4AA967877ED1BA0F335C8EBD55BBEC36DB16F79270F52C96F4BBA76FB1AC", Digest(previous.Command));
         Assert.Equal("450BE79DF282AF97C09DBF4CA66D5577FB9302B55CF3E909EBBFEF3D2E89E318", Digest(previous.PermissionCommand));
         Assert.Equal(3, previous.TimeoutSeconds);
+        var utf8 = CodexActivityHookDefinition.BeforeAtomicState;
+        Assert.Equal("B9BC15D02A7F01867F1BFA942D9488364FC726E7DEBAAB0D89618B6B1DAC8229", Digest(utf8.Command));
+        Assert.Equal("13D8CFFEB95A963A4B9A729D8633CA9220BFABA6EBCD044B110D0F6A266C461C", Digest(utf8.PermissionCommand));
+        Assert.Equal(3, utf8.TimeoutSeconds);
+        Assert.Equal(utf8.PermissionCommand, CodexActivityHookDefinition.Current.PermissionCommand);
     }
 
     [Theory]
-    [InlineData("Stop")]
-    [InlineData("PermissionRequest")]
-    public void OnlyExactPreviousHooksAreReplacedInPlaceOrRemoved(string name)
+    [InlineData("Stop", false)]
+    [InlineData("PermissionRequest", false)]
+    [InlineData("Stop", true)]
+    public void OnlyExactPreviousHooksAreReplacedInPlaceOrRemoved(string name, bool utf8)
     {
-        var previous = CodexActivityHookDefinition.BeforeUtf8;
+        var previous = utf8 ? CodexActivityHookDefinition.BeforeAtomicState : CodexActivityHookDefinition.BeforeUtf8;
         var custom = previous.CreateHandler(name);
         custom["timeout"] = 9;
         var extended = previous.CreateHandler(name);

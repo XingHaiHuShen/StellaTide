@@ -75,12 +75,14 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         Assert.Equal(0, session.RequestCount);
     }
 
-    [Fact]
-    public async Task Utf8UpgradeRequiresReviewAndTrustOfTheNewCommands()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LifecycleUpgradeRequiresReviewAndTrustOfTheNewCommands(bool utf8)
     {
         var manager = CreateManager();
         var current = manager.PlanInstall();
-        var previous = CodexActivityHookDefinition.BeforeUtf8;
+        var previous = utf8 ? CodexActivityHookDefinition.BeforeAtomicState : CodexActivityHookDefinition.BeforeUtf8;
         var old = JsonNode.Parse(current.ProposedContent)!;
         foreach (var (name, groups) in old["hooks"]!.AsObject())
             groups![0]!["hooks"]![0] = previous.CreateHandler(name);

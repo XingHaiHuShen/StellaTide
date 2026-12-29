@@ -624,8 +624,14 @@ retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
 `PermissionRequest` only signals a live approval request. Review trusted
 commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
 
-For the Windows 1.3.2 upgrade, [review all five commands](ACTIVITY_DOTS.md#updating-existing-hooks)
-and recheck trust in Codex. Use the [pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs)
+For installations with the 1.3.2 through 2.1.0 commands,
+[review the four lifecycle changes](ACTIVITY_DOTS.md#updating-existing-hooks)
+and recheck trust in Codex. The permission command is unchanged. With a
+temporary state directory, [test recovery](../tests/StellaTide.Tests/CodexActivityRecoveryTests.cs)
+after a truncated record, an invalid timestamp and a locked file. A valid
+later event or another turn's start must survive a delayed stop. Unchanged
+corruption backs off to 30 seconds. IO contention retries at the next poll.
+Use the [pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs)
 to exercise both PowerShell hosts with redirected UTF-8 input on a legacy
 code page. The [reader tests](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs)
 append synthetic events to an old rollout while holding its write time

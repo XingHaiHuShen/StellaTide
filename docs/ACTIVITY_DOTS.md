@@ -49,10 +49,10 @@ The next time you send a message, look for a blue dot on the panel. If you're al
 
 ### Updating existing hooks
 
-**When upgrading from 1.3.1 to 1.3.2, update all five hooks.** The new commands read Codex events as UTF-8 so paths containing Chinese characters no longer disrupt prompts or permission requests. After upgrading StellaTide, complete these steps.
+If your hooks were installed with StellaTide for Windows 1.3.2 through 2.1.0, review the four updated commands for `UserPromptSubmit`, `Stop`, `Interrupt` and `SessionEnd`. They now replace the recovery record in one step and can recover from a damaged file. The `PermissionRequest` command is unchanged. Earlier installations may also need the UTF-8 input update for that command.
 
 1. Open **Settings → Run → Integration → View hook configuration**. Under **Update available**, select **Review update**, check the preview, then select **Install hooks**.
-2. In Codex CLI, open `/hooks`. Match the five StellaTide commands to the preview and trust each updated command. Return to StellaTide and check the status again.
+2. In Codex CLI, open `/hooks`. Match the changed commands to the preview and trust each updated command. Return to StellaTide and check the status again.
 
 If only `PermissionRequest` changes and the other four hooks are current and trusted, review just the permission hook. The other four keep working while approval is pending.
 
@@ -176,7 +176,7 @@ The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bri
 
 StellaTide keeps two kinds of recovery records under `%LOCALAPPDATA%\StellaTide`.
 
-- `activity-state` holds the latest lifecycle event for each session, including the session and turn IDs, event type and timestamp. While monitoring is on, StellaTide checks for changes every 500 ms.
+- `activity-state` holds the latest lifecycle event for each session, including the session and turn IDs, event type and timestamp. StellaTide checks for changes every 500 ms while monitoring is on. It waits up to 30 seconds between retries of the same damaged record. A change in size or modification time prompts a new check on the next poll.
 - `activity-reminders.json` holds the latest unread outcome per session. StellaTide rechecks read status when monitoring starts. If the file is busy, StellaTide retries on normal checks and on clean exit. If the file stays locked, reminders seen only in memory may be lost on exit.
 
 **Missed events.** With monitoring on and the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turn off both Token Activity and Usage analysis to stop token counting. Session monitoring keeps its own setting. Disabling or removing the lifecycle hooks stops this log check. After you re-enable them, the reader starts from a new baseline. A temporary inability to verify trust pauses reading and preserves the previous position.
