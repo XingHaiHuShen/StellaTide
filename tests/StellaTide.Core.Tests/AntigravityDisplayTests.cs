@@ -65,6 +65,32 @@ public sealed class AntigravityDisplayTests
     }
 
     [Fact]
+    public void PeriodPickerSeparatesTheSavedChoiceFromATemporarySubstitute()
+    {
+        var saved = Pinned with { Window = DisplayedLimitPreference.MostConstrained };
+        var count = Short with { RemainingFraction = null, RemainingAmount = 0 };
+        var single = AntigravityDisplay.Periods(new(new([count, Week], [Short])), saved);
+        Assert.Equal(saved.Window, single.Saved);
+        Assert.True(single.ShowPicker);
+        Assert.True(single.Includes(saved.Window));
+        Assert.False(single.Allows(saved.Window));
+        Assert.True(single.Allows(DisplayedLimitPreference.FiveHour));
+        Assert.True(single.Allows(DisplayedLimitPreference.Weekly));
+        Assert.True(single.IsFallback);
+        Assert.Same(Week, single.Selected);
+
+        var both = AntigravityDisplay.Periods(new(new([Week, Short], [])), saved);
+        Assert.Same(Week, both.Selected);
+        Assert.True(both.Allows(saved.Window));
+        Assert.False(both.IsFallback);
+
+        var unavailable = AntigravityDisplay.Periods(new(new([count], [Week])), saved);
+        Assert.Null(unavailable.Selected);
+        Assert.False(unavailable.IsFallback);
+        Assert.False(unavailable.Includes(DisplayedLimitPreference.Weekly));
+    }
+
+    [Fact]
     public void AWeekNeedsItsOwnFutureDeadlineAndAPercentageToShowPace()
     {
         var half = Week with { ResetsAt = Now.AddDays(3.5) };

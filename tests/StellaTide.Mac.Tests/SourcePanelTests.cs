@@ -64,6 +64,8 @@ public sealed class SourcePanelTests
             Home(agy with { Preferences = Both.Enable(QuotaSource.Codex, false) }),
             Home(count), Home(none), Home(error), Home(missing), Home(agy with { OverviewEnabled = false }),
             General(agy), General(none), General(missing),
+            General(agy with { Preferences = Both.Pin(AntigravityGroup.Gemini, DisplayedLimitPreference.MostConstrained),
+                Antigravity = new(new([Week], []), Now) }),
             SourceSettingsPanel.Build(setup, new(), false),
             SourceSettingsPanel.Build(error, new(Refreshing: false), false)
         ];
@@ -212,7 +214,10 @@ public sealed class SourcePanelTests
     {
         var only = BothSources with { Preferences = Both.Pin(QuotaSource.Antigravity), Antigravity = new(new([Week], []), Now) };
         Assert.Contains("39%", only.Menu(Codex).Title);
-        Assert.Equal((int)DisplayedLimitPreference.Weekly, Picker(General(only), GeneralOption.Period).Selected);
+        var picker = Picker(General(only), GeneralOption.Period);
+        Assert.Equal((int)DisplayedLimitPreference.FiveHour, picker.Selected);
+        Assert.False(picker.Allows((int)DisplayedLimitPreference.FiveHour));
+        Assert.True(picker.Allows((int)DisplayedLimitPreference.Weekly));
         Assert.Equal(DisplayedLimitPreference.FiveHour, only.Preferences.Window);
         Assert.Equal("pin", Button(Home(only), Command.PinGeminiWeekly).Symbol);
         var fixedWeek = only with { Preferences = Both.Pin(AntigravityGroup.Gemini, DisplayedLimitPreference.Weekly) };
@@ -229,6 +234,28 @@ public sealed class SourcePanelTests
         Assert.True(Picker(General(missing), GeneralOption.Group).Allows((int)AntigravityGroup.ThirdParty));
         Assert.False(Picker(General(missing), GeneralOption.Group).Allows((int)AntigravityGroup.Gemini));
         Assert.Contains("95%", (only with { Antigravity = BothSources.Antigravity }).Menu(Codex).Title);
+    }
+
+    [Theory]
+    [InlineData("en-US", "now weekly")]
+    [InlineData("zh-CN", "暂显每周")]
+    public void LowestKeepsItsSavedChoiceAndExplainsASinglePercentage(string culture, string fallback)
+    {
+        using var restore = new RestoreMacCulture();
+        MacLocalization.Apply(CultureInfo.GetCultureInfo(culture), CultureInfo.InvariantCulture);
+        var saved = Both.Pin(AntigravityGroup.Gemini, DisplayedLimitPreference.MostConstrained);
+        var state = BothSources with { Preferences = saved, Antigravity = new(new([Week], []), Now) };
+        var picker = Picker(General(state), GeneralOption.Period);
+        Assert.Equal((int)saved.Window, picker.Selected);
+        Assert.False(picker.Allows(picker.Selected));
+        Assert.True(picker.Allows((int)DisplayedLimitPreference.Weekly));
+        Assert.Contains(fallback, state.Footer(Codex));
+        Assert.Contains("39%", state.Menu(Codex).Title);
+
+        var both = state with { Antigravity = BothSources.Antigravity };
+        Assert.True(Picker(General(both), GeneralOption.Period).Allows(picker.Selected));
+        Assert.DoesNotContain(fallback, both.Footer(Codex));
+        Assert.Equal(saved, both.Preferences);
     }
 
     [Fact]

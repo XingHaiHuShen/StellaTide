@@ -276,7 +276,8 @@ public partial class MainWindow
         }
         else if (preferences.Pinned == QuotaSource.Antigravity && preferences.AntigravityEnabled)
         {
-            var selected = AntigravityDisplay.Selected(reading, preferences);
+            var periods = AntigravityDisplay.Periods(reading, preferences);
+            var selected = periods.Selected;
             var label = ShortGroup(preferences.Group);
             var value = AntigravityDisplay.Value(selected);
             var hint = selected == null
@@ -286,11 +287,11 @@ public partial class MainWindow
             if (selected?.ResetsAt is { } at)
                 tooltip += " · " + TimeTextFormatter.FormatDayAndTime(at.ToLocalTime(), _timeFormat);
             _trayIcon.UpdateUsage(selected?.RemainingFraction * 100, tooltip);
+            if (periods.IsFallback)
+                footer += Strings.Get(selected?.Period == AntigravityPeriod.Weekly
+                    ? "Sources_ShowingWeekly" : "Sources_ShowingFiveHours");
             if (preferences.Window == DisplayedLimitPreference.FiveHour && selected?.Period == AntigravityPeriod.Weekly)
-            {
-                footer += Strings.Get("Sources_ShowingWeekly");
                 label += " " + Strings.Get("Sources_ShortWeekly");
-            }
             _taskbarLabel.ShowSource(label, value, tooltip);
             if (selected == null && (reading.Error != null || reading.Quota != null))
                 footer += Strings.Get("Sources_Unavailable");

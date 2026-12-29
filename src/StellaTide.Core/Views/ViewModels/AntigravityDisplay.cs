@@ -4,26 +4,60 @@ using StellaTide.Localization;
 
 namespace StellaTide.Views.ViewModels;
 
+// The picker always identifies the saved preference. A temporary display
+// must leave the available alternative selectable, even if it is the only one.
+internal readonly record struct AntigravityPeriods(
+    DisplayedLimitPreference Saved, AntigravityBucket? FiveHours, AntigravityBucket? Weekly)
+{
+    internal bool Allows(DisplayedLimitPreference option) => option switch
+    {
+        DisplayedLimitPreference.FiveHour => FiveHours?.Available == true,
+        DisplayedLimitPreference.Weekly => Weekly?.Available == true,
+        DisplayedLimitPreference.MostConstrained => FivePercent != null && WeekPercent != null,
+        _ => false
+    };
+
+    internal bool Includes(DisplayedLimitPreference option) => Saved == option || Allows(option);
+    internal bool ShowPicker => (FiveHours?.Available == true && Saved != DisplayedLimitPreference.FiveHour) ||
+        (Weekly?.Available == true && Saved != DisplayedLimitPreference.Weekly);
+    internal bool IsFallback => !Allows(Saved) && Selected != null;
+
+    private double? FivePercent => FiveHours is { Available: true } ? FiveHours.RemainingFraction : null;
+    private double? WeekPercent => Weekly is { Available: true } ? Weekly.RemainingFraction : null;
+
+    internal AntigravityBucket? Selected
+    {
+        get
+        {
+            if (Saved == DisplayedLimitPreference.MostConstrained)
+            {
+                if (FivePercent is not { } five) return WeekPercent != null ? Weekly : null;
+                return WeekPercent < five ? Weekly : FiveHours;
+            }
+            // An invalid or disabled row is present. Only a genuinely absent
+            // 5-hour window can borrow the same group's weekly quota.
+            var selected = Saved == DisplayedLimitPreference.Weekly ? Weekly : FiveHours ?? Weekly;
+            return selected is { Available: true } ? selected : null;
+        }
+    }
+}
+
 internal static class AntigravityDisplay
 {
     internal static bool ExpandThirdParty(AntigravityQuota? quota) =>
         quota is { Gemini.Count: 0, ThirdParty.Count: > 0 };
 
-    internal static AntigravityBucket? Selected(AntigravityReading reading, SourcePreferences preferences)
+    internal static AntigravityPeriods Periods(AntigravityReading reading, SourcePreferences preferences)
     {
-        if (!preferences.AntigravityEnabled || reading.Error != null || reading.Quota == null) return null;
-        var buckets = reading.Quota.GetBuckets(preferences.Group);
-        if (preferences.Window == DisplayedLimitPreference.MostConstrained)
-            return buckets.Where(b => b.Available && b.RemainingFraction.HasValue)
-                .OrderBy(b => b.RemainingFraction).ThenBy(b => b.Period).FirstOrDefault();
-
-        var weekly = buckets.FirstOrDefault(b => b.Period == AntigravityPeriod.Weekly);
-        // An invalid or disabled 5h row is still present. Only a weekly-only
-        // group can temporarily stand in for a missing five-hour window.
-        var selected = preferences.Window == DisplayedLimitPreference.Weekly
-            ? weekly : buckets.FirstOrDefault(b => b.Period == AntigravityPeriod.FiveHours) ?? weekly;
-        return selected is { Available: true } ? selected : null;
+        var buckets = preferences.AntigravityEnabled && reading.Error == null
+            ? reading.Quota?.GetBuckets(preferences.Group) : null;
+        return new(preferences.Window,
+            buckets?.FirstOrDefault(b => b.Period == AntigravityPeriod.FiveHours),
+            buckets?.FirstOrDefault(b => b.Period == AntigravityPeriod.Weekly));
     }
+
+    internal static AntigravityBucket? Selected(AntigravityReading reading, SourcePreferences preferences) =>
+        Periods(reading, preferences).Selected;
 
     internal static string Value(AntigravityBucket? bucket) => bucket switch
     {

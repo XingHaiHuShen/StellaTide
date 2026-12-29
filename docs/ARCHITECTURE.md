@@ -392,6 +392,10 @@ Gemini and the shared third-party allowance remain separate. Duplicate or
 conflicting rows cannot supply a pin. A confirmed weekly-only group may
 temporarily supply its own missing 5-hour choice. Counts remain counts,
 zero is valid, and a missing reset suppresses countdown and weekly pace.
+[AntigravityPeriods](../src/StellaTide.Core/Views/ViewModels/AntigravityDisplay.cs)
+keeps the saved choice distinct from the displayed window. Both pickers
+preserve a temporarily unavailable choice and offer the available alternative.
+The lowest percentage compares only percentages in the chosen group.
 Overview consumes the same reading as the pin. Session dots and credits
 continue to use only Codex. Desktop token history runs independently of the CLI.
 

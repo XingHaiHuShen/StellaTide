@@ -20,17 +20,19 @@ public sealed class DisplayedLimitPreferenceStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData(DisplayedLimitPreference.FiveHour)]
-    [InlineData(DisplayedLimitPreference.Weekly)]
-    [InlineData(DisplayedLimitPreference.MostConstrained)]
-    public void SavePersistsPreference(DisplayedLimitPreference preference)
+    [InlineData("five-hour", DisplayedLimitPreference.FiveHour)]
+    [InlineData("weekly", DisplayedLimitPreference.Weekly)]
+    [InlineData("most-constrained", DisplayedLimitPreference.MostConstrained)]
+    [InlineData(" WEEKLY ", DisplayedLimitPreference.Weekly)]
+    [InlineData("unknown", DisplayedLimitPreference.FiveHour)]
+    public void ReadsLegacyPreferenceWithoutRewritingIt(string saved, DisplayedLimitPreference expected)
     {
-        var store = new DisplayedLimitPreferenceStore(
-            Path.Combine(_directory, "displayed-limit.txt"));
+        var path = Path.Combine(_directory, "displayed-limit.txt");
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(path, saved);
 
-        store.Save(preference);
-
-        Assert.Equal(preference, store.Load());
+        Assert.Equal(expected, new DisplayedLimitPreferenceStore(path).Load());
+        Assert.Equal(saved, File.ReadAllText(path));
     }
 
     public void Dispose()

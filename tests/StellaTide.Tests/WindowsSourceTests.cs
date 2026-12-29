@@ -90,7 +90,7 @@ public sealed class WindowsSourceTests : IDisposable
     {
         var both = new SourcePreferences(true, true, QuotaSource.Antigravity);
         Assert.True(Store.TrySave(both));
-        new DisplayedLimitPreferenceStore(InRoot("displayed-limit.txt")).Save(DisplayedLimitPreference.Weekly);
+        File.WriteAllText(InRoot("displayed-limit.txt"), "weekly");
         var next = both.PinCodex(DisplayedLimitPreference.MostConstrained);
         await using (var sources = Host())
         {

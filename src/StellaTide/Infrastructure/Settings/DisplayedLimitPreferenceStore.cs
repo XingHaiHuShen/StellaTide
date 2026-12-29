@@ -3,6 +3,7 @@ using StellaTide.Application;
 
 namespace StellaTide.Infrastructure.Settings;
 
+// Read the pre-2.0 choice until the user pins a Codex limit in the source settings.
 public sealed class DisplayedLimitPreferenceStore
 {
     private readonly string _path;
@@ -30,28 +31,6 @@ public sealed class DisplayedLimitPreferenceStore
         catch (UnauthorizedAccessException)
         {
             return DisplayedLimitPreference.FiveHour;
-        }
-    }
-
-    public void Save(DisplayedLimitPreference preference)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(
-                _path,
-                preference switch
-                {
-                    DisplayedLimitPreference.Weekly => "weekly",
-                    DisplayedLimitPreference.MostConstrained => "most-constrained",
-                    _ => "five-hour"
-                });
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
         }
     }
 }
