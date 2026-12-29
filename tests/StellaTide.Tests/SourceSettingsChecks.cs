@@ -183,6 +183,9 @@ internal static class SourceSettingsChecks
         var lowest = pinned with { Window = DisplayedLimitPreference.MostConstrained };
         view.ShowSources(lowest, new(new([five, count], [])), false, false);
         Assert.Equal(Visibility.Visible, view.AgyLimitRow.Visibility);
+        Assert.Same(view.AgyLowestOption, view.AgyLimitPicker.SelectedItem);
+        Assert.Contains(AntigravityDisplay.PeriodName(AntigravityPeriod.FiveHours), view.AgySelectionHint.Text,
+            StringComparison.Ordinal);
         Assert.False(view.AgyLowestOption.IsEnabled);
         Assert.True(view.AgyWeeklyOption.IsEnabled);
         Assert.True(view.AgyFiveHourOption.IsEnabled);

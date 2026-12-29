@@ -45,6 +45,7 @@
   <data name="Status_Retry" xml:space="preserve"><value>Select refresh to retry</value></data>
   <data name="Status_Syncing" xml:space="preserve"><value>Syncing…</value></data>
   <data name="Status_SyncedPlan" xml:space="preserve"><value>{0} · Synced</value></data>
+  <data name="Status_PartialQuota" xml:space="preserve"><value>Partial quota</value></data>
   <data name="Status_HeadlineRemaining" xml:space="preserve"><value>{0} remaining</value></data>
   <data name="Status_Updated" xml:space="preserve"><value>Updated {0}</value></data>
   <data name="Status_NoLimits" xml:space="preserve"><value>No subscription limits returned. Run codex login first.</value></data>
@@ -57,6 +58,7 @@
   <data name="Warning_WorkspaceUsageLimitReached" xml:space="preserve"><value>Workspace usage limit reached.</value></data>
   <data name="Warning_UsageLimitReached" xml:space="preserve"><value>Codex usage limit reached.</value></data>
   <data name="Warning_SpendControlReached" xml:space="preserve"><value>Individual spend control reached.</value></data>
+  <data name="Warning_PartialQuota" xml:space="preserve"><value>Some quota readings are unavailable.</value></data>
   <data name="Usage_FiveHourLimit" xml:space="preserve"><value>5h limit</value></data>
   <data name="Usage_WeeklyLimit" xml:space="preserve"><value>Weekly limit</value></data>
   <data name="Usage_DayLimit" xml:space="preserve"><value>{0}d limit</value></data>
@@ -249,6 +251,8 @@
   <data name="DetailPlugins_AllDisabled" xml:space="preserve"><value>All detail modules are turned off.</value></data>
   <data name="DetailPlugins_OpenSettings" xml:space="preserve"><value>Open plugin settings</value></data>
   <data name="DetailPlugins_NoData" xml:space="preserve"><value>The selected detail modules have no data to display.</value></data>
+  <data name="DetailPlugins_SaveFailed" xml:space="preserve"><value>Your module changes took effect but could not be saved. Previous settings may return after restart.</value></data>
+  <data name="DetailPlugins_RetrySave" xml:space="preserve"><value>Retry saving</value></data>
   <data name="Settings_GroupStartup" xml:space="preserve"><value>STARTUP</value></data>
   <data name="Settings_GroupCodex" xml:space="preserve"><value>INTEGRATION</value></data>
   <data name="Settings_FollowSystem" xml:space="preserve"><value>System</value></data>

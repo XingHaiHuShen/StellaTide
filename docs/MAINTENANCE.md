@@ -483,6 +483,10 @@ On Mac, local counts start independently of session hooks. An account read
 starts after quota success. Manual refresh checks quota first. A quota reply
 without an account ID starts a new history read even on routine refresh.
 An explicit sign-out or conflicting history ID drops account totals.
+With no quota account ID, cross midnight with account A reporting zero
+for yesterday, then account B reporting its ID alone. The old lifetime
+total must disappear and yesterday must show its local count. Compare
+with a temporary read failure for the same account.
 
 For each of the chart's 28 local calendar dates, an account entry wins even when it
 is zero. Only dates missing from the account use local counts. The two sources
@@ -493,7 +497,12 @@ For [Codex analysis](../tests/StellaTide.Core.Tests/CodexUsageAnalysisIndexTests
 pair a `token_usage_record` with a delayed `token_count` snapshot across midnight.
 Count the current thread's response once on its local day. Exercise legacy snapshots, inherited
 prefixes, replayed records, missing counters and a model change within a log.
-Account overrides must leave local analysis unchanged.
+Account overrides must leave local analysis unchanged. With 110 tokens in
+the parent, an inherited snapshot of 110 and a child increment of 110,
+expect 220 locally. Repeat with the chart alone, across read boundaries
+and after a Windows cache restart. The reader examines up to 16 KiB of
+an oversized header or settings line. A parent ID beyond that prefix
+can go unrecognized if no other field identifies a fork.
 
 ### Antigravity desktop history
 
@@ -515,11 +524,17 @@ to check both modules against the same 28 local dates.
   expect 500 known tokens. Report 200 writes in `cache_write_tokens`,
   `cache_creation_input_tokens` or both. Expect 620 input and 700 total
   in all three cases. Missing writes stay unknown. Thinking is part of output.
+  Conflicting or invalid writes keep the known subtotal but exclude that
+  record from pricing, including at a long-context threshold.
 - Within one transcript, retain a repeated step at a different timestamp
   and flag partial analysis. Suppress conflicting versions at the same
   step and timestamp. Count identical copies across forks once.
 - Check total, daily peak and days with positive usage over the visible
   window. Never label them as account lifetime statistics.
+- Append a tool result to a fully scanned log. Both modules should reuse
+  the summary. Compare an unfinished line, a conflict, a model record and
+  a changed prefix with a fresh scan. A chart checkpoint must still
+  exclude a conflicting record during an analysis rebuild.
 
 ### Checking usage analysis
 
@@ -552,6 +567,12 @@ usage. It skips duplicates and context estimates. Each scan processes up to
 128 MiB of events, with a 16 MiB limit per file. Cache validation reads samples
 separately.
 
+For both hosts, load a log over 32 MiB with an early count of 10 and
+a final count of 30. Enable analysis, then append a valid increment of 10.
+Expect the chart to show 30, 30, then 40 while the analysis catches up.
+Change the old tail before appending and verify the old chart is rejected.
+Also disable analysis while a read is pending.
+
 On Mac, [the reader](../src/StellaTide.Mac/Infrastructure/MacLocalTokenUsageSource.cs)
 checks file ownership, permissions and identity. Use the physical absolute
 Codex home path. Symlinks, hard-linked logs and files writable by other users
@@ -564,7 +585,8 @@ daily counts for fully indexed files, file metadata and validation hashes. Its
 limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
 
 The reader checks the cache format, checksum, Codex home, time zone and date
-range. Format 2 replaces the old index on first use. The samples cover all bytes
+range. Format 3 replaces earlier indexes on first use. It adds the inherited
+state without saving a session ID. The samples cover all bytes
 through 768 bytes. For larger logs, an equal-length restore also requires a
 matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded
@@ -581,7 +603,9 @@ The Windows restart check
 covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
 while a handle remains open. Closing all handles before checking again lets
 NTFS finish the record. Growing files still use the append-only convention.
-A rewrite outside the samples followed by an append may escape detection.
+A detected truncation discards the old index even if the file grows again
+before it opens. A rewrite outside the samples followed by an append may
+escape detection if no scan observes a shorter file.
 
 If the original logs were edited or local counts still look wrong after the scan,
 exit StellaTide, remove only `%LOCALAPPDATA%\StellaTide\token-activity.cache`
@@ -600,8 +624,14 @@ retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
 `PermissionRequest` only signals a live approval request. Review trusted
 commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
 
-For the Windows 1.3.2 upgrade, [review all five commands](ACTIVITY_DOTS.md#updating-existing-hooks)
-and recheck trust in Codex. Use the [pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs)
+For installations with the 1.3.2 through 2.1.0 commands,
+[review the four lifecycle changes](ACTIVITY_DOTS.md#updating-existing-hooks)
+and recheck trust in Codex. The permission command is unchanged. With a
+temporary state directory, [test recovery](../tests/StellaTide.Tests/CodexActivityRecoveryTests.cs)
+after a truncated record, an invalid timestamp and a locked file. A valid
+later event or another turn's start must survive a delayed stop. Unchanged
+corruption backs off to 30 seconds. IO contention retries at the next poll.
+Use the [pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs)
 to exercise both PowerShell hosts with redirected UTF-8 input on a legacy
 code page. The [reader tests](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs)
 append synthetic events to an old rollout while holding its write time
@@ -646,7 +676,19 @@ Move the open Settings page between monitors with different scales and
 negative coordinates, then back. Check its height, focus and scroll position.
 On a short work area, scroll Compact to the second limit and reset time
 with and without visible scroll bars. Confirm the full height returns on
-the larger display.
+the larger display. Scroll down in Detailed, refresh, then open and close
+Settings. Both actions should preserve the offset. Reopen Detailed from
+Compact to start at the top.
+
+Lock a disposable `detail-modules.txt` against replacement. Turn off
+analysis, switch sources and rebuild Codex. Check that analysis stays off
+and the retry remains available. Release the lock and test both **Retry
+saving** and clean exit, then reopen and verify the selection.
+
+With one invalid window and a valid weekly limit, expect a warning,
+a visible reading, an invalid diagnostic and no manual or automatic reset.
+Repeat with a null window. Expect normal weekly-only behavior.
+
 Open **Run → Integration** and verify the session controls are available
 only there. Expand hook details during a delayed start. Check
 the transition, failure and retry, including a locked preference file.
@@ -656,11 +698,15 @@ the listener stops, and verify trust before resuming log recovery.
 For the taskbar label, leave the widget running while switching between a
 full-screen app and a maximized window at different scales. Verify that only
 full screen hides the label, then wait for two positioning ticks. The label
-should stay 102 × 40 DIPs for Codex beside the notification area, without taking focus
+should stay 102 × 40 DIPs for Codex on a horizontal taskbar, without taking focus
 or covering an open menu. Check both a lower and a higher scale. A native
 resize can overwrite WPF's measured size. Each tick uses the original XAML
 dimensions for Codex or the measured source label width for Antigravity.
 Check the longer shared-group label and the return to Codex width.
+On Windows 10, move the taskbar to each side with a neighboring display.
+A narrow bar stacks the dots above the reading. Hover over each part to
+check the source. Widen the bar and verify that the full row returns.
+Check auto-hide and a change of primary display at different DPI settings.
 See [placement checks](../tests/StellaTide.Tests/TaskbarWindowInteropTests.cs).
 
 The [usage preview](USAGE.md#build-and-test) simulates credits and skips token

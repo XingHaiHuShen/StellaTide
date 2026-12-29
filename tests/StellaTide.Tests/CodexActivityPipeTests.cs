@@ -70,7 +70,7 @@ public sealed class CodexActivityPipeTests
          "tool_name":"Bash","tool_input":{"command":"E:\\中\\资料","description":"private reason"}}
         """;
 
-    private static async Task<(int Exit, string Output, string Error)> RunHookAsync(
+    internal static async Task<(int Exit, string Output, string Error)> RunHookAsync(
         string shell, string command, string payload)
     {
         // Reproduce a redirected console with code page 936 even on English CI.
@@ -245,6 +245,22 @@ public sealed class CodexActivityPipeTests
         await client.ConnectAsync(timeout.Token);
         await accepted;
         Assert.True(next.IsConnected);
+    }
+
+    [Fact]
+    public async Task MisnamedKindCannotDefaultToStartOnThePipe()
+    {
+        var name = UniquePipeName();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var server = CreateServer(name);
+        var accepted = server.WaitForConnectionAsync(timeout.Token);
+        using var client = CreateClient(name);
+        await client.ConnectAsync(timeout.Token);
+        await accepted;
+        var payload = """{"kind":1,"SessionId":"session","TurnId":"turn","TimestampTicks":123}"""u8.ToArray();
+        await client.WriteAsync(BitConverter.GetBytes(payload.Length), timeout.Token);
+        await client.WriteAsync(payload, timeout.Token);
+        Assert.Null(await CodexActivityPipeSignalSource.ReadClientAsync(server, timeout.Token));
     }
 
     [Fact]

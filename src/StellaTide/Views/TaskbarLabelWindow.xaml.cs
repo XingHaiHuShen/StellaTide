@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using StellaTide.Application;
@@ -8,6 +7,7 @@ using StellaTide.Infrastructure.Settings;
 using StellaTide.Infrastructure.Windows;
 using StellaTide.Localization;
 using StellaTide.Views.Controls;
+using Orientation = System.Windows.Controls.Orientation;
 
 namespace StellaTide.Views;
 
@@ -20,6 +20,7 @@ public partial class TaskbarLabelWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _positionTimer;
     private WindowChangeWatcher? _windowChangeWatcher;
     private readonly System.Windows.Size _designSize;
+    private string _source = "Codex";
     private double? _sourceWidth;
     private ExternalMouseDownWatcher? _contextMenuDismissWatcher;
     private IntPtr _windowHandle;
@@ -28,7 +29,6 @@ public partial class TaskbarLabelWindow : Window
     private DateTimeOffset? _resetsAt;
     private TimeFormatPreference _timeFormatPreference;
     private bool _isClosed;
-    private bool _resetMenuPlacementOnClose;
     private int _visibilityUpdateQueued;
 
     public TaskbarLabelWindow()
@@ -85,28 +85,6 @@ public partial class TaskbarLabelWindow : Window
     public bool IsActivityPreviewEnabled => ActivityPreviewMenuItem.IsChecked;
 
     public void ResetActivityPreview() => ActivityPreviewMenuItem.IsChecked = false;
-
-    public void OpenMenu(FrameworkElement placementTarget)
-    {
-        ArgumentNullException.ThrowIfNull(placementTarget);
-
-        if (_isClosed)
-        {
-            return;
-        }
-
-        if (TaskbarMenu.IsOpen)
-        {
-            TaskbarMenu.IsOpen = false;
-        }
-
-        _resetMenuPlacementOnClose = true;
-        TaskbarMenu.PlacementTarget = placementTarget;
-        TaskbarMenu.Placement = PlacementMode.Bottom;
-        TaskbarMenu.HorizontalOffset = placementTarget.ActualWidth - TaskbarMenu.MinWidth;
-        TaskbarMenu.VerticalOffset = 4;
-        TaskbarMenu.IsOpen = true;
-    }
 
     // A fullscreen app only hides the surface. Keep watching for its exit
     // until the user actually switches away from taskbar mode.
@@ -177,21 +155,43 @@ public partial class TaskbarLabelWindow : Window
 
     internal void ShowSource(string source, string value, string tooltip)
     {
-        LabelSurface.ToolTip = tooltip;
-        if (_sourceWidth.HasValue && SourceText.Text == source && UsageText.Text == value) return;
+        SetReadingHint(tooltip);
+        if (_sourceWidth.HasValue && _source == source && UsageText.Text == value) return;
         _limitLabel = null;
         _remainingPercent = null;
         _resetsAt = null;
-        SourceText.Text = source;
-        Spacing.Text = value.Length == 0 ? "" : " ";
+        _source = source;
         UsageText.Text = value;
-        // Measure the inline icon and text as a unit. Use the original design
-        // size for Codex, even after WM_SIZE has resized the native window.
-        LabelSurface.Measure(new System.Windows.Size(double.PositiveInfinity, _designSize.Height));
-        var width = Math.Max(_designSize.Width, Math.Ceiling(LabelSurface.DesiredSize.Width) + 4);
+        // Measure the full row directly. After a Run changes, its parent
+        // Viewbox may still report the previous reading's width until layout.
+        var stacked = IsStacked;
+        ArrangeLabel(false);
+        var available = new System.Windows.Size(double.PositiveInfinity, _designSize.Height);
+        ActivityDots.Measure(available);
+        LabelText.Measure(available);
+        var row = LabelSurface.Padding.Left + ActivityDots.DesiredSize.Width +
+            LabelText.DesiredSize.Width + LabelSurface.Padding.Right;
+        var width = Math.Max(_designSize.Width, Math.Ceiling(row) + 4);
+        if (stacked) ArrangeLabel(true);
         if (_sourceWidth == width) return;
         _sourceWidth = width;
-        if (_windowHandle != IntPtr.Zero && IsVisible) Reposition(TaskbarWindowInterop.PrimaryTaskbar);
+        if (IsVisible) UpdateVisibilityAndPosition();
+    }
+
+    private bool IsStacked => LabelContent.Orientation == Orientation.Vertical;
+
+    private void SetReadingHint(string hint)
+    {
+        LabelSurface.ToolTip = hint;
+        ActivityDots.SetReadingHint(IsStacked ? hint : null);
+    }
+
+    private void ArrangeLabel(bool stacked)
+    {
+        LabelContent.Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal;
+        ActivityDots.Margin = stacked ? new Thickness(0, 0, 0, 4) : new Thickness(0, 0, 6, 0);
+        SourceText.Text = stacked && UsageText.Text.Length > 0 ? "" : _source;
+        Spacing.Text = stacked || UsageText.Text.Length == 0 ? "" : " ";
     }
 
     public void UpdateUsage(
@@ -202,9 +202,10 @@ public partial class TaskbarLabelWindow : Window
         if (_sourceWidth != null)
         {
             _sourceWidth = null;
-            SourceText.Text = "Codex";
-            Spacing.Text = " ";
-            if (_windowHandle != IntPtr.Zero && IsVisible) Reposition(TaskbarWindowInterop.PrimaryTaskbar);
+            _source = "Codex";
+            UsageText.Text = "--%";
+            ArrangeLabel(IsStacked);
+            if (IsVisible) UpdateVisibilityAndPosition();
         }
         _limitLabel = limitLabel;
         _remainingPercent = remainingPercent;
@@ -212,7 +213,7 @@ public partial class TaskbarLabelWindow : Window
         if (remainingPercent is null)
         {
             UsageText.Text = "--%";
-            LabelSurface.ToolTip = Strings.Get("Taskbar_UsageUnavailable");
+            SetReadingHint(Strings.Get("Taskbar_UsageUnavailable"));
             return;
         }
 
@@ -221,7 +222,8 @@ public partial class TaskbarLabelWindow : Window
         var label = string.IsNullOrWhiteSpace(limitLabel)
             ? "Codex"
             : UsageLabelLocalizer.Localize(limitLabel);
-        LabelSurface.ToolTip = resetsAt is null
+        if (IsStacked && label != "Codex") label = $"Codex · {label}";
+        SetReadingHint(resetsAt is null
             ? Strings.Format("Taskbar_Remaining", label, value)
             : Strings.Format(
                 "Taskbar_RemainingWithReset",
@@ -229,7 +231,7 @@ public partial class TaskbarLabelWindow : Window
                 value,
                 TimeTextFormatter.FormatDayAndTime(
                     resetsAt.Value,
-                    _timeFormatPreference));
+                    _timeFormatPreference)));
     }
 
     private void StringsOnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -241,13 +243,24 @@ public partial class TaskbarLabelWindow : Window
         }
     }
 
-    internal void Reposition(IntPtr taskbar)
+    internal bool Reposition(IntPtr taskbar)
     {
-        if (_windowHandle != IntPtr.Zero)
+        if (_windowHandle == IntPtr.Zero) return false;
+        var placement = TaskbarWindowInterop.GetPlacement(
+            _windowHandle, taskbar, _sourceWidth ?? _designSize.Width, _designSize.Height);
+        return ApplyPlacement(taskbar, placement);
+    }
+
+    internal bool ApplyPlacement(IntPtr taskbar, TaskbarLabelPlacement placement)
+    {
+        if (placement.Bounds.IsEmpty) return false;
+        if (placement.Stacked != IsStacked)
         {
-            TaskbarWindowInterop.PositionNextToNotificationArea(
-                _windowHandle, taskbar, _sourceWidth ?? _designSize.Width, _designSize.Height);
+            ArrangeLabel(placement.Stacked);
+            if (_sourceWidth == null) UpdateUsage(_limitLabel, _remainingPercent, _resetsAt);
+            else ActivityDots.SetReadingHint(IsStacked ? LabelSurface.ToolTip as string : null);
         }
+        return TaskbarWindowInterop.PositionLabel(_windowHandle, taskbar, placement.Bounds);
     }
 
     private void UpdateVisibilityAndPosition()
@@ -260,7 +273,7 @@ public partial class TaskbarLabelWindow : Window
         // A display change can leave the hidden label on the previous primary monitor.
         var taskbar = TaskbarWindowInterop.PrimaryTaskbar;
         var reference = taskbar != IntPtr.Zero ? taskbar : _windowHandle;
-        if (FullscreenWindowDetector.IsForegroundWindowFullscreenOnMonitor(reference))
+        if (FullscreenWindowDetector.IsForegroundWindowFullscreenOnMonitor(reference) || !Reposition(taskbar))
         {
             if (IsVisible)
             {
@@ -270,7 +283,6 @@ public partial class TaskbarLabelWindow : Window
             return;
         }
 
-        Reposition(taskbar);
         if (!IsVisible)
         {
             Show();
@@ -316,15 +328,6 @@ public partial class TaskbarLabelWindow : Window
     {
         _contextMenuDismissWatcher?.Dispose();
         _contextMenuDismissWatcher = null;
-
-        if (_resetMenuPlacementOnClose)
-        {
-            _resetMenuPlacementOnClose = false;
-            TaskbarMenu.ClearValue(System.Windows.Controls.ContextMenu.PlacementTargetProperty);
-            TaskbarMenu.ClearValue(System.Windows.Controls.ContextMenu.PlacementProperty);
-            TaskbarMenu.ClearValue(System.Windows.Controls.ContextMenu.HorizontalOffsetProperty);
-            TaskbarMenu.ClearValue(System.Windows.Controls.ContextMenu.VerticalOffsetProperty);
-        }
     }
 
     private void CloseTaskbarMenu()

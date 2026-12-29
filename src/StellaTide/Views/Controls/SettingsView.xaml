@@ -504,6 +504,12 @@
                             <StackPanel x:Name="DetailedSectionOptions" />
                         </Border>
                     </StackPanel>
+                    <StackPanel x:Name="ModuleSaveWarning" Margin="1,8,1,0" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource SourceNotice}" Visibility="Visible"
+                                   Text="{localization:Loc DetailPlugins_SaveFailed}" />
+                        <Button x:Name="RetryModuleSave" Style="{StaticResource SourceButton}" HorizontalAlignment="Left"
+                                Content="{localization:Loc DetailPlugins_RetrySave}" Click="RetryModuleSave_OnClick" />
+                    </StackPanel>
                     <StackPanel x:Name="CodexPluginSettings">
                         <TextBlock Text="{localization:Loc Settings_GroupUsageDisplay}"
                                    Margin="1,12,0,5" Style="{StaticResource PreferenceHeading}" />

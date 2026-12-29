@@ -42,36 +42,53 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
             "count" => null,
             _ => [card]
         };
+        object? secondary = variant switch
+        {
+            "bad-window" => new { usedPercent = "37" },
+            "bad-duration" or "bad-time" or "overflow" or "past" =>
+                new { usedPercent = 2, windowDurationMins = 10_080, resetsAt = now + 600 },
+            _ => null
+        };
         return JsonSerializer.SerializeToElement(new
         {
             accountId = "example",
             rateLimits = new { primary = new
             {
                 usedPercent = variant == "overflow" ? 101 : 30,
-                resetsAt = variant == "bad-time" ? (object)"invalid" : now + 600
-            } },
+                windowDurationMins = variant == "bad-duration" ? (object)"invalid" : 300,
+                resetsAt = variant == "bad-time" ? (object)"invalid" : variant == "past" ? now - 1 : now + 600
+            }, secondary },
             rateLimitResetCredits = new { availableCount = variant == "partial" ? 2 : 1, credits = cards }
         });
     }
 
     [Theory]
-    [InlineData("bad-time")]
-    [InlineData("overflow")]
-    [InlineData("incomplete")]
-    [InlineData("duplicate")]
-    [InlineData("valid")]
-    public async Task AutomaticUseRequiresVerifiedGeneralUsageAndAnUnambiguousCard(string variant)
+    [InlineData("bad-duration", true)]
+    [InlineData("bad-time", true)]
+    [InlineData("overflow", true)]
+    [InlineData("bad-window", true)]
+    [InlineData("past", true)]
+    [InlineData("valid", true)]
+    [InlineData("incomplete", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("bad-window", false)]
+    [InlineData("bad-duration", false)]
+    [InlineData("bad-time", false)]
+    [InlineData("overflow", false)]
+    public async Task AutomaticUseRequiresVerifiedGeneralUsageAndAnUnambiguousCard(string variant, bool atPreflight)
     {
-        _session.Reading = Reading(variant);
+        if (!atPreflight) _session.Reading = Reading(variant);
         await using var service = new AutoResetService(_monitor, _reset, null, _clock);
         await _monitor.RefreshAsync();
         Assert.True(service.TrySetEnabled(true, service.Current));
-        if (variant is "incomplete" or "duplicate")
+        if (!atPreflight)
         {
             Assert.Null(service.Current.NextAttemptAt);
         }
         else
         {
+            Assert.NotNull(service.Current.NextAttemptAt);
+            _session.Reading = Reading(variant);
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             service.Changed += state =>
             {
@@ -80,7 +97,7 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
             _clock.Advance(1);
             await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        Assert.Equal(variant == "valid" ? 1 : 0, _session.Sends);
+        Assert.Equal(variant is "valid" or "past" ? 1 : 0, _session.Sends);
     }
 
     [Theory]
@@ -122,6 +139,11 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
     [InlineData("type")]
     [InlineData("missing")]
     [InlineData("duplicate")]
+    [InlineData("bad-window")]
+    [InlineData("bad-duration")]
+    [InlineData("bad-time")]
+    [InlineData("overflow")]
+    [InlineData("past")]
     [InlineData("valid")]
     public async Task ManualConfirmationPinsTheOfferedCard(string variant)
     {
@@ -131,8 +153,9 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
             _session.Reading = Reading(variant);
             return Task.FromResult(true);
         });
-        Assert.Equal(variant == "valid" ? RateLimitResetUseStatus.Reset : RateLimitResetUseStatus.NoCredit, result?.Status);
-        Assert.Equal(variant == "valid" ? 1 : 0, _session.Sends);
+        var allowed = variant is "valid" or "past";
+        Assert.Equal(allowed ? 1 : 0, _session.Sends);
+        Assert.Equal(allowed ? RateLimitResetUseStatus.Reset : RateLimitResetUseStatus.NoCredit, result?.Status);
     }
 
     [Fact]

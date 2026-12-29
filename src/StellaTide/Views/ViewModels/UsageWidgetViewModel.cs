@@ -87,21 +87,28 @@ public sealed record UsageWidgetViewModel
             snapshot.GeneralLimits,
             includeBucketLabel: false,
             timeFormatPreference);
+        var partial = snapshot.RateLimits.HasMalformedWindows;
         if (generalLimits.Length == 0 || displayedWindow is not { } displayed)
         {
-            return Error(Strings.Get("Status_NoLimits"));
+            return Error(Strings.Get(partial ? "Diagnostics_InvalidReply" : "Status_NoLimits"));
         }
 
         var modelLimits = BuildLimitViewModels(
             snapshot.RateLimits.Limits.Where(limit => !limit.IsGeneral),
             includeBucketLabel: true,
             timeFormatPreference);
-        var plan = FormatPlan(snapshot.RateLimits.PlanType);
+        var warning = BuildWarning(snapshot.RateLimits.Limits);
+        if (partial)
+        {
+            var message = Strings.Get("Warning_PartialQuota");
+            warning = warning == null ? message : warning + "\n" + message;
+        }
 
         return new UsageWidgetViewModel
         {
-            StatusText = Strings.FormatForCulture(HeaderCulture, "Status_SyncedPlan", plan ?? "ChatGPT"),
-            StatusBrush = BrushFromHex("#68B88A"),
+            StatusText = partial ? Strings.GetForCulture("Status_PartialQuota", HeaderCulture)
+                : Strings.FormatForCulture(HeaderCulture, "Status_SyncedPlan", FormatPlan(snapshot.RateLimits.PlanType) ?? "ChatGPT"),
+            StatusBrush = BrushFromHex(partial ? "#D6A15F" : "#68B88A"),
             HeadlineRemainingText = $"{Math.Round(displayed.RemainingPercent):0}%",
             HeadlineLabel = Strings.Format(
                 "Status_HeadlineRemaining",
@@ -113,7 +120,7 @@ public sealed record UsageWidgetViewModel
                 TimeTextFormatter.FormatTimeWithSeconds(
                     snapshot.FetchedAt,
                     timeFormatPreference)),
-            WarningText = BuildWarning(snapshot.RateLimits.Limits),
+            WarningText = warning,
             GeneralLimits = generalLimits,
             ModelLimits = modelLimits,
             AccountMetrics = BuildAccountMetrics(snapshot.RateLimits, timeFormatPreference),

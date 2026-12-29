@@ -12,21 +12,33 @@ public static class CodexRateLimitsParser
     {
         var limits = new List<UsageLimitBucket>();
         string? planType = null;
+        var malformed = false;
 
+        // A nonempty named map takes precedence even when every bucket is invalid.
         if (result.TryGetProperty("rateLimitsByLimitId", out var buckets) &&
-            buckets.ValueKind == JsonValueKind.Object)
+            buckets.ValueKind == JsonValueKind.Object && buckets.GetPropertyCount() != 0)
         {
             foreach (var property in buckets.EnumerateObject())
             {
-                limits.Add(ParseBucket(property.Value, property.Name, ref planType));
+                if (property.Value.ValueKind != JsonValueKind.Object)
+                {
+                    malformed = true;
+                    continue;
+                }
+                limits.Add(ParseBucket(property.Value, property.Name, ref planType, ref malformed));
             }
         }
-
-        if (limits.Count == 0 &&
-            result.TryGetProperty("rateLimits", out var legacyBucket) &&
-            legacyBucket.ValueKind == JsonValueKind.Object)
+        else
         {
-            limits.Add(ParseBucket(legacyBucket, "codex", ref planType));
+            // A malformed map can coexist with a readable legacy window. The
+            // legacy reading is still useful for display, never for redemption.
+            malformed = buckets.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object);
+            if (result.TryGetProperty("rateLimits", out var legacyBucket) && legacyBucket.ValueKind != JsonValueKind.Null)
+            {
+                if (legacyBucket.ValueKind == JsonValueKind.Object)
+                    limits.Add(ParseBucket(legacyBucket, "codex", ref planType, ref malformed));
+                else malformed = true;
+            }
         }
 
         return new UsageRateLimits(
@@ -37,7 +49,8 @@ public static class CodexRateLimitsParser
             planType,
             ParseResetCredits(result))
         {
-            AccountKey = ReadAccountKey(result)
+            AccountKey = ReadAccountKey(result),
+            HasMalformedWindows = malformed
         };
     }
 
@@ -52,15 +65,16 @@ public static class CodexRateLimitsParser
     private static UsageLimitBucket ParseBucket(
         JsonElement bucket,
         string fallbackId,
-        ref string? planType)
+        ref string? planType,
+        ref bool malformed)
     {
         var limitId = ReadString(bucket, "limitId") ?? fallbackId;
         var limitName = ReadString(bucket, "limitName");
         planType ??= ReadString(bucket, "planType");
 
         var windows = new List<UsageWindow>();
-        AddWindow(bucket, "primary", windows);
-        AddWindow(bucket, "secondary", windows);
+        AddWindow(bucket, "primary", windows, ref malformed);
+        AddWindow(bucket, "secondary", windows, ref malformed);
 
         return new UsageLimitBucket(
             limitId,
@@ -81,30 +95,35 @@ public static class CodexRateLimitsParser
     private static void AddWindow(
         JsonElement bucket,
         string windowKey,
-        List<UsageWindow> destination)
+        List<UsageWindow> destination,
+        ref bool malformed)
     {
-        if (!bucket.TryGetProperty(windowKey, out var window) ||
-            window.ValueKind != JsonValueKind.Object ||
+        if (!bucket.TryGetProperty(windowKey, out var window) || window.ValueKind == JsonValueKind.Null) return;
+        if (window.ValueKind != JsonValueKind.Object ||
             !window.TryGetProperty("usedPercent", out var usedElement) ||
             usedElement.ValueKind != JsonValueKind.Number ||
             !usedElement.TryGetDouble(out var used) || !double.IsFinite(used))
         {
+            malformed = true;
             return;
         }
 
         var duration = ReadInt64(window, "windowDurationMins");
         var resetsAt = ReadUnixTime(window, "resetsAt");
-        // Keep the existing normalized values. A malformed timestamp must not
-        // be mistaken for a window with no deadline during reset preflight.
+        // Keep normalized values for display. Even a valid sibling must not
+        // authorize a reset when an optional field was present but invalid.
+        var clamped = used is < 0 or > 100;
+        var badTime = resetsAt is null && HasValue(window, "resetsAt");
+        var badDuration = duration is not > 0 && HasValue(window, "windowDurationMins");
+        malformed |= clamped || badTime || badDuration;
         destination.Add(new UsageWindow(
             BuildWindowLabel(duration, windowKey),
             Math.Clamp(used, 0d, 100d),
             duration,
             resetsAt)
         {
-            WasClamped = used is < 0 or > 100,
-            HasMalformedResetTime = resetsAt is null && window.TryGetProperty("resetsAt", out var time) &&
-                time.ValueKind != JsonValueKind.Null
+            WasClamped = clamped,
+            HasMalformedResetTime = badTime
         });
     }
 
@@ -229,6 +248,9 @@ public static class CodexRateLimitsParser
             return null;
         }
     }
+
+    private static bool HasValue(JsonElement element, string propertyName) =>
+        element.TryGetProperty(propertyName, out var property) && property.ValueKind != JsonValueKind.Null;
 
     private static long? ReadInt64(JsonElement element, string propertyName) =>
         element.TryGetProperty(propertyName, out var property) &&

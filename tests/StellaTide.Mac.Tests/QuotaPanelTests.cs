@@ -357,6 +357,25 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public void PartialQuotaIsFreshForDisplayAndANetworkFailureTakesPrecedence()
+    {
+        var initial = Read(Week);
+        var snapshot = initial.Snapshot!;
+        var partial = snapshot with { RateLimits = snapshot.RateLimits with { HasMalformedWindows = true } };
+        var reading = initial.Success(partial, Error(CheckResult.InvalidReply));
+        var panel = Home(reading, MenuMode.FiveHours);
+        Assert.Equal("35%", panel.Title);
+        Assert.NotEmpty(panel.Warning);
+        var credits = new CreditDetails(new(true, false, "24"), null, null, []);
+        var page = PanelLayout.Build(panel, reading, false, null, false, credits: credits);
+        Assert.Contains(page.Parts.OfType<Caption>(), label => label.Style == LabelStyle.Warning && label.Value == panel.Warning);
+        Assert.Contains("24", Assert.Single(page.Parts.OfType<CreditLink>()).Value);
+        var stale = Home(reading.Failure(Error(CheckResult.Network)), MenuMode.FiveHours);
+        Assert.Equal(QuotaPanel.Problem(CheckResult.Network), stale.Warning);
+        Assert.Equal("35% !", stale.Title);
+    }
+
+    [Fact]
     public void OutageKeepsTheLastReadingWithItsTimestampAndARedactedWarning()
     {
         var previous = Read(Five, Week);

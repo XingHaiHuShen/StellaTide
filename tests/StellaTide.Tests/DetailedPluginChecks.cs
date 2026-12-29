@@ -27,6 +27,110 @@ internal static class DetailedPluginChecks
         VerifyWeeklyMargin();
     }
 
+    internal static void VerifyModuleSaveFailure(string directory)
+    {
+        var path = Path.Combine(directory, "locked-modules.txt");
+        var store = new DetailedViewSectionsStore(path);
+        var enabled = new PluginSelection(16 | 8);
+        Assert.True(store.TrySave(enabled));
+        var modules = new WindowsModuleSelection(store);
+        var disabled = enabled.WithEnabled(PluginOption.UsageAnalysis.Id, false);
+        var fake = new UnusedProvider();
+        var monitor = new UsageMonitor(fake);
+        var resets = new RateLimitResetController(new RateLimitResetUseCase(fake, monitor), () => default);
+        DetailedPluginCatalog CreateCodex() => BuiltInPlugins.Create(modules,
+            new DataFeed<UsageWidgetViewModel>(UsageWidgetViewModel.Loading(), _ => Assert.Fail()),
+            new DataFeed<TokenReadings>(default, _ => Assert.Fail()), resets, _ => Assert.Fail());
+        try
+        {
+            // Both sources are enabled. A locked file cannot keep analysis running.
+            var first = CreateCodex();
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                first.Select(disabled);
+                Assert.Equal(disabled, first.Selection);
+                Assert.True(modules.SaveFailed);
+                Assert.Equal(new TokenModules(true, false), TokenModules.From(modules.Current));
+                Assert.Equal(enabled, store.Load());
+            }
+            first.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Assert.True(modules.RetrySave());
+
+            // With only Antigravity left, the switch uses the same session directly.
+            modules.Select(enabled);
+            var view = new SettingsView(ThemePreference.System, WidgetDensity.Compact,
+                DisplayedLimitPreference.FiveHour, false, false, null, null, null,
+                PluginOption.ForSource(QuotaSource.Antigravity), selection: modules.Current);
+            view.ShowSources(new(false, true, QuotaSource.Antigravity), new(), false, false);
+            view.ShowPluginPage();
+            using var source = new HwndSource(new HwndSourceParameters("StellaTide module settings test")
+            {
+                WindowStyle = 0, Width = 640, Height = 420
+            });
+            view.Width = 298;
+            view.Height = 160;
+            source.RootVisual = view;
+            view.UpdateLayout();
+            view.SelectionChanged += selection =>
+            {
+                modules.Select(selection);
+                view.ShowModuleSaveFailure(modules.SaveFailed);
+            };
+            view.RetryModuleSaveRequested += () => view.ShowModuleSaveFailure(!modules.RetrySave());
+            Assert.Equal(Visibility.Collapsed, view.ModuleSaveWarning.Visibility);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var option = view.DetailedSectionOptions.Children.OfType<CheckBox>()
+                    .Single(box => (int)box.Tag == PluginOption.UsageAnalysis.Id);
+                ((IToggleProvider)new CheckBoxAutomationPeer(option)).Toggle();
+                Assert.Equal(disabled, modules.Current);
+                Assert.Equal(Visibility.Visible, view.ModuleSaveWarning.Visibility);
+                Assert.True(view.RetryModuleSave.Focusable && view.RetryModuleSave.IsTabStop);
+                VerifySaveWarningLayout(view);
+                view.RetryModuleSave.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Visible, view.ModuleSaveWarning.Visibility);
+                Assert.Equal(enabled, store.Load());
+
+                // A new Codex catalog must see the current choice before the retry succeeds.
+                var rebuilt = CreateCodex();
+                Assert.Equal(disabled, rebuilt.Selection);
+                rebuilt.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            view.RetryModuleSave.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(Visibility.Collapsed, view.ModuleSaveWarning.Visibility);
+            Assert.Equal(disabled, new DetailedViewSectionsStore(path).Load());
+            source.RootVisual = null;
+        }
+        finally
+        {
+            resets.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            monitor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private static void VerifySaveWarningLayout(SettingsView view)
+    {
+        var culture = Strings.Current.Culture;
+        try
+        {
+            foreach (var language in new[] { "en-US", "zh-CN" })
+            {
+                Strings.Current.SetCulture(CultureInfo.GetCultureInfo(language));
+                view.UpdateLayout();
+                var warning = Assert.IsType<TextBlock>(view.ModuleSaveWarning.Children[0]);
+                Assert.Equal(Strings.Get("DetailPlugins_SaveFailed"), warning.Text);
+                Assert.Equal(TextWrapping.Wrap, warning.TextWrapping);
+                Assert.Equal(Strings.Get("DetailPlugins_RetrySave"), view.RetryModuleSave.Content);
+                Assert.InRange(view.RetryModuleSave.ActualWidth, 1, view.ModuleSaveWarning.ActualWidth);
+                Assert.True(view.SettingsScrollViewer.ScrollableHeight > 0);
+                Assert.True(view.SettingsScrollViewer.VerticalOffset > 0);
+                var retry = view.RetryModuleSave.TranslatePoint(new Point(), view.SettingsScrollViewer);
+                Assert.InRange(retry.Y, 0, view.SettingsScrollViewer.ActualHeight - view.RetryModuleSave.ActualHeight + 1);
+            }
+        }
+        finally { Strings.Current.SetCulture(culture); }
+    }
+
     private static void VerifyWeeklyMargin()
     {
         var row = new UsageLimitRow { ShowWeeklyReference = true };
@@ -173,7 +277,7 @@ internal static class DetailedPluginChecks
         var errors = new List<Exception>();
         var quota = new DataFeed<UsageWidgetViewModel>(UsageWidgetViewModel.Loading(), errors.Add);
         var tokens = new DataFeed<TokenReadings>(() => new Sensor<TokenReadings>(), post => post(), errors.Add);
-        var catalog = BuiltInPlugins.Create(preferences, quota, tokens,
+        var catalog = BuiltInPlugins.Create(new WindowsModuleSelection(preferences), quota, tokens,
             new RateLimitResetController(new RateLimitResetUseCase(fake, monitor), () => TimeFormatPreference.Automatic),
             errors.Add);
         var host = new DetailedUsageView();

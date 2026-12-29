@@ -14,14 +14,14 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
     private const int MaximumPayloadBytes = 4096;
     private const int MaximumIdentifierLength = 256;
     private const int DefaultReadTimeoutMilliseconds = 1000;
-    private static readonly JsonSerializerOptions StateJson = new() { RespectRequiredConstructorParameters = true };
+    private static readonly JsonSerializerOptions SignalJson = new() { RespectRequiredConstructorParameters = true };
 
     private readonly string _pipeName;
     private readonly TimeSpan _readTimeout;
     private readonly string? _stateDirectory;
     private readonly object _signalLock = new();
     private readonly Dictionary<string, SessionSignalOrder> _signalOrder = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DateTime> _stateVersions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, StateRead> _stateVersions = new(StringComparer.Ordinal);
     private Task? _recoveryTask;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Channel<NamedPipeServerStream> _acceptedClients =
@@ -102,7 +102,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                     return;
                 }
 
-                var saved = JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(file.FullName), StateJson);
+                var saved = JsonSerializer.Deserialize<CodexActivitySignal>(File.ReadAllText(file.FullName), SignalJson);
                 if (saved == start with { Recovered = false })
                 {
                     WriteCompletedState(file.FullName, start);
@@ -325,7 +325,11 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         }
     }
 
-    private FileSystemEnumerable<FileInfo> ChangedStateFiles(string directory, CancellationToken cancellationToken)
+    private readonly record struct StateVersion(DateTime WrittenUtc, long Length);
+    private readonly record struct StateRead(StateVersion Version, int RetryDelay = 0, long RetryAt = long.MaxValue);
+
+    private FileSystemEnumerable<FileInfo> ChangedStateFiles(
+        string directory, long nowMilliseconds, CancellationToken cancellationToken)
     {
         // This single directory is polled twice per second. Materialize only changed files.
         var versions = _stateVersions.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -337,7 +341,9 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
                 cancellationToken.ThrowIfCancellationRequested();
                 return !entry.IsDirectory && entry.Length is > 0 and <= MaximumPayloadBytes &&
                     entry.FileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
-                    (!versions.TryGetValue(entry.FileName, out var previous) || previous != entry.LastWriteTimeUtc.UtcDateTime);
+                    (!versions.TryGetValue(entry.FileName, out var previous) ||
+                     previous.Version != new StateVersion(entry.LastWriteTimeUtc.UtcDateTime, entry.Length) ||
+                     nowMilliseconds >= previous.RetryAt);
             }
         };
     }
@@ -349,38 +355,63 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         {
             do
             {
-                try
-                {
-                    if (Directory.Exists(_stateDirectory) &&
-                        !File.GetAttributes(_stateDirectory).HasFlag(FileAttributes.ReparsePoint))
-                    {
-                        foreach (var file in ChangedStateFiles(_stateDirectory, cancellationToken))
-                        {
-                            try
-                            {
-                                var json = await File.ReadAllTextAsync(file.FullName, cancellationToken).ConfigureAwait(false);
-                                var signal = JsonSerializer.Deserialize<CodexActivitySignal>(json, StateJson);
-                                if (IsValid(signal) && signal!.Kind != CodexActivitySignalKind.PermissionRequested &&
-                                    signal.TimestampTicks > 0 &&
-                                    string.Equals(file.Name, signal.SessionId + ".json", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    DispatchSignal(signal with { Recovered = true });
-                                    _stateVersions[file.Name] = file.LastWriteTimeUtc;
-                                }
-                            }
-                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-                            {
-                                // A state write can overlap a read. The next tick retries it.
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
+                await PollStateFilesAsync(Environment.TickCount64, cancellationToken).ConfigureAwait(false);
             } while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    internal async Task PollStateFilesAsync(long nowMilliseconds, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!Directory.Exists(_stateDirectory) ||
+                File.GetAttributes(_stateDirectory).HasFlag(FileAttributes.ReparsePoint))
+                return;
+
+            foreach (var file in ChangedStateFiles(_stateDirectory, nowMilliseconds, cancellationToken))
+            {
+                var version = new StateVersion(file.LastWriteTimeUtc, file.Length);
+                CodexActivitySignal? signal;
+                try
+                {
+                    // Allow the hook to atomically replace this snapshot during a read.
+                    using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                        FileShare.Read | FileShare.Delete, MaximumPayloadBytes, useAsync: true);
+                    if (stream.Length != version.Length) continue;
+                    using var reader = new StreamReader(stream);
+                    var json = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                    signal = JsonSerializer.Deserialize<CodexActivitySignal>(json, SignalJson);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A busy file can become readable again with no change in metadata.
+                    continue;
+                }
+                catch (JsonException)
+                {
+                    signal = null;
+                }
+
+                if (IsValid(signal) && signal!.Kind != CodexActivitySignalKind.PermissionRequested &&
+                    signal.TimestampTicks > 0 &&
+                    string.Equals(file.Name, signal.SessionId + ".json", StringComparison.OrdinalIgnoreCase))
+                {
+                    DispatchSignal(signal with { Recovered = true });
+                    _stateVersions[file.Name] = new(version);
+                    continue;
+                }
+
+                // Back off only the same invalid version. A new write is eligible on the next tick.
+                var delay = _stateVersions.TryGetValue(file.Name, out var previous) && previous.Version == version
+                    ? Math.Min(30_000, previous.RetryDelay * 2)
+                    : 1_000;
+                _stateVersions[file.Name] = new(version, delay, nowMilliseconds + delay);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
     }
@@ -409,7 +440,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
         try
         {
             await input.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
-            var signal = JsonSerializer.Deserialize<CodexActivitySignal>(payload);
+            var signal = JsonSerializer.Deserialize<CodexActivitySignal>(payload, SignalJson);
             return IsValid(signal) ? signal : null;
         }
         catch (Exception ex) when (ex is EndOfStreamException or IOException or JsonException)
@@ -420,6 +451,7 @@ public sealed class CodexActivityPipeSignalSource : ICodexActivitySignalSource
 
     private static bool IsValid(CodexActivitySignal? signal) =>
         signal is not null &&
+        signal.TimestampTicks >= 0 && signal.TimestampTicks <= DateTime.MaxValue.Ticks &&
         signal.Kind is CodexActivitySignalKind.TurnStarted or CodexActivitySignalKind.TurnStopped
             or CodexActivitySignalKind.SessionEnded or CodexActivitySignalKind.PermissionRequested &&
         !string.IsNullOrWhiteSpace(signal.SessionId) &&

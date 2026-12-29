@@ -281,6 +281,7 @@ public sealed class TaskbarSettingsMenuTests
 
                 Assert.Equal(WidgetDensity.Detailed, changedDensity);
                 SourceSettingsChecks.Verify(usageSettings);
+                DetailedPluginChecks.VerifyModuleSaveFailure(themeTestDirectory);
 
                     var accentButton = new AccentButton
                     {

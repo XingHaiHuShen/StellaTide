@@ -11,7 +11,7 @@ Both tabs show 28 days of token activity. **Codex** also shows available resets 
 | Platform | Stable download | Setup |
 | --- | --- | --- |
 | Windows 10 version 1809 or later, x64 | [StellaTide-win-x64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/latest) | [Windows guide](docs/USAGE.md#first-launch) |
-| macOS 15 or later, Apple silicon | [StellaTide-Mac-2.1.0-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.0) | [Mac guide](src/StellaTide.Mac/README.md#first-launch) · [Upgrade from a preview](src/StellaTide.Mac/README.md#software-update) |
+| macOS 15 or later, Apple silicon | [StellaTide-Mac-2.1.1-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.1) | [Mac guide](src/StellaTide.Mac/README.md#first-launch) · [Upgrade from a preview](src/StellaTide.Mac/README.md#software-update) |
 
 ## Reading the Windows panel
 

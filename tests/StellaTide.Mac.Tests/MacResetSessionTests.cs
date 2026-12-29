@@ -97,6 +97,31 @@ public sealed class MacResetSessionTests
     }
 
     [Theory]
+    [InlineData("reset-partial")]
+    [InlineData("reset-bad-duration")]
+    [InlineData("reset-bad-time")]
+    [InlineData("reset-overflow")]
+    public async Task SameAccountWithPartialQuotaCannotAuthorizeAWrite(string variant)
+    {
+        var scenario = "reset-success";
+        await using var provider = new MacUsageProvider(Locate, (_, argument) => Start(argument, scenario));
+        using var timeout = new CancellationTokenSource(Deadline);
+        var initial = await provider.ReadUsageAsync(timeout.Token);
+        await using var session = Create(provider);
+        scenario = variant;
+        var fresh = await session.ReadUsageAsync(timeout.Token);
+        Assert.Equal(initial.RateLimits.AccountKey, fresh.RateLimits.AccountKey);
+        Assert.Equal(80, Assert.Single(fresh.GeneralWindows, window => window.WindowDurationMinutes == 300).RemainingPercent);
+        Assert.Equal(CheckResult.InvalidReply, provider.LastReport!.Result);
+        Assert.Null(fresh.ResetLimits.ResetCredits);
+        Assert.Null(fresh.ReadOnlyDetails?.Resets);
+        int writes = 0;
+        await Assert.ThrowsAsync<ResetAccountChangedException>(() =>
+            session.RequestGuardedAsync(Consume, Parameters(), () => writes++, timeout.Token));
+        Assert.Equal(0, writes);
+    }
+
+    [Theory]
     [InlineData("manual")]
     [InlineData("automatic")]
     public async Task ChangingCliAndSwitchingBackInvalidatesThePreflight(string mode)

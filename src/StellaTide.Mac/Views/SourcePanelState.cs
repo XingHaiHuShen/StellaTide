@@ -54,14 +54,13 @@ internal sealed record SourcePanelState(
             if (!codex.Options.Contains(CodexMode) && codex.Selected is MenuMode.Weekly or MenuMode.FiveHours)
                 label += Fallback(codex.Selected == MenuMode.Weekly);
         }
-        else if (AntigravityDisplay.Selected(Antigravity, Preferences) is { } selected)
+        else
         {
-            bool weekly = selected.Period == AntigravityPeriod.Weekly;
-            if (Preferences.Window != DisplayedLimitPreference.MostConstrained &&
-                weekly != (Preferences.Window == DisplayedLimitPreference.Weekly)) label += Fallback(weekly);
+            var periods = AntigravityDisplay.Periods(Antigravity, Preferences);
+            if (periods.IsFallback) label += Fallback(periods.Selected?.Period == AntigravityPeriod.Weekly);
+            else if (periods.Selected == null && (Antigravity.Quota != null || Antigravity.Error != null))
+                label += Text("（暂无）", " (unavailable)");
         }
-        else if (Antigravity.Quota != null || Antigravity.Error != null)
-            label += Text("（暂无）", " (unavailable)");
         return label;
     }
 

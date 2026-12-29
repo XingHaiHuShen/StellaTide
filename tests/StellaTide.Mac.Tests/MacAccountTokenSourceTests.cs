@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Threading.Channels;
 using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Mac.Infrastructure;
@@ -97,17 +98,79 @@ public sealed class MacAccountTokenSourceTests
         var quota = await provider.ReadUsageAsync(timeout.Token);
         Assert.NotNull(quota.RateLimits.AccountKey);
         var report = provider.LastReport;
-        mode = "other-account";
-        await using var conflict = provider.CreateAccountTokenSource();
-        var error = await Assert.ThrowsAsync<TokenAccountInvalidatedException>(() => conflict.ReadAsync(timeout.Token));
-        Assert.Equal("TokenActivity.AccountChanged", error.Message);
+        foreach (var scenario in new[] { "other-account", "empty-other" })
+        {
+            mode = scenario;
+            await using var conflict = provider.CreateAccountTokenSource();
+            var error = await Assert.ThrowsAsync<TokenAccountInvalidatedException>(() => conflict.ReadAsync(timeout.Token));
+            Assert.Equal("TokenActivity.AccountChanged", error.Message);
+            Assert.Null(conflict.AccountKey);
+        }
         foreach (var scenario in new[] { "normal", "no-account" })
         {
             mode = scenario;
             await using var source = provider.CreateAccountTokenSource();
             Assert.Equal(123456789, (await source.ReadAsync(timeout.Token))?.LifetimeTokens);
+            Assert.Equal(scenario == "normal" ? quota.RateLimits.AccountKey : null, source.AccountKey);
         }
         Assert.Same(report, provider.LastReport);
+    }
+
+    private sealed class HistoryClock : TimeProvider
+    {
+        internal volatile int Day = 2;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(2026, 2, Day, 12, 0, 0, TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task WithUnidentifiedQuotaOnlyAConflictingHistoryClearsOldTotalsAtMidnight()
+    {
+        var clock = new HistoryClock();
+        var beforeRead = Channel.CreateUnbounded<TokenActivitySummary?>();
+        var initial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TokenActivitySummary? latest = null;
+        string? mode = null;
+        await using var provider = new MacUsageProvider(Locate, (_, argument) =>
+        {
+            if (mode is not { } reply) return FakeCli.Launch(argument == "--version" ? "version" : "weekly");
+            // The account worker processes one reply before opening the next CLI.
+            if (reply != "normal") beforeRead.Writer.TryWrite(Volatile.Read(ref latest));
+            return FakeCli.Launch("--token-cli", reply);
+        });
+        using var timeout = new CancellationTokenSource(Deadline);
+        Assert.Null((await provider.ReadUsageAsync(timeout.Token)).RateLimits.AccountKey);
+        mode = "normal";
+        var local = new DailyTokenUsage(new(2026, 2, 1), 42) { Source = TokenUsageSource.Local };
+        await using var monitor = new TokenActivityMonitor(QuotaSource.Codex, new(true, false),
+            provider.CreateAccountTokenSource, (_, _, _, _, _) => new(QuotaSource.Codex, [local], null),
+            clock, TimeSpan.FromMilliseconds(20));
+        int failures = 0;
+        monitor.DiagnosticMessage += (_, _) => Interlocked.Increment(ref failures);
+        monitor.Start(reading =>
+        {
+            Volatile.Write(ref latest, reading.Activity);
+            if (reading.Activity?.LifetimeTokens != null) initial.TrySetResult();
+        });
+        await initial.Task.WaitAsync(timeout.Token);
+
+        async Task<TokenActivitySummary> StartNextDayAsync(string reply)
+        {
+            mode = reply;
+            clock.Day++;
+            return Assert.IsType<TokenActivitySummary>(await beforeRead.Reader.ReadAsync(timeout.Token));
+        }
+
+        foreach (var reply in new[] { "empty-same", "empty", "network", "empty-other" })
+        {
+            var retained = await StartNextDayAsync(reply);
+            Assert.Equal(123456789, retained.LifetimeTokens);
+            Assert.Equal(new DailyTokenUsage(local.Date, 0), retained.DailyUsage[0]);
+        }
+        var cleared = await StartNextDayAsync("other-account");
+        Assert.Null(cleared.LifetimeTokens);
+        Assert.Equal(local, Assert.Single(cleared.DailyUsage));
+        Assert.Equal(1, Volatile.Read(ref failures));
     }
 
     [Fact]
@@ -121,6 +184,7 @@ public sealed class MacAccountTokenSourceTests
 
     [Theory]
     [InlineData("bad-init", "InvalidReply")]
+    [InlineData("network", "Network")]
     [InlineData("sign-in", "SignIn")]
     [InlineData("unsupported", "Unsupported")]
     [InlineData("launch", "LaunchFailed")]

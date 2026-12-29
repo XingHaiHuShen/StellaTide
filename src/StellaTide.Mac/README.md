@@ -6,7 +6,7 @@ StellaTide runs on Apple silicon Macs with macOS 15 or later and includes .NET. 
 
 ## First launch
 
-1. Download **`StellaTide-Mac-2.1.0-arm64.zip`** from the [Mac 2.1.0 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.0). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
+1. Download **`StellaTide-Mac-2.1.1-arm64.zip`** from the [Mac 2.1.1 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.1). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
 2. Extract the ZIP. In Finder, move **StellaTide.app** from the **`StellaTide-Mac/`** folder to a permanent folder you can write to, such as `~/Applications`. Keep its original name and open it from there to allow updates in place. Look for the menu bar icon. The app has no main window or Dock icon.
 3. [Choose your data sources](#data-sources) and click **Done**. Click the menu bar icon to check your remaining quota and reset times. For a weekly limit, **Margin −1%** means you have one percentage point less quota left than you would at an even pace. Larger differences also appear as stripes on the bar.
 4. Click the gear and open **Settings → General** to choose what appears in the menu bar, then **Back → Done**. Scroll inside the panel if space is limited. If the camera housing hides the item, double-click the installed app again to choose **Icon only** or quit. The power button at the bottom of the home panel quits StellaTide.
@@ -41,14 +41,14 @@ Codex can still run installed hooks while the source is off. To stop these comma
 With both sources enabled, switch tabs to check either source. The refresh button checks the tab you are viewing. The menu bar keeps showing the pinned quota. Close and reopen the panel to return to the pinned source. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Source**. For Antigravity, choose **Model group** and **Period** when available.
 
 - Expand **Gemini** or **Third-party models** in **Overview** to see 5-hour and weekly balances as percentages or counts. Gemini opens by default. If only the third-party group is available, it opens instead. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
-- **Lowest remaining quota** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable.
+- **Lowest remaining quota** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable. If only one percentage is available, StellaTide shows it temporarily and resumes the comparison when both return.
 - StellaTide checks pinned Antigravity quota about every five minutes or at an earlier reset. Otherwise, it checks on demand. A failed check clears the old reading. Repeated failures space out automatic retries.
 
 ## General settings
 
 Open **Settings → General**. Theme, language and time format default to **System**. Changes take effect immediately and persist across launches.
 
-- **Displayed limit.** For Codex, choose **5-hour remaining** (the default), **Weekly remaining** or **Lowest remaining quota**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference.
+- **Displayed limit.** For Codex, choose **5-hour remaining** (the default), **Weekly remaining** or **Lowest remaining quota**. The choices depend on the limits Codex returns. You may see **Remaining percentage** before the first reading. If your preferred limit is missing, StellaTide temporarily shows an available one and remembers your preference. If a Codex quota window contains invalid data, StellaTide shows a warning alongside the available readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply.
 - **Show only the menu bar icon.** Select this checkbox to hide the number while keeping your quota selection.
 - **Theme.** Choose **System**, **Light** or **Dark** for the panel and StellaTide alerts. The menu bar icon follows macOS.
 - **Language.** **System** uses the language macOS selects for StellaTide. Choose **简体中文** or **English** to override it in the app. Check the reset labels, weekly margin and **Token Activity → Summary** if the panel previously mixed languages.
@@ -88,7 +88,7 @@ Within one log, repeated step numbers at different times count separately and tr
 
 **Codex** uses account totals first, including an explicit zero. Missing dates use logs in `sessions` and `archived_sessions` under `CODEX_HOME` (default `~/.codex`). Zero and missing days both have empty bars. Selecting them shows **0 tokens** and **—**, respectively. **Summary** uses only account data for lifetime tokens, peak daily tokens, longest turn and usage streaks. Missing values show **—**. Turning off the chart stops account history queries.
 
-When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents.
+When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Counts and the incremental index stay in memory until quit. After relaunch, a large history may take several passes to load. Diagnostic reports omit token counts and log contents. StellaTide skips identifiable history copied into a fork. If account history identifies a different account, previous account totals and daily overrides are cleared, even when the new account has no totals yet. Local dates can fill the gaps.
 
 If local Codex counts are missing, check that `CODEX_HOME` uses an absolute path without symbolic links. StellaTide skips symbolic links, hard-linked logs and files owned by another user or writable by a group or others.
 
@@ -107,7 +107,7 @@ Estimates use public standard text rates as of December 28, 2026, based on the e
 
 Estimates exclude storage, tool and speed surcharges. They don't reconstruct past bills or show actual subscription charges.
 
-A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far.
+A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far. An invalid date can affect every range. A missing price alone only reduces coverage. Antigravity records with invalid or conflicting cache write counts keep their known totals and are excluded from both estimates.
 
 ### Viewing and using resets
 

@@ -59,6 +59,9 @@ Keep the original three disable bits. Use the fourth bit as explicit consent
 for analysis. That preserves every previous chart selection and prevents an
 upgrade from silently starting detailed collection. Changing analysis alone
 must preserve the chart's account data during a network outage.
+On Windows the active selection belongs to the app, since rebuilding a
+source from a locked preference file could silently restart analysis.
+Let the user retry the latest selection without enabling any source.
 
 The [temperature example](../tests/StellaTide.Core.Tests/DataFeedTests.cs)
 exercises the same contract with a source unrelated to Codex. Revisit the
@@ -94,6 +97,9 @@ Mac checks quota and history using separate short-lived clients. Wait for
 quota success before starting an account read. If the CLI omits the quota
 account ID, a later success may represent another user. Read history afresh
 in that case. When both replies carry IDs, reject a conflicting pair.
+Two history reads can also identify a switch before the next quota refresh.
+Pass in-memory fingerprints through even if a reply has no totals. Otherwise
+old account zeroes could continue to hide local usage after a switch.
 
 Revisit the merge rule if Codex distinguishes partial daily totals from final
 ones. Preserve the [zero and missing-day cases](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs).
@@ -175,6 +181,13 @@ expensive reads and race the first one on growing files.
 
 Before increasing polling or animation frequency, compare the same visible
 and hidden workloads, including child processes, using consistent memory metrics.
+Daily counts and analysis share fork detection because a copied snapshot
+can look like a valid increment in isolation. An older chart cache cannot
+prove which counts came from the child. Rebuild it and store only whether
+the checkpoint belongs to an inherited segment. Keeping the validated
+chart during a detail rebuild avoids showing the file's first few batches
+as the total. Taking the larger total would also hide genuine corrections.
+
 See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 
 ## D09. Treat credit redemption as irreversible
@@ -183,6 +196,11 @@ Cached quota can remain visible after a failed read. It cannot authorize a
 reset. Confirm the account again after the dialog and check for revocation
 before writing to Codex. Older clients with a count alone can still support
 manual use if they identify the account.
+
+A weekly-only reply is normal. A malformed sibling window makes the whole
+snapshot unsafe for redemption even when one limit is usable for display.
+Keep that distinction in the shared parser. A warning preserves the useful
+reading without weakening preflight or reporting a successful diagnostic.
 
 Mac separates [display details](../src/StellaTide.Core/Domain/CreditDetails.cs)
 from [verified candidates](../src/StellaTide.Core/Domain/ResetCreditSelection.cs).

@@ -1,6 +1,5 @@
 using StellaTide.Application;
 using StellaTide.Application.Plugins;
-using StellaTide.Infrastructure.Settings;
 using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Views.Controls;
@@ -8,14 +7,14 @@ namespace StellaTide.Views.Controls;
 internal static class BuiltInPlugins
 {
     public static DetailedPluginCatalog Create(
-        DetailedViewSectionsStore preferences,
+        WindowsModuleSelection modules,
         DataFeed<UsageWidgetViewModel> quota,
         DataFeed<TokenReadings> tokens,
         RateLimitResetController resets,
         Action<Exception> reportError,
         ISessionActivityPlugin? sessionActivity = null) => new(
-            preferences.Load(),
-            preferences.Save,
+            modules.Current,
+            modules.Select,
             reportError,
             new DetailedPluginDefinition(
                 PluginOption.Overview,

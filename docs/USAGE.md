@@ -59,7 +59,7 @@ Codex can still run installed hooks while the source is off. To stop these comma
 With both sources enabled, switch tabs on the main panel to look at either one. The taskbar and tray keep showing your pinned quota. Hide and reopen the panel to return to the pinned source. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Display → Pinned source**. For Codex, use **Displayed limit**. For Antigravity, choose the **Model group** and **Quota window** when available. Compact and Detailed layouts apply to Codex. Antigravity shows expandable groups in Overview.
 
 - Expand **Gemini** or **Shared quota for third-party models** in **Overview** to see 5-hour and weekly readings. Gemini opens by default. If only the third-party group is available, it opens instead. Antigravity bars show the percentage remaining. Some limits show a count. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
-- **Lowest remaining %** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable.
+- **Lowest remaining %** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable. If only one percentage is available, StellaTide shows it temporarily and resumes the comparison when both return.
 - StellaTide checks pinned Antigravity quota about every five minutes or at an earlier reset. Otherwise, it checks on demand. A failed check clears the old reading. Repeated failures space out automatic retries.
 
 ## Limits and resets
@@ -83,6 +83,8 @@ With Codex pinned, go to **Settings → General → Display → Displayed limit*
 **Codex reports your plan and available limits separately.** The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. **5-hour limit (unavailable)** appears grayed out in Settings. StellaTide temporarily shows an available limit and returns to your selection when it becomes available again, even after a restart.
 
 The dot on the tray icon shows how much of the selected limit remains. It's green above 25%, turns amber at 25% and turns red at 10%. The [dots beside the taskbar label](ACTIVITY_DOTS.md#taskbar) show session states.
+
+On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row.
 
 ### Read the weekly margin
 
@@ -157,7 +159,7 @@ For example, if account history ends yesterday, today's bar initially shows the 
 - **Local statistics** update about every five seconds. When you resume an old session, StellaTide checks for new usage as soon as it sees the log grow, even if the file timestamp has yet to change. Once the account reports a total for today, choose **Refresh** to request a newer account total.
 - **The summary below the chart** comes from your account. It includes lifetime tokens, peak daily tokens, longest turn, current streak and longest streak. Lifetime tokens can cover more than the 28 days shown in the chart.
 
-Token Activity checks the local Codex log cache when it starts and rebuilds it the first time it runs after upgrading to 1.3.6. If the file system cannot provide a reliable revision, StellaTide rereads the affected logs in batches each time collection starts. Large histories may take several refreshes to fill in.
+StellaTide skips identifiable history copied into a Codex fork. It rebuilds older chart caches on first use. If the file system cannot provide a reliable revision, the reader checks the affected logs in batches at each start. This can take several refreshes. Turning on analysis keeps a verified chart visible while the reader catches up with an unchanged or growing log.
 
 ## Usage analysis
 
@@ -174,7 +176,7 @@ Estimates use public standard text rates as of December 28, 2026, based on the e
 
 Estimates exclude storage, tool and speed surcharges. They don't reconstruct past bills or show actual subscription charges.
 
-A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far.
+A dash (**—**) means a value is unavailable. **Partial data** means the scan is still running or some records lack key counts or couldn't be verified. The coverage denominator includes only requests or records counted so far. An invalid date can affect every range. A missing price alone only reduces coverage. Antigravity records with invalid or conflicting cache write counts keep their known totals and are excluded from both estimates.
 
 ## Customize the panel
 
@@ -192,7 +194,7 @@ Click the gear to open **Settings**. Changes take effect immediately. If your fi
 
 Under **General**, choose a light, dark or system theme, one of five accent colors and the **Compact** or **Detailed** layout. You can also [choose the displayed limit](#choose-a-limit). Language and time format can follow Windows independently, or you can select English or Simplified Chinese and a 12-hour or 24-hour clock.
 
-When you move the panel between displays, the current page stays open and adjusts to the available height. On a short screen, scroll within **Compact** to see the second limit and its reset time. You can still scroll the panel and Settings with the mouse wheel or touchpad when **Hide scroll bars** is on.
+When you move the panel between displays, the current page stays open and adjusts to the available height. On a short screen, scroll within **Compact** to see the second limit and its reset time. You can still scroll the panel and Settings with the mouse wheel or touchpad when **Hide scroll bars** is on. Routine Codex refreshes preserve the scroll position in Detailed.
 
 Under **General → Startup**, turn on **Start with Windows** to launch StellaTide when you sign in. Each normal launch updates the startup entry to point to the current executable. After trying a build from source, exit it and launch StellaTide once from your usual folder.
 
@@ -206,6 +208,8 @@ Under **Plugins → Modules**, you can switch each module on or off. **Credits &
 | [Usage analysis](#usage-analysis) | Local token breakdown, cache hit rate and estimated API costs | StellaTide stops calculating the breakdown and clears it from memory. |
 
 **Token Activity** and **Usage analysis** each have one switch for all enabled sources. The chart alone skips cost estimates and keeps no extra breakdown. **Usage analysis** works with the chart off. When both are on, they share one scan per source. Turn both off to stop scanning for token usage, or disable a source to stop just its scan.
+
+If a module change cannot be saved, it still applies across sources for this run. Release any lock on `detail-modules.txt`, then choose **Retry saving**. StellaTide tries again on normal exit. If the save still fails, the previous settings may return after restart.
 
 Session monitoring has its own switch. Enabled modules keep running when you switch to Compact or hide the panel.
 
@@ -285,6 +289,7 @@ The text beside **Codex** shows the sync status of your Codex limits. The dots a
 | `Connecting…` | StellaTide is making its first connection. |
 | `Syncing…` | StellaTide is checking usage. |
 | `Synced` | The last check succeeded. The bottom of the panel shows your pinned quota. Hover over **Refresh** or the bottom label for the current tab's update time. |
+| `Partial quota` | If a Codex quota window contains invalid data, StellaTide shows a warning alongside the available readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply. |
 | `Update failed · last reading` | The latest check failed. The panel still shows the last successful reading. |
 | `Usage unavailable` | There's no usable reading. Follow the instructions on the panel. |
 

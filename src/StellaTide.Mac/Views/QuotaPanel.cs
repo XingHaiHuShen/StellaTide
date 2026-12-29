@@ -120,7 +120,8 @@ internal sealed record QuotaPanel(
         var selected = options.Contains(mode) ? mode : options[0];
         var displayed = snapshot is null ? null : DisplayedUsageSelector.Select(snapshot, Window(selected));
         string value = displayed is null ? "--%" : QuotaRow.FormatPercent(displayed.RemainingPercent);
-        string warning = reading.Error is { } error ? Problem(error) : string.Empty;
+        string warning = reading.Error is { } error ? Problem(error) :
+            snapshot?.RateLimits.HasMalformedWindows == true ? Localize("Warning_PartialQuota") : string.Empty;
         string sync = reading.Refreshing ? Text("正在刷新…", "Refreshing…")
             : snapshot is null ? Text("尚未更新", "No reading")
             : (reading.Failed ? Text("上次成功 ", "Last success ") : Text("更新于 ", "Updated "))

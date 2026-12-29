@@ -116,6 +116,13 @@ separately to the nearest integer (ties to even), then subtract actual from
 reference. Keep the full precision for drawing. A missing or expired
 deadline has no comparison. A weekly-only response is valid.
 
+[CodexRateLimitsParser](../src/StellaTide.Core/Infrastructure/Codex/CodexRateLimitsParser.cs)
+distinguishes absent or null windows from damaged ones. A nonempty named
+map takes precedence over the legacy bucket. A bad bucket, percentage,
+duration or reset time marks the reply as partial. Both apps can present
+remaining general readings with a warning. Diagnostics still return
+`InvalidReply` and the reset projection withholds all offers.
+
 The [token monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs)
 accepts a [source profile](../src/StellaTide.Core/Application/TokenReadings.cs),
 the enabled token modules, one local reader, an optional account reader and a clock.
@@ -385,6 +392,10 @@ Gemini and the shared third-party allowance remain separate. Duplicate or
 conflicting rows cannot supply a pin. A confirmed weekly-only group may
 temporarily supply its own missing 5-hour choice. Counts remain counts,
 zero is valid, and a missing reset suppresses countdown and weekly pace.
+[AntigravityPeriods](../src/StellaTide.Core/Views/ViewModels/AntigravityDisplay.cs)
+keeps the saved choice distinct from the displayed window. Both pickers
+preserve a temporarily unavailable choice and offer the available alternative.
+The lowest percentage compares only percentages in the chosen group.
 Overview consumes the same reading as the pin. Session dots and credits
 continue to use only Codex. Desktop token history runs independently of the CLI.
 
@@ -412,7 +423,11 @@ from the same byte stream as daily totals. Prefer owned `token_usage_record`
 responses. Check their cumulative baseline, suppress short ID replays and
 compare delayed `token_count` snapshots against the highest response total.
 For older logs, use the last usage only when the cumulative delta agrees.
-Inherited or estimated context costs do not establish a new request.
+[Rollout ownership](../src/StellaTide.Core/Infrastructure/Codex/CodexRolloutOwnership.cs)
+tracks the session header and switches on explicit thread evidence. Inherited
+snapshots advance the cumulative baseline without adding daily usage.
+Estimated context costs do not establish a new request. Chart-only reads
+skip model and price analysis.
 
 The [Antigravity reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 opens only the [desktop transcript](https://antigravity.google/docs/hooks/#common-input-fields)
@@ -424,6 +439,10 @@ day and adds ordinary input, cache reads and explicit writes once. It uses
 step number, UTC time and a digest of model and counters to suppress copied
 branch history. A reused step at another time counts with an uncertainty flag.
 Contradictory values at the same step and time within one file are excluded.
+Malformed or conflicting write counters leave known subtotals unpriced,
+including matching copies that omit the write count. A verified, complete
+append can reuse the aggregate when the index reports no change in counts,
+corrections, gaps or unfinished-line state.
 The [local feed](../src/StellaTide.Core/Application/LocalTokenFeed.cs)
 outlives quota errors and path changes, and drains before replacement.
 
@@ -508,7 +527,12 @@ exception type. See [diagnostic handling](MAINTENANCE.md#read-only-diagnostics).
 
 The quota and token readers each use a `CodexReadSession` to cancel and drain their own
 requests before disposing their session. `CodexAppServerSession` manages connection
-initialization and recovery. `JsonRpcConnection` owns the process and matches stdin/stdout
+initialization and recovery. On Windows, lookup and launch run off the UI
+thread. A cancelled caller can leave a read-only lookup in flight for another
+caller on that session. Only a waiting caller can start a process. Mac history
+and activity reuse [initialization](../src/StellaTide.Mac/Infrastructure/MacCodexHandshake.cs)
+while retaining separate connection lifetimes and deadlines.
+`JsonRpcConnection` owns the process and matches stdin/stdout
 requests with replies. It ignores malformed envelopes without a matching ID.
 A malformed error for a pending ID fails only that request. Endpoint-specific
 parsers convert payloads into domain records.
@@ -524,7 +548,9 @@ and keeps machine-local counts available while the new account is pending.
 The Windows history and quota connections can finish in either order. If
 both report a fingerprint and they differ, discard the account totals and
 all daily overrides, including explicit zeroes. Compare only in memory on
-receipt of either reading. This needs no extra startup request.
+receipt of either reading. Both platforms also compare consecutive history
+fingerprints, even when the latest history contains no metrics. This needs
+no extra startup request.
 
 For an auto-detected npm installation, `CodexNpmLauncher` checks the Windows shim,
 JavaScript launcher and matching package layout before starting the bundled binary
@@ -539,7 +565,17 @@ bounded scan. When a timestamp crosses the cutoff, carry over the indexed
 length and last relevant day. Active and archived copies have separate
 observations. Event dates still determine which counts appear.
 
+Both sources use [the same sample](../src/StellaTide.Core/Infrastructure/TokenLogSample.cs)
+for an indexed prefix. Each host verifies file identity. During an analysis
+rebuild a previously completed chart can cover a shorter detail cursor
+while the old chart prefix remains verifiable. A shorter file, replacement
+or sample mismatch invalidates the checkpoint. The current index takes
+over once it catches up, even if its totals are lower.
+
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
+Format 3 adds a nullable inherited flag. On the first append to a restored
+entry with a known header, the reader reloads ownership in memory from
+the bounded prefix or rebuilds the index. Thread IDs stay out of the cache.
 The reader matches the current Codex home, time zone and 28-day window, then checks
 each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)
 supplement timestamps when the samples leave gaps. Only a completed file with
@@ -598,6 +634,10 @@ Bit `8` enables Usage analysis. A missing preference defaults to `0`. Legacy
 masks `0` through `7` preserve their selections and leave analysis off. The
 platforms save separate preferences. Within each app the same switches apply
 to all enabled sources. A host changes only the bits it registers.
+[WindowsModuleSelection](../src/StellaTide/WindowsModuleSelection.cs) owns
+the live selection across source changes and reconstructed catalogs. Failed
+writes leave that selection in force. The module page offers a retry, and
+a clean exit retries the latest pending selection once.
 
 The [catalog](../src/StellaTide.Core/Application/Plugins/PluginCatalog.cs)
 starts and drains one `ISessionActivityPlugin` independently of that mask.
@@ -627,6 +667,9 @@ explicit action on a new installation.
   fits the open page to the current monitor's work area in device-independent
   units. The window recalculates its height after a move, DPI change or work
   area change. Compact, Detailed and Settings can each scroll on short screens.
+  Quota refreshes preserve the Detailed scroll offset. On vertical taskbars,
+  the label sits above the notification area. If the full row cannot fit, the
+  dots and value stack and the tooltip supplies the complete source.
 - Mac [user defaults](../src/StellaTide.Mac/MacGeneralPreferences.cs) store
   `MenuIconOnly` (migrated from `MenuDisplayMode`), `PanelTheme`, `InterfaceLanguage`
   and `TimeFormat`. AppKit applies the panel theme to the popover and local
@@ -836,7 +879,12 @@ The menu bar tooltip contains counts and states only alongside quota.
    in their existing slots. Only the new definitions count toward trust. The
    current-user pipe `StellaTide.Activity.v1` accepts parallel clients, bounds
    each read and processes accepted events in order. The four lifecycle hooks
-   also keep the last event per session in `activity-state`. On Mac, the
+   also keep the last event per session in `activity-state`. Under the session
+   mutex the hook checks turn and timestamp order, writes a sibling file,
+   then replaces the old record atomically. A busy file is left alone.
+   The reader backs off repeated invalid records from one to 30 seconds
+   and rechecks any changed length or modification time on the next poll.
+   On Mac, the
    installed executable handles `--activity-hook` and `--activity-permission`
    before AppKit. A short-lived [Unix socket](../src/StellaTide.Mac/Infrastructure/MacActivitySignals.cs)
    carries event type, thread ID, optional turn ID and time. A permission

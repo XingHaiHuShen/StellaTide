@@ -71,31 +71,18 @@ internal static class GeneralSettingsPanel
                     Picker(GeneralOption.Group, Text("模型组", "Model group"), (int)saved.Group,
                         groups.Select(group => new GeneralChoice((int)group, group == AntigravityGroup.Gemini
                             ? "Gemini" : Text("第三方模型共享额度", "Shared third-party quota"), Available(group))).ToArray());
-                var windows = quotaGroups?.GetBuckets(saved.Group).Where(b => b.Available).ToArray() ?? [];
-                var choices = new List<GeneralChoice>();
-                foreach (var bucket in windows.OrderBy(bucket => bucket.Period))
+                var periods = AntigravityDisplay.Periods(sources.Antigravity, saved);
+                if (periods.ShowPicker)
                 {
-                    var mode = bucket.Period == AntigravityPeriod.Weekly
-                        ? DisplayedLimitPreference.Weekly : DisplayedLimitPreference.FiveHour;
-                    choices.Add(new((int)mode, AntigravityDisplay.PeriodName(bucket.Period)));
-                }
-                if (windows.Count(bucket => bucket.RemainingFraction != null) > 1)
-                    choices.Add(new((int)DisplayedLimitPreference.MostConstrained, ModeTitle(MenuMode.Lowest, true)));
-                // Retain the picker for a lone substitute so it can also be
-                // chosen permanently when the home overview is hidden.
-                if (choices.Count > 1 || choices.Count == 1 && choices[0].Value != (int)saved.Window)
-                {
-                    // A missing window may be substituted temporarily. Preserve
-                    // the preference until a selection is explicitly committed.
-                    int selected = (int)saved.Window;
-                    if (!choices.Any(choice => choice.Value == selected))
+                    var choices = new List<GeneralChoice>(3);
+                    void Add(DisplayedLimitPreference option, string title)
                     {
-                        if (AntigravityDisplay.Selected(sources.Antigravity, saved) is { } actual)
-                            selected = (int)(actual.Period == AntigravityPeriod.Weekly
-                                ? DisplayedLimitPreference.Weekly : DisplayedLimitPreference.FiveHour);
-                        else choices.Insert(0, new(selected, Text("暂无读数", "Unavailable"), Enabled: false));
+                        if (periods.Includes(option)) choices.Add(new((int)option, title, periods.Allows(option)));
                     }
-                    Picker(GeneralOption.Period, Text("周期", "Period"), selected, [.. choices]);
+                    Add(DisplayedLimitPreference.FiveHour, AntigravityDisplay.PeriodName(AntigravityPeriod.FiveHours));
+                    Add(DisplayedLimitPreference.Weekly, AntigravityDisplay.PeriodName(AntigravityPeriod.Weekly));
+                    Add(DisplayedLimitPreference.MostConstrained, ModeTitle(MenuMode.Lowest, true));
+                    Picker(GeneralOption.Period, Text("周期", "Period"), (int)periods.Saved, [.. choices]);
                 }
             }
             parts.Add(new Caption(new(18, y, 316, 21), sources.Footer(quota), LabelStyle.Detail));

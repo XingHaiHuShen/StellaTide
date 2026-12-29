@@ -45,7 +45,7 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
         var bytes = File.ReadAllBytes(cachePath);
         using var document = JsonDocument.Parse(bytes.AsMemory(SHA256.HashSizeInBytes));
         var entry = Assert.Single(document.RootElement.GetProperty("Files").EnumerateObject()).Value;
-        Assert.Equal(["Baseline", "Changed", "Created", "Days", "Length", "Revision", "Sample", "Written"],
+        Assert.Equal(["Baseline", "Changed", "Created", "Days", "Inherited", "Length", "Revision", "Sample", "Written"],
             entry.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         Assert.Equal(10L, Assert.Single(entry.GetProperty("Days").EnumerateObject()).Value.GetInt64());
 
@@ -158,6 +158,51 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
         Assert.Empty(analysisOnly.Daily);
         Assert.True(analysisOnly.Analysis!.IsPartial);
         Assert.Equal(2, probes); // Before and after the bounded read. Restoring the cache would also probe.
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void RebuildingAnalysisKeepsOnlyAVerifiedChartUntilItCatchesUp(bool changeOldTail, bool switchBack)
+    {
+        var path = WriteRollout("sessions", "growing", DetailedCount(10, 10));
+        const int oldTail = 2 * LocalTokenIndex.RolloutByteLimit;
+        using (var file = File.OpenWrite(path))
+        {
+            file.Position = oldTail - 1;
+            file.WriteByte((byte)'\n');
+            file.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20) + "\n"));
+        }
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        LocalTokenReading Read(bool analysis) => source.ReadUsage(December9, December9, true, analysis, default);
+
+        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(30L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(30L, Assert.Single(Read(true).Daily).Tokens);
+
+        // A rewrite beyond the first two passes must invalidate the chart even
+        // when the detail cursor's shorter prefix still matches and the log grew.
+        if (changeOldTail)
+        {
+            using var file = File.OpenWrite(path);
+            file.Position = oldTail;
+            file.Write(Encoding.UTF8.GetBytes(DetailedCount(20, 10) + "\n"));
+        }
+        File.AppendAllText(path, DetailedCount(changeOldTail ? 30 : 40, 10) + "\n");
+        var rebuilding = Read(true);
+        Assert.True(rebuilding.Analysis!.IsPartial);
+        Assert.Equal(10L, Assert.Single(rebuilding.Analysis.Days).Totals.Total);
+        Assert.Equal(changeOldTail ? 10L : 30L, Assert.Single(rebuilding.Daily).Tokens);
+        var finished = Read(!switchBack);
+        Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Daily).Tokens);
+        if (switchBack) Assert.Null(finished.Analysis);
+        else
+        {
+            Assert.False(finished.Analysis!.IsPartial);
+            Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Analysis.Days).Totals.Total);
+        }
     }
 
     private static string DetailedCount(long total, long last) =>
@@ -327,6 +372,36 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
         Assert.Equal(10, Read());
         Assert.Equal(17, Read());
         Assert.Equal(17, Read());
+    }
+
+    [Fact]
+    public void ObservedTruncationInvalidatesCountsEvenIfTheFileRegrowsBeforeOpen()
+    {
+        var head = new string(' ', 1024);
+        var tail = new string(' ', 4096);
+        const string time = "2026-12-09T01:00:00Z";
+        WriteRollout("sessions", "growing", head, Count(time, 10, 10), tail);
+        var regrow = false;
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight, readRevision: _ =>
+        {
+            // The newer file opens first. The log was truncated during enumeration
+            // but all sampled regions match the old file again by the time it opens.
+            if (regrow)
+            {
+                regrow = false;
+                WriteRollout("sessions", "growing", head, Count(time, 20, 20), tail, Count(time, 30, 10));
+            }
+            return null;
+        });
+        long Read() => Assert.Single(source.ReadRecent(December9, December9, default)).Tokens;
+        Assert.Equal(10, Read());
+        WriteRollout("sessions", "growing", head);
+        var newer = WriteRollout("sessions", "newer", head);
+        File.SetLastWriteTimeUtc(newer, FixtureLastWrite.AddMinutes(1));
+        regrow = true;
+        Assert.Equal(30, Read());
+        Assert.False(regrow);
+        Assert.Equal(30, Read());
     }
 
     [Fact]

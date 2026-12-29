@@ -13,37 +13,38 @@ internal sealed class LocalTokenIndex
     public const int ReadBufferSize = 64 * 1024;
     public const int ScanByteLimit = 128 * 1024 * 1024;
     public const int RolloutByteLimit = 16 * 1024 * 1024;
-    private const int SampleSize = 256;
-    public const int FullySampledLength = 3 * SampleSize;
+    public const int FullySampledLength = TokenLogSample.FullCoverage;
     private const int MaximumEventBytes = 16 * 1024;
 
     private ArrayBufferWriter<byte>? _pending;
     private bool _skipLine;
     private long _previousTotal;
     private byte[]? _restoredBaseline;
+    private CodexRolloutOwnership _ownership;
     private CodexUsageAnalysisIndex? _analysis;
 
-    public LocalTokenIndex() { }
-
-    public LocalTokenIndex(bool collectAnalysis)
+    public LocalTokenIndex(bool collectAnalysis = false)
     {
+        _ownership = new();
         if (collectAnalysis) _analysis = new();
     }
 
     // A completed prefix can be restored without retaining the lifetime token count.
-    public LocalTokenIndex(long position, byte[] fingerprint, byte[] baseline)
+    public LocalTokenIndex(long position, byte[] fingerprint, byte[] baseline, bool? inherited = null)
     {
         Position = position;
         Fingerprint = fingerprint;
         _restoredBaseline = baseline;
+        _ownership = new(inherited);
     }
 
     public Dictionary<DateOnly, long> DailyTokens { get; } = new();
     public long Position { get; private set; }
     public byte[]? Fingerprint { get; private set; }
     public byte[] Baseline => _restoredBaseline ?? HashBaseline(_previousTotal);
+    internal bool? Inherited => _ownership.Inherited;
     public bool HasPartialLine => _skipLine || _pending is { WrittenCount: > 0 };
-    public bool AnalysisIncomplete => _analysis?.MissingThrough != null;
+    public bool AnalysisIncomplete => _analysis?.MissingThrough != null || _analysis?.UndatedGap == true;
     internal DateOnly LastIndexedDay
     {
         get
@@ -60,7 +61,7 @@ internal sealed class LocalTokenIndex
         DateOnly firstDay, DateOnly lastDay, bool scanning)
     {
         var days = SummarizeAnalysis(indexes, firstDay, lastDay);
-        var globalGap = scanning || indexes.Any(index => index.HasPartialLine);
+        var globalGap = scanning || indexes.Any(index => index.HasPartialLine || index._analysis?.UndatedGap == true);
         var missing = globalGap ? null : indexes.Max(index => index._analysis?.MissingThrough);
         return new(QuotaSource.Codex, UsageAnalysisScope.Local, lastDay, days,
             globalGap || missing.HasValue, missing);
@@ -68,7 +69,14 @@ internal sealed class LocalTokenIndex
 
     public bool MatchesPrefix(Stream stream) =>
         Position == 0 || Fingerprint is not null && stream.Length >= Position &&
-        Sample(stream).AsSpan().SequenceEqual(Fingerprint);
+        TokenLogSample.Compute(stream, Position).AsSpan().SequenceEqual(Fingerprint) &&
+        (stream.Length == Position || _ownership.RestoreForAppend(stream, Position, MaximumEventBytes));
+
+    // Only a completed chart for the same file can stand in during a detail rebuild.
+    // Check its longer prefix too. Validating the detail cursor alone misses edits
+    // between that cursor and the end of the original chart.
+    internal bool CanRetainChart(LocalTokenIndex chart, Stream stream) =>
+        Position < chart.Position && chart.MatchesPrefix(stream);
 
     // Only read from an opened, validated file. A partial read without a
     // successful sample leaves no resumable boundary. Position still counts
@@ -96,7 +104,7 @@ internal sealed class LocalTokenIndex
         {
             _pending = null;
         }
-        Fingerprint = Sample(stream);
+        Fingerprint = TokenLogSample.Compute(stream, Position);
         return consumed;
     }
 
@@ -144,24 +152,6 @@ internal sealed class LocalTokenIndex
         return totals.Select(total => new DailyUsageAnalysis(total.Key, total.Value)).ToArray();
     }
 
-    // Check the already indexed prefix, including the old EOF if the log has grown.
-    private byte[] Sample(Stream stream)
-    {
-        Span<byte> bytes = stackalloc byte[FullySampledLength];
-        stream.Position = 0;
-        if (Position <= bytes.Length)
-        {
-            stream.ReadExactly(bytes[..(int)Position]);
-            return SHA256.HashData(bytes[..(int)Position]);
-        }
-        stream.ReadExactly(bytes[..SampleSize]);
-        stream.Position = (Position - SampleSize) / 2;
-        stream.ReadExactly(bytes[SampleSize..(2 * SampleSize)]);
-        stream.Position = Position - SampleSize;
-        stream.ReadExactly(bytes[(2 * SampleSize)..]);
-        return SHA256.HashData(bytes);
-    }
-
     public void Reset()
     {
         Position = 0;
@@ -169,6 +159,7 @@ internal sealed class LocalTokenIndex
         _skipLine = false;
         _previousTotal = 0;
         _restoredBaseline = null;
+        _ownership = new();
         Fingerprint = null;
         DailyTokens.Clear();
         if (_analysis is not null) _analysis = new();
@@ -215,18 +206,14 @@ internal sealed class LocalTokenIndex
         }
         if ((_pending?.WrittenCount ?? 0) + fragment.Length > MaximumEventBytes)
         {
-            if (_analysis is not null)
+            if (_pending is { WrittenCount: > 0 })
             {
-                // A session header can contain large instructions after the thread ID.
-                if (_pending is { WrittenCount: > 0 })
-                {
-                    _pending.Write(fragment[..(MaximumEventBytes - _pending.WrittenCount)]);
-                    _analysis.ObserveOversize(_pending.WrittenSpan, firstDay, localZone);
-                }
-                else
-                {
-                    _analysis.ObserveOversize(fragment[..MaximumEventBytes], firstDay, localZone);
-                }
+                _pending.Write(fragment[..(MaximumEventBytes - _pending.WrittenCount)]);
+                ObserveOversize(_pending.WrittenSpan, firstDay, localZone);
+            }
+            else
+            {
+                ObserveOversize(fragment[..MaximumEventBytes], firstDay, localZone);
             }
             _pending?.Clear();
             _skipLine = true;
@@ -235,47 +222,79 @@ internal sealed class LocalTokenIndex
         (_pending ??= new ArrayBufferWriter<byte>()).Write(fragment);
     }
 
+    private void ObserveOversize(ReadOnlySpan<byte> line, DateOnly firstDay, TimeZoneInfo localZone)
+    {
+        var inherited = Inherited;
+        if (_ownership.ObservePrefix(line) is { } owned)
+            _analysis?.ObserveSettings(inherited == true || !owned);
+        else
+            _analysis?.ObserveDamagedLine(line, firstDay, localZone);
+    }
+
     private void IndexLine(ReadOnlyMemory<byte> line, DateOnly firstDay, TimeZoneInfo localZone)
     {
         if (line.Length > MaximumEventBytes)
         {
-            _analysis?.ObserveOversize(line.Span[..MaximumEventBytes], firstDay, localZone);
+            ObserveOversize(line.Span[..MaximumEventBytes], firstDay, localZone);
             return;
         }
 
         var prefix = line.Span[..Math.Min(line.Length, 256)];
         var count = prefix.IndexOf("\"token_count\""u8) >= 0;
-        if (!count && (_analysis is null || !_analysis.IsRelevant(prefix))) return;
+        if (!count && !_ownership.IsRelevant(prefix) && (_analysis is null || !_analysis.IsRelevant(prefix))) return;
         try
         {
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !GetObject(root, "payload", out var payload)) return;
-            if (count && IsType(root, "event_msg") && IsType(payload, "token_count"))
+            if (root.ValueKind != JsonValueKind.Object || !GetObject(root, "payload", out var payload))
+            {
+                _analysis?.ObserveDamagedLine(line.Span, firstDay, localZone);
+                return;
+            }
+            if (IsType(root, "session_meta"))
+            {
+                _ownership.ReadHeader(payload);
+            }
+            else if (IsType(root, "token_usage_record"))
+            {
+                var owned = _ownership.ObserveThread(payload);
+                _analysis?.ObserveResponse(payload, owned, _previousTotal, LocalDay(root, localZone), firstDay);
+            }
+            else if (IsType(root, "event_msg") && IsType(payload, "thread_settings_applied"))
+            {
+                var inherited = Inherited;
+                if (_ownership.ObserveThread(payload) is { } owned)
+                    _analysis?.ObserveSettings(inherited == true || !owned);
+            }
+            else if (count && IsType(root, "event_msg") && IsType(payload, "token_count"))
             {
                 IndexSnapshot(root, payload, firstDay, localZone);
             }
             else
             {
-                _analysis?.Observe(root, payload, _previousTotal, firstDay, localZone);
+                _analysis?.ObserveContext(root, payload);
             }
         }
-        catch (JsonException)
+        // Property lookup and ValueEquals decode escapes lazily. A lone
+        // surrogate can fail here even after JsonDocument.Parse succeeded.
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            // A damaged line must not prevent later records from being read.
+            _analysis?.ObserveDamagedLine(line.Span, firstDay, localZone);
         }
     }
 
     private void IndexSnapshot(JsonElement root, JsonElement payload, DateOnly firstDay, TimeZoneInfo localZone)
     {
-        if (!root.TryGetProperty("timestamp", out var time) ||
-            time.ValueKind != JsonValueKind.String || !time.TryGetDateTimeOffset(out var timestamp) ||
-            !GetObject(payload, "info", out var info) ||
+        // Rate-limit-only notifications have no usage to count.
+        if (!payload.TryGetProperty("info", out var info) || info.ValueKind == JsonValueKind.Null) return;
+        if (info.ValueKind != JsonValueKind.Object ||
             !GetObject(info, "total_token_usage", out var cumulative) ||
             !GetObject(info, "last_token_usage", out var latest) ||
             !TryReadNumber(cumulative, "total_tokens", out var total) ||
             !TryReadNumber(latest, "total_tokens", out var last))
         {
+            if (_analysis != null && _ownership.OwnsSnapshot(payload) != false)
+                _analysis.MarkMissing(LocalDay(root, localZone), firstDay);
             return;
         }
 
@@ -295,16 +314,34 @@ internal sealed class LocalTokenIndex
         var gap = _analysis is not null && total != _previousTotal && !isIncrement;
         _restoredBaseline = null;
         _previousTotal = total;
-        if (isContextEstimate || last == 0 || (!isIncrement && !gap))
-        {
-            return;
-        }
+        if (isContextEstimate || last == 0 || (!isIncrement && !gap)) return;
+        var owned = _ownership.OwnsSnapshot(payload);
+        if (owned == false) return;
 
-        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timestamp, localZone).DateTime);
-        if (day >= firstDay)
+        if (LocalDay(root, localZone) is not { } day)
+        {
+            _analysis?.MarkMissing(null, firstDay);
+        }
+        else if (day >= firstDay)
         {
             if (isIncrement) DailyTokens[day] = AddTokens(DailyTokens.GetValueOrDefault(day), last);
-            _analysis?.ObserveSnapshot(payload, latest, day, last, total, isIncrement);
+            if (owned is null) _analysis?.MarkMissing(day, firstDay);
+            else _analysis?.ObserveSnapshot(payload, latest, day, last, total, isIncrement);
+        }
+    }
+
+    private static DateOnly? LocalDay(JsonElement root, TimeZoneInfo zone)
+    {
+        if (!root.TryGetProperty("timestamp", out var time) || time.ValueKind != JsonValueKind.String) return null;
+        try
+        {
+            return time.TryGetDateTimeOffset(out var timestamp)
+                ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timestamp, zone).DateTime) : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // Keep the valid counter even if the timestamp has invalid escapes.
+            return null;
         }
     }
 

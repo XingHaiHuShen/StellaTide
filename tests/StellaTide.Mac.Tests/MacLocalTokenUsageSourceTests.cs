@@ -107,6 +107,76 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
         Assert.Equal(30L, Assert.Single(source.ReadRecent(yesterday, Day, default)).Tokens);
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public void RebuildingAnalysisKeepsOnlyAVerifiedChartUntilItCatchesUp(
+        bool changeOldTail, bool switchBack, bool cancelOnAppend)
+    {
+        var path = Write("sessions", "growing", DetailedCount(10, 10));
+        const int oldTail = 2 * LocalTokenIndex.RolloutByteLimit;
+        using (var file = File.OpenWrite(path))
+        {
+            file.Position = oldTail - 1;
+            file.WriteByte((byte)'\n');
+            file.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20)));
+        }
+        using var stop = new CancellationTokenSource();
+        var cancelOnOpen = false;
+        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc, file =>
+        {
+            if (cancelOnOpen) stop.Cancel();
+            return MacActivityFiles.OpenRollout(file);
+        });
+        LocalTokenReading Read(bool analysis) => source.ReadUsage(Day.AddDays(-1), Day, true, analysis, default);
+
+        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(30L, Assert.Single(Read(false).Daily).Tokens);
+        Assert.Equal(30L, Assert.Single(Read(true).Daily).Tokens);
+
+        // A rewrite beyond the first two passes must invalidate the chart even
+        // when the detail cursor's shorter prefix still matches and the log grew.
+        if (changeOldTail)
+        {
+            using var file = File.OpenWrite(path);
+            file.Position = oldTail;
+            file.Write(Encoding.UTF8.GetBytes(DetailedCount(20, 10)));
+        }
+        File.AppendAllText(path, DetailedCount(changeOldTail ? 30 : 40, 10));
+        if (cancelOnAppend)
+        {
+            cancelOnOpen = true;
+            Assert.Throws<OperationCanceledException>(() =>
+                source.ReadUsage(Day.AddDays(-1), Day, true, true, stop.Token));
+            cancelOnOpen = false;
+            // Disabling analysis cancels its in-flight read. The chart can resume
+            // at its own boundary only if that older prefix is still valid.
+            if (changeOldTail)
+            {
+                Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
+                Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
+            }
+            Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(Read(false).Daily).Tokens);
+            return;
+        }
+        var rebuilding = Read(true);
+        Assert.True(rebuilding.Analysis!.IsPartial);
+        Assert.Equal(10L, Assert.Single(rebuilding.Analysis.Days).Totals.Total);
+        Assert.Equal(changeOldTail ? 10L : 30L, Assert.Single(rebuilding.Daily).Tokens);
+        var finished = Read(!switchBack);
+        Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Daily).Tokens);
+        if (switchBack) Assert.Null(finished.Analysis);
+        else
+        {
+            Assert.False(finished.Analysis!.IsPartial);
+            Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Analysis.Days).Totals.Total);
+        }
+    }
+
     private static string DetailedCount(long total, long last) =>
         JsonSerializer.Serialize(new
         {

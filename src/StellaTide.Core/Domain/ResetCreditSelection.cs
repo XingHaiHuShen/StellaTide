@@ -16,6 +16,7 @@ internal static class ResetCreditSelection
         DateTimeOffset fetchedAt)
     {
         var account = string.IsNullOrWhiteSpace(limits.AccountKey) ? null : limits.AccountKey;
+        if (limits.HasMalformedWindows) return new([], null, null) { AccountKey = account };
         ResetCreditSummary? resets = null;
         if (limits.ResetCredits is { CountWasClamped: false, AvailableCount: >= 0 } summary)
         {

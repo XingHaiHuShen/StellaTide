@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace StellaTide.Infrastructure.Windows;
 
+internal readonly record struct TaskbarLabelPlacement(Rectangle Bounds, bool Stacked);
+
 public static class TaskbarWindowInterop
 {
     private const int GwlExStyle = -20;
@@ -27,7 +29,7 @@ public static class TaskbarWindowInterop
 
     internal static IntPtr PrimaryTaskbar => FindWindow("Shell_TrayWnd", null);
 
-    internal static void PositionNextToNotificationArea(
+    internal static TaskbarLabelPlacement GetPlacement(
         IntPtr windowHandle,
         IntPtr taskbar,
         double logicalWidth,
@@ -35,19 +37,23 @@ public static class TaskbarWindowInterop
     {
         if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out var taskbarRect))
         {
-            return;
+            return default;
         }
 
         var tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
-        var trayLeft = tray != IntPtr.Zero && GetWindowRect(tray, out var trayRect)
-            ? trayRect.Left
-            : taskbarRect.Right - 240;
+        var bar = taskbarRect.ToRectangle();
+        Rectangle? notification = tray != IntPtr.Zero && GetWindowRect(tray, out var trayRect)
+            ? trayRect.ToRectangle()
+            : null;
 
         // GetWindowRect and SetWindowPos use the caller's coordinates. Explorer
         // can have a different DPI from the WPF window that owns this thread.
-        var bounds = LabelBounds(logicalWidth, logicalHeight, GetDpiForWindow(windowHandle),
-            trayLeft, taskbarRect.Top, taskbarRect.Bottom);
+        return LabelBounds(logicalWidth, logicalHeight, GetDpiForWindow(windowHandle), bar, notification,
+            bar.Height > bar.Width ? System.Windows.Forms.Screen.PrimaryScreen?.Bounds : null);
+    }
 
+    internal static bool PositionLabel(IntPtr windowHandle, IntPtr taskbar, Rectangle bounds)
+    {
         var insertAfter = IntPtr.Zero;
         var flags = SwpNoActivate | SwpNoOwnerZOrder | SwpNoZOrder;
         var hit = WindowFromPoint(new NativePoint
@@ -67,7 +73,7 @@ public static class TaskbarWindowInterop
             }
         }
 
-        SetWindowPos(
+        return SetWindowPos(
             windowHandle,
             insertAfter,
             bounds.Left,
@@ -77,14 +83,37 @@ public static class TaskbarWindowInterop
             flags);
     }
 
-    internal static Rectangle LabelBounds(
-        double logicalWidth, double logicalHeight, uint windowDpi, int trayLeft, int taskbarTop, int taskbarBottom)
+    internal static TaskbarLabelPlacement LabelBounds(double logicalWidth, double logicalHeight, uint windowDpi,
+        Rectangle taskbar, Rectangle? tray, Rectangle? primaryScreen = null)
     {
+        if (taskbar.Width <= 0 || taskbar.Height <= 0) return default;
         var scale = windowDpi > 0 ? windowDpi / 96d : 1d;
         var width = (int)Math.Round(logicalWidth * scale);
         var height = (int)Math.Round(logicalHeight * scale);
-        var top = taskbarTop + Math.Max(0, (taskbarBottom - taskbarTop - height) / 2);
-        return new Rectangle(trayLeft - width, top, width, height);
+        if (taskbar.Width >= taskbar.Height)
+        {
+            var trayLeft = tray?.Left ?? taskbar.Right - 240;
+            var top = taskbar.Top + Math.Max(0, (taskbar.Height - height) / 2);
+            return new(new Rectangle(trayLeft - width, top, width, height), false);
+        }
+
+        // A vertical taskbar can slide onto an adjacent monitor while auto-hiding.
+        // Wait for a usable tray position instead of drawing over the other desktop.
+        // The 16 DIP icon needs 8 DIP of padding and 4 DIP of outer clearance.
+        if (tray is not { Width: > 0, Height: > 0 } area ||
+            !area.IntersectsWith(taskbar) || taskbar.Width < 28 * scale)
+            return default;
+        var stacked = width > taskbar.Width;
+        if (stacked)
+        {
+            width = Math.Min((int)Math.Round(50 * scale), taskbar.Width - (int)Math.Round(4 * scale));
+            height = (int)Math.Round(60 * scale);
+        }
+        var left = taskbar.Left + (taskbar.Width - width) / 2;
+        var bounds = new Rectangle(left, area.Top - height, width, height);
+        return taskbar.Contains(bounds) && primaryScreen?.Contains(bounds) != false
+            ? new(bounds, stacked)
+            : default;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -137,6 +166,8 @@ public static class TaskbarWindowInterop
         public int Top;
         public int Right;
         public int Bottom;
+
+        public readonly Rectangle ToRectangle() => Rectangle.FromLTRB(Left, Top, Right, Bottom);
     }
 
     [StructLayout(LayoutKind.Sequential)]

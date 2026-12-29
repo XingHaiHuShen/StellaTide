@@ -20,9 +20,8 @@ public partial class MainWindow : Window
 
     private readonly WindowsSources _sources;
     private readonly TimeFormatPreferenceStore _timeStore;
-    private readonly DetailedViewSectionsStore _sections;
+    private readonly WindowsModuleSelection _sections;
     private TimeFormatPreference _timeFormat;
-    private PluginSelection _selection;
     private WindowsCodexRun? _run;
     private IDisposable? _quotaSubscription;
     private QuotaSource _viewing;
@@ -54,7 +53,7 @@ public partial class MainWindow : Window
         MainWindowCloseState closeState,
         WindowsSources sources,
         TimeFormatPreferenceStore timeStore,
-        DetailedViewSectionsStore sections,
+        WindowsModuleSelection sections,
         ICodexLauncher codexLauncher,
         DisplayModeStore displayModeStore,
         WidgetDensityStore densityStore,
@@ -72,7 +71,6 @@ public partial class MainWindow : Window
         _timeStore = timeStore;
         _timeFormat = timeStore.Load();
         _sections = sections;
-        _selection = sections.Load();
         _codexLauncher = codexLauncher;
         _displayModeStore = displayModeStore;
         _densityStore = densityStore;
@@ -204,21 +202,12 @@ public partial class MainWindow : Window
         _settingsView?.SetFiveHourLimitAvailability(_run.Usage.FiveHourAvailable);
         _settingsView?.SetDisplayedLimitPreference(_run.Usage.DisplayedLimit);
         RefreshPinned();
-        if (_run.Usage.IsSyncing)
+        // A live reading can resize Compact. Detailed keeps the reader's
+        // position until they reopen the panel or switch pages.
+        if (_run.Usage.IsLive && _settingsView is null && _viewing == QuotaSource.Codex &&
+            _density == WidgetDensity.Compact)
         {
-            return;
-        }
-
-        if (_run.Usage.IsLive && _settingsView is null && _viewing == QuotaSource.Codex)
-        {
-            if (_density == WidgetDensity.Detailed)
-            {
-                DetailedView.ScrollToTop();
-            }
-            else
-            {
-                ApplyDensity(repositionBottomEdge: true);
-            }
+            ApplyDensity(repositionBottomEdge: true);
         }
     }
 
@@ -335,7 +324,7 @@ public partial class MainWindow : Window
             _themeController.AccentPalette,
             _languageController.Preference,
             _timeFormat,
-            _selection,
+            _sections.Current,
             DetailedView.HideScrollBars);
         view.ThemePreferenceChanged += _themeController.SetPreference;
         view.AccentPaletteChanged += _themeController.SetAccentPalette;
@@ -352,13 +341,15 @@ public partial class MainWindow : Window
         view.StartWithWindowsChanged += SetStartupRegistration;
         view.LanguagePreferenceChanged += SetLanguagePreference;
         view.TimeFormatPreferenceChanged += SetTimeFormatPreference;
+        view.ShowModuleSaveFailure(_sections.SaveFailed);
+        view.RetryModuleSaveRequested += () => view.ShowModuleSaveFailure(!_sections.RetrySave());
         view.SelectionChanged += selection =>
         {
             if (_run != null) _run.Plugins.Select(selection);
-            else _sections.Save(selection);
-            _selection = selection;
-            _sources.Antigravity.SetTokenModules(TokenModules.From(_selection));
+            else _sections.Select(selection);
+            _sources.Antigravity.SetTokenModules(TokenModules.From(_sections.Current));
             RenderAntigravity();
+            view.ShowModuleSaveFailure(_sections.SaveFailed);
         };
         view.AutoResetChanged += SetAutoReset;
         view.UpdateOnStartupChanged += SetUpdateOnStartup;

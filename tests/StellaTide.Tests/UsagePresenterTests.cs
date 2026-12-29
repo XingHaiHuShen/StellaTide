@@ -51,7 +51,7 @@ public sealed class UsagePresenterTests : IDisposable
     [Fact]
     public async Task TemporaryWeeklyFallbackKeepsTheFiveHourChoiceForEveryConsumer()
     {
-        Limits.Save(DisplayedLimitPreference.FiveHour);
+        File.WriteAllText(Path.Combine(_root.FullName, "limit.txt"), "five-hour");
         var provider = new Provider { WeeklyOnly = true };
         await using var presenter = Create(provider);
         UsageWidgetViewModel? published = null;

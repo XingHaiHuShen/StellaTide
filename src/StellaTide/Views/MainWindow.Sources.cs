@@ -42,7 +42,6 @@ public partial class MainWindow
         if (_run != null)
         {
             var current = _run;
-            _selection = current.Plugins.Selection;
             current.Activity.Changed += ActivityPluginOnChanged;
             current.Automatic.Changed += AutoResetOnChanged;
             WidgetActivityDots.MetadataReader = current.Activity.Titles;
@@ -221,7 +220,7 @@ public partial class MainWindow
 
     private void RenderSources()
     {
-        _sources.Antigravity.SetTokenModules(TokenModules.From(_selection));
+        _sources.Antigravity.SetTokenModules(TokenModules.From(_sections.Current));
         RenderAntigravity();
         ShowSourceSettings();
         RefreshPinned();
@@ -231,8 +230,8 @@ public partial class MainWindow
     private void RenderAntigravity()
     {
         var reading = _sources.Antigravity.Current;
-        AgyView.ShowReading(reading, _sources.Preferences, _timeFormat, _selection.IsEnabled(PluginOption.Overview.Id),
-            TokenModules.From(_selection), _sources.Antigravity.Tokens);
+        AgyView.ShowReading(reading, _sources.Preferences, _timeFormat, _sections.Current.IsEnabled(PluginOption.Overview.Id),
+            TokenModules.From(_sections.Current), _sources.Antigravity.Tokens);
         AgyStatus.Text = reading.Error != null && !reading.Refreshing
             ? Strings.Get("Status_Offline") : AntigravityDisplay.Sync(reading, _timeFormat);
     }
@@ -276,7 +275,8 @@ public partial class MainWindow
         }
         else if (preferences.Pinned == QuotaSource.Antigravity && preferences.AntigravityEnabled)
         {
-            var selected = AntigravityDisplay.Selected(reading, preferences);
+            var periods = AntigravityDisplay.Periods(reading, preferences);
+            var selected = periods.Selected;
             var label = ShortGroup(preferences.Group);
             var value = AntigravityDisplay.Value(selected);
             var hint = selected == null
@@ -286,11 +286,11 @@ public partial class MainWindow
             if (selected?.ResetsAt is { } at)
                 tooltip += " · " + TimeTextFormatter.FormatDayAndTime(at.ToLocalTime(), _timeFormat);
             _trayIcon.UpdateUsage(selected?.RemainingFraction * 100, tooltip);
+            if (periods.IsFallback)
+                footer += Strings.Get(selected?.Period == AntigravityPeriod.Weekly
+                    ? "Sources_ShowingWeekly" : "Sources_ShowingFiveHours");
             if (preferences.Window == DisplayedLimitPreference.FiveHour && selected?.Period == AntigravityPeriod.Weekly)
-            {
-                footer += Strings.Get("Sources_ShowingWeekly");
                 label += " " + Strings.Get("Sources_ShortWeekly");
-            }
             _taskbarLabel.ShowSource(label, value, tooltip);
             if (selected == null && (reading.Error != null || reading.Quota != null))
                 footer += Strings.Get("Sources_Unavailable");

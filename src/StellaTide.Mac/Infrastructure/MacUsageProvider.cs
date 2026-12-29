@@ -16,7 +16,7 @@ internal sealed class MacUsageProvider(
     private string? _selectedPath;
     private long _accountRevision;
     private object? _lastPreflight;
-    private (CliLocation? Location, CheckReport? Report, string? AccountKey) _last;
+    private (CliLocation? Location, CheckReport? Report, string? AccountKey, bool HasReading) _last;
 
     internal MacUsageProvider() : this(CliLocator.Find, CodexProbe.StartInfo) { }
 
@@ -65,7 +65,9 @@ internal sealed class MacUsageProvider(
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_selection is null, this);
-            if (_last.Report is { Result: not CheckResult.Ready })
+            // A partial reading can identify an account even though the strict
+            // diagnostic records an invalid reply.
+            if (_last.Report is not null && !_last.HasReading)
                 throw new InvalidOperationException("TokenActivity.QuotaUnavailable");
             var selection = _selection.Token;
             var path = _selectedPath;
@@ -196,9 +198,9 @@ internal sealed class MacUsageProvider(
             if (_selection?.Token != selection) throw new OperationCanceledException(selection);
             if (revision != _accountRevision) throw new ResetAccountChangedException();
             if (_last.AccountKey is { } previous && previous != limits?.AccountKey) _accountRevision++;
-            _last = (location, report, limits?.AccountKey);
+            _last = (location, report, limits?.AccountKey, snapshot is not null);
             // Even a same-account read can supersede a card before the write.
-            _lastPreflight = ticket;
+            _lastPreflight = limits is { HasMalformedWindows: false } ? ticket : null;
         }
 
         if (snapshot is null)

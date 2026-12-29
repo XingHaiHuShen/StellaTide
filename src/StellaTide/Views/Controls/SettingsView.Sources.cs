@@ -126,21 +126,19 @@ public partial class SettingsView
         ThirdPartyOption.IsEnabled = hasThirdParty;
         AgyGroupPicker.SelectedItem = gemini ? GeminiOption : ThirdPartyOption;
 
-        var buckets = quota?.GetBuckets(_sources.Group);
-        var five = buckets?.FirstOrDefault(b => b.Available && b.Period == AntigravityPeriod.FiveHours);
-        var weekly = buckets?.FirstOrDefault(b => b.Available && b.Period == AntigravityPeriod.Weekly);
-        var comparable = five?.RemainingFraction != null && weekly?.RemainingFraction != null;
-        var showPeriod = (five != null && _sources.Window != DisplayedLimitPreference.FiveHour) ||
-                         (weekly != null && _sources.Window != DisplayedLimitPreference.Weekly);
+        var periods = AntigravityDisplay.Periods(reading, _sources);
+        var showPeriod = pinned && periods.ShowPicker;
         AgyLimitRow.Visibility = Shown(showPeriod);
         AgyLimitPicker.IsEnabled = showPeriod && !busy;
-        AgyFiveHourOption.IsEnabled = five != null;
-        AgyWeeklyOption.IsEnabled = weekly != null;
-        AgyLowestOption.IsEnabled = comparable;
-        AgyFiveHourOption.Visibility = Shown(five != null || _sources.Window == DisplayedLimitPreference.FiveHour);
-        AgyWeeklyOption.Visibility = Shown(weekly != null || _sources.Window == DisplayedLimitPreference.Weekly);
-        AgyLowestOption.Visibility = Shown(comparable || _sources.Window == DisplayedLimitPreference.MostConstrained);
-        AgyLimitPicker.SelectedItem = _sources.Window switch
+        void SetOption(ComboBoxItem item, DisplayedLimitPreference option)
+        {
+            item.IsEnabled = pinned && periods.Allows(option);
+            item.Visibility = Shown(periods.Includes(option));
+        }
+        SetOption(AgyFiveHourOption, DisplayedLimitPreference.FiveHour);
+        SetOption(AgyWeeklyOption, DisplayedLimitPreference.Weekly);
+        SetOption(AgyLowestOption, DisplayedLimitPreference.MostConstrained);
+        AgyLimitPicker.SelectedItem = periods.Saved switch
         {
             DisplayedLimitPreference.Weekly => AgyWeeklyOption,
             DisplayedLimitPreference.MostConstrained => AgyLowestOption,
@@ -149,11 +147,10 @@ public partial class SettingsView
 
         // Never save a temporary fallback or silently move to a different model group.
         var hint = !showGroup && !showPeriod ? string.Empty :
-            AntigravityDisplay.Selected(reading, _sources) switch
+            periods.Selected switch
             {
                 null => Strings.Get("Sources_MissingSelection"),
-                { } actual when (_sources.Window == DisplayedLimitPreference.FiveHour && five == null) ||
-                    (_sources.Window == DisplayedLimitPreference.MostConstrained && !comparable) =>
+                { } actual when periods.IsFallback =>
                     Strings.Format("Sources_Fallback", AntigravityDisplay.PeriodName(actual.Period)),
                 _ => string.Empty
             };

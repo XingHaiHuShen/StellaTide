@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using StellaTide.Infrastructure.Codex;
@@ -124,13 +123,7 @@ internal sealed class MacActivityConnection(
         // eventually abandon an unresponsive shared handshake.
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         handshake.CancelAfter(_requestTimeout);
-        var hello = await rpc.RequestAsync("initialize", new
-        {
-            clientInfo = new { name = "stellatide", title = "StellaTide", version = Program.VersionNumber.ToString() },
-            capabilities = new { experimentalApi = true, optOutNotificationMethods = Array.Empty<string>() }
-        }, handshake.Token).ConfigureAwait(false);
-        if (hello.ValueKind != JsonValueKind.Object) throw new JsonException();
-        await rpc.NotifyAsync("initialized", new { }, handshake.Token).ConfigureAwait(false);
+        await MacCodexHandshake.InitializeAsync(rpc, handshake.Token).ConfigureAwait(false);
     }
 
     private void CloseIdle(Client client)
@@ -193,14 +186,7 @@ internal sealed class MacActivityConnection(
             await Drained.Task.ConfigureAwait(false);
             await Ready.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             Lifetime.Dispose();
-            try
-            {
-                // A launcher can exit leaving another process holding a pipe.
-                await Rpc.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is IOException or Win32Exception or TimeoutException or InvalidOperationException)
-            {
-            }
+            await CodexProbe.CloseAsync(Rpc).ConfigureAwait(false);
         }
     }
 }
