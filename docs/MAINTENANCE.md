@@ -819,6 +819,12 @@ untested paths separately. A passing connection check cannot replace a visit.
 
 ### Local installation and rollback
 
+In a disposable profile, test an in-place update from a managed version folder
+with the process temporary directory set to an ancestor of that folder. Check
+that the shortcut still points to the original location and only one instance
+reports ready. Simulate a failed handoff and verify that all three package
+files are restored. Keep the temporary directory change local to the test.
+
 To test distribution, first [build the portable ZIP](USAGE.md#build-a-portable-zip).
 For the x64 build, choose an existing empty folder or a separate StellaTide
 installation. Replace the placeholder with that folder. Close diagnostic

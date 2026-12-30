@@ -31,17 +31,45 @@ public sealed class PortableAppInstallerTests : IDisposable
         Assert.False(Directory.Exists(LocalDataRoot));
     }
 
-    [Fact]
-    public void ManagedBundleInsideACustomTemporaryRootDoesNotRelaunchItself()
+    [Theory]
+    [InlineData("1.4.0", "1.4.0")]
+    [InlineData("1.4.0", "1.5.0")]
+    [InlineData("unknown", "1.5.0")]
+    public void ManagedBundleKeepsItsOriginalLocationInsideACustomTemporaryRoot(
+        string folderVersion, string runningVersion)
     {
-        var source = CreateExecutable(Path.Combine(LocalDataRoot, "app", "1.4.0"), [1, 2, 3]);
+        var root = Path.Combine(LocalDataRoot, "app");
+        var source = CreateExecutable(Path.Combine(root, folderVersion), [1, 2, 3]);
 
         var installed = PortableAppInstaller.TryInstallFromTemporaryLocation(
-            source, [TemporaryRoot, _directory], LocalDataRoot, "1.4.0", selfContainedBundle: true, out var path);
+            source, [TemporaryRoot, _directory], LocalDataRoot, runningVersion, selfContainedBundle: true, out var path);
 
         Assert.False(installed);
         Assert.Equal(source, path);
-        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(source)!, "LICENSE")));
+        Assert.Equal(Path.GetDirectoryName(source), Assert.Single(Directory.EnumerateDirectories(root)));
+        Assert.Equal(source, Assert.Single(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)));
+    }
+
+    [Theory]
+    [InlineData("app/1.4.0/zip.tmp/StellaTide.exe")]
+    [InlineData("app/1.4.0/Copy.exe")]
+    [InlineData("app/1.4/StellaTide.exe")]
+    [InlineData("app/01.4.0/StellaTide.exe")]
+    [InlineData("app/1.4.0.1/StellaTide.exe")]
+    [InlineData("app/zip.tmp/StellaTide.exe")]
+    [InlineData("other/app/1.4.0/StellaTide.exe")]
+    public void TemporaryCopiesOutsideTheManagedLayoutStillMove(string relativePath)
+    {
+        var source = Path.GetFullPath(relativePath, LocalDataRoot);
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        File.WriteAllBytes(source, [1, 2, 3]);
+
+        var installed = PortableAppInstaller.TryInstallFromTemporaryLocation(
+            source, [_directory], LocalDataRoot, "1.5.0", selfContainedBundle: true, out var path);
+
+        Assert.True(installed);
+        Assert.Equal(Path.Combine(LocalDataRoot, "app", "1.5.0", "StellaTide.exe"), path);
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(path));
     }
 
     [Fact]

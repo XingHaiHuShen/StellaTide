@@ -59,13 +59,13 @@ public static class PortableAppInstaller
             return false;
         }
 
-        var installDirectory = Path.Combine(
-            Path.GetFullPath(localDataDirectory),
-            "app",
-            version);
+        var installRoot = Path.Combine(Path.GetFullPath(localDataDirectory), "app");
+        var installDirectory = Path.Combine(installRoot, version);
         var targetPath = Path.Combine(installDirectory, ExecutableName);
-        // A custom TEMP can include the managed install directory.
-        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
+        // An in-place update keeps the original version folder. Even when TEMP
+        // covers it, the helper needs this process to report startup directly.
+        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase) ||
+            IsManagedInstallation(sourcePath, installRoot))
         {
             return false;
         }
@@ -88,6 +88,21 @@ public static class PortableAppInstaller
 
         installedExecutablePath = targetPath;
         return true;
+    }
+
+    private static bool IsManagedInstallation(string path, string installRoot)
+    {
+        var folder = Directory.GetParent(path);
+        if (folder is null || !string.Equals(folder.Parent?.FullName, installRoot, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Match only the directory names produced by Program, including its fallback.
+        return string.Equals(folder.Name, "unknown", StringComparison.OrdinalIgnoreCase) ||
+            Version.TryParse(folder.Name, out var version) && version.Build >= 0 && version.Revision < 0 &&
+            folder.Name == version.ToString();
     }
 
     private static bool HasNewerInstallation(string path, string version)

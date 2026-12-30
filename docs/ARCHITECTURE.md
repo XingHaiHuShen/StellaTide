@@ -358,7 +358,9 @@ See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 before normal WPF startup. Only a self-contained single-file build can move
 from a temporary ZIP location. [WindowsAppHost](../src/StellaTide/Infrastructure/Windows/WindowsAppHost.cs)
 also identifies the DLL argument for restart and login registration under
-`dotnet.exe`. Temporary migration skips the current executable as a target.
+`dotnet.exe`. An in-place update retains the managed app directory and
+its shortcuts even if the version changes and the temporary root includes
+that directory. The new process must report readiness itself.
 An eligible launch copies the executable and embedded license to
 `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
 `App` acquires the single-instance mutex and records the source choice before
