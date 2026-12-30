@@ -62,9 +62,10 @@ internal sealed class LocalTokenUsageSource(
         if (!useCache) _cacheScope = string.Empty;
         else if (reset || _cacheScope.Length == 0)
         {
-            _cacheScope = LocalTokenUsageCache.ScopeFor(codexHome, localZone);
-            if (reset) Restore(firstDay, lastDay, token);
-            else _cacheDirty = true; // Token Activity joined an in-memory analysis scan.
+            var scope = LocalTokenUsageCache.ScopeFor(codexHome, localZone);
+            Restore(scope, firstDay, lastDay, token);
+            _cacheScope = scope;
+            if (!reset) _cacheDirty = true; // Keep work completed while only analysis was enabled.
             _nextSave = 0;
         }
         _firstScannedDay = firstDay;
@@ -194,18 +195,28 @@ internal sealed class LocalTokenUsageSource(
         }
     }
 
-    private void Restore(DateOnly firstDay, DateOnly lastDay, CancellationToken cancellationToken)
+    private void Restore(string scope, DateOnly firstDay, DateOnly lastDay, CancellationToken cancellationToken)
     {
-        var snapshot = _cache!.Load(_cacheScope, firstDay, lastDay);
+        var snapshot = _cache!.Load(scope, firstDay, lastDay);
         if (snapshot is not null)
         {
             foreach (var file in _files.Values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (snapshot.Files.TryGetValue(LocalTokenUsageCache.KeyFor(file.Name), out var entry) &&
-                    Rollout.Restore(file, entry, firstDay, snapshot.LastDay, _readRevision) is { } rollout)
+                var current = _rollouts.GetValueOrDefault(file.Name);
+                if (!snapshot.Files.TryGetValue(LocalTokenUsageCache.KeyFor(file.Name), out var entry) ||
+                    entry is null || current?.Activity.Index.Position >= entry.Length ||
+                    Rollout.Restore(file, entry, firstDay, snapshot.LastDay, _readRevision) is not { } chart)
+                    continue;
+
+                // A chart can join a running analysis. Preserve its detail cursor
+                // and let the verified chart cover even files still waiting for a turn.
+                if (!_collectAnalysis) _rollouts[file.Name] = chart;
+                else
                 {
-                    _rollouts.Add(file.Name, rollout);
+                    current ??= new Rollout(new LocalTokenIndex(collectAnalysis: true));
+                    current.Previous = chart;
+                    _rollouts[file.Name] = current;
                 }
             }
         }

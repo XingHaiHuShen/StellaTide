@@ -614,6 +614,13 @@ matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded
 passes and retains its progress in memory. It never enables a change journal.
 
+Replay the first two original snapshots between totals of 220 and 330.
+The chart should finish at 330 both in memory and after a cache restore.
+Repeat with a later, genuine counter reset and check the new increments.
+Start an analysis-only rebuild of a cached large log, then enable the chart.
+The validated complete total should stay visible until the new index
+catches up. A file replacement or time zone change invalidates the shortcut.
+
 Both hosts check directory metadata about every five seconds. An old log
 first seen with a stale timestamp needs observable growth or a timestamp
 change before it enters the scan. To reproduce, use a synthetic log older
