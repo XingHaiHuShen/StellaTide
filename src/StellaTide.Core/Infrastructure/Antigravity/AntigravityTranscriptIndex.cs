@@ -25,8 +25,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     private long? _unfinishedStart;
     private bool _skipping;
     private byte[]? _sample;
-    private DateOnly? _missingThrough;
-    private bool _undatedGap;
+    private UsageAnalysisGaps? _gaps;
     private int _corrections;
 
     // No global response ID is exposed. Forks can reproduce a whole prefix with the
@@ -37,19 +36,30 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     private sealed class Analysis
     {
         internal readonly Dictionary<StepKey, UsageTotals> Samples = new();
-        internal readonly Dictionary<long, DateOnly> LatestDays = new();
+        internal readonly Dictionary<long, DateOnly> FirstDays = new();
         internal HashSet<StepKey>? InvalidWrites;
+
+        // Each distinct reuse makes the later day uncertain. An out-of-order
+        // future timestamp must not hide a second use inside the current window.
+        internal DateOnly? TrackDay(long number, DateOnly day)
+        {
+            if (FirstDays.TryAdd(number, day)) return null;
+            var first = FirstDays[number];
+            if (day >= first) return day;
+            FirstDays[number] = day;
+            return first;
+        }
     }
 
     internal long Position { get; private set; }
     internal bool HasPartialLine => _unfinishedStart.HasValue || _skipping;
-    internal bool IsIncomplete => _undatedGap || _missingThrough.HasValue;
+    internal bool IsIncomplete => _gaps?.Any == true;
     internal DateOnly LastIndexedDay { get; private set; }
 
     // During a read, steps can only be added or have a count or price invalidated.
     // Gaps and a split line can change coverage even when no count changes.
-    private (int Steps, int Corrections, DateOnly? MissingThrough, bool UndatedGap, bool PartialLine) SummaryState =>
-        (_steps.Count, _corrections, _missingThrough, _undatedGap, HasPartialLine);
+    private (int Steps, int Corrections, int MissingDays, bool UndatedGap, bool PartialLine) SummaryState =>
+        (_steps.Count, _corrections, _gaps?.Count ?? 0, _gaps?.Undated == true, HasPartialLine);
 
     internal void ClearAnalysis() => _analysis = null;
 
@@ -65,24 +75,27 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         _unfinishedStart = null;
         _skipping = false;
         _sample = null;
-        _missingThrough = null;
-        _undatedGap = false;
+        _gaps = null;
         _corrections = 0;
         LastIndexedDay = default;
     }
 
     internal void Prune(DateOnly firstDay)
     {
+        var previousCount = _steps.Count;
         foreach (var (key, step) in _steps)
         {
             if (step.Day >= firstDay) continue;
             _steps.Remove(key);
             _analysis?.Samples.Remove(key);
             _analysis?.InvalidWrites?.Remove(key);
-            if (_analysis is not null && _analysis.LatestDays.GetValueOrDefault(key.Number) < firstDay)
-                _analysis.LatestDays.Remove(key.Number);
         }
-        if (_missingThrough < firstDay) _missingThrough = null;
+        if (_steps.Count != previousCount && _analysis is not null)
+        {
+            _analysis.FirstDays.Clear();
+            foreach (var (key, step) in _steps) _analysis.TrackDay(key.Number, step.Day);
+        }
+        _gaps?.Prune(firstDay);
         if (LastIndexedDay < firstDay) LastIndexedDay = default;
     }
 
@@ -201,8 +214,9 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         foreach (var (index, checkpoint) in indexes)
         {
             token.ThrowIfCancellationRequested();
-            undatedGap |= index._undatedGap || index.HasPartialLine;
-            if (index._missingThrough is { } missing && missing >= firstDay) MarkGap(missing);
+            undatedGap |= index._gaps?.Undated == true || index.HasPartialLine;
+            if (includeAnalysis && !undatedGap && index._gaps?.LatestInRange(firstDay, lastDay) is { } gap)
+                MarkGap(gap);
             foreach (var (key, step) in index._steps) Add(index, checkpoint, key, step);
         }
         token.ThrowIfCancellationRequested();
@@ -314,7 +328,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         if (!invalid && (seen & (Column.Source | Column.Type)) == 0) return;
         if (created is null)
         {
-            _undatedGap = true;
+            MarkMissing(null);
             return;
         }
         var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(created.Value, zone).DateTime);
@@ -387,15 +401,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         _steps.Add(key, step);
         if (_analysis is null) return;
 
-        // A transcript can reuse a number at a new time. Keep both observations
-        // but flag their dates because no stable request ID confirms the pairing.
-        var latest = step.Day;
-        if (_analysis.LatestDays.TryGetValue(key.Number, out var priorDay))
-        {
-            if (priorDay > latest) latest = priorDay;
-            MarkMissing(latest);
-        }
-        _analysis.LatestDays[key.Number] = latest;
+        if (_analysis.TrackDay(key.Number, step.Day) is { } repeated) MarkMissing(repeated);
         if (invalidWrites) SuppressPrice();
         else _analysis.Samples.Add(key,
             TokenSourceProfile.Antigravity.Analyze(usage, model.IsEmpty ? null : model.ToString()));
@@ -445,10 +451,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         }
     }
 
-    private void MarkMissing(DateOnly day)
-    {
-        if (!_missingThrough.HasValue || _missingThrough < day) _missingThrough = day;
-    }
+    private void MarkMissing(DateOnly? day) => (_gaps ??= new()).Add(day);
 
     private static long? Count(ref Utf8JsonReader reader) =>
         reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var count) && count >= 0 ? count : null;

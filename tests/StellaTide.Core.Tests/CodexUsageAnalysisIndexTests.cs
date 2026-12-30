@@ -364,6 +364,57 @@ public sealed class CodexUsageAnalysisIndexTests
     }
 
     [Fact]
+    public void SnapshotGapsApplyOnlyToTheRequestedLocalDaysAndFollowTheWindow()
+    {
+        var future = Today.AddDays(2);
+        var index = Read(Count(110) + Count(-1, BeforeMidnight) + Count(-1, "2026-12-10T16:00:00Z"));
+        UsageAnalysisSnapshot Range(DateOnly start, DateOnly end) =>
+            LocalTokenIndex.AnalysisSnapshot([index], start, end, scanning: false);
+        var current = Range(Yesterday, Today);
+        Assert.Equal(Yesterday, current.MissingThrough);
+        Assert.Equal(110L, Assert.Single(current.Days).Totals.Total);
+        Assert.False(Range(Today, Today).IsPartial);
+        Assert.True(Range(Yesterday, Yesterday).IsPartial);
+        index.Prune(Today);
+        Assert.False(Range(Yesterday, Today).IsPartial);
+        Assert.Equal(future, index.LastIndexedDay);
+        Assert.Equal(future, Range(Today, future).MissingThrough);
+        index.Prune(future.AddDays(1));
+        Assert.False(index.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void ACorrectedBaselineMarksEveryDiscardedSnapshotDayIncludingBeforeAFutureDate()
+    {
+        var index = Read(Header() + Count(110, BeforeMidnight) + Count(220, "2026-12-10T16:00:00Z") +
+            Response("corrected", 110));
+        var snapshot = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+        Assert.Equal(Yesterday, snapshot.MissingThrough);
+        Assert.Equal(110L, Assert.Single(snapshot.Days).Totals.Total);
+        Assert.Equal(Today.AddDays(2), LocalTokenIndex.AnalysisSnapshot(
+            [index], Today, Today.AddDays(2), scanning: false).MissingThrough);
+    }
+
+    [Fact]
+    public void AnOverflowAcrossRolloutsIsDatedAndAnExplicitZeroIsComplete()
+    {
+        static string Snapshot(long value) => Entry("event_msg", new
+        {
+            type = "token_count",
+            info = new { total_token_usage = new { total_tokens = value }, last_token_usage = new { total_tokens = value } }
+        });
+        var huge = Read(Snapshot(long.MaxValue));
+        var zero = Read(Snapshot(0));
+        var exact = LocalTokenIndex.AnalysisSnapshot([huge, zero], Yesterday, Today, scanning: false);
+        Assert.False(exact.IsPartial);
+        Assert.Equal(long.MaxValue, Assert.Single(exact.Days).Totals.Total);
+        var overflow = LocalTokenIndex.AnalysisSnapshot([huge, Read(Count(110))], Yesterday, Today, scanning: false);
+        Assert.True(overflow.IsPartial);
+        Assert.Equal(Today, overflow.MissingThrough);
+        Assert.Null(Assert.Single(overflow.Days).Totals.Total);
+    }
+
+    [Fact]
     public void InvalidCountsMarkOnlyTheAffectedDayWhileUnpricedModelsAreComplete()
     {
         var broken = Response("bad", 110, timestamp: BeforeMidnight)

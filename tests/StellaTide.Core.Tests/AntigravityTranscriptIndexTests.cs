@@ -132,6 +132,36 @@ public sealed class AntigravityTranscriptIndexTests
     }
 
     [Fact]
+    public void ADateBeyondTheWindowCannotHideAnEarlierGapOrMakeTodayIncomplete()
+    {
+        var future = Today.AddDays(2);
+        var first = Row(1) + Row(-1, "2026-12-11T00:00:00Z");
+        var index = Read(first);
+        Assert.False(Summary(index).IsPartial);
+        using var stream = Log(first + Row(-1, Before));
+        Assert.True(index.Read(stream, Yesterday, Zone, new byte[509], int.MaxValue, default).SummaryChanged);
+        Assert.Equal(Yesterday, Summary(index).MissingThrough);
+        Assert.False(AntigravityTranscriptIndex.Summarize([index], Today, Today).IsPartial);
+        Assert.Equal(56L, Assert.Single(Summary(index).Days).Totals.Total);
+
+        index.Prune(Today);
+        Assert.False(Summary(index).IsPartial);
+        Assert.Equal(future, AntigravityTranscriptIndex.Summarize([index], Today, future).MissingThrough);
+        index.Prune(future.AddDays(1));
+        Assert.False(index.IsIncomplete);
+    }
+
+    [Fact]
+    public void RepeatedStepNumbersFlagTheLaterLocalDateEvenWithAFutureCopyFirst()
+    {
+        var future = Row(7, "2026-12-11T00:00:00Z");
+        var index = Read(future + Row(7, Before) + Row(7));
+        Assert.Equal(Today, Summary(index).MissingThrough);
+        Assert.False(AntigravityTranscriptIndex.Summarize([index], Yesterday, Yesterday).IsPartial);
+        Assert.Equal(2L, Summary(index).Days.Sum(day => day.Totals.Samples));
+    }
+
+    [Fact]
     public void CancellationStopsBothChartAndAnalysisSummaries()
     {
         using var cancellation = new CancellationTokenSource();

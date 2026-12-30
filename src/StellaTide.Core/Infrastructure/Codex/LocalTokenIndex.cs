@@ -44,7 +44,7 @@ internal sealed class LocalTokenIndex
     public byte[] Baseline => _restoredBaseline ?? HashBaseline(_previousTotal);
     internal bool? Inherited => _ownership.Inherited;
     public bool HasPartialLine => _skipLine || _pending is { WrittenCount: > 0 };
-    public bool AnalysisIncomplete => _analysis?.MissingThrough != null || _analysis?.UndatedGap == true;
+    public bool AnalysisIncomplete => _analysis?.Gaps?.Any == true;
     internal DateOnly LastIndexedDay
     {
         get
@@ -64,8 +64,14 @@ internal sealed class LocalTokenIndex
         DateOnly firstDay, DateOnly lastDay, bool scanning)
     {
         var days = SummarizeAnalysis(indexes, firstDay, lastDay);
-        var globalGap = scanning || indexes.Any(index => index.HasPartialLine || index._analysis?.UndatedGap == true);
-        var missing = globalGap ? null : indexes.Max(index => index._analysis?.MissingThrough);
+        var globalGap = scanning || indexes.Any(index => index.HasPartialLine || index._analysis?.Gaps?.Undated == true);
+        var missing = globalGap ? null : indexes.Max(index => index._analysis?.Gaps?.LatestInRange(firstDay, lastDay));
+        if (!globalGap)
+        {
+            // Valid per-file totals can still overflow when merged across rollouts.
+            foreach (var day in days)
+                if (day.Totals.Total is null && (!missing.HasValue || day.Date > missing)) missing = day.Date;
+        }
         return new(QuotaSource.Codex, UsageAnalysisScope.Local, lastDay, days,
             globalGap || missing.HasValue, missing);
     }

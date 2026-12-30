@@ -480,7 +480,9 @@ outlives quota errors and path changes, and drains before replacement.
 and the priced subset in memory. Each source normalizes cache reads and writes
 as parts of input, and reasoning as part of output. Sum cache reads and input
 before dividing. Unknown fields propagate independently. A known gap affects
-only ranges that include it. An unfinished scan can affect every range.
+only ranges that include it. Both sources retain distinct gap dates and
+use the latest one within the requested interval. An undated gap, a scan
+still in progress or more than 65,536 distinct gap dates can affect every range.
 The [Codex](../src/StellaTide.Core/Domain/CodexApiRates.cs) and
 [Antigravity](../src/StellaTide.Core/Domain/AntigravityApiRates.cs) adapters
 price identified samples before aggregation, so context tiers apply to each
