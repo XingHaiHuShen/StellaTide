@@ -47,6 +47,7 @@ internal sealed class MacGitHubUpdates : IDisposable
         try
         {
             Version? latest = null;
+            var duplicateLatest = false;
             JsonElement selected = default;
             var buffer = new byte[MaximumPageBytes + 1];
             for (var page = 1; page <= MaximumPages; page++)
@@ -63,17 +64,22 @@ internal sealed class MacGitHubUpdates : IDisposable
                 foreach (var item in json.RootElement.EnumerateArray())
                 {
                     if (ReleaseVersion(item) is not { } version) continue;
-                    if (version == latest) throw new InvalidDataException("Ambiguous Mac release.");
                     if (latest is null || version > latest)
                     {
                         latest = version;
+                        duplicateLatest = false;
                         selected = item.Clone();
+                    }
+                    else if (version == latest)
+                    {
+                        duplicateLatest = true;
                     }
                 }
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!HasNextPage(response.Headers, page + 1))
                 {
-                    // Validate only the newest release, even if an old asset was removed.
+                    // Only the final highest version must be unique and still have its asset.
+                    if (duplicateLatest) throw new InvalidDataException("Ambiguous Mac release.");
                     return new MacUpdateQuery(latest is null ? null : ParseRelease(selected, latest), quota);
                 }
             }
@@ -135,9 +141,6 @@ internal sealed class MacGitHubUpdates : IDisposable
         return next;
     }
 
-    private static string? Text(JsonElement item, string key) =>
-        item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
     // The 0.6.2 transition client understands both channels. Stable clients
     // never offer a preview, even if it appears first in the release list.
     internal static bool IsStableVersion(Version version) => version is { Major: >= 2, Build: >= 0, Revision: -1 };
@@ -146,7 +149,8 @@ internal sealed class MacGitHubUpdates : IDisposable
     {
         if (item.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid GitHub release.");
-        if (Text(item, "tag_name") is not { } tag || !tag.StartsWith(TagPrefix, StringComparison.Ordinal) ||
+        if (GitHubReleaseMetadata.Text(item, "tag_name") is not { } tag ||
+            !tag.StartsWith(TagPrefix, StringComparison.Ordinal) ||
             !Version.TryParse(tag.AsSpan(TagPrefix.Length), out var version) ||
             !IsStableVersion(version) || tag != $"{TagPrefix}{version}")
             return null;
@@ -164,30 +168,10 @@ internal sealed class MacGitHubUpdates : IDisposable
 
     private static UpdateRelease ParseRelease(JsonElement item, Version version)
     {
-        if (Text(item, "html_url") != $"{Releases}/tag/{TagPrefix}{version}" ||
-            !item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+        if (GitHubReleaseMetadata.Text(item, "html_url") != $"{Releases}/tag/{TagPrefix}{version}")
             throw new InvalidDataException("Invalid Mac release.");
 
-        var name = Package(version);
-        var url = PackageUrl(version);
-        UpdateRelease? result = null;
-        foreach (var asset in assets.EnumerateArray())
-        {
-            if (asset.ValueKind != JsonValueKind.Object || Text(asset, "name") != name) continue;
-            if (result is not null || Text(asset, "state") != "uploaded" || Text(asset, "browser_download_url") != url ||
-                !asset.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number ||
-                !size.TryGetInt64(out var length) || length is <= 0 or > UpdatePackageDownloader.MaximumPackageBytes ||
-                Text(asset, "digest") is not { Length: 71 } digest ||
-                !digest.StartsWith("sha256:", StringComparison.Ordinal) || !digest[7..].All(char.IsAsciiHexDigit))
-                throw new InvalidDataException("Invalid Mac release package.");
-
-            var notes = GitHubReleaseNotes.Parse(Text(item, "body") ?? string.Empty);
-            result = new UpdateRelease(version, notes.English, length, digest[7..].ToLowerInvariant(), new Uri(url))
-            {
-                ChineseNotes = notes.Chinese
-            };
-        }
-        return result ?? throw new InvalidDataException("Missing Mac release package.");
+        return GitHubReleaseMetadata.ParsePackage(item, version, Package(version), PackageUrl(version));
     }
 
     internal static void ValidateSource(UpdateRelease release)
@@ -202,9 +186,7 @@ internal sealed class MacGitHubUpdates : IDisposable
     {
         ValidateSource(release);
         return UpdatePackageDownloader.DownloadAsync(_client, release, destination, progress,
-            static uri => uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com" &&
-                uri.AbsolutePath.StartsWith("/github-production-release-asset/", StringComparison.Ordinal),
-            cancellationToken, _commit, retryOnce: true, onRetry: onRetry);
+            GitHubReleaseMetadata.IsAssetRedirect, cancellationToken, _commit, retryOnce: true, onRetry: onRetry);
     }
 
     public void Dispose() => _client.Dispose();

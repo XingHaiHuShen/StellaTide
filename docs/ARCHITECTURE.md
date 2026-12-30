@@ -260,8 +260,9 @@ prereleases and Windows tags. The installer requires the matching
 `StellaTide-Mac-X.Y.Z-arm64.zip` and `StellaTide-Mac/` root. Only the
 [0.6.2 transition build](RELEASING.md#upgrades-from-mac-previews) accepts
 both the old preview format and stable Mac releases. The scan is limited to
-ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
-invalid newest package fails the check. Only a higher version lights the
+ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page,
+a tie for the highest stable version across all pages or an invalid newest
+package fails the check. Duplicates of older versions do not affect selection. Only a higher version lights the
 gear. Settings displays the current language's plain-text change list.
 
 For personal checks, [MacUpdateKeychain](../src/StellaTide.Mac/Infrastructure/MacUpdateKeychain.cs)
@@ -806,6 +807,12 @@ and locks acquired after the check can still require retries or rollback.
 by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.
 The default startup check runs once. Download and restart each require a separate user action.
 The update path uses no Codex session or credentials.
+
+Both hosts select their own channel and construct the expected filename and
+URL. [GitHubReleaseMetadata](../src/StellaTide.Core/Infrastructure/Updates/GitHubReleaseMetadata.cs)
+requires one matching uploaded asset with a bounded length, exact URL and
+SHA-256 digest. It also reads the bilingual notes and defines the allowed
+asset redirect hosts and path prefix. Credentials remain with each host.
 
 - `IUpdateSource` supplies the release descriptor and a disposable, verified ZIP.
   `GitHubUpdateSource` selects the stable Windows x64 asset from the project's latest
