@@ -351,7 +351,7 @@ internal static class DetailedPluginChecks
             Assert.Same(models, panel.Children[4]);
             Assert.Same(tokens, catalog.Sections[2].Section.Feed);
             Assert.Same(tokens, catalog.Sections[3].Section.Feed);
-            VerifyAnalysis(host, analysis, tokens, catalog);
+            VerifyAnalysis(host, analysis, chart, tokens, catalog);
             catalog.Select(original);
             Assert.Null(analysis.DataContext);
             analysis.Period.IsChecked = true; // A retired control must not overwrite the next range.
@@ -420,7 +420,7 @@ internal static class DetailedPluginChecks
         new(new(count, null, null, null, null, [new(day, count)]), null);
 
     private static void VerifyAnalysis(DetailedUsageView host, DetailedUsageAnalysisSection section,
-        DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog)
+        DetailedTokenActivitySection chart, DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog)
     {
         using var source = new HwndSource(new HwndSourceParameters("StellaTide analysis test")
         {
@@ -467,9 +467,15 @@ internal static class DetailedPluginChecks
             Assert.Equal(.8, section.HitProgress.Value);
             Assert.Equal(8, section.MetricRows.Items.Count);
             Assert.Equal(selection, catalog.Selection);
+            VerifyStableChart(chart, tokens, snapshot);
+            Assert.True(section.Week.IsChecked);
+            Assert.Equal(.8, Current().HitFraction);
             var title = Current().Title;
+            var model = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
             catalog.Replay();
+            var translated = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
+            Assert.NotEqual(model.DailyBars[^1].SourceText, translated.DailyBars[^1].SourceText);
             Assert.NotEqual(title, Current().Title);
             Assert.Equal(Current().WeekLabel, section.Week.Content);
             Assert.True(section.Week.IsChecked);
@@ -500,6 +506,44 @@ internal static class DetailedPluginChecks
         }
     }
 
+    private static void VerifyStableChart(DetailedTokenActivitySection chart, DataFeed<TokenReadings> tokens,
+        UsageAnalysisSnapshot analysis)
+    {
+        var day = analysis.ThroughDate;
+        var account = new TokenActivitySummary(123, null, null, null, null, [new(day, 0)]);
+        TokenReadings Project(long count, UsageAnalysisSnapshot? details) =>
+            TokenSourceProfile.Codex.Project(new(true, true), new(QuotaSource.Codex, [new(day, count)], details),
+                day, account);
+
+        tokens.Publish(Project(1, null));
+        chart.UpdateLayout();
+        var model = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
+        Assert.Equal(Strings.Get("Token_ChartSourceAccount"), model.DailyBars[^1].SourceText);
+        var bars = Assert.IsType<StackPanel>(chart.ChartContent.Child).Children.OfType<ItemsControl>().First();
+        Grid LastBar() => Assert.IsType<Grid>(VisualTreeHelper.GetChild(bars.ItemContainerGenerator.ContainerFromIndex(27), 0));
+        var bar = LastBar();
+        var tip = Assert.IsType<ToolTip>(bar.ToolTip);
+        tip.PlacementTarget = bar;
+        // An explicit account zero still wins while the local analysis changes.
+        var next = Project(2, analysis);
+        tokens.Publish(next);
+        chart.UpdateLayout();
+        Assert.Same(model, chart.ChartContent.DataContext);
+        Assert.Same(bar, LastBar());
+        Assert.Same(tip, LastBar().ToolTip);
+        Assert.Same(model.DailyBars[^1], tip.Content);
+        tip.PlacementTarget = null;
+
+        chart.Resources["AccentDataBrush"] = Brushes.Orange;
+        Assert.Same(Brushes.Orange, Assert.IsType<Border>(bar.Children[0]).Background);
+        chart.Resources.Remove("AccentDataBrush");
+        tokens.Publish(next with { Activity = next.Activity! with { LifetimeTokens = 456 } });
+        Assert.Equal("456", Assert.Single(Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext).Metrics).Value);
+        tokens.Publish(next with { Activity = next.Activity! with { WindowEndDate = day.AddDays(1) } });
+        Assert.False(Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext).DailyBars[^1].HasUsage);
+        tokens.Publish(next);
+    }
+
     private static void VerifyHiddenChart(DetailedUsageView host, DetailedTokenActivitySection chart,
         DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog, DateOnly day)
     {
@@ -517,6 +561,11 @@ internal static class DetailedPluginChecks
 
         var changes = 0;
         content.DataContextChanged += (_, _) => changes++;
+        host.Visibility = Visibility.Collapsed;
+        tokens.Publish(ChartReading(day, 123));
+        host.Visibility = Visibility.Visible;
+        Assert.Same(initial, content.DataContext);
+        Assert.Equal(0, changes);
         host.Visibility = Visibility.Collapsed;
         tokens.Publish(ChartReading(day, 456));
         tokens.Publish(ChartReading(day, 789));

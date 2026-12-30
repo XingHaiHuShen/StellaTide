@@ -240,6 +240,13 @@ internal static class SourceHomeChecks
         Assert.Equal(TokenActivityPresentation.Metrics(tokens.Activity).Select(metric => metric.Value),
             model.Metrics.Select(metric => metric.Value));
 
+        var refreshed = TokenSourceProfile.Antigravity.Project(both,
+            new(QuotaSource.Antigravity, [new(today, 1200)], snapshot with { Days = [] }), today);
+        view.ShowReading(reading, preferences, default, true, both, refreshed);
+        Assert.Null(Current().HitFraction);
+        Assert.Same(model, chart.ChartContent.DataContext);
+        Assert.False(model.HasSameChart(new TokenActivityViewModel(refreshed.Activity!, QuotaSource.Codex)));
+
         view.ShowReading(new(Error: AntigravityError.SignedOut), preferences, default, true, both, tokens);
         Assert.True(view.Notice.IsVisible);
         Assert.True(chart.IsVisible);

@@ -433,7 +433,8 @@ continue to use only Codex. Desktop token history runs independently of the CLI.
 ### Token sources
 
 The [module list for each source](../src/StellaTide.Core/Application/Plugins/PluginOption.cs)
-governs availability in both settings pages. Each enabled client with at least one token module selected has one
+governs availability in both settings pages. Each enabled client with at
+least one token module selected has one
 [monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs). A local
 tick or manual refresh calls `ReadLocalTokens` once with the inclusive dates
 and two collection flags. `LocalTokenReading` and `TokenReadings` carry the
@@ -645,8 +646,11 @@ enough evidence for a later restore enters the cache. The reader distinguishes
 the previous file size from its scan position. Growing logs use the Codex
 append-only convention and sample the indexed prefix. A mismatch triggers
 a rescan of that file within the usual byte limits. Cache failure
-leaves the in-memory reader operational. The hidden Token Activity view keeps the
-latest model and refreshes the chart when visible again.
+leaves the in-memory reader operational. An analysis-only run bypasses the
+chart cache. Enabling the chart mid-scan can restore a validated checkpoint
+without disturbing the analysis cursor. The hidden Token Activity view keeps
+the latest model and refreshes when visible. An analysis-only change leaves
+an unchanged visible chart and its tooltips bound in place.
 
 ## Built-in plugins
 

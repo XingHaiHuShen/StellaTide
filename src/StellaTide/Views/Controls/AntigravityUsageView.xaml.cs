@@ -126,7 +126,7 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
             {
                 if (ActivityHost.Child is not DetailedTokenActivitySection chart)
                     ActivityHost.Child = chart = new DetailedTokenActivitySection();
-                chart.DataContext = new TokenActivityViewModel(activity);
+                chart.DataContext = new TokenActivityViewModel(activity, tokens.Source);
             }
             _displayedChart = (activity, language);
         }
