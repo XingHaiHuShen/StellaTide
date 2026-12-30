@@ -681,7 +681,10 @@ explicit action on a new installation.
 
 - Windows keeps layout and accent choices. `AppThemeController` applies the
   theme and palette, `AppLanguageController` updates bindings and
-  `TimeTextFormatter` formats local times. [WidgetPageLayout](../src/StellaTide/Views/WidgetPageLayout.cs)
+  `TimeTextFormatter` formats local times. The shell owns the active time
+  preference across source changes. Six appearance stores share file I/O
+  while keeping their own formats and defaults. The Run page creates its
+  session control on demand and detaches it on unload. [WidgetPageLayout](../src/StellaTide/Views/WidgetPageLayout.cs)
   fits the open page to the current monitor's work area in device-independent
   units. The window recalculates its height after a move, DPI change or work
   area change. Compact, Detailed and Settings can each scroll on short screens.

@@ -230,10 +230,10 @@ public partial class MainWindow
     private void RenderAntigravity()
     {
         var reading = _sources.Antigravity.Current;
-        AgyView.ShowReading(reading, _sources.Preferences, _timeFormat, _sections.Current.IsEnabled(PluginOption.Overview.Id),
+        AgyView.ShowReading(reading, _sources.Preferences, _timeFormat.Current, _sections.Current.IsEnabled(PluginOption.Overview.Id),
             TokenModules.From(_sections.Current), _sources.Antigravity.Tokens);
         AgyStatus.Text = reading.Error != null && !reading.Refreshing
-            ? Strings.Get("Status_Offline") : AntigravityDisplay.Sync(reading, _timeFormat);
+            ? Strings.Get("Status_Offline") : AntigravityDisplay.Sync(reading, _timeFormat.Current);
     }
 
     private string PinnedName(SourcePreferences preferences)
@@ -261,7 +261,7 @@ public partial class MainWindow
         UsageLimitRow.SetPinnedWindow(this, pinCodex ? codex?.PreferredLimit : null);
         var reading = _sources.Antigravity.Current;
         var updated = _viewing == QuotaSource.Codex ? codex?.Current.UpdatedText :
-            AntigravityDisplay.Sync(reading, _timeFormat);
+            AntigravityDisplay.Sync(reading, _timeFormat.Current);
         RefreshButton.ToolTip = Strings.Get("Main_RefreshUsage") + (updated == null ? "" : "\n" + updated);
         var footer = preferences.HasAny ? $"{Strings.Get("Sources_Pinned")} · {PinnedName(preferences)}" : "";
         if (pinCodex && codex != null)
@@ -284,7 +284,7 @@ public partial class MainWindow
                 : $"{AntigravityDisplay.PeriodName(selected.Period)} · {value}";
             var tooltip = $"Antigravity · {AntigravityDisplay.GroupName(preferences.Group)} · {hint}";
             if (selected?.ResetsAt is { } at)
-                tooltip += " · " + TimeTextFormatter.FormatDayAndTime(at.ToLocalTime(), _timeFormat);
+                tooltip += " · " + TimeTextFormatter.FormatDayAndTime(at.ToLocalTime(), _timeFormat.Current);
             _trayIcon.UpdateUsage(selected?.RemainingFraction * 100, tooltip);
             if (periods.IsFallback)
                 footer += Strings.Get(selected?.Period == AntigravityPeriod.Weekly

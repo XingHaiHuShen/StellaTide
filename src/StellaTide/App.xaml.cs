@@ -66,6 +66,7 @@ public partial class App : System.Windows.Application, IDisposable
             var initial = usagePreviewEnabled ? (SourcePreferences.Legacy, false)
                 : sourceStore.LoadForStartup(updateStarted != null, AppPaths.LegacyDataDirectory);
             _sections = new WindowsModuleSelection(new DetailedViewSectionsStore());
+            var timeFormat = new WindowsTimeFormat(new TimeFormatPreferenceStore());
             var language = _languageController ?? new AppLanguageController(new LanguagePreferenceStore());
             _updateSource = new GitHubUpdateSource();
             _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(),
@@ -106,7 +107,7 @@ public partial class App : System.Windows.Application, IDisposable
                 var automatic = new AutoResetService(usageMonitor, resetUseCase,
                     usagePreviewEnabled ? null : new AutoResetPreferenceStore());
                 var usage = new UsagePresenter(
-                    usageMonitor, new DisplayedLimitPreferenceStore(), new TimeFormatPreferenceStore(), Post, ReportError);
+                    usageMonitor, new DisplayedLimitPreferenceStore(), timeFormat, Post, ReportError);
 
                 var modules = default(TokenModules);
                 LocalTokenUsageSource? local = null;
@@ -156,7 +157,7 @@ public partial class App : System.Windows.Application, IDisposable
                         new CodexHookConfigurationManager(), ActivityHookChangeKind.Uninstall),
                     usagePreviewEnabled ? null : preview => CodexActivityHookSetupService.ApplyChange(
                         new CodexHookConfigurationManager(), preview));
-                var manual = new RateLimitResetController(resetUseCase, () => usage.TimeFormat);
+                var manual = new RateLimitResetController(resetUseCase, () => timeFormat.Current);
                 var plugins = BuiltInPlugins.Create(
                     _sections, usage.Quota, tokens,
                     manual, ReportError, sessionActivity);
@@ -209,7 +210,7 @@ public partial class App : System.Windows.Application, IDisposable
             var window = new MainWindow(
                 _closeState,
                 _sources,
-                new TimeFormatPreferenceStore(),
+                timeFormat,
                 _sections,
                 new CodexCliLauncher(),
                 new DisplayModeStore(),

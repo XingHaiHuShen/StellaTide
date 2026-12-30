@@ -19,9 +19,8 @@ public partial class MainWindow : Window
     private const double CompactLimitRowHeight = 56d;
 
     private readonly WindowsSources _sources;
-    private readonly TimeFormatPreferenceStore _timeStore;
+    private readonly WindowsTimeFormat _timeFormat;
     private readonly WindowsModuleSelection _sections;
-    private TimeFormatPreference _timeFormat;
     private WindowsCodexRun? _run;
     private IDisposable? _quotaSubscription;
     private QuotaSource _viewing;
@@ -52,7 +51,7 @@ public partial class MainWindow : Window
     internal MainWindow(
         MainWindowCloseState closeState,
         WindowsSources sources,
-        TimeFormatPreferenceStore timeStore,
+        WindowsTimeFormat timeFormat,
         WindowsModuleSelection sections,
         ICodexLauncher codexLauncher,
         DisplayModeStore displayModeStore,
@@ -68,8 +67,7 @@ public partial class MainWindow : Window
         _closeState = closeState;
         _sources = sources;
         _viewing = sources.Preferences.Pinned;
-        _timeStore = timeStore;
-        _timeFormat = timeStore.Load();
+        _timeFormat = timeFormat;
         _sections = sections;
         _codexLauncher = codexLauncher;
         _displayModeStore = displayModeStore;
@@ -88,7 +86,7 @@ public partial class MainWindow : Window
 
         InitializeComponent();
         ApplyScrollBarPreference(_scrollBarStore.LoadHidden());
-        _taskbarLabel.SetTimeFormatPreference(_timeFormat);
+        _taskbarLabel.SetTimeFormatPreference(_timeFormat.Current);
         ApplyDensity(repositionBottomEdge: false);
         WireEvents();
     }
@@ -323,7 +321,7 @@ public partial class MainWindow : Window
             _run?.Plugins.Options ?? PluginOption.ForSource(QuotaSource.Antigravity),
             _themeController.AccentPalette,
             _languageController.Preference,
-            _timeFormat,
+            _timeFormat.Current,
             _sections.Current,
             DetailedView.HideScrollBars);
         view.ThemePreferenceChanged += _themeController.SetPreference;
@@ -505,14 +503,14 @@ public partial class MainWindow : Window
 
     private void RefreshAutomationSettings()
     {
-        if (_run != null) _settingsView?.ShowAutoReset(_run.Automatic.Current, _timeFormat);
+        if (_run != null) _settingsView?.ShowAutoReset(_run.Automatic.Current, _timeFormat.Current);
         ShowUpdateState();
     }
 
     private void AutoResetOnChanged(AutoResetState _) =>
         Dispatcher.BeginInvoke(() =>
         {
-            if (_run != null && !_shutdownStarted) _settingsView?.ShowAutoReset(_run.Automatic.Current, _timeFormat);
+            if (_run != null && !_shutdownStarted) _settingsView?.ShowAutoReset(_run.Automatic.Current, _timeFormat.Current);
         });
 
     private void SetAutoReset(bool enabled, AutoResetState observed)
@@ -523,7 +521,7 @@ public partial class MainWindow : Window
             var confirmation = new RateLimitResetConfirmationWindow { Owner = this };
             if (confirmation.ShowDialog() != true)
             {
-                _settingsView?.ShowAutoReset(run.Automatic.Current, _timeFormat);
+                _settingsView?.ShowAutoReset(run.Automatic.Current, _timeFormat.Current);
                 return;
             }
         }
@@ -532,7 +530,7 @@ public partial class MainWindow : Window
             System.Windows.MessageBox.Show(this, Strings.Get("AutoReset_SaveFailed"), Strings.Get("AutoReset_Title"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        _settingsView?.ShowAutoReset(run.Automatic.Current, _timeFormat);
+        _settingsView?.ShowAutoReset(run.Automatic.Current, _timeFormat.Current);
     }
 
     private void SetUpdateOnStartup(bool enabled)
@@ -585,7 +583,7 @@ public partial class MainWindow : Window
             _trayIcon.SetUpdateMenuText(menuText);
         }
         _settingsView?.ShowUpdate(UpdateCardViewModel.Create(state, _updates.InstalledVersion,
-            _updates.SourceName, _updates.CanInstall, _timeFormat));
+            _updates.SourceName, _updates.CanInstall, _timeFormat.Current));
     }
 
     private void HandleUpdateAction(UpdateAction action)
@@ -618,7 +616,7 @@ public partial class MainWindow : Window
     {
         _languageController.SetPreference(preference);
         ApplyDensity(repositionBottomEdge: false);
-        _run?.Usage.UpdateLanguage();
+        _run?.Usage.Reformat();
         _run?.Plugins.Replay();
         RenderSources();
         RefreshAutomationSettings();
@@ -626,10 +624,9 @@ public partial class MainWindow : Window
 
     private void SetTimeFormatPreference(TimeFormatPreference preference)
     {
+        _timeFormat.Select(preference);
         _taskbarLabel.SetTimeFormatPreference(preference);
-        _timeFormat = preference;
-        if (_run != null) _run.Usage.SetTimeFormat(preference);
-        else _timeStore.Save(preference);
+        _run?.Usage.Reformat();
         RenderSources();
         RefreshAutomationSettings();
     }

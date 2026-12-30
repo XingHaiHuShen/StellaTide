@@ -12,7 +12,7 @@ namespace StellaTide.Views;
 internal sealed class UsagePresenter : IAsyncDisposable
 {
     private readonly UsageMonitor _monitor;
-    private readonly TimeFormatPreferenceStore _timeStore;
+    private readonly WindowsTimeFormat _timeFormat;
     private readonly Action<Action> _post;
     private DisplayedLimitPreference _preferredLimit;
     private UsageSnapshot? _snapshot;
@@ -22,15 +22,14 @@ internal sealed class UsagePresenter : IAsyncDisposable
     public UsagePresenter(
         UsageMonitor monitor,
         DisplayedLimitPreferenceStore limitStore,
-        TimeFormatPreferenceStore timeStore,
+        WindowsTimeFormat timeFormat,
         Action<Action> post,
         Action<Exception> reportError)
     {
         _monitor = monitor;
-        _timeStore = timeStore;
+        _timeFormat = timeFormat;
         _post = post;
         _preferredLimit = limitStore.Load();
-        TimeFormat = timeStore.Load();
         Quota = new DataFeed<UsageWidgetViewModel>(Current, reportError);
         _monitor.RefreshStarted += OnSyncing;
         _monitor.AccountChanged += OnAccountChanged;
@@ -46,7 +45,6 @@ internal sealed class UsagePresenter : IAsyncDisposable
         ? DisplayedUsageSelector.ResolvePreference(snapshot, _preferredLimit)
         : _preferredLimit;
     internal DisplayedLimitPreference PreferredLimit => _preferredLimit;
-    public TimeFormatPreference TimeFormat { get; private set; }
     public bool FiveHourAvailable => _snapshot is not null &&
         DisplayedUsageSelector.IsAvailable(_snapshot, DisplayedLimitPreference.FiveHour);
     public bool IsSyncing { get; private set; }
@@ -64,14 +62,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
         Render();
     }
 
-    public void SetTimeFormat(TimeFormatPreference preference)
-    {
-        TimeFormat = preference;
-        _timeStore.Save(preference);
-        Render();
-    }
-
-    public void UpdateLanguage()
+    public void Reformat()
     {
         if (_snapshot is null && _error is null)
         {
@@ -150,7 +141,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
 
         var displayed = DisplayedUsageSelector.Select(snapshot, DisplayedLimit);
         TaskbarLabel = displayed?.Label;
-        var model = UsageWidgetViewModel.FromSnapshot(snapshot, displayed, TimeFormat);
+        var model = UsageWidgetViewModel.FromSnapshot(snapshot, displayed, _timeFormat.Current);
         if (_error is not null)
         {
             if (displayed is null)

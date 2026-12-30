@@ -155,30 +155,74 @@ public sealed class WindowsSourceTests : IDisposable
         Assert.False(owner.SettingsError);
     }
 
-    private WindowsSources Host(Task? drain = null, Func<bool>? revoke = null)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnsavedTimeFormatSurvivesRebuildingCodex(bool changeWhileEnabled)
     {
+        var both = new SourcePreferences(true, true, QuotaSource.Codex);
+        Assert.True(Store.TrySave(both));
+        var path = InRoot("clock.txt");
+        var store = new TimeFormatPreferenceStore(path);
+        store.Save(TimeFormatPreference.TwentyFourHour);
+        var timeFormat = new WindowsTimeFormat(store);
+        var at = new DateTimeOffset(2030, 8, 31, 14, 5, 32, TimeSpan.Zero);
+        var bucket = new UsageLimitBucket("codex", "Codex", true, [new("5h limit", 20, 300, null)], null, null, null, null);
+        await using var owner = Host(timeFormat: timeFormat, reading: new(new([bucket], null, null), at));
+        var first = owner.Codex!.Usage;
+        await first.RefreshAsync();
+        Assert.Contains(TimeTextFormatter.FormatTimeWithSeconds(at, TimeFormatPreference.TwentyFourHour), first.Current.UpdatedText);
+
+        var expected = TimeTextFormatter.FormatTimeWithSeconds(at, TimeFormatPreference.TwelveHour);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (changeWhileEnabled)
+            {
+                timeFormat.Select(TimeFormatPreference.TwelveHour);
+                first.Reformat();
+                Assert.Contains(expected, first.Current.UpdatedText);
+            }
+            Assert.True(owner.TryChange(both.Enable(QuotaSource.Codex, false)));
+            await owner.CompleteChangeAsync();
+            Assert.Null(owner.Codex);
+            if (!changeWhileEnabled) timeFormat.Select(TimeFormatPreference.TwelveHour);
+        }
+
+        Assert.True(owner.TryChange(both));
+        var rebuilt = owner.Codex!.Usage;
+        Assert.NotSame(first, rebuilt);
+        await rebuilt.RefreshAsync();
+        Assert.Contains(expected, rebuilt.Current.UpdatedText);
+        Assert.Equal(TimeFormatPreference.TwelveHour, timeFormat.Current);
+        Assert.Equal(TimeFormatPreference.TwentyFourHour, new WindowsTimeFormat(store).Current);
+    }
+
+    private WindowsSources Host(Task? drain = null, Func<bool>? revoke = null,
+        WindowsTimeFormat? timeFormat = null, UsageSnapshot? reading = null)
+    {
+        timeFormat ??= new(new(InRoot("clock.txt")));
         WindowsCodexRun Create()
         {
-            var source = new NoReads(drain);
+            var source = new TestProvider(drain, reading);
             var monitor = new UsageMonitor(source);
             var reset = new RateLimitResetUseCase(source, monitor);
-            var usage = new UsagePresenter(monitor, new(InRoot("displayed-limit.txt")), new(InRoot("clock.txt")),
+            var usage = new UsagePresenter(monitor, new(InRoot("displayed-limit.txt")), timeFormat,
                 action => action(), _ => Assert.Fail());
             var activity = new WindowsSessionActivityPlugin(() => throw new InvalidOperationException());
             var plugins = new DetailedPluginCatalog(default, _ => { }, _ => Assert.Fail()) { SessionActivity = activity };
-            return new(usage, plugins, activity, false, new(reset, () => default), new(monitor, reset, null),
+            return new(usage, plugins, activity, false, new(reset, () => timeFormat.Current), new(monitor, reset, null),
                 _ => Assert.Fail());
         }
         return new(Store.Load(false), Store.TrySave, Create, revoke ?? (() => true),
             new(_ => throw new InvalidOperationException()), _ => Assert.Fail());
     }
 
-    private sealed class NoReads(Task? drain) : IUsageProvider, IRateLimitResetConsumer
+    private sealed class TestProvider(Task? drain, UsageSnapshot? reading) : IUsageProvider, IRateLimitResetConsumer
     {
         public event EventHandler? RateLimitsChanged { add { } remove { } }
         public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
         public Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException();
+            Task.FromResult(reading ?? throw new InvalidOperationException());
         public Task<RateLimitResetOutcome> ConsumeAsync(string? creditId, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException();
         public ValueTask DisposeAsync() => new(drain ?? Task.CompletedTask);

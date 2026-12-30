@@ -901,7 +901,7 @@ public sealed class RateLimitResetAttemptPersistenceTests : IDisposable
         var automatic = new AutoResetService(monitor, reset, preferences, clock);
         var usage = new StellaTide.Views.UsagePresenter(monitor,
             new DisplayedLimitPreferenceStore(Path.Combine(_directory, "limit.txt")),
-            new TimeFormatPreferenceStore(Path.Combine(_directory, "time.txt")), _ => { }, _ => { });
+            new WindowsTimeFormat(new(Path.Combine(_directory, "time.txt"))), _ => { }, _ => { });
         var manual = new StellaTide.Views.RateLimitResetController(reset, () => default);
         var activity = new WindowsSessionActivityPlugin(() => throw new InvalidOperationException());
         var plugins = new StellaTide.Views.Controls.DetailedPluginCatalog(default, _ => { }, _ => { })

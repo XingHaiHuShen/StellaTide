@@ -13,9 +13,12 @@ public sealed class UsagePresenterTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("StellaTide.Tests.Presenter.");
     private readonly Queue<Action> _posts = new();
+    private readonly WindowsTimeFormat _timeFormat;
 
     private DisplayedLimitPreferenceStore Limits => new(Path.Combine(_root.FullName, "limit.txt"));
     private TimeFormatPreferenceStore Clock => new(Path.Combine(_root.FullName, "clock.txt"));
+
+    public UsagePresenterTests() => _timeFormat = new(Clock);
 
     [Fact]
     public async Task ExplicitSignOutClearsTheReadingAndPreferencesCannotRestoreIt()
@@ -69,8 +72,8 @@ public sealed class UsagePresenterTests : IDisposable
         Assert.Equal(35d, presenter.Current.HeadlineRemainingPercent);
         Assert.Same(presenter.Current, published);
 
-        presenter.SetTimeFormat(TimeFormatPreference.TwelveHour);
-        presenter.UpdateLanguage();
+        _timeFormat.Select(TimeFormatPreference.TwelveHour);
+        presenter.Reformat();
         Assert.Equal(DisplayedLimitPreference.FiveHour, Limits.Load());
         provider.WeeklyOnly = false;
         await presenter.RefreshAsync();
@@ -102,11 +105,11 @@ public sealed class UsagePresenterTests : IDisposable
     {
         var provider = new Provider();
         await using var presenter = Create(provider);
-        presenter.UpdateLanguage();
+        presenter.Reformat();
         Assert.Equal(0, provider.ReadCount);
         await presenter.StartAsync();
         _posts.Dequeue()();
-        presenter.UpdateLanguage();
+        presenter.Reformat();
         Assert.True(presenter.IsSyncing);
         Dispatch();
         Assert.True(presenter.IsLive);
@@ -136,7 +139,8 @@ public sealed class UsagePresenterTests : IDisposable
         Dispatch();
         AssertStale(presenter, 80);
 
-        presenter.SetTimeFormat(TimeFormatPreference.TwentyFourHour);
+        _timeFormat.Select(TimeFormatPreference.TwentyFourHour);
+        presenter.Reformat();
         Assert.Equal(TimeFormatPreference.TwentyFourHour, Clock.Load());
         AssertStale(presenter, 80);
         presenter.SetDisplayedLimit(DisplayedLimitPreference.Weekly);
@@ -157,7 +161,7 @@ public sealed class UsagePresenterTests : IDisposable
             var unavailable = UsageWidgetViewModel.Error("unavailable");
             Assert.Equal("Usage unavailable", unavailable.StatusText);
             Assert.Equal("点击刷新重试", unavailable.UpdatedText);
-            presenter.UpdateLanguage();
+            presenter.Reformat();
             AssertStale(presenter, 35);
             Assert.Equal("更新失败 · 上次数据", presenter.TaskbarLabel);
             Assert.Equal(Strings.Format("Error_Unexpected", "unavailable"), presenter.Current.WarningText);
@@ -256,7 +260,7 @@ public sealed class UsagePresenterTests : IDisposable
     }
 
     private UsagePresenter Create(Provider provider) => new(
-        new UsageMonitor(provider), Limits, Clock, _posts.Enqueue,
+        new UsageMonitor(provider), Limits, _timeFormat, _posts.Enqueue,
         error => throw new InvalidOperationException("Quota subscriber failed.", error));
 
     private void Dispatch()
