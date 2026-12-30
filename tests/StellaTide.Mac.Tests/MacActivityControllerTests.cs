@@ -16,8 +16,7 @@ public sealed class MacActivityControllerTests : IDisposable
     private const string Executable = "/Applications/StellaTide.app/Contents/MacOS/StellaTide";
     private const string ThreadId = "19ce48c7-951c-4223-aeab-a67f32fb5211";
     private const string TurnId = "6d42ded9-5099-4801-9793-3f0800962232";
-    private readonly DirectoryInfo _root = Directory.CreateDirectory(Path.Combine(
-        OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), $"st-{Guid.NewGuid():N}"[..16]));
+    private readonly DirectoryInfo _root = Directory.CreateDirectory(MacActivityTestPaths.NewDirectory());
     private readonly List<string?> _clients = [];
     private int _disposedClients;
     private volatile bool _trusted;
@@ -25,7 +24,7 @@ public sealed class MacActivityControllerTests : IDisposable
     private volatile string _turn = "inProgress";
     private bool _badSocket;
     private bool _failRuntime;
-    private MacActivityPaths Paths => MacActivityPaths.Resolve(_root.FullName, null);
+    private MacActivityPaths Paths => MacActivityTestPaths.Profile(_root.FullName);
     private string Hooks => Path.Combine(Paths.CodexHome, "hooks.json");
     private string Reminders => Path.Combine(Paths.Directory, "activity-reminders.json");
 
@@ -499,9 +498,10 @@ public sealed class MacActivityControllerTests : IDisposable
     [Fact]
     public void SocketAndReminderDirectoriesAreScopedToAnAbsoluteProfile()
     {
-        Assert.Equal(Paths, MacActivityPaths.Resolve(_root.FullName, Paths.CodexHome + Path.DirectorySeparatorChar));
+        var paths = MacActivityPaths.Resolve(_root.FullName, null);
+        Assert.Equal(paths, MacActivityPaths.Resolve(_root.FullName, paths.CodexHome + Path.DirectorySeparatorChar));
         var other = MacActivityPaths.Resolve(_root.FullName, Path.Combine(_root.FullName, "other"));
-        Assert.NotEqual(Paths.Directory, other.Directory);
+        Assert.NotEqual(paths.Directory, other.Directory);
         Assert.DoesNotContain("other", Path.GetFileName(other.Directory));
         Assert.Throws<IOException>(() => MacActivityPaths.Resolve("relative", null));
         Assert.Throws<IOException>(() => MacActivityPaths.Resolve(_root.FullName, "relative"));
@@ -510,6 +510,7 @@ public sealed class MacActivityControllerTests : IDisposable
     [Fact]
     public void SocketPathLimitCountsUtf8BytesIncludingTheFilename()
     {
+        MacActivityTestPaths.CheckSocketPath(Path.Combine(_root.FullName, "星"));
         int padding = 103 - Encoding.UTF8.GetByteCount(Path.Combine(_root.FullName, "星", "a.sock"));
         var directory = Path.Combine(_root.FullName, "星" + new string('x', padding));
         MacActivitySignals.EnsurePrivateDirectory(directory);

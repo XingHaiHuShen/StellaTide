@@ -10,11 +10,20 @@ namespace StellaTide.Mac.Tests;
 
 public sealed class MacActivitySignalsTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(),
-        $"st-activity-{Guid.NewGuid():N}");
+    private readonly string _directory = MacActivityTestPaths.NewDirectory();
     private string PathName => Path.Combine(_directory, "a.sock");
     private UnixDomainSocketEndPoint Endpoint => new(PathName);
     private readonly Channel<CodexActivitySignal> _signals = Channel.CreateUnbounded<CodexActivitySignal>();
+
+    [Fact]
+    public void FixtureReportsTheFullUtf8LengthBeforeStartingAListener()
+    {
+        var directory = new string('星', 35);
+        var error = Assert.Throws<PathTooLongException>(() => MacActivityTestPaths.CheckSocketPath(directory));
+        Assert.Contains("112 UTF-8 bytes", error.Message);
+        Assert.Contains("TEMP", error.Message);
+        Assert.DoesNotContain(directory, error.Message);
+    }
 
     private MacActivitySignals Source()
     {

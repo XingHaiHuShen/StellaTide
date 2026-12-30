@@ -116,6 +116,12 @@ On Windows or macOS, run the shared and Mac .NET test projects and the Python te
 Only Apple silicon macOS can produce the final bundle. Use the .NET SDK
 from `global.json`, Python 3.10+ and Apple command line tools.
 
+The [socket fixtures](../tests/StellaTide.Mac.Tests/MacActivityTestPaths.cs)
+measure the entire Unix socket path in UTF-8 bytes. If even a shortened
+test path exceeds 103 bytes, use a shorter private temporary root for the
+test process (`TEMP` and `TMP` on Windows, `TMPDIR` on Mac). Keep the
+Darwin limit and the boundary tests enabled.
+
 ```sh
 dotnet test tests/StellaTide.Core.Tests -c Release
 dotnet test tests/StellaTide.MacCheck.Tests -c Release
