@@ -108,7 +108,7 @@ If you see `Reset time reached · Awaiting update`, Codex hasn't returned the ne
 
 If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** under **Credits & Limits** to see when they expire. Click **Use reset** or **Use next reset**, review the dialog and confirm. Codex applies the reset to an eligible limit. **You can't undo a reset once you use it.**
 
-After confirmation, StellaTide rechecks the account, card and limits. If you changed accounts, verification fails or the selected card changed, refresh and confirm again, or check in Codex. With a verified account, **Use next reset** lets Codex choose when it returns only a count. Windows also offers this option for the unlisted balance when every listed card checks out. A count can remain visible even when there is no safe action.
+After confirmation, StellaTide rechecks your account, card and limits. You need a valid general limit. A weekly limit alone is enough. If you switch accounts, even briefly, refresh and confirm again. When Codex reports only a count for resets, **Use next reset** lets it choose the card. Windows also offers this option for the unlisted balance when every listed card checks out. A count can remain visible even when there is no safe action.
 
 **Refresh** only checks usage. If the outcome of an earlier reset is still unknown, keep the pending record on your computer. If StellaTide flags a pending reset from Codex Usage Widget, check the outcome in that app first.
 

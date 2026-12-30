@@ -23,6 +23,9 @@ internal sealed class AutoResetService : IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly ITimer _timer;
     private readonly Dictionary<Batch, Attempt> _attempts = [];
+    // Interrupted probes have no request key and must not close overlapping
+    // windows or consume a submission. Delay just this account and deadline.
+    private readonly Dictionary<Batch, DateTimeOffset> _interrupted = [];
     private readonly Dictionary<(string Account, string? CreditId), ManualReset> _manual = [];
     // An active grant lives only in this process. Remove it from the next
     // startup's list before scheduling, so revocation never needs a disk write.
@@ -286,6 +289,8 @@ internal sealed class AutoResetService : IAsyncDisposable
         {
             _attempts.Remove(batch);
         }
+        foreach (var batch in _interrupted.Keys.Where(batch => batch.ExpiresAt <= now).ToArray())
+            _interrupted.Remove(batch);
         foreach (var pair in _manual.Where(pair => now - pair.Value.At >= LeadTime &&
             !(pair.Value.ExpiresAt > now)).ToArray())
         {
@@ -340,6 +345,11 @@ internal sealed class AutoResetService : IAsyncDisposable
                 continue;
             }
             var due = expiry - LeadTime;
+            if (_interrupted.TryGetValue(batch, out var resume) && resume > due)
+            {
+                if (resume >= expiry) continue;
+                due = resume;
+            }
             if (_attempts.TryGetValue(batch, out var attempt))
             {
                 // Retries must pin the same card, even if the server reordered or capped the list.
@@ -372,14 +382,15 @@ internal sealed class AutoResetService : IAsyncDisposable
             {
                 var source = new CancellationTokenSource(target.Batch.ExpiresAt - now);
                 _active = source;
+                var generation = _accountGeneration;
                 // Never enter UsageMonitor while holding _gate. Snapshot events run under its own lock.
-                _worker = Task.Run(() => RunAsync(target, source));
+                _worker = Task.Run(() => RunAsync(target, source, generation));
             }
             Schedule();
         }
     }
 
-    private async Task RunAsync(Target target, CancellationTokenSource source)
+    private async Task RunAsync(Target target, CancellationTokenSource source, object? generation)
     {
         RateLimitResetUseStatus? status = null;
         var submitted = false;
@@ -457,6 +468,14 @@ internal sealed class AutoResetService : IAsyncDisposable
                 if ((!source.IsCancellationRequested || submitted) && status.HasValue)
                 {
                     RecordAttempt(target, status.Value);
+                }
+                else if (!submitted && source.IsCancellationRequested && !ReferenceEquals(generation, _accountGeneration))
+                {
+                    // Older clients can announce a possible switch on every
+                    // connection. Reuse the 5s/20s delays, capped by expiry.
+                    var step = _interrupted.ContainsKey(target.Batch) ? 2 : 1;
+                    _interrupted[target.Batch] = ResetContext.NextRetry(step, _clock.GetUtcNow(),
+                        target.Batch.ExpiresAt) ?? target.Batch.ExpiresAt;
                 }
                 source.Dispose();
                 if (_disposeTask is null)

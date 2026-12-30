@@ -198,7 +198,16 @@ See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 Cached quota can remain visible after a failed read. It cannot authorize a
 reset. Confirm the account again after the dialog and check for revocation
 before writing to Codex. Older clients with a count alone can still support
-manual use if they identify the account.
+manual use if they identify the account and supply a current general quota
+window. A model-specific limit alone cannot establish the scope of a reset.
+
+Codex can report [initial workspace routing](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#L970)
+on a new connection for the same account. Accept only that explicit reason
+without invalidating confirmation. A null, absent or unfamiliar reason may
+signal a real switch, even when the same account returns. On a short-lived
+Mac connection, handle a switch within the existing read deadline. Starting
+a new process for every notification can repeat the same handshake forever.
+Back off interrupted automatic checks independently of submitted requests.
 
 A weekly-only reply is normal. A malformed sibling window makes the whole
 snapshot unsafe for redemption even when one limit is usable for display.

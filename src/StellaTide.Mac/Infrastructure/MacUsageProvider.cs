@@ -203,6 +203,18 @@ internal sealed class MacUsageProvider(
         }
         var report = CheckReport.For(location, Program.VersionNumber);
         UsageRateLimits? limits = null;
+        string? unavailableOwner = null;
+        void InvalidateForCurrentRead()
+        {
+            lock (_gate)
+            {
+                if (_selection?.Token != selection || revision != _accountRevision) return;
+                revision = ++_accountRevision;
+                _lastPreflight = null;
+                _last = default;
+            }
+            RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs { RefreshInProgress = true });
+        }
         if (location.Executable is { } executable)
         {
             try
@@ -214,8 +226,9 @@ internal sealed class MacUsageProvider(
                 report = report with { CliVersion = version };
                 token.ThrowIfCancellationRequested();
                 var server = start(executable, "app-server");
-                (report, limits) = preflight is null
-                    ? await CodexProbe.QueryUsageAsync(report, server, token).ConfigureAwait(false)
+                (report, limits, unavailableOwner) = preflight is null
+                    ? await CodexProbe.QueryUsageAsync(report, server, token, accountChanged: InvalidateForCurrentRead)
+                        .ConfigureAwait(false)
                     : await CodexProbe.ReadQuotaAsync(preflight, report, server, token).ConfigureAwait(false);
             }
             catch (Exception error) when (IsLauncherError(error))
@@ -243,6 +256,7 @@ internal sealed class MacUsageProvider(
             var code = $"{report.Stage}.{report.Result}";
             DiagnosticMessage?.Invoke(this, code);
             if (report.Result == CheckResult.SignIn) throw new UsageSignInRequiredException(code);
+            if (unavailableOwner is not null) throw new UsageQuotaUnavailableException(code, unavailableOwner);
             if (report.Result is CheckResult.TimedOut or CheckResult.Network or CheckResult.Disconnected)
             {
                 throw new IOException(code);

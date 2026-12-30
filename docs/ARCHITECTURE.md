@@ -567,9 +567,17 @@ requests with replies. It ignores malformed envelopes without a matching ID.
 A malformed error for a pending ID fails only that request. Endpoint-specific
 parsers convert payloads into domain records.
 
-`UsageMonitor` invalidates the current account on `account/updated` and queues
-a replacement read. Only the latest account can publish a quota result. The
-monitor also detects a changed or lost fingerprint on a successful read.
+`JsonRpcConnection` recognizes only an unambiguous `account/updated` with
+`reason: "workspaceRoutingReady"` as initial routing for the same account.
+The required read on that connection still runs. Other reasons, including
+null and missing reasons, invalidate the current confirmation. On Windows
+`UsageMonitor` queues a replacement read. An ordinary Mac probe invalidates
+the old account immediately and can repeat a read crossed by a switch once
+on the same connection within the original deadline. A further switch
+discards the stale result. Only the latest account can publish a quota result.
+The monitor detects a changed or lost fingerprint on a successful read.
+An unusable Mac response can still identify a different account. This
+evidence stays in memory and out of the diagnostic report.
 An explicit sign-in failure invalidates the corresponding account data even
 before a fingerprint arrives. A switch or sign-out cancels old reset checks
 and pending quota notifications. During a read, ordinary notifications queue
@@ -763,6 +771,9 @@ apart are independent. If startup cannot read the journal, suspend scheduling
 and retry on quota refresh. Keep only the account fingerprint and verified
 grant and expiry times for matching, then match each receipt before pruning.
 
+An interrupted account check before submission delays the next automatic
+check for that account and deadline by 5 seconds, then 20 seconds on further
+interruptions. The pause stays in memory and consumes no submission attempt.
 Reserve automatic attempts before writing. After a failed submission, count
 the 5 and 20 second delays from the failure, even across restarts. Never
 retry at or past expiry. Keep unsaved deadlines in memory and retry saving
@@ -778,7 +789,7 @@ invalidates the write, even while another refresh is waiting for its reply.
 
 On Mac, [MacResetSession](../src/StellaTide.Mac/Infrastructure/MacResetSession.cs)
 keeps the preflight connection open for at most one write. A CLI change,
-account notification or superseding reading invalidates that write. An
+account switch signal or superseding reading invalidates that write. An
 unconfirmed request blocks conflicting use for its account. Manual retries require
 confirmation and stop background retries. A confirmed dated card stays
 blocked by ID until expiry even if a stale response lists it again.
