@@ -20,8 +20,9 @@ internal sealed class MacCodexRun
     {
         _changed = changed;
         Provider = provider ?? new();
-        Activity = new(createActivity, saveActivity);
+        Activity = new(createActivity, saveActivity, awaitDiscovery: true);
         Activity.Changed += changed;
+        Provider.ExecutableChanged += OnExecutableChanged;
         // Leave room for the independent version, handshake and probe deadlines.
         Monitor = new UsageMonitor(Provider, requestTimeout: TimeSpan.FromSeconds(40));
         Resets = new(Monitor, changed, resetDirectory, resetDirectory == null ? MacSourceStore.PrepareResets : null);
@@ -37,16 +38,13 @@ internal sealed class MacCodexRun
         _changed();
     }
 
-    internal void SelectExecutable(string? path)
-    {
-        _ = Activity.SelectExecutableAsync(path);
-        Provider.SelectExecutable(path);
-    }
+    private void OnExecutableChanged() => _ = Activity.SelectExecutableAsync(() => Provider.ActivityExecutable);
+
+    internal void SelectExecutable(string? path) => Provider.SelectExecutable(path);
 
     internal void Start(MacPanelPlugins plugins, bool monitorSessions, string? selectedPath = null)
     {
-        // Activity serializes path changes and enablement on the same queue.
-        // Select first so even the initial trust and quota probes use this CLI.
+        // Activity waits for discovery, not for the slower quota handshake.
         if (selectedPath != null) SelectExecutable(selectedPath);
         Resets.Start();
         MacLocalTokenUsageSource? local = null;
@@ -66,6 +64,7 @@ internal sealed class MacCodexRun
 
     internal async Task StopAsync(MacPanelPlugins plugins, bool clean, bool revoke)
     {
+        Provider.ExecutableChanged -= OnExecutableChanged;
         Activity.Changed -= _changed;
         var controller = Resets.Detach();
         var drained = Task.WhenAll(controller?.StopAsync() ?? Task.CompletedTask,

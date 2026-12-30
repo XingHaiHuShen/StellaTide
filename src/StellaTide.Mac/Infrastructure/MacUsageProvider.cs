@@ -14,6 +14,8 @@ internal sealed class MacUsageProvider(
     private readonly Lock _gate = new();
     private CancellationTokenSource? _selection = new();
     private string? _selectedPath;
+    private CliLocation? _resolvedLocation;
+    private bool _retryVersion;
     private long _accountRevision;
     private object? _lastPreflight;
     private (CliLocation? Location, CheckReport? Report, string? AccountKey, bool HasReading) _last;
@@ -22,6 +24,19 @@ internal sealed class MacUsageProvider(
 
     public event EventHandler? RateLimitsChanged;
     public event EventHandler<string>? DiagnosticMessage;
+
+    internal event Action? ExecutableChanged;
+    // Null means discovery is pending. A missing manual CLI must retire its
+    // old connection but retain the chosen path instead of falling back.
+    internal (bool? Found, string? Path) ActivityExecutable
+    {
+        get
+        {
+            lock (_gate)
+                return (_resolvedLocation is null ? null : _resolvedLocation.Executable != null,
+                    _resolvedLocation?.Executable ?? _selectedPath);
+        }
+    }
 
     internal CheckReport? LastReport { get { lock (_gate) return _last.Report; } }
     internal CliLocation? LastLocation { get { lock (_gate) return _last.Location; } }
@@ -87,21 +102,38 @@ internal sealed class MacUsageProvider(
 
     internal void SelectExecutable(string? absolutePath)
     {
-        CancellationTokenSource previous;
+        CancellationTokenSource? previous = null;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_selection is null, this);
-            if (_selectedPath == absolutePath) return;
-            previous = _selection;
-            _selection = new();
-            _selectedPath = absolutePath;
-            _last = default;
+            if (_selectedPath == absolutePath)
+            {
+                if (_last.Report is not { CliVersion: null }) return;
+                _retryVersion = true;
+            }
+            else
+            {
+                previous = _selection;
+                _selection = new();
+                _selectedPath = absolutePath;
+                _resolvedLocation = null;
+                _retryVersion = false;
+                _last = default;
+            }
+        }
+
+        if (previous is null)
+        {
+            // An explicit retry of an unknown version keeps the same account.
+            RateLimitsChanged?.Invoke(this, EventArgs.Empty);
+            return;
         }
 
         // Invalidate the monitor's account before cancelling a superseded read.
         // The event can immediately queue a new read, so invoke it outside the lock.
         try
         {
+            ExecutableChanged?.Invoke();
             RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs());
         }
         finally
@@ -142,18 +174,25 @@ internal sealed class MacUsageProvider(
         // Automatic discovery can switch executables without a preference change.
         // Retire the old reading before a slow or unsuccessful probe can reuse it.
         bool changed;
+        bool discovered;
+        CheckReport? cached;
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
             if (_selection?.Token != selection) throw new OperationCanceledException(selection);
             if (revision != _accountRevision) throw new ResetAccountChangedException();
+            discovered = _resolvedLocation is null || _resolvedLocation.Executable != location.Executable;
+            _resolvedLocation = location;
             changed = _last.Location?.Executable is { } previous && previous != location.Executable;
             if (changed)
             {
                 revision = ++_accountRevision;
                 _last = default;
             }
+            cached = !_retryVersion && _last.Location?.Executable == location.Executable ? _last.Report : null;
+            _retryVersion = false;
         }
+        if (discovered) ExecutableChanged?.Invoke();
         if (changed)
         {
             var change = new UsageAccountChangedEventArgs();
@@ -166,11 +205,6 @@ internal sealed class MacUsageProvider(
         UsageRateLimits? limits = null;
         if (location.Executable is { } executable)
         {
-            CheckReport? cached;
-            lock (_gate)
-            {
-                cached = _last.Location?.Executable == executable ? _last.Report : null;
-            }
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -243,6 +277,7 @@ internal sealed class MacUsageProvider(
             selection = _selection;
             _selection = null;
             _selectedPath = null;
+            _resolvedLocation = null;
             _last = default;
         }
         if (selection is not null)

@@ -257,6 +257,10 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   expect no listener, log recovery or title lookups. Keep hooks and an unread
   result intact. Re-enable and verify trust again. Review removal and
   compare the indices of unrelated handlers. Keep all real configurations private.
+- Use two synthetic CLIs. Switch from a manual path to automatic discovery,
+  remove the first CLI and let the second appear between quota reads. Check
+  that the old titles disappear, late trust results are ignored and the new
+  listener waits for the quota path and a fresh trust check.
 - Check a mixed group with one approval, one question and running turns.
   Try both appearances, Reduce Motion, quota and icon-only modes, and pages
   with a long title and an unnamed session. Verify that a manual interrupt

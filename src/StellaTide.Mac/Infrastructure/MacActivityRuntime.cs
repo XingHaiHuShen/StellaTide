@@ -1,6 +1,7 @@
 using StellaTide.Application;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Infrastructure.Settings;
+using StellaTide.MacCheck;
 
 namespace StellaTide.Mac.Infrastructure;
 
@@ -14,8 +15,7 @@ internal sealed record MacActivityRuntime(
     {
         var paths = MacActivityPaths.Current();
         var executable = MacActivityPaths.InstalledExecutable();
-        var session = new MacActivityConnection();
-        session.SelectExecutable(cli);
+        var session = MacActivityConnection.ForQuota(cli, CliLocator.Find, CodexProbe.StartInfo);
         return Create(paths, executable, session);
     }
 

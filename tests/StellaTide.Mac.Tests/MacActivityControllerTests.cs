@@ -368,6 +368,32 @@ public sealed class MacActivityControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task ADelayedTrustReplyCannotOpenTheListenerAfterAnotherCliWasSelected()
+    {
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _trusted = true;
+        await using var controller = Controller(reply: method =>
+        {
+            var result = Reply(method);
+            if (method == "hooks/list" && started.TrySetResult())
+                Assert.True(release.Wait(TimeSpan.FromSeconds(8)));
+            return result;
+        });
+        var published = false;
+        controller.Changed += () => published |= controller.State.Titles != null;
+        var installing = InstallAsync(controller);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        _trusted = false;
+        var switching = controller.SelectExecutableAsync(() => (true, "other"));
+        release.Set();
+        await Task.WhenAll(installing, switching);
+        Assert.False(published);
+        Assert.False(Directory.Exists(Paths.Directory));
+        Assert.Equal(ActivityHookSetupState.ApprovalRequired, controller.State.Status?.State);
+    }
+
+    [Fact]
     public async Task FailedListenerCanRecoverAndChangingCliRechecksTrustBeforeReopening()
     {
         var clock = new ResetTestClock();
@@ -389,7 +415,7 @@ public sealed class MacActivityControllerTests : IDisposable
         await HookAsync("UserPromptSubmit");
         await WaitForAsync(controller, CodexTurnStatus.Running);
         _trusted = false;
-        await controller.SelectExecutableAsync("other");
+        await controller.SelectExecutableAsync(() => (true, "other"));
         Assert.Equal("other", _clients.Last());
         Assert.Empty(controller.State.Sessions);
         Assert.Null(controller.State.Titles);
@@ -429,7 +455,7 @@ public sealed class MacActivityControllerTests : IDisposable
             await WaitForAsync(controller, state => !state.Busy);
             Assert.Equal(previous + 1, _clients.Count);
         }
-        await controller.SelectExecutableAsync("other");
+        await controller.SelectExecutableAsync(() => (true, "other"));
         Assert.Equal(clock.GetUtcNow().AddSeconds(3), clock.Due);
         await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
         Assert.Null(clock.Due);

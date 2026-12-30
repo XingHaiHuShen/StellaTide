@@ -21,7 +21,16 @@ internal sealed class MacActivityConnection(
     private Task _closing = Task.CompletedTask;
     private bool _disposed;
 
-    internal MacActivityConnection() : this(CliLocator.Find, CodexProbe.StartInfo) { }
+    internal static MacActivityConnection ForQuota(string? path, Func<string?, CliLocation> locate,
+        Func<string, string, ProcessStartInfo> start)
+    {
+        // Only quota discovery chooses a CLI. A missing path still permits a
+        // local hook check, but an intervening trust retry must not search PATH.
+        var session = new MacActivityConnection(
+            selected => selected is null ? new(CliSource.Missing, null, false, false) : locate(selected), start);
+        session.SelectExecutable(path);
+        return session;
+    }
 
     // Ignore unsolicited methods and output. A failure exposes only its category.
     public event EventHandler<string>? NotificationReceived { add { } remove { } }

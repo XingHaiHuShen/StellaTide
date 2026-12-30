@@ -222,6 +222,13 @@ requires preview and a destination. The diagnostic excludes paths, raw
 messages, identities, balances, reset records and deadlines. The standalone
 probe and regular refreshes have no redemption path.
 
+Quota discovery supplies the activity client with its actual executable.
+An automatic change or an explicit selection retires the old reader and
+trust result on the activity queue. While the CLI is missing, local hook
+configuration remains inspectable and activity waits for quota discovery.
+Rediscovery preserves the user's path preference. An explicit reselection
+can retry a missing version number without changing the account.
+
 [MacActivityController](../src/StellaTide.Mac/MacActivityController.cs)
 serializes preview, installation, trust checks and listener ownership. The
 default is off. A review identifies only StellaTide's commands. Confirmation

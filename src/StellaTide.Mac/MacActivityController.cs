@@ -32,21 +32,27 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     private MacActivityRuntime? _runtime;
     private CodexActivityMonitor? _monitor;
     private string? _cli;
+    private (bool? Found, string? Path) _requested;
+    private bool _switching;
     private int _previewGeneration;
     private int _pending;
     private bool _disposed;
 
     internal MacActivityController(Func<string?, MacActivityRuntime>? create = null, Action<bool>? saveEnabled = null,
-        TimeProvider? retryClock = null)
+        TimeProvider? retryClock = null, bool awaitDiscovery = false)
     {
         _create = create ?? MacActivityRuntime.Create;
         _saveEnabled = saveEnabled;
+        _requested = (awaitDiscovery ? null : true, null);
         _retry = (retryClock ?? TimeProvider.System).CreateTimer(_ => Retry(), null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     internal event Action? Changed;
-    internal MacActivityState State { get { lock (_gate) return _state; } }
+    internal MacActivityState State
+    {
+        get { lock (_gate) return _switching && !_disposed ? new(_state.Enabled, Busy: true) : _state; }
+    }
 
     public bool Enabled => State.Enabled;
 
@@ -67,14 +73,35 @@ internal sealed class MacActivityController : ISessionActivityPlugin
         });
     }
 
-    internal Task SelectExecutableAsync(string? path) => Queue(async () =>
+    internal Task SelectExecutableAsync(Func<(bool? Found, string? Path)> executable)
     {
-        _cli = path;
-        _listenerRetrySeconds = 0;
-        Publish(state => new(state.Enabled, Busy: state.Busy));
-        await StopAsync().ConfigureAwait(false);
-        if (State.Enabled) await CheckAsync().ConfigureAwait(false);
-    });
+        lock (_gate)
+        {
+            // Notifications can arrive out of order. Hide the old reader and
+            // coalesce changes while its monitor and connection drain.
+            if (_disposed) return Task.CompletedTask;
+            var latest = executable();
+            if (latest == _requested) return _tail;
+            _requested = latest;
+            if (_switching) return _tail;
+            _switching = true;
+            return Queue(async () =>
+            {
+                _listenerRetrySeconds = 0;
+                Publish(state => new(state.Enabled, Busy: state.Busy));
+                try { await StopAsync().ConfigureAwait(false); }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _cli = _requested.Found == true ? _requested.Path : null;
+                        _switching = false;
+                    }
+                }
+                if (State.Enabled) await CheckAsync().ConfigureAwait(false);
+            });
+        }
+    }
 
     internal Task RefreshAsync() => Queue(CheckAsync);
 
@@ -127,14 +154,18 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     }
 
     private MacActivityRuntime Runtime => _runtime ??= _create(_cli);
+    // Local hook configuration can still be checked when the CLI is missing.
+    private bool CanCheck { get { lock (_gate) return _requested.Found.HasValue && !_switching; } }
 
     private async Task CheckAsync()
     {
+        if (!CanCheck) return;
         var runtime = Runtime;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var status = await runtime.Hooks.GetStatusAsync(timeout.Token).ConfigureAwait(false);
         timeout.Token.ThrowIfCancellationRequested();
+        if (!CanCheck) return;
         if (!State.Enabled || status.State != ActivityHookSetupState.Active || !status.LifecycleHooksActive)
         {
             // A deliberate setup check while disabled may need hooks/list,
