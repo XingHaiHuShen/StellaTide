@@ -240,7 +240,7 @@ public sealed class MacActivitySignalsTests : IDisposable
         Assert.True(error is SocketException or IOException);
         Assert.Equal("preserve", await File.ReadAllTextAsync(PathName));
         string tooLong = Path.Combine(_directory, new string('星', 35));
-        Assert.Throws<IOException>(() => MacActivitySignals.EnsurePrivateDirectory(tooLong));
+        Assert.Throws<PathTooLongException>(() => MacActivitySignals.EnsurePrivateDirectory(tooLong));
         Assert.False(Directory.Exists(tooLong));
     }
 

@@ -36,7 +36,7 @@ internal sealed class MacActivitySignals(string directory) : ICodexActivitySigna
     {
         // Darwin's sockaddr_un.sun_path allows 104 bytes including the terminator.
         if (Encoding.UTF8.GetByteCount(Path.Combine(directory, SocketName)) > 103)
-            throw new IOException("Invalid activity socket path.");
+            throw new PathTooLongException("Invalid activity socket path.");
         MacActivityDirectory.CheckPath(directory);
         if (OperatingSystem.IsWindows())
         {

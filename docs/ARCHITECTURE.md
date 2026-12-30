@@ -225,6 +225,11 @@ match the selected configuration file, enabled state, timeout and trusted
 status. A CLI change, withdrawn trust or unverifiable status stops the
 listener, the session event reader and the current session display. Pending approval is
 rechecked automatically. Users can turn monitoring off and keep the commands.
+A successful file edit takes effect independently of the trust check. If that
+check fails, keep the last confirmed installation or removal and review the
+file again before another edit. Trust retries wait 15 seconds. Listener
+failures start with a three-second handoff delay and back off to one minute.
+A socket path over 103 UTF-8 bytes requires a manual recheck after correction.
 
 [MacActivityRuntime](../src/StellaTide.Mac/Infrastructure/MacActivityRuntime.cs)
 connects the [shared monitor](#session-activity-and-unread-results) to

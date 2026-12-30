@@ -13,6 +13,8 @@ internal sealed record MacActivityState(
 {
     internal IReadOnlyList<CodexSessionActivity> Sessions { get; init; } = [];
     internal ICodexSessionMetadataReader? Titles { get; init; }
+    internal ActivityHookChangeKind? PendingCheck { get; init; }
+    internal bool SocketPathTooLong { get; init; }
 }
 
 // Configuration changes and listener ownership are serialized off the AppKit
@@ -23,8 +25,8 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     private readonly Func<string?, MacActivityRuntime> _create;
     private readonly Action<bool>? _saveEnabled;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly Timer _retry;
-    private readonly TimeSpan _trustRetryDelay;
+    private readonly ITimer _retry;
+    private int _listenerRetrySeconds;
     private Task _tail = Task.CompletedTask;
     private MacActivityState _state = new();
     private MacActivityRuntime? _runtime;
@@ -35,12 +37,12 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     private bool _disposed;
 
     internal MacActivityController(Func<string?, MacActivityRuntime>? create = null, Action<bool>? saveEnabled = null,
-        TimeSpan? trustRetryDelay = null)
+        TimeProvider? retryClock = null)
     {
         _create = create ?? MacActivityRuntime.Create;
         _saveEnabled = saveEnabled;
-        _trustRetryDelay = trustRetryDelay ?? TimeSpan.FromSeconds(15);
-        _retry = new Timer(_ => Retry());
+        _retry = (retryClock ?? TimeProvider.System).CreateTimer(_ => Retry(), null,
+            Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     internal event Action? Changed;
@@ -55,7 +57,11 @@ internal sealed class MacActivityController : ISessionActivityPlugin
         if (remember) _saveEnabled?.Invoke(enabled);
         return Queue(async () =>
         {
-            Publish(state => state with { Enabled = enabled, Preview = null, Issue = ActivityIssue.None });
+            _listenerRetrySeconds = 0;
+            Publish(state => state with
+            {
+                Enabled = enabled, Preview = null, Issue = ActivityIssue.None, SocketPathTooLong = false
+            });
             if (enabled) await CheckAsync().ConfigureAwait(false);
             else await StopAsync().ConfigureAwait(false);
         });
@@ -64,6 +70,7 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     internal Task SelectExecutableAsync(string? path) => Queue(async () =>
     {
         _cli = path;
+        _listenerRetrySeconds = 0;
         Publish(state => new(state.Enabled, Busy: state.Busy));
         await StopAsync().ConfigureAwait(false);
         if (State.Enabled) await CheckAsync().ConfigureAwait(false);
@@ -75,13 +82,11 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     {
         int generation;
         lock (_gate) generation = ++_previewGeneration;
-        return Queue(() =>
+        return QueueEdit(() =>
         {
             var preview = Runtime.Hooks.PrepareChange(kind);
-            Publish(state => generation == _previewGeneration
-                ? state with { Preview = preview, Issue = ActivityIssue.None } : state);
-            return Task.CompletedTask;
-        }, editing: true);
+            Publish(state => generation == _previewGeneration ? state with { Preview = preview } : state);
+        });
     }
 
     internal void CancelPreview()
@@ -105,15 +110,19 @@ internal sealed class MacActivityController : ISessionActivityPlugin
             // clicking confirm must not discard that already accepted edit.
             if (_state.Busy || !ReferenceEquals(_state.Preview, preview) || !preview.HasChanges)
                 return Task.CompletedTask;
-            return Queue(async () =>
+            return QueueEdit(() => Runtime.Hooks.ApplyChange(preview), async () =>
             {
-                Runtime.Hooks.ApplyChange(preview);
+                // The reviewed file has already been replaced. A failed follow-up
+                // check cannot undo the write or restore the old trust result.
                 bool enabled = preview.Kind == ActivityHookChangeKind.Install;
+                var status = new ActivityHookSetupStatus(enabled ? ActivityHookSetupState.InstalledStatusUnavailable
+                    : ActivityHookSetupState.NotInstalled, HasInstalledHandlers: enabled);
+                _listenerRetrySeconds = 0;
+                Publish(state => new(enabled, status, Busy: state.Busy) { PendingCheck = preview.Kind });
                 _saveEnabled?.Invoke(enabled);
-                Publish(state => state with { Enabled = enabled, Preview = null });
                 await StopAsync().ConfigureAwait(false);
                 await CheckAsync().ConfigureAwait(false);
-            }, editing: true);
+            });
         }
     }
 
@@ -131,7 +140,17 @@ internal sealed class MacActivityController : ISessionActivityPlugin
             // A deliberate setup check while disabled may need hooks/list,
             // but the app-server connection must not outlive that check.
             if (!State.Enabled || _monitor != null) await StopAsync().ConfigureAwait(false);
-            Publish(state => state with { Status = status, Issue = ActivityIssue.None });
+            _listenerRetrySeconds = 0;
+            // A read failure gives no new evidence about the last write. A
+            // removal preview will read both files afresh before it can proceed.
+            bool unreadable = status is { State: ActivityHookSetupState.Error, Detail: null };
+            Publish(state => state with
+            {
+                Status = unreadable && state.Status?.HasInstalledHandlers == true
+                    ? status with { HasInstalledHandlers = true } : status,
+                PendingCheck = unreadable ? state.PendingCheck : null,
+                Issue = ActivityIssue.None, SocketPathTooLong = false
+            });
             return;
         }
 
@@ -145,15 +164,23 @@ internal sealed class MacActivityController : ISessionActivityPlugin
                     _monitor == monitor ? state with { Sessions = sessions } : state);
                 await monitor.StartAsync(_lifetime.Token).ConfigureAwait(false);
             }
-            catch (Exception) when (!_lifetime.IsCancellationRequested)
+            catch (Exception error) when (!_lifetime.IsCancellationRequested)
             {
                 await StopAsync().ConfigureAwait(false);
-                Publish(state => state with { Status = status, Issue = ActivityIssue.Listener });
+                // Another instance may briefly own the socket during update handoff.
+                _listenerRetrySeconds = _listenerRetrySeconds == 0 ? 3 : Math.Min(60, _listenerRetrySeconds * 2);
+                Publish(state => state with
+                {
+                    Status = status, Issue = ActivityIssue.Listener, PendingCheck = null,
+                    SocketPathTooLong = error is PathTooLongException
+                });
                 return;
             }
         }
+        _listenerRetrySeconds = 0;
         Publish(state => state with
         {
+            PendingCheck = null, SocketPathTooLong = false,
             Status = status, Issue = ActivityIssue.None, Titles = state.Titles ?? new CodexSessionMetadataReader(runtime.Session)
         });
     }
@@ -186,22 +213,26 @@ internal sealed class MacActivityController : ISessionActivityPlugin
         }
     }
 
-    private void Publish(Func<MacActivityState, MacActivityState> update)
+    private void Publish(Func<MacActivityState, MacActivityState> update, bool scheduleRetry = false)
     {
         lock (_gate)
         {
             if (_disposed) return;
             _state = update(_state);
+            if (scheduleRetry) ScheduleRetry();
         }
         Changed?.Invoke();
     }
 
+    private bool CanRetry => !_disposed && _monitor == null &&
+        _state is { Enabled: true, Busy: false, Preview: null, SocketPathTooLong: false };
+
     private void ScheduleRetry()
     {
-        // A running monitor revalidates trust itself. Pending approval, a
-        // transient CLI failure or an old app handing off its socket need a retry.
-        if (!_disposed && _state is { Enabled: true, Busy: false, Preview: null } && _monitor == null)
-            _retry.Change(_state.Issue == ActivityIssue.Listener ? TimeSpan.FromSeconds(3) : _trustRetryDelay,
+        // A running monitor revalidates trust itself. A path that exceeds
+        // Darwin's limit needs a manual check after the environment changes.
+        if (CanRetry)
+            _retry.Change(TimeSpan.FromSeconds(_listenerRetrySeconds == 0 ? 15 : _listenerRetrySeconds),
                 Timeout.InfiniteTimeSpan);
     }
 
@@ -209,16 +240,27 @@ internal sealed class MacActivityController : ISessionActivityPlugin
     {
         lock (_gate)
         {
-            if (!_disposed && _state is { Enabled: true, Busy: false, Preview: null } && _monitor == null)
-                _ = RefreshAsync();
+            if (CanRetry) _ = RefreshAsync();
         }
     }
 
-    private Task Queue(Func<Task> action, bool editing = false)
+    private Task QueueEdit(Action edit, Func<Task>? verify = null) => Queue(() =>
+    {
+        try { edit(); }
+        catch (Exception)
+        {
+            Publish(state => state with { Preview = null, Issue = ActivityIssue.Change });
+            return Task.CompletedTask;
+        }
+        return verify?.Invoke() ?? Task.CompletedTask;
+    });
+
+    private Task Queue(Func<Task> action)
     {
         lock (_gate)
         {
             if (_disposed) return Task.CompletedTask;
+            _retry.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _pending++;
             _state = _state with { Busy = true };
             var previous = _tail;
@@ -232,16 +274,18 @@ internal sealed class MacActivityController : ISessionActivityPlugin
                 }
                 catch (Exception)
                 {
-                    if (!editing) await StopAsync().ConfigureAwait(false);
+                    await StopAsync().ConfigureAwait(false);
+                    _listenerRetrySeconds = 0;
                     Publish(state => state with
                     {
-                        Preview = null, Issue = editing ? ActivityIssue.Change : ActivityIssue.Setup
+                        Preview = null, Issue = ActivityIssue.Setup,
+                        Status = state.Status?.State == ActivityHookSetupState.Active
+                            ? new(ActivityHookSetupState.InstalledStatusUnavailable, HasInstalledHandlers: true) : state.Status
                     });
                 }
                 finally
                 {
-                    Publish(state => state with { Busy = --_pending > 0 });
-                    lock (_gate) ScheduleRetry();
+                    Publish(state => state with { Busy = --_pending > 0 }, scheduleRetry: true);
                 }
             });
             return _tail;
