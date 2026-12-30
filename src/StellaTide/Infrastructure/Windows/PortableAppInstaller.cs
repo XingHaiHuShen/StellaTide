@@ -26,6 +26,16 @@ public static class PortableAppInstaller
         IReadOnlyCollection<string> temporaryRoots,
         string localDataDirectory,
         string version,
+        out string installedExecutablePath) =>
+        TryInstallFromTemporaryLocation(currentExecutablePath, temporaryRoots, localDataDirectory, version,
+            WindowsAppHost.IsSelfContainedBundle(), out installedExecutablePath);
+
+    internal static bool TryInstallFromTemporaryLocation(
+        string currentExecutablePath,
+        IReadOnlyCollection<string> temporaryRoots,
+        string localDataDirectory,
+        string version,
+        bool selfContainedBundle,
         out string installedExecutablePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(currentExecutablePath);
@@ -44,7 +54,7 @@ public static class PortableAppInstaller
 
         var sourcePath = Path.GetFullPath(currentExecutablePath);
         installedExecutablePath = sourcePath;
-        if (!temporaryRoots.Any(root => IsDescendantOf(sourcePath, root)))
+        if (!selfContainedBundle || !temporaryRoots.Any(root => IsDescendantOf(sourcePath, root)))
         {
             return false;
         }
@@ -54,6 +64,12 @@ public static class PortableAppInstaller
             "app",
             version);
         var targetPath = Path.Combine(installDirectory, ExecutableName);
+        // A custom TEMP can include the managed install directory.
+        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         // In-place updates keep the original folder so existing shortcuts still work.
         // Reopening that ZIP must preserve the newer application and its license.
         if (HasNewerInstallation(targetPath, version))

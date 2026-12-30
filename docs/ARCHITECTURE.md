@@ -341,8 +341,11 @@ See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 ## Startup and data ownership
 
 `Program` handles activity hooks, the update helper and [diagnostics](#local-diagnostics)
-before normal WPF startup. A normal launch from a temporary
-ZIP location copies the executable and embedded license to
+before normal WPF startup. Only a self-contained single-file build can move
+from a temporary ZIP location. [WindowsAppHost](../src/StellaTide/Infrastructure/Windows/WindowsAppHost.cs)
+also identifies the DLL argument for restart and login registration under
+`dotnet.exe`. Temporary migration skips the current executable as a target.
+An eligible launch copies the executable and embedded license to
 `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
 `App` acquires the single-instance mutex and records the source choice before
 `LegacyPreferenceMigration` fills missing preferences from the eight supported

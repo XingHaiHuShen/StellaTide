@@ -54,6 +54,29 @@ public sealed class StartupRegistrationServiceTests
     }
 
     [Fact]
+    public void FrameworkHostQuotesBothPathsWhenEnablingOrRefreshingAnExistingEntry()
+    {
+        const string host = @"C:\Program Files\dotnet\DOTNET.exe";
+        var entry = Path.Combine(AppContext.BaseDirectory, "StellaTide.dll");
+        var expected = $"\"{host}\" \"{entry}\"";
+        var store = new FakeStore();
+        var service = new StartupRegistrationService(host, store);
+
+        Assert.True(service.TryRefreshExecutablePathIfEnabled());
+        Assert.Null(store.Command);
+        Assert.True(service.TrySetEnabled(true));
+        Assert.Equal(expected, store.Command);
+        Assert.True(service.TryRefreshExecutablePathIfEnabled());
+        Assert.Equal(1, store.SaveCount);
+
+        store.Command = $"\"{host}\"";
+        Assert.True(service.TryRefreshExecutablePathIfEnabled());
+        Assert.Equal(expected, store.Command);
+        Assert.True(new StartupRegistrationService(ExecutablePath, store).TryRefreshExecutablePathIfEnabled());
+        Assert.Equal(StartupCommand, store.Command);
+    }
+
+    [Fact]
     public void RefreshDoesNotCreateMissingRegistration()
     {
         var store = new FakeStore();

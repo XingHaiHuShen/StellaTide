@@ -35,9 +35,9 @@ internal static class WindowsAppRestart
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        if (string.Equals(Path.GetFileName(executable), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        if (WindowsAppHost.EntryAssemblyArgument(executable) is { } entryAssembly)
         {
-            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "StellaTide.dll"));
+            start.ArgumentList.Add(entryAssembly);
         }
         // Never replay arbitrary startup arguments or turn a usage preview into a live session.
         if (usagePreview)
