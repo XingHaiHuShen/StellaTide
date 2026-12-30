@@ -15,6 +15,23 @@ public sealed class AntigravityDisplayTests
     private static readonly AntigravityBucket Week = new("week", AntigravityPeriod.Weekly, .25, null, null, false);
 
     [Fact]
+    public void DefaultExpansionPrefersAnAvailableGroupIncludingZeroBalances()
+    {
+        var disabled = Short with { Disabled = true };
+        var missing = Week with { RemainingFraction = null };
+        var zero = Short with { RemainingFraction = 0 };
+        var count = missing with { RemainingAmount = 0 };
+        Assert.True(AntigravityDisplay.ExpandThirdParty(new([disabled, missing], [Short])));
+        Assert.True(AntigravityDisplay.ExpandThirdParty(new([disabled], [zero])));
+        Assert.True(AntigravityDisplay.ExpandThirdParty(new([missing], [count])));
+        Assert.False(AntigravityDisplay.ExpandThirdParty(new([zero], [Week])));
+        Assert.False(AntigravityDisplay.ExpandThirdParty(new([disabled, count], [Week])));
+        Assert.False(AntigravityDisplay.ExpandThirdParty(new([disabled], [missing])));
+        Assert.True(AntigravityDisplay.ExpandThirdParty(new([], [disabled])));
+        Assert.False(AntigravityDisplay.ExpandThirdParty(null));
+    }
+
+    [Fact]
     public void OnlyAnAbsentFiveHourWindowCanBorrowTheSameGroupsWeeklyReading()
     {
         var other = Short with { Id = "other", RemainingFraction = 0 };

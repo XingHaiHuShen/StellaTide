@@ -423,6 +423,10 @@ zero is valid, and a missing reset suppresses countdown and weekly pace.
 keeps the saved choice distinct from the displayed window. Both pickers
 preserve a temporarily unavailable choice and offer the available alternative.
 The lowest percentage compares only percentages in the chosen group.
+Overview initially opens the first group with a usable reading, preferring
+Gemini. Zero counts and percentages qualify. With no usable reading, the
+first group present stays open to show the reason. Manual choices for
+each group survive refreshes independently of the pin.
 Overview consumes the same reading as the pin. Session dots and credits
 continue to use only Codex. Desktop token history runs independently of the CLI.
 

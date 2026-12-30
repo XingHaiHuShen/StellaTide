@@ -14,14 +14,18 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
     private readonly DispatcherTimer _countdown = new(DispatcherPriority.Background);
     private readonly ContentControl[] _meters;
     private (TokenActivitySummary? Activity, string? Language) _displayedChart;
-    private bool _manualDisclosure;
+    private bool _defaultThirdParty;
+    private bool _manualGemini;
+    private bool _manualThirdParty;
 
     public AntigravityUsageView()
     {
         InitializeComponent();
         _meters = [GeminiFiveHour, GeminiWeekly, ThirdPartyFiveHour, ThirdPartyWeekly];
-        ThirdParty.Expanded += (_, _) => _manualDisclosure = true;
-        ThirdParty.Collapsed += (_, _) => _manualDisclosure = true;
+        Gemini.Expanded += (_, _) => _manualGemini = true;
+        Gemini.Collapsed += (_, _) => _manualGemini = true;
+        ThirdParty.Expanded += (_, _) => _manualThirdParty = true;
+        ThirdParty.Collapsed += (_, _) => _manualThirdParty = true;
         _countdown.Tick += (_, _) => UpdateCountdown(DateTimeOffset.Now);
         QuotaScrollViewer.ScrollChanged += (_, e) =>
         {
@@ -46,15 +50,22 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
     internal void ResetView()
     {
         QuotaScrollViewer.ScrollToTop();
-        Gemini.IsExpanded = true;
-        SetDefaultDisclosure(ThirdParty.Visibility == Visibility.Visible && Gemini.Visibility != Visibility.Visible);
+        _manualGemini = _manualThirdParty = false;
+        ApplyDisclosure();
     }
 
-    private void SetDefaultDisclosure(bool expanded)
+    private void ApplyDisclosure()
     {
-        ThirdParty.IsExpanded = expanded;
-        // Expanded and Collapsed also fire synchronously for programmatic changes.
-        _manualDisclosure = false;
+        Apply(Gemini, !_defaultThirdParty, ref _manualGemini);
+        Apply(ThirdParty, _defaultThirdParty, ref _manualThirdParty);
+
+        static void Apply(Expander group, bool expanded, ref bool manual)
+        {
+            if (manual) return;
+            group.IsExpanded = expanded;
+            // Expanded and Collapsed also fire synchronously for programmatic changes.
+            manual = false;
+        }
     }
 
     internal void ShowReading(
@@ -66,7 +77,8 @@ public partial class AntigravityUsageView : System.Windows.Controls.UserControl
         var quota = showOverview && preferences.AntigravityEnabled && reading.Error is null ? reading.Quota : null;
         var gemini = quota is { Gemini.Count: > 0 };
         var thirdParty = quota is { ThirdParty.Count: > 0 };
-        if (!_manualDisclosure) SetDefaultDisclosure(AntigravityDisplay.ExpandThirdParty(quota));
+        _defaultThirdParty = AntigravityDisplay.ExpandThirdParty(quota);
+        ApplyDisclosure();
 
         var now = DateTimeOffset.Now;
         SetMeter(GeminiFiveHour, AntigravityGroup.Gemini, AntigravityPeriod.FiveHours);

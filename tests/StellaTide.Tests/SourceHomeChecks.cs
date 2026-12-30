@@ -127,6 +127,25 @@ internal static class SourceHomeChecks
         view.ResetView();
         Assert.True(gemini.IsExpanded);
         Assert.False(third.IsExpanded);
+
+        var thirdOnly = new AntigravityQuota([zero with { Disabled = true }], [count]);
+        Render(thirdOnly);
+        Assert.False(gemini.IsExpanded);
+        Assert.True(third.IsExpanded);
+        gemini.IsExpanded = true;
+        third.IsExpanded = false;
+        Render(thirdOnly, refreshing: true);
+        Assert.True(gemini.IsExpanded);
+        Assert.False(third.IsExpanded);
+        view.ResetView();
+        Assert.False(gemini.IsExpanded);
+        Assert.True(third.IsExpanded);
+        Render(new([zero], [count]));
+        Assert.True(gemini.IsExpanded);
+        Assert.False(third.IsExpanded);
+        gemini.IsExpanded = false;
+        Render(quota, refreshing: true);
+        Assert.False(gemini.IsExpanded);
         Assert.Single(choices);
 
         ContentControl Host(string name) => Assert.IsType<ContentControl>(view.FindName(name));

@@ -217,7 +217,7 @@ internal sealed partial record PanelLayout
             }
             y = bottom;
         }
-        Group(AntigravityGroup.Gemini, Command.ToggleGemini, state.GeminiExpanded);
+        Group(AntigravityGroup.Gemini, Command.ToggleGemini, state.ShowGemini);
         Group(AntigravityGroup.ThirdParty, Command.ToggleThirdParty, state.ShowThirdParty);
         return y;
     }

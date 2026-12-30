@@ -106,6 +106,30 @@ public sealed class SourcePanelTests
     }
 
     [Fact]
+    public void UnavailableGeminiYieldsToThirdPartyUntilTheUserChoosesOtherwise()
+    {
+        var state = BothSources with
+        {
+            Preferences = Both.Pin(QuotaSource.Antigravity),
+            Antigravity = new(new([Five with { Disabled = true }], [Week with { RemainingFraction = 0 }]), Now)
+        };
+        var layout = Home(state);
+        Assert.StartsWith("▸", Button(layout, Command.ToggleGemini).Name);
+        Assert.StartsWith("▾", Button(layout, Command.ToggleThirdParty).Name);
+        Assert.Equal(0, Assert.Single(layout.Parts.OfType<Meter>()).Row.Remaining);
+        Assert.Contains("—", state.Menu(Codex).Title);
+
+        var manual = Home(state with
+        {
+            GeminiExpanded = true, ThirdPartyExpanded = false,
+            Antigravity = state.Antigravity with { Refreshing = true }
+        });
+        Assert.StartsWith("▾", Button(manual, Command.ToggleGemini).Name);
+        Assert.StartsWith("▸", Button(manual, Command.ToggleThirdParty).Name);
+        Assert.Empty(manual.Parts.OfType<Meter>());
+    }
+
+    [Fact]
     public void ThirdPartyOnlyOpensItsOwnQuotaWithoutMovingTheMissingGeminiPin()
     {
         var state = BothSources with

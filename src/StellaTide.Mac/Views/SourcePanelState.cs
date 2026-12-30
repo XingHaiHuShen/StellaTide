@@ -9,11 +9,12 @@ namespace StellaTide.Mac.Views;
 // popover only. The menu and footer always resolve the saved selection.
 internal sealed record SourcePanelState(
     SourcePreferences Preferences, AntigravityReading Antigravity, QuotaSource Viewing,
-    bool GeminiExpanded = true, bool? ThirdPartyExpanded = null, bool OverviewEnabled = true,
+    bool? GeminiExpanded = null, bool? ThirdPartyExpanded = null, bool OverviewEnabled = true,
     bool IconOnly = false, bool Busy = false, bool InvalidSettings = false, MenuMode CodexMode = MenuMode.FiveHours)
 {
     internal CodexTurnStatus[]? SessionStates { get; init; }
 
+    internal bool ShowGemini => GeminiExpanded ?? !AntigravityDisplay.ExpandThirdParty(Antigravity.Quota);
     internal bool ShowThirdParty => ThirdPartyExpanded ?? AntigravityDisplay.ExpandThirdParty(Antigravity.Quota);
 
     internal bool ViewingAntigravity => Preferences.AntigravityEnabled &&

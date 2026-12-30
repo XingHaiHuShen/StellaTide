@@ -44,8 +44,10 @@ internal readonly record struct AntigravityPeriods(
 
 internal static class AntigravityDisplay
 {
+    // Prefer a usable reading. With none, keep the first group's explanation visible.
     internal static bool ExpandThirdParty(AntigravityQuota? quota) =>
-        quota is { Gemini.Count: 0, ThirdParty.Count: > 0 };
+        quota is { ThirdParty.Count: > 0 } && (quota.Gemini.Count == 0 ||
+            !quota.Gemini.Any(bucket => bucket.Available) && quota.ThirdParty.Any(bucket => bucket.Available));
 
     internal static AntigravityPeriods Periods(AntigravityReading reading, SourcePreferences preferences)
     {
