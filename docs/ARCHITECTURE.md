@@ -693,7 +693,10 @@ explicit action on a new installation.
   fits the open page to the current monitor's work area in device-independent
   units. The window recalculates its height after a move, DPI change or work
   area change. Compact, Detailed and Settings can each scroll on short screens.
-  Quota refreshes preserve the Detailed scroll offset. On vertical taskbars,
+  Quota refreshes preserve the Detailed scroll offset. Horizontal taskbars
+  may trim vertical padding down to the measured text and icon height.
+  Hide the label until it fits inside both the taskbar and primary screen.
+  On vertical taskbars,
   the label sits above the notification area. If the full row cannot fit, the
   dots and value stack and the tooltip supplies the complete source.
 - Mac [user defaults](../src/StellaTide.Mac/MacGeneralPreferences.cs) store

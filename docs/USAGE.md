@@ -86,7 +86,7 @@ Only an exact seven-day window is weekly. Other durations appear as reported, su
 
 The dot on the tray icon shows how much of the selected limit remains. It's green above 25%, turns amber at 25% and turns red at 10%. The [dots beside the taskbar label](ACTIVITY_DOTS.md#taskbar) show session states.
 
-On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row.
+On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row. On a short horizontal taskbar, StellaTide trims the space above and below the label. The label hides if its contents won't fit or would cross the screen edge, then returns when there is room.
 
 ### Read the weekly margin
 

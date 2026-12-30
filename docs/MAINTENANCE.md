@@ -308,6 +308,7 @@ determine which changes shipped.
 | --- | --- |
 | TD-009 · Mac update handoff | A system launch block and App Translocation preceded a rollback after 90 seconds. [Location checks](../tests/StellaTide.Mac.Tests/MacUpdateInstallerTests.cs), [readiness and deferred quit](../tests/StellaTide.Mac.Tests/MacRelaunchTests.cs) and [single-instance checks](../tests/StellaTide.Mac.Tests/MacMenuInstanceTests.cs) now cover the local paths. Retire after the Apple silicon checks above pass for a quarantined cross-version download, a second launch, successful handoff and recovery. Verify the installed version and one active menu with Gatekeeper enabled. |
 | TD-010 · Mac display language | Missing satellite resources reproduce the English labels on a Chinese panel. The Mac host now embeds the shared Chinese resources. Retire after [signed startup](../tests/mac_preview_startup.py) and a clean Apple silicon installation both show the expected reset times, margin, totals, durations and day counts in each language. |
+| TD-011 · Windows DPI awareness | The Windows project requests PerMonitorV2, but the single-file executable's manifest lacks the declaration and the running windows reported system awareness. Before changing the manifest, verify actual process, thread and window awareness in the packaged app. Retire after checking negative coordinates, mixed-scale moves, label containment, auto-hide and fullscreen recovery on multiple displays. |
 
 The regression checks below record the conditions for reopening a retired item.
 
@@ -720,8 +721,10 @@ the listener stops, and verify trust before resuming log recovery.
 For the taskbar label, leave the widget running while switching between a
 full-screen app and a maximized window at different scales. Verify that only
 full screen hides the label, then wait for two positioning ticks. The label
-should stay 102 × 40 DIPs for Codex on a horizontal taskbar, without taking focus
-or covering an open menu. Check both a lower and a higher scale. A native
+should stay 102 × 40 DIPs for Codex on a horizontal taskbar with enough
+space, without taking focus or covering an open menu. A 30-DIP bar should
+trim vertical padding. A bar shorter than the measured content or a label
+outside the primary screen should hide the label until it fits again. Check both a lower and a higher scale. A native
 resize can overwrite WPF's measured size. Each tick uses the original XAML
 dimensions for Codex or the measured source label width for Antigravity.
 Check the longer shared-group label and the return to Codex width.

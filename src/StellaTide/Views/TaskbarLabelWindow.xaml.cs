@@ -246,8 +246,12 @@ public partial class TaskbarLabelWindow : Window
     internal bool Reposition(IntPtr taskbar)
     {
         if (_windowHandle == IntPtr.Zero) return false;
+        // Measure the text before the Viewbox can shrink it to fit a short taskbar.
+        if (!LabelText.IsMeasureValid)
+            LabelText.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         var placement = TaskbarWindowInterop.GetPlacement(
-            _windowHandle, taskbar, _sourceWidth ?? _designSize.Width, _designSize.Height);
+            _windowHandle, taskbar, _sourceWidth ?? _designSize.Width, _designSize.Height,
+            Math.Max(ActivityDots.Height, LabelText.DesiredSize.Height));
         return ApplyPlacement(taskbar, placement);
     }
 
