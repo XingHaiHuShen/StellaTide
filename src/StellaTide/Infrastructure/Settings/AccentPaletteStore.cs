@@ -1,51 +1,18 @@
-using System.IO;
-
 namespace StellaTide.Infrastructure.Settings;
 
-public sealed class AccentPaletteStore
+public sealed class AccentPaletteStore(string? path = null)
 {
-    private readonly string _path;
+    private readonly string _path = path ?? AppPaths.AccentPaletteFile;
 
-    public AccentPaletteStore(string? path = null)
+    public AccentPalette Load() => AppearancePreferenceFile.Read(_path).ToLowerInvariant() switch
     {
-        _path = path ?? AppPaths.AccentPaletteFile;
-    }
+        "violet" => AccentPalette.Violet,
+        "teal" => AccentPalette.Teal,
+        "emerald" => AccentPalette.Emerald,
+        "pink" => AccentPalette.Pink,
+        _ => AccentPalette.Blue
+    };
 
-    public AccentPalette Load()
-    {
-        try
-        {
-            return File.ReadAllText(_path).Trim().ToLowerInvariant() switch
-            {
-                "violet" => AccentPalette.Violet,
-                "teal" => AccentPalette.Teal,
-                "emerald" => AccentPalette.Emerald,
-                "pink" => AccentPalette.Pink,
-                _ => AccentPalette.Blue
-            };
-        }
-        catch (IOException)
-        {
-            return AccentPalette.Blue;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return AccentPalette.Blue;
-        }
-    }
-
-    public void Save(AccentPalette palette)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, palette.ToString().ToLowerInvariant());
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
+    public void Save(AccentPalette palette) =>
+        AppearancePreferenceFile.Write(_path, palette.ToString().ToLowerInvariant());
 }
