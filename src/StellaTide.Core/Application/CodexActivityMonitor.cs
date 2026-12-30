@@ -300,7 +300,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 return;
             }
             if (signal.Kind == CodexActivitySignalKind.TurnStopped && signal.TurnId is not null &&
-                (current is null || current.Result || current.Pending))
+                (current is null || current.Result || current.Pending || live && current.Origin.TurnId != signal.TurnId))
             {
                 if (_stops.Ended(id, signal.TurnId)) return;
                 _stops.Remember(id, signal.TurnId);
@@ -343,7 +343,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                     DiagnosticMessage?.Invoke(this, "Recovered stale Codex activity state for one session.");
                     _stops.Remember(id, current.Origin.TurnId!);
                 }
-                _stops.CancelChecks(id);
+                _stops.ObserveStart(id, signal.TimestampTicks);
                 SetTurn(id, new(signal, ++_nextOrder,
                     requesting ? CodexTurnStatus.WaitingForApproval :
                         live ? CodexTurnStatus.Running : CodexTurnStatus.Unknown, live, fromHook,
@@ -399,23 +399,30 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         Wake();
     }
 
-    private void ResolveUnmatchedStop(TrackedTurn check, CodexTurnObservation observation)
+    private bool ResolveUnmatchedStop(TrackedTurn check, CodexTurnObservation observation)
     {
         var id = check.Origin.SessionId;
         var now = _clock.GetUtcNow();
-        if (_stops.ConfirmEnd(check, observation, _turns.GetValueOrDefault(id), now) is not { } end) return;
+        if (_stops.ConfirmEnd(check, observation, _turns.GetValueOrDefault(id), now) is not { } end) return false;
         RememberConfirmedEnd(id, end);
         var show = check.Observed && !observation.Superseded &&
             end / TimeSpan.TicksPerSecond >= _startedAt.Ticks / TimeSpan.TicksPerSecond &&
             observation.Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
             !_bridge.WasRead(id, check.Origin.TurnId!, observation.Status);
-        SetTurn(id, show ? check.AsResult(observation, now) : null);
+        return UpdateTurn(id, show ? check.AsResult(observation, now) : null);
     }
 
     // All state changes and event delivery are ordered by _transitionLock.
     private void SetTurn(string id, TrackedTurn? turn)
     {
-        if (UpdateTurn(id, turn)) PublishChanges();
+        if (!UpdateTurn(id, turn)) return;
+        // The next poll may be past the deadline. Apply any verified replies
+        // before publishing the end of the turn that was holding them back.
+        if (_stops.HasPending && (turn is null || turn.Result || turn.Pending))
+        {
+            foreach (var (check, reply) in _stops.Deferred(id)) ResolveUnmatchedStop(check, reply);
+        }
+        PublishChanges();
     }
 
     // Return whether the visible list may have changed. A single receipt
@@ -573,7 +580,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             {
                 var now = _clock.GetUtcNow();
                 turns = _turns.Values.Where(t => t.Pending || t.Active && (!urgentOnly || !t.Observed)
-                    || t.RetryAt <= now).Concat(_stops.Pending).ToArray();
+                    || t.RetryAt <= now).Concat(_stops.Unconfirmed).ToArray();
                 resultsToCheck = _readStateReader is null ? [] :
                     _turns.Values.Where(t => t.Result && (!urgentOnly || !t.Observed)).ToArray();
             }
@@ -772,7 +779,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             if (_disposed != 0) return null;
             if (start.Kind == CodexActivitySignalKind.TurnStopped)
             {
-                ResolveUnmatchedStop(turn, observation);
+                if (ResolveUnmatchedStop(turn, observation)) PublishChanges();
                 return failure;
             }
             if (!ReferenceEquals(_turns.GetValueOrDefault(start.SessionId), turn))
@@ -795,6 +802,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             }
 
             _stops.Remember(start.SessionId, start.TurnId!);
+            if (observation.CompletedAt is { } end) _stops.AdvanceCutoff(start.SessionId, end.UtcTicks);
             SetTurn(start.SessionId, next is not null && !_bridge.WasRead(start.SessionId, start.TurnId!, next.Status)
                 ? next : null);
         }

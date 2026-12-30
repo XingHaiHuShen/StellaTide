@@ -5,10 +5,18 @@ namespace StellaTide.Application;
 // flight. All access is under the monitor's transition lock.
 internal sealed class ActivityStopHistory
 {
+    private sealed class Candidate(TrackedTurn check, long priorTicks)
+    {
+        internal TrackedTurn Check { get; } = check;
+        internal long PriorTicks { get; set; } = priorTicks;
+        internal CodexTurnObservation? Confirmed { get; set; }
+    }
+
     private readonly Dictionary<string, Queue<string>> _ended = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string Session, string Turn), (TrackedTurn Check, long PriorTicks)> _pending = [];
+    private readonly Dictionary<(string Session, string Turn), Candidate> _pending = [];
 
     internal IEnumerable<TrackedTurn> Pending => _pending.Values.Select(p => p.Check);
+    internal IEnumerable<TrackedTurn> Unconfirmed => _pending.Values.Where(p => p.Confirmed is null).Select(p => p.Check);
     internal bool HasPending => _pending.Count != 0;
 
     internal bool Ended(string session, string turn) =>
@@ -26,7 +34,7 @@ internal sealed class ActivityStopHistory
     {
         var stop = check.Origin;
         Remember(stop.SessionId, stop.TurnId!);
-        _pending[(stop.SessionId, stop.TurnId!)] = (check, priorTicks);
+        _pending[(stop.SessionId, stop.TurnId!)] = new(check, priorTicks);
     }
 
     internal void Expire(DateTimeOffset now)
@@ -37,12 +45,25 @@ internal sealed class ActivityStopHistory
         }
     }
 
-    internal void CancelChecks(string session)
+    internal void ObserveStart(string session, long ticks)
     {
-        // Protect the next turn even if it finishes and is read before the reply.
-        foreach (var key in _pending.Keys)
+        // A late rollout Start can predate a Stop already received by the hook.
+        // Keep the time boundary even if that turn is read before the lookup returns.
+        foreach (var (key, candidate) in _pending)
         {
-            if (key.Session == session) _pending.Remove(key);
+            if (key.Session != session) continue;
+            if (ticks <= 0 || ticks >= candidate.Check.Origin.TimestampTicks)
+                _pending.Remove(key);
+            else if (ticks > candidate.PriorTicks)
+                candidate.PriorTicks = ticks;
+        }
+    }
+
+    internal IEnumerable<(TrackedTurn Check, CodexTurnObservation Reply)> Deferred(string session)
+    {
+        foreach (var (key, candidate) in _pending)
+        {
+            if (key.Session == session && candidate.Confirmed is { } reply) yield return (candidate.Check, reply);
         }
     }
 
@@ -59,20 +80,31 @@ internal sealed class ActivityStopHistory
         if (observation.Status is not (CodexTurnStatus.Completed or CodexTurnStatus.Failed or CodexTurnStatus.Interrupted)
             || observation.CompletedAt is not { } completed || completed <= DateTimeOffset.UnixEpoch) return null;
 
-        _pending.Remove(key);
         // A Stop can refine the display time, but its arrival cannot establish
         // order for two results confirmed within the same second.
         var end = completed.UtcTicks;
         var cutoff = Math.Max(pending.PriorTicks, current?.StopCutoffTicks ?? 0);
-        if (current is { Result: false, Pending: false } || end <= cutoff) return null;
+        // A missing Stop for the previous turn still requires its own exact
+        // check. Keep the verified reply until then, without repeating the RPC.
+        if (end > cutoff && current is { Result: false, Pending: false })
+        {
+            pending.Confirmed = observation;
+            return null;
+        }
+        _pending.Remove(key);
+        if (end <= cutoff) return null;
 
-        // A later Start can suppress this result, but its confirmed end still
-        // retires earlier reminders and blocks slower responses.
+        AdvanceCutoff(session, end);
+        return end;
+    }
+
+    // An interrupted, read or superseded result can leave no visible turn
+    // to guard against an older reply from the same session.
+    internal void AdvanceCutoff(string session, long end)
+    {
         foreach (var (other, candidate) in _pending)
         {
-            if (other.Session == session && end > candidate.PriorTicks)
-                _pending[other] = (candidate.Check, end);
+            if (other.Session == session && end > candidate.PriorTicks) candidate.PriorTicks = end;
         }
-        return end;
     }
 }

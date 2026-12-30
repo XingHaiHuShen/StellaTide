@@ -337,7 +337,7 @@ The regression checks below record the conditions for reopening a retired item.
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
 | TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
 | TD-007 · Equal-stamp log rewrites | [Rewrite a closed log outside all three samples](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) at the same length and restore all three timestamps. Restart must count the edit while reusing an unchanged file larger than one pass. Check [missing revision support](#rebuilding-local-counts) separately. |
-| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
+| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. [Reorder hook and log events](../tests/StellaTide.Core.Tests/ActivityReconciliationTests.cs) and check both the dot and the saved result. |
 
 ## Compatibility and regression checks
 
