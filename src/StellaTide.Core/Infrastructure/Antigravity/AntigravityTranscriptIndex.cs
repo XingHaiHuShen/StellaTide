@@ -12,6 +12,7 @@ namespace StellaTide.Infrastructure.Antigravity;
 internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
 {
     internal const int ReadBufferSize = 64 * 1024;
+    internal const int FullPrefixLimit = 16 * 1024;
     internal const int RolloutByteLimit = 16 * 1024 * 1024;
     internal const int ScanByteLimit = 128 * 1024 * 1024;
     private const int MaximumLineBytes = 256 * 1024;
@@ -63,9 +64,34 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
 
     internal void ClearAnalysis() => _analysis = null;
 
-    internal bool MatchesPrefix(Stream stream) =>
-        Position == 0 || _sample is not null && stream.Length >= Position &&
-        TokenLogSample.Compute(stream, Position).AsSpan().SequenceEqual(_sample);
+    // For a small transcript a single read can both check the whole old
+    // prefix and supply new rows. Large prefixes keep the three-sample cap.
+    internal int PrefixBytes => Position > FullPrefixLimit ? TokenLogSample.FullCoverage : (int)Position;
+
+    internal bool MatchesPrefix(Stream stream, byte[]? buffer = null, int buffered = 0) =>
+        Position == 0 || _sample is not null && (buffered == 0 ? stream.Length : buffered) >= Position &&
+        Sample(stream, buffer, buffered).AsSpan().SequenceEqual(_sample);
+
+    private byte[] Sample(Stream stream, byte[]? buffer, int buffered)
+    {
+        if (Position > FullPrefixLimit) return TokenLogSample.Compute(stream, Position);
+        var size = (int)Position;
+        if (buffered >= size) return SHA256.HashData(buffer.AsSpan(0, size));
+        // Crossing the limit, a line-limited pass or a concurrent append can
+        // still require a full check of a previously small prefix.
+        var bytes = buffer?.Length >= size ? buffer : new byte[size];
+        var prefix = bytes.AsSpan(0, size);
+        try
+        {
+            stream.Position = 0;
+            stream.ReadExactly(prefix);
+            return SHA256.HashData(prefix);
+        }
+        finally
+        {
+            prefix.Clear();
+        }
+    }
 
     internal void Reset()
     {
@@ -102,7 +128,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     // Keep the observed EOF, but only a byte offset for a split line. The next scan
     // rereads that line within its budget. No transcript bytes survive this call.
     internal (int Consumed, bool SummaryChanged) Read(Stream stream, DateOnly firstDay, TimeZoneInfo zone,
-        byte[] buffer, int remaining, CancellationToken token)
+        byte[] buffer, int remaining, CancellationToken token, int buffered = 0)
     {
         byte[]? lineBuffer = null;
         try
@@ -110,9 +136,9 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             token.ThrowIfCancellationRequested();
             var start = _unfinishedStart ?? Position;
             var budget = Math.Min(remaining, RolloutByteLimit);
-            if (budget <= Position - start || stream.Length == Position) return default;
+            if (budget <= Position - start || (buffered == 0 ? stream.Length : buffered) == Position) return default;
             var before = SummaryState;
-            stream.Position = start;
+            if (buffered == 0) stream.Position = start;
             _sample = null;
             _unfinishedStart = null;
             var consumed = 0;
@@ -122,11 +148,14 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             while (consumed < budget && lines < LinesPerPass)
             {
                 token.ThrowIfCancellationRequested();
-                var count = stream.Read(buffer, 0, Math.Min(buffer.Length, budget - consumed));
+                var offset = buffered == 0 ? 0 : (int)start + consumed;
+                var count = buffered == 0
+                    ? stream.Read(buffer, 0, Math.Min(buffer.Length, budget - consumed))
+                    : Math.Min(buffered - offset, budget - consumed);
                 if (count == 0) break;
                 consumed += count;
                 Position = start + consumed;
-                var chunk = buffer.AsSpan(0, count);
+                var chunk = buffer.AsSpan(offset, count);
                 while (!chunk.IsEmpty && lines < LinesPerPass)
                 {
                     var end = chunk.IndexOf((byte)'\n');
@@ -166,7 +195,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             // Read-ahead at the line limit still counts against the host's scan budget.
             Position = cursor;
             if (pending != 0 && !_skipping) _unfinishedStart = cursor - pending;
-            _sample = TokenLogSample.Compute(stream, Position);
+            _sample = Sample(stream, buffer, buffered);
             return (consumed, SummaryState != before);
         }
         finally

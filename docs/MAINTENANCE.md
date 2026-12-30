@@ -325,6 +325,7 @@ determine which changes shipped.
 | TD-009 · Mac update handoff | A system launch block and App Translocation preceded a rollback after 90 seconds. [Location checks](../tests/StellaTide.Mac.Tests/MacUpdateInstallerTests.cs), [readiness and deferred quit](../tests/StellaTide.Mac.Tests/MacRelaunchTests.cs) and [single-instance checks](../tests/StellaTide.Mac.Tests/MacMenuInstanceTests.cs) now cover the local paths. Retire after the Apple silicon checks above pass for a quarantined cross-version download, a second launch, successful handoff and recovery. Verify the installed version and one active menu with Gatekeeper enabled. |
 | TD-010 · Mac display language | Missing satellite resources reproduce the English labels on a Chinese panel. The Mac host now embeds the shared Chinese resources. Retire after [signed startup](../tests/mac_preview_startup.py) and a clean Apple silicon installation both show the expected reset times, margin, totals, durations and day counts in each language. |
 | TD-011 · Windows DPI awareness | The Windows project requests PerMonitorV2, but the single-file executable's manifest lacks the declaration and the running windows reported system awareness. Before changing the manifest, verify actual process, thread and window awareness in the packaged app. Retire after checking negative coordinates, mixed-scale moves, label containment, auto-hide and fullscreen recovery on multiple displays. |
+| TD-012 · Antigravity rewrite during append | A synthetic edit between samples of a prefix over 16 KiB followed by an append can leave the local index stale. Actual desktop writer behavior remains unconfirmed. Revisit with a documented write contract or a reproducible desktop edit. Retire if supported writers guarantee append-only growth or a [bounded check](#antigravity-desktop-history) converges to the fresh total without exceeding either read budget. |
 
 The regression checks below record the conditions for reopening a retired item.
 
@@ -532,7 +533,9 @@ folders, tools, checkpoints and unfinished responses contribute nothing.
 Simulate an `agy` path change or sign-out, then hide Overview. Keep local history independent
 of quota. The [reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 visits up to 128 conversations per pass with a 128 MiB budget and a 16 MiB
-per-file limit. Among 1,024 folders, append to a known active transcript
+per-file limit, including prefix checks and read-ahead. With nine files
+over the per-file limit, count bytes through the open streams, check both
+limits and verify that later passes finish. Among 1,024 folders, append to a known active transcript
 beside 1,023 expired ones. Verify prompt discovery, then resume an expired
 file and verify that the rotating checks still reach it. Check a split line, an old log that grows without a timestamp
 change, a replacement and a missing file. Run the native file checks on
@@ -557,6 +560,13 @@ to check both modules against the same 28 local dates.
   the summary. Compare an unfinished line, a conflict, a model record and
   a changed prefix with a fresh scan. A chart checkpoint must still
   exclude a conflicting record during an analysis rebuild.
+- Correct a counter between sample offsets in an old prefix of 16 KiB
+  and append a new record. The next scan must agree with a fresh read.
+  Repeat above the threshold to measure TD-012. After an unchanged scan,
+  reading the directory and open-file metadata should suffice.
+- Put a gap yesterday and another after today. Today stays complete while
+  the seven-day range includes yesterday's gap. Repeat for Codex, then
+  add an undated gap and check all three ranges.
 
 ### Checking usage analysis
 

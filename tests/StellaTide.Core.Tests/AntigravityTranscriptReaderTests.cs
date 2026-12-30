@@ -201,6 +201,33 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
     }
 
     [Theory]
+    [InlineData(5 * 1024)]
+    [InlineData(16 * 1024)]
+    public void GrowthChecksTheEntireOldSmallPrefixEvenWhenCrossingTheLimit(int length)
+    {
+        var row = Step(1);
+        var before = new string(' ', 1024) + "\n";
+        var path = Write(First, before + row + new string(' ', length - before.Length - row.Length - 1) + "\n");
+        var reader = Reader();
+        LocalTokenReading Read(AntigravityTranscriptReader source) => source.ReadUsage(Day, Day, true, true, default);
+        Assert.Equal(56, Assert.Single(Read(reader).Daily).Tokens);
+
+        // A same-width correction falls between the three large-log samples.
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = before.Length;
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(Step(1, 20)));
+            stream.Position = stream.Length;
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(Step(2)));
+        }
+        _revision++;
+        var actual = Read(reader);
+        Assert.Equal(122, Assert.Single(actual.Daily).Tokens);
+        Assert.True(Read(Reader()).Analysis!.HasSameData(actual.Analysis));
+        Assert.Same(actual, Read(reader));
+    }
+
+    [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 0)]
     [InlineData(false, 1)]
@@ -499,6 +526,54 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
         using (var exclusive = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             Assert.True(exclusive.CanWrite);
         Assert.Equal(56L, Assert.Single(Analyze(reader, Day, Day).Days).Totals.Total);
+    }
+
+    [Fact]
+    public void PrefixChecksAndReadAheadShareBothByteBudgets()
+    {
+        const int limit = AntigravityTranscriptIndex.RolloutByteLimit;
+        const int count = AntigravityTranscriptIndex.ScanByteLimit / limit + 1;
+        for (var i = 1; i <= count; i++)
+        {
+            var path = Write(Guid.NewGuid().ToString("D"), Step(i));
+            using (var file = File.OpenWrite(path))
+            {
+                file.Position = limit;
+                file.Write(System.Text.Encoding.UTF8.GetBytes("\n" + Step(count + i)));
+            }
+            File.SetLastWriteTimeUtc(path, Written);
+        }
+        var bytes = new Dictionary<string, int>();
+        var reader = new AntigravityTranscriptReader(Home,
+            path => new CountingFile(path, length => bytes[path] = bytes.GetValueOrDefault(path) + length),
+            _ => new(1, 2, 3, 1), timeZone: () => _zone);
+        long total = 0;
+        for (var pass = 0; pass < 3; pass++)
+        {
+            bytes.Clear();
+            var result = reader.ReadUsage(Day, Day, true, false, default);
+            total = Assert.Single(result.Daily).Tokens;
+            Assert.All(bytes.Values, used => Assert.InRange(used, 0, limit));
+            Assert.InRange(bytes.Values.Sum(), 0, AntigravityTranscriptIndex.ScanByteLimit);
+        }
+        Assert.Equal(2 * count * 56L, total);
+        bytes.Clear();
+        reader.ReadUsage(Day, Day, true, false, default);
+        Assert.Empty(bytes);
+    }
+
+    private sealed class CountingFile(string path, Action<int> record) : FileStream(path,
+        FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+    {
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            var count = RandomAccess.Read(SafeFileHandle, buffer, Position);
+            Position += count;
+            if (count > 0) record(count);
+            return count;
+        }
     }
 
     [Fact]

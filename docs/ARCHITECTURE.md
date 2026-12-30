@@ -610,8 +610,8 @@ bounded scan. When a timestamp crosses the cutoff, carry over the indexed
 length and last relevant day. Active and archived copies have separate
 observations. Event dates still determine which counts appear.
 
-Both sources use [the same sample](../src/StellaTide.Core/Infrastructure/TokenLogSample.cs)
-for an indexed prefix. Each host verifies file identity. During an analysis
+Codex and larger Antigravity prefixes use [the same three samples](../src/StellaTide.Core/Infrastructure/TokenLogSample.cs).
+Each host verifies file identity. During an analysis
 rebuild a previously completed chart can cover a shorter detail cursor
 while the old chart prefix remains verifiable. A shorter file, replacement
 or sample mismatch invalidates the checkpoint. The current index takes

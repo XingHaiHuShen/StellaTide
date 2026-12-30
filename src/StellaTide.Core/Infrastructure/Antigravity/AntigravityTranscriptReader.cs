@@ -11,6 +11,9 @@ internal sealed class AntigravityTranscriptReader(
     Action<string>? checkDirectory = null, Func<TimeZoneInfo>? timeZone = null)
 {
     internal const int FilesPerScan = 128;
+    // Verify the index and checkpoint, save the digest and recheck both on a concurrent append.
+    private const int CheckAllowance = 5 * AntigravityTranscriptIndex.FullPrefixLimit;
+
     internal readonly record struct Stamp(ulong Volume, ulong File, ulong High, long Changed, long Fraction = 0)
     {
         internal bool SameFile(Stamp other) => Volume == other.Volume && File == other.File && High == other.High;
@@ -87,7 +90,7 @@ internal sealed class AntigravityTranscriptReader(
             foreach (var (path, file) in ScanOrder(conversations))
             {
                 token.ThrowIfCancellationRequested();
-                if (remaining < AntigravityTranscriptIndex.MinimumReadBudget) break;
+                if (remaining < AntigravityTranscriptIndex.MinimumReadBudget + CheckAllowance) break;
                 file.Visited = _scan;
                 try
                 {
@@ -272,10 +275,22 @@ internal sealed class AntigravityTranscriptReader(
             file.Pending = false;
             return;
         }
+
+        var budget = Math.Min(remaining, AntigravityTranscriptIndex.RolloutByteLimit);
+        remaining -= budget;
+        buffer ??= new byte[AntigravityTranscriptIndex.ReadBufferSize];
+        var buffered = openedLength <= AntigravityTranscriptIndex.FullPrefixLimit ? (int)openedLength : 0;
+        if (buffered > 0)
+        {
+            // Verify, parse just the new bytes and hash the same snapshot.
+            stream.Position = 0;
+            stream.ReadExactly(buffer.AsSpan(0, buffered));
+            budget -= buffered;
+        }
         var append = grew && file.Stamp.SameFile(stamp);
         var previous = file.PreviousActivity;
-        if (!same && (!append || previous?.MatchesPrefix(stream) != true)) previous = null;
-        if (index is null || !(same || append) || !index.MatchesPrefix(stream))
+        if (!same && (!append || !Matches(previous, stream, buffer, ref budget, buffered))) previous = null;
+        if (index is null || !(same || append) || !Matches(index, stream, buffer, ref budget, buffered))
         {
             if (index is not null) previous = null;
             index = new(collectAnalysis: _modules.Analysis);
@@ -289,13 +304,14 @@ internal sealed class AntigravityTranscriptReader(
         // a partially updated index. Charge an interrupted read its full allowance.
         Forget(file, pending: true);
         _summary = null;
-        var budget = Math.Min(remaining, AntigravityTranscriptIndex.RolloutByteLimit);
-        remaining -= budget;
-        buffer ??= new byte[AntigravityTranscriptIndex.ReadBufferSize];
         try
         {
-            var (consumed, changed) = index.Read(stream, _firstDay, zone, buffer, budget, token);
-            remaining += budget - consumed;
+            // Reserve for the new digest and both possible post-read checks.
+            // A small snapshot already paid for the parse and its digest.
+            var reserve = 2 * AntigravityTranscriptIndex.FullPrefixLimit + (previous?.PrefixBytes ?? 0);
+            var (consumed, changed) = index.Read(stream, _firstDay, zone, buffer, budget - reserve, token, buffered);
+            if (buffered == 0) budget -= consumed + index.PrefixBytes;
+            remaining += budget;
             if (changed) reusable = null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -310,15 +326,24 @@ internal sealed class AntigravityTranscriptReader(
         if (!stamp.SameFile(after) || length < current.Length || length == current.Length && stamp != after) return;
         // A concurrent append also requires rechecking the old chart's longer
         // prefix. Never publish a mixed read after a detectable rewrite.
-        if (length > current.Length && !index.MatchesPrefix(stream)) return;
+        if (length > current.Length && !Matches(index, stream, buffer, ref remaining)) return;
         file.Index = index;
         file.Stamp = after;
         file.Pending = index.Position < length || length != current.Length;
         if (!file.Pending) _summary = reusable;
         else if (previous is not null && index.Position < previous.Position &&
-                 (length == current.Length || previous.MatchesPrefix(stream))) file.PreviousActivity = previous;
+                 (length == current.Length || Matches(previous, stream, buffer, ref remaining)))
+            file.PreviousActivity = previous;
         var relevant = file.Pending ? lastDay : index.LastIndexedDay;
         if (relevant > file.RelevantThrough) file.RelevantThrough = relevant;
+    }
+
+    private static bool Matches(AntigravityTranscriptIndex? index, Stream stream, byte[] buffer,
+        ref int remaining, int buffered = 0)
+    {
+        if (index is null) return false;
+        if (buffered == 0) remaining -= index.PrefixBytes;
+        return index.MatchesPrefix(stream, buffer, buffered);
     }
 
     private void Forget(Transcript file, bool pending)
