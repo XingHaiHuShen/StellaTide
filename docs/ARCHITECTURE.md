@@ -440,7 +440,10 @@ skip model and price analysis.
 The [Antigravity reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 opens only the [desktop transcript](https://antigravity.google/docs/hooks/#common-input-fields)
 under `~/.gemini/antigravity/brain/<UUID>/.system_generated/logs/`.
-Host adapters check directories and the opened file. The
+Host adapters check directories and the opened file. When more than 128
+transcripts compete for a scan, at most two of the 128 slots go first to
+recent activity. The remaining slots rotate by least recent inspection,
+so older files can resume growing. The
 [index](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptIndex.cs)
 reads top-level counters for completed model responses, groups UTC times by local
 day and adds ordinary input, cache reads and explicit writes once. It uses

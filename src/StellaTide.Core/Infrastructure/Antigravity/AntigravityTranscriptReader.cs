@@ -84,9 +84,7 @@ internal sealed class AntigravityTranscriptReader(
         byte[]? buffer = null;
         try
         {
-            // Revisit the least recently checked folders first. Large or inaccessible
-            // transcripts must not keep older conversations outside every pass.
-            foreach (var (path, file) in conversations.OrderBy(item => item.File.Visited).Take(FilesPerScan))
+            foreach (var (path, file) in ScanOrder(conversations))
             {
                 token.ThrowIfCancellationRequested();
                 if (remaining < AntigravityTranscriptIndex.MinimumReadBudget) break;
@@ -118,6 +116,22 @@ internal sealed class AntigravityTranscriptReader(
             ActiveIndexes(), firstDay, lastDay, includeActivity, includeAnalysis, token);
         return _summary.Analysis is { } analysis && _files.Values.Any(file => file.Pending)
             ? _summary with { Analysis = analysis with { IsPartial = true, MissingThrough = null } } : _summary;
+    }
+
+    private IEnumerable<(string Path, Transcript File)> ScanOrder(List<(string Path, Transcript File)> conversations)
+    {
+        var oldest = conversations.OrderBy(item => item.File.Visited).Take(FilesPerScan);
+        if (conversations.Count <= FilesPerScan) return oldest;
+
+        // A long-lived writer may still have yesterday's date or a stale write
+        // time. Prefer known recent activity, including growth observed by length.
+        // Two large files can consume at most a quarter of the byte budget.
+        var recent = conversations
+            .Where(item => item.File.RelevantThrough.DayNumber >= _lastDay.DayNumber - 1)
+            .OrderByDescending(item => item.File.Observed?.Written)
+            .ThenBy(item => item.File.Visited)
+            .Take(2).ToArray();
+        return recent.Concat(oldest.Where(item => !recent.Contains(item))).Take(FilesPerScan);
     }
 
     private void Prepare(DateOnly firstDay, DateOnly lastDay, TokenModules modules, CancellationToken token)

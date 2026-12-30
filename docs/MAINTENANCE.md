@@ -515,7 +515,9 @@ folders, tools, checkpoints and unfinished responses contribute nothing.
 Simulate an `agy` path change or sign-out, then hide Overview. Keep local history independent
 of quota. The [reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 visits up to 128 conversations per pass with a 128 MiB budget and a 16 MiB
-per-file limit. Check a split line, an old log that grows without a timestamp
+per-file limit. Among 1,024 folders, append to a known active transcript
+beside 1,023 expired ones. Verify prompt discovery, then resume an expired
+file and verify that the rotating checks still reach it. Check a split line, an old log that grows without a timestamp
 change, a replacement and a missing file. Run the native file checks on
 [Windows](../tests/StellaTide.Tests/WindowsAntigravityTranscriptTests.cs)
 and [Mac](../tests/StellaTide.Mac.Tests/MacAntigravityTranscriptTests.cs).
