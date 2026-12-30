@@ -600,7 +600,7 @@ public partial class MainWindow : Window
                 _ = _updates.InstallAsync();
                 break;
             case UpdateAction.Manual:
-                if (!GitHubReleaseLauncher.TryOpenReleases())
+                if (!GitHubReleaseLauncher.TryOpenRelease(_updates.Current.Release?.Version))
                 {
                     System.Windows.MessageBox.Show(this, Strings.Get("Main_UpdateOpenError"), Strings.Get("App_Name"),
                         MessageBoxButton.OK, MessageBoxImage.Warning);

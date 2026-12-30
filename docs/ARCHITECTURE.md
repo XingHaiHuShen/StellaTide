@@ -860,6 +860,9 @@ and locks acquired after the check can still require retries or rollback.
 [`UpdateService`](../src/StellaTide/Application/Updates/UpdateService.cs) owns the state shared
 by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.
 The default startup check runs once. Download and restart each require a separate user action.
+An available update keeps its primary action and offers a separate recheck.
+Manual installation links to the verified Windows version on the project's
+GitHub repository, falling back to its release list without a verified version.
 The update path uses no Codex session or credentials.
 
 Both hosts select their own channel and construct the expected filename and

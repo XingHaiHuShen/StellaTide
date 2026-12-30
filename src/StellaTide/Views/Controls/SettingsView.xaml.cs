@@ -204,7 +204,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             ? "PrimaryDialogButton" : "DialogButton");
         UpdateProgress.Visibility = model.Progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
         UpdateProgress.Value = model.Progress ?? 0;
-        ManualUpdateLink.Visibility = model.ShowManualLink ? Visibility.Visible : Visibility.Collapsed;
+        RecheckUpdateLink.Visibility = Shown(model.ShowRecheck);
+        ManualUpdateLink.Visibility = Shown(model.ShowManualLink);
         ShowUpdateChannels(model.Channels);
         var hasNotes = !string.IsNullOrWhiteSpace(model.Notes);
         ReleaseDetails.Visibility = hasNotes ? Visibility.Visible : Visibility.Collapsed;
@@ -217,6 +218,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     }
 
     private void UpdateButton_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(_updateAction);
+
+    private void RecheckUpdate_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(UpdateAction.Check);
 
     private void ManualUpdate_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(UpdateAction.Manual);
 

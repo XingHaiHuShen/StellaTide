@@ -453,6 +453,9 @@ Check **Settings → Run → Updates**. A local build ahead of the public
 release stays on its current version. For a missing download, check the release tag,
 the exact `StellaTide-win-x64.zip` filename and its GitHub asset digest.
 If verification fails, check for updates again to fetch fresh metadata.
+With a newer release available, verify **Check again** fetches fresh
+metadata without downloading. The primary action still downloads the ZIP.
+The manual link should target the verified Windows tag, never a Mac tag.
 
 For a file-in-use warning, keep StellaTide open, close the app holding the file
 and retry **Restart and update**. To reproduce this in an isolated installation,

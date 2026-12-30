@@ -448,12 +448,18 @@ public sealed class TaskbarSettingsMenuTests
         Assert.Equal("Download update", button.Content);
         Assert.Equal(package.EnglishNotes, notes.Text);
         VerifyLocalizedReleaseNotes(view, package);
+        var recheck = view.RecheckUpdateLink;
+        Assert.Equal(Visibility.Visible, recheck.Visibility);
+        Assert.Equal("Check again", new TextRange(recheck.ContentStart, recheck.ContentEnd).Text);
+        Assert.IsType<Hyperlink>(recheck.Inlines.FirstInline).RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Downloading);
+        Assert.Equal(Visibility.Collapsed, recheck.Visibility);
         Assert.Equal(Visibility.Visible, progress.Visibility);
         Assert.Equal(42, progress.Value);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Ready);
+        Assert.Equal(Visibility.Collapsed, recheck.Visibility);
         Assert.Equal(Visibility.Collapsed, progress.Visibility);
         Assert.Equal("Restart and update", button.Content);
         foreach (var (reason, key) in new[]
@@ -475,8 +481,17 @@ public sealed class TaskbarSettingsMenuTests
         Show(UpdatePhase.Installing);
         Assert.Equal(Visibility.Collapsed, button.Visibility);
         Show(UpdatePhase.Available, portable: false);
+        Assert.Equal(Visibility.Visible, recheck.Visibility);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Assert.Equal([UpdateAction.Download, UpdateAction.Cancel, UpdateAction.Restart, UpdateAction.Manual], actions);
+        Show(UpdatePhase.DownloadFailed);
+        Assert.Equal(Visibility.Visible, recheck.Visibility);
+        Assert.Equal(Visibility.Visible, view.ManualUpdateLink.Visibility);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Show(UpdatePhase.CheckFailed);
+        Assert.Equal(Visibility.Collapsed, recheck.Visibility);
+        Assert.Equal(Visibility.Visible, view.ManualUpdateLink.Visibility);
+        Assert.Equal([UpdateAction.Check, UpdateAction.Download, UpdateAction.Cancel, UpdateAction.Restart,
+            UpdateAction.Manual, UpdateAction.Download], actions);
         VerifyUpdateChannels(view, package);
 
         view.ShowPluginPage();
@@ -522,6 +537,7 @@ public sealed class TaskbarSettingsMenuTests
             language.SetPreference(LanguagePreference.System);
             Show(package);
             Assert.Equal("更新内容", view.ReleaseNotesToggle.Content);
+            Assert.Equal("重新检查", new TextRange(view.RecheckUpdateLink.ContentStart, view.RecheckUpdateLink.ContentEnd).Text);
             Assert.Equal(package.ChineseNotes, view.ReleaseNotes.Text);
             Assert.True(view.ReleaseNotesToggle.IsChecked);
             view.ShowUpdate(UpdateCardViewModel.Create(

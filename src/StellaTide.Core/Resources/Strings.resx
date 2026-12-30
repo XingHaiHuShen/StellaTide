@@ -206,7 +206,7 @@
   <data name="Update_Available" xml:space="preserve"><value>Version {0} available</value></data>
   <data name="Update_Notes" xml:space="preserve"><value>What’s new</value></data>
   <data name="Update_PortableOnly" xml:space="preserve"><value>In-place updates require the portable Windows x64 build.</value></data>
-  <data name="Update_ReleasePage" xml:space="preserve"><value>View releases</value></data>
+  <data name="Update_ReleasePage" xml:space="preserve"><value>View release</value></data>
   <data name="Update_Download" xml:space="preserve"><value>Download update</value></data>
   <data name="Update_Downloading" xml:space="preserve"><value>Downloading {0}</value></data>
   <data name="Update_Progress" xml:space="preserve"><value>Download progress</value></data>

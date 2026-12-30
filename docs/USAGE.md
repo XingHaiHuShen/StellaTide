@@ -225,6 +225,8 @@ Under **Run**, use **Updates** to [check for new versions](#software-update) and
 
 Open **Settings → Run → Updates**, or right-click the taskbar label or tray icon and choose **Check for updates**. When an update is available or ready to install, this menu item shows its version and status.
 
+Choose **Check again** to look for a newer version before downloading or after a failed download. The manual download link opens the verified Windows release. If StellaTide could not verify a version, it opens the release list.
+
 When a newer version is available, expand **What’s new** to read the changes. Starting with v1.2.3, switching the app language updates this list immediately, even during a download. If the release has no list in your language, you can still download the update.
 
 **Check for updates at startup** is on by default. StellaTide checks GitHub once in the background at each launch for the latest stable Windows release. You can turn it off and still check manually.

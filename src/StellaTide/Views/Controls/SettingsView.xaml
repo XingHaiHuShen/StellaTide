@@ -608,6 +608,18 @@
                                          AutomationProperties.Name="{localization:Loc Update_Progress}"
                                          Foreground="{DynamicResource AccentDataBrush}"
                                          Style="{StaticResource UsageProgress}" />
+                            <WrapPanel>
+                                <TextBlock x:Name="RecheckUpdateLink" Visibility="Collapsed" Margin="0,0,12,9">
+                                    <Hyperlink Click="RecheckUpdate_OnClick" Foreground="{DynamicResource AccentDataBrush}">
+                                        <Run Text="{localization:Loc Common_CheckAgain}" />
+                                    </Hyperlink>
+                                </TextBlock>
+                                <TextBlock x:Name="ManualUpdateLink" Visibility="Collapsed" Margin="0,0,0,9" TextWrapping="Wrap">
+                                    <Hyperlink Click="ManualUpdate_OnClick" Foreground="{DynamicResource AccentDataBrush}">
+                                        <Run Text="{localization:Loc Update_Manual}" />
+                                    </Hyperlink>
+                                </TextBlock>
+                            </WrapPanel>
                             <StackPanel x:Name="ReleaseDetails" Visibility="Collapsed">
                                 <Border Style="{StaticResource PreferenceDivider}" />
                                 <ToggleButton x:Name="ReleaseNotesToggle"
@@ -617,11 +629,6 @@
                                            Margin="0,0,0,10" Style="{StaticResource SupportingText}"
                                            Visibility="{Binding IsChecked, ElementName=ReleaseNotesToggle, Converter={StaticResource BooleanToVisibilityConverter}}" />
                             </StackPanel>
-                            <TextBlock x:Name="ManualUpdateLink" Visibility="Collapsed" Margin="0,0,0,9">
-                                <Hyperlink Click="ManualUpdate_OnClick" Foreground="{DynamicResource AccentDataBrush}">
-                                    <Run Text="{localization:Loc Update_Manual}" />
-                                </Hyperlink>
-                            </TextBlock>
                             <StackPanel x:Name="UpdateChannels" Visibility="Collapsed">
                                 <TextBlock x:Name="UpdateChannelWarning" Visibility="Collapsed" Margin="0,0,0,8"
                                            Style="{StaticResource SupportingText}" TextWrapping="Wrap"

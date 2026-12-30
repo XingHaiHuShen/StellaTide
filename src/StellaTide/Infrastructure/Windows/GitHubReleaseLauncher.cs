@@ -12,7 +12,11 @@ internal static class GitHubReleaseLauncher
 
     public static bool TryCreateToken() => TryOpen(CreateTokenUrl);
 
-    public static bool TryOpenReleases() => TryOpen(ReleasesUrl);
+    public static bool TryOpenRelease(Version? version) => TryOpen(ReleaseUrl(version));
+
+    internal static string ReleaseUrl(Version? version) => version is { Build: >= 0, Revision: < 0 }
+        ? $"{ReleasesUrl}/tag/v{version}"
+        : ReleasesUrl;
 
     public static bool TryOpenRepository() => TryOpen(RepositoryUrl);
 
