@@ -32,16 +32,7 @@ public partial class App : System.Windows.Application, IDisposable
     private SystemClockMonitor? _clockMonitor;
     private GitHubUpdateSource? _updateSource;
     private UpdateService? _updates;
-    private readonly AppLanguageController? _languageController;
     private bool _disposed;
-
-    public App() { }
-
-    public App(AppLanguageController languageController)
-    {
-        ArgumentNullException.ThrowIfNull(languageController);
-        _languageController = languageController;
-    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -67,7 +58,7 @@ public partial class App : System.Windows.Application, IDisposable
                 : sourceStore.LoadForStartup(updateStarted != null, AppPaths.LegacyDataDirectory);
             _sections = new WindowsModuleSelection(new DetailedViewSectionsStore());
             var timeFormat = new WindowsTimeFormat(new TimeFormatPreferenceStore());
-            var language = _languageController ?? new AppLanguageController(new LanguagePreferenceStore());
+            var language = new AppLanguageController(new LanguagePreferenceStore());
             _updateSource = new GitHubUpdateSource();
             _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(),
                 typeof(App).Assembly.GetName().Version!,

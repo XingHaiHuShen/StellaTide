@@ -1,3 +1,4 @@
+using StellaTide.Application;
 using StellaTide.Application.Plugins;
 using StellaTide.Infrastructure;
 using StellaTide.Infrastructure.Settings;
@@ -92,6 +93,24 @@ public sealed class LegacyPreferenceMigrationTests : IDisposable
         LegacyPreferenceMigration.ImportOnce(Legacy, Target);
 
         Assert.False(Path.Exists(Path.Combine(Target, "theme.txt")));
+    }
+
+    [Fact]
+    public void StartupImportsLanguageOnlyAfterItCanReadTheSavedSourceChoice()
+    {
+        Directory.CreateDirectory(Legacy);
+        File.WriteAllText(Path.Combine(Legacy, "language.txt"), "simplified-chinese");
+        var sources = new SourcePreferenceStore(Target);
+        Assert.True(sources.TrySave(SourcePreferences.NewInstall));
+        var language = Path.Combine(Target, "language.txt");
+        using (File.Open(Path.Combine(Target, "data-sources.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal((SourcePreferences.NewInstall, true), sources.LoadForStartup(true, Legacy));
+            Assert.False(File.Exists(language));
+        }
+
+        Assert.Equal((SourcePreferences.NewInstall, false), sources.LoadForStartup(true, Legacy));
+        Assert.Equal(LanguagePreference.SimplifiedChinese, new LanguagePreferenceStore(language).Load());
     }
 
     [Fact]
