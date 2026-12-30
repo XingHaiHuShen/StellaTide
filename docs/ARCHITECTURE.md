@@ -581,7 +581,9 @@ for an indexed prefix. Each host verifies file identity. During an analysis
 rebuild a previously completed chart can cover a shorter detail cursor
 while the old chart prefix remains verifiable. A shorter file, replacement
 or sample mismatch invalidates the checkpoint. The current index takes
-over once it catches up, even if its totals are lower.
+over once it catches up, even if its totals are lower. On Mac, cancellation
+can retain the last complete chart only if the interrupted read left that
+index intact. Verify its identity and prefix again before reuse.
 
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
 Format 3 adds a nullable inherited flag. On the first append to a restored
@@ -589,7 +591,9 @@ entry with a known header, the reader reloads ownership in memory from
 the bounded prefix or rebuilds the index. Thread IDs stay out of the cache.
 The reader matches the current Codex home, time zone and 28-day window, then checks
 each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)
-supplement timestamps when the samples leave gaps. Only a completed file with
+supplement timestamps when the samples leave gaps. Each live pass also
+rotates through at most 16 completed files whose directory metadata is
+unchanged. Changes enter the normal bounded rebuild path. Only a completed file with
 enough evidence for a later restore enters the cache. The reader distinguishes
 the previous file size from its scan position. Growing logs use the Codex
 append-only convention and sample the indexed prefix. A mismatch triggers

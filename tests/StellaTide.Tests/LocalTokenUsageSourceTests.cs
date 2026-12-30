@@ -8,7 +8,7 @@ using StellaTide.Infrastructure.Codex;
 
 namespace StellaTide.Tests;
 
-public sealed class LocalTokenUsageSourceTests : IDisposable
+public sealed class LocalTokenUsageSourceTests : LocalTokenReadingScenarios, IDisposable
 {
     private static readonly DateOnly December8 = new(2026, 12, 8);
     private static readonly DateOnly December9 = new(2026, 12, 9);
@@ -16,6 +16,66 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
     private static readonly TimeZoneInfo UtcPlusEight = TimeZoneInfo.CreateCustomTimeZone(
         "Token usage test UTC+08", TimeSpan.FromHours(8), "UTC+08", "UTC+08");
     private readonly string _directory = Directory.CreateTempSubdirectory("StellaTide.Tests.TokenUsage.").FullName;
+
+    private protected override string Home => _directory;
+    private protected override ReadLocalTokens OpenReader(TimeZoneInfo zone, Action? onOpen = null) =>
+        new LocalTokenUsageSource(Home, zone, readRevision: _ =>
+        {
+            onOpen?.Invoke();
+            return null;
+        }).ReadUsage;
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void SameLengthCorrectionWithUnchangedWriteTimeUpdatesEveryEnabledModule(bool activity, bool analysis)
+    {
+        var path = WriteRollout("sessions", "corrected", DetailedCount(110, 110).PadRight(600));
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
+        void Check(long total)
+        {
+            var result = source.ReadUsage(December9, December9, activity, analysis, default);
+            if (activity) Assert.Equal(total, Assert.Single(result.Daily).Tokens);
+            if (analysis) Assert.Equal(total, Assert.Single(result.Analysis!.Days).Totals.Total);
+        }
+
+        Check(110);
+        var length = new FileInfo(path).Length;
+        WriteRollout("sessions", "corrected", DetailedCount(220, 220).PadRight(600));
+        Assert.Equal(length, new FileInfo(path).Length);
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Check(110);
+        Check(220);
+        Check(220);
+    }
+
+    [Fact]
+    public void WarmChecksRotateAcrossCompletedLogsAndStillReadNewEvents()
+    {
+        const int count = 35;
+        var padding = new string('x', LocalTokenIndex.FullySampledLength);
+        for (var i = 0; i < count; i++)
+            WriteRollout("sessions", $"file-{i}", DetailedCount(10, 10), padding + new string('x', i));
+
+        var probes = new List<long>();
+        var revision = SHA256.HashData("unchanged"u8);
+        var source = new LocalTokenUsageSource(_directory, UtcPlusEight, readRevision: handle =>
+        {
+            probes.Add(RandomAccess.GetLength(handle));
+            return revision;
+        });
+        long Read() => Assert.Single(source.ReadRecent(December9, December9, default)).Tokens;
+        Assert.Equal(count * 10L, Read());
+        probes.Clear();
+        WriteRollout("sessions", "new", DetailedCount(20, 20));
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var before = probes.Count;
+            Assert.Equal(count * 10L + 20, Read());
+            Assert.InRange(probes.Count - before, 1, 16);
+        }
+        Assert.Equal(count, probes.Distinct().Count());
+    }
 
     [Fact]
     public void AnalysisUsesLocalDatesAndOnlyActivityCanCreateOrUpdateTheTotalsCache()
@@ -159,69 +219,6 @@ public sealed class LocalTokenUsageSourceTests : IDisposable
         Assert.True(analysisOnly.Analysis!.IsPartial);
         Assert.Equal(2, probes); // Before and after the bounded read. Restoring the cache would also probe.
     }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void RebuildingAnalysisKeepsOnlyAVerifiedChartUntilItCatchesUp(bool changeOldTail, bool switchBack)
-    {
-        var path = WriteRollout("sessions", "growing", DetailedCount(10, 10));
-        const int oldTail = 2 * LocalTokenIndex.RolloutByteLimit;
-        using (var file = File.OpenWrite(path))
-        {
-            file.Position = oldTail - 1;
-            file.WriteByte((byte)'\n');
-            file.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20) + "\n"));
-        }
-        var source = new LocalTokenUsageSource(_directory, UtcPlusEight);
-        LocalTokenReading Read(bool analysis) => source.ReadUsage(December9, December9, true, analysis, default);
-
-        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
-        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
-        Assert.Equal(30L, Assert.Single(Read(false).Daily).Tokens);
-        Assert.Equal(30L, Assert.Single(Read(true).Daily).Tokens);
-
-        // A rewrite beyond the first two passes must invalidate the chart even
-        // when the detail cursor's shorter prefix still matches and the log grew.
-        if (changeOldTail)
-        {
-            using var file = File.OpenWrite(path);
-            file.Position = oldTail;
-            file.Write(Encoding.UTF8.GetBytes(DetailedCount(20, 10) + "\n"));
-        }
-        File.AppendAllText(path, DetailedCount(changeOldTail ? 30 : 40, 10) + "\n");
-        var rebuilding = Read(true);
-        Assert.True(rebuilding.Analysis!.IsPartial);
-        Assert.Equal(10L, Assert.Single(rebuilding.Analysis.Days).Totals.Total);
-        Assert.Equal(changeOldTail ? 10L : 30L, Assert.Single(rebuilding.Daily).Tokens);
-        var finished = Read(!switchBack);
-        Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Daily).Tokens);
-        if (switchBack) Assert.Null(finished.Analysis);
-        else
-        {
-            Assert.False(finished.Analysis!.IsPartial);
-            Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Analysis.Days).Totals.Total);
-        }
-    }
-
-    private static string DetailedCount(long total, long last) =>
-        JsonSerializer.Serialize(new
-        {
-            timestamp = "2026-12-08T16:00:00Z",
-            type = "event_msg",
-            payload = new
-            {
-                type = "token_count",
-                info = new { total_token_usage = Breakdown(total), last_token_usage = Breakdown(last) }
-            }
-        });
-
-    private static object Breakdown(long count) => new
-    {
-        total_tokens = count, input_tokens = count * 8 / 10, cached_input_tokens = count / 2,
-        cache_write_input_tokens = 0, output_tokens = count / 5, reasoning_output_tokens = 0
-    };
 
     [Fact]
     public void ContinuedActivitySurvivesTheDayItsFileTimestampAgesOutOfTheWindow()

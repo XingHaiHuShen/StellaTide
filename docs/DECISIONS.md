@@ -187,6 +187,9 @@ prove which counts came from the child. Rebuild it and store only whether
 the checkpoint belongs to an inherited segment. Keeping the validated
 chart during a detail rebuild avoids showing the file's first few batches
 as the total. Taking the larger total would also hide genuine corrections.
+On Windows, a bounded rotation checks completed files for equal-stamp
+edits during a run. Keep scanning directory metadata even for old logs.
+A writer can resume in an old directory without updating the write time.
 
 See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 

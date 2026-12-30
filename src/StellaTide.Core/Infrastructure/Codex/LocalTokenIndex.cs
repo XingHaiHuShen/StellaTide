@@ -57,6 +57,9 @@ internal sealed class LocalTokenIndex
     // Daily counts and the scan cursor remain useful when only Token Activity is enabled.
     public void ClearAnalysis() => _analysis = null;
 
+    // A cancelled read can advance the cursor without finishing its prefix sample.
+    internal bool IsCompleteAt(long length) => Position == length && Fingerprint is not null;
+
     internal static UsageAnalysisSnapshot AnalysisSnapshot(IEnumerable<LocalTokenIndex> indexes,
         DateOnly firstDay, DateOnly lastDay, bool scanning)
     {

@@ -13,6 +13,7 @@ internal sealed class LocalTokenUsageSource(
     Func<SafeFileHandle, byte[]?>? readRevision = null)
 {
     private const long SaveIntervalMs = 120_000;
+    private const int RechecksPerScan = 16;
     private readonly TimeZoneInfo? _timeZone = timeZone;
     private readonly LocalTokenUsageCache? _cache = cachePath is null ? null : new(cachePath);
     private readonly Func<SafeFileHandle, byte[]?> _readRevision = readRevision ?? FileChangeStamp.ReadRevision;
@@ -21,6 +22,7 @@ internal sealed class LocalTokenUsageSource(
     private bool _cacheDirty;
     private bool _scanning;
     private bool _collectAnalysis;
+    private int _nextRecheck;
     private byte[]? _readBuffer;
     private readonly Dictionary<string, Rollout> _rollouts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RolloutFile> _files = new(StringComparer.OrdinalIgnoreCase);
@@ -68,8 +70,14 @@ internal sealed class LocalTokenUsageSource(
         _firstScannedDay = firstDay;
         _scannedTimeZone = localZone;
 
+        // A sync tool can replace bytes without changing directory metadata.
+        // Rotate through completed logs, checking at most 16 samples per tick.
+        // Only invalidated files rejoin the normal budgeted scan below.
+        var rechecked = 0;
+        var position = 0;
         foreach (var (name, rollout) in _rollouts)
         {
+            position++;
             // A writer can truncate and regrow a log between enumeration and
             // opening it. A matching sample at open cannot undo that truncation.
             if (!_files.TryGetValue(name, out var file) || file.Length < rollout.Observed.Length)
@@ -90,7 +98,15 @@ internal sealed class LocalTokenUsageSource(
             {
                 rollout.Previous = null;
             }
+            else if (!reset && position > _nextRecheck && rechecked < RechecksPerScan && rollout.IsUpToDate(file))
+            {
+                token.ThrowIfCancellationRequested();
+                _nextRecheck = position;
+                rechecked++;
+                if (rollout.Verify(file, _readRevision) == false) _rollouts.Remove(name);
+            }
         }
+        if (rechecked < RechecksPerScan || _nextRecheck == position) _nextRecheck = 0;
         _collectAnalysis = includeAnalysis;
 
         var scanning = ReadPending(firstDay, localZone, token);
@@ -351,11 +367,11 @@ internal sealed class LocalTokenUsageSource(
     private readonly record struct Observation(long Length, long Changed, byte[]? Revision,
         WindowsFileIdentity? Identity = null)
     {
-        public static Observation Read(FileStream stream, Func<SafeFileHandle, byte[]?> readRevision)
+        public static Observation Read(FileStream stream, Func<SafeFileHandle, byte[]?>? readRevision)
         {
             var length = stream.Length;
             return new(length, FileChangeStamp.Read(stream.SafeFileHandle),
-                length > LocalTokenIndex.FullySampledLength ? readRevision(stream.SafeFileHandle) : null,
+                length > LocalTokenIndex.FullySampledLength ? readRevision?.Invoke(stream.SafeFileHandle) : null,
                 WindowsFileIdentity.TryRead(stream.SafeFileHandle));
         }
 
@@ -373,7 +389,7 @@ internal sealed class LocalTokenUsageSource(
         public DateTime CreationTimeUtc { get; set; }
         public string? Directory { get; set; }
 
-        public bool IsComplete => Index.Fingerprint is not null && Index.Position == Observed.Length;
+        public bool IsComplete => Index.IsCompleteAt(Observed.Length);
 
         public bool IsUpToDate(RolloutFile file) => IsComplete && MatchesFile(file);
 
@@ -407,21 +423,7 @@ internal sealed class LocalTokenUsageSource(
                 LastWriteTimeUtc = new DateTime(entry.Written, DateTimeKind.Utc),
                 Observed = new(entry.Length, entry.Changed, entry.Revision)
             };
-            try
-            {
-                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.RandomAccess);
-                var current = Observation.Read(stream, readRevision);
-                if (!restored.CanResume(file, stream, current))
-                {
-                    return null;
-                }
-                restored.Observed = restored.Observed with { Identity = current.Identity };
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
+            if (restored.Verify(file, readRevision) != true) return null;
 
             foreach (var (day, tokens) in entry.Days)
             {
@@ -431,6 +433,25 @@ internal sealed class LocalTokenUsageSource(
                 }
             }
             return restored;
+        }
+
+        // An inaccessible file cannot establish a cache hit. It also cannot
+        // disprove a previously verified in-memory count. Retry next rotation.
+        public bool? Verify(RolloutFile file, Func<SafeFileHandle, byte[]?> readRevision)
+        {
+            try
+            {
+                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.RandomAccess);
+                var current = Observation.Read(stream, Observed.Revision is null ? null : readRevision);
+                if (!CanResume(file, stream, current)) return false;
+                Observed = Observed with { Identity = current.Identity };
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
 
         public LocalTokenUsageCache.Entry? Checkpoint(RolloutFile file, DateOnly lastDay)

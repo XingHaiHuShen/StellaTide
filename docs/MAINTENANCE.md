@@ -602,8 +602,12 @@ than 28 days, scan once, append a current token event, then restore the
 old timestamp. Check the event on the next scan and after midnight. A
 separate archived copy with the same name must not trigger growth.
 
-The Windows restart check
-covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
+During normal operation Windows rotates through at most 16 otherwise
+unchanged completed files per pass. Rewrite one at the same length and
+restore its write time. Check the correction without restarting, then
+repeat with a temporarily locked file. Without a reliable revision,
+unchanged change time and a rewrite outside all samples can hide the edit.
+A restart also checks completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
 while a handle remains open. Closing all handles before checking again lets
 NTFS finish the record. Growing files still use the append-only convention.
 A detected truncation discards the old index even if the file grows again

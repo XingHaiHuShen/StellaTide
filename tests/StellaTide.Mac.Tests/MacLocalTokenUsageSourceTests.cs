@@ -12,15 +12,22 @@ using StellaTide.Mac.Infrastructure.AppKit;
 using StellaTide.Mac.Views;
 using StellaTide.MacCheck;
 using StellaTide.MacCheck.Tests;
+using StellaTide.Tests;
 
 namespace StellaTide.Mac.Tests;
 
-public sealed class MacLocalTokenUsageSourceTests : IDisposable
+public sealed class MacLocalTokenUsageSourceTests : LocalTokenReadingScenarios, IDisposable
 {
     private static readonly DateOnly Day = new(2026, 12, 9);
     private static readonly DateTime Written = new(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("stellatide-local-tokens-");
-    private string Home => MacBundleVerifierCheck.PhysicalPath(_root.FullName);
+    private protected override string Home => MacBundleVerifierCheck.PhysicalPath(_root.FullName);
+    private protected override ReadLocalTokens OpenReader(TimeZoneInfo zone, Action? onOpen = null) =>
+        new MacLocalTokenUsageSource(Home, zone, path =>
+        {
+            onOpen?.Invoke();
+            return MacActivityFiles.OpenRollout(path);
+        }).ReadUsage;
 
     private sealed class Clock : TimeProvider
     {
@@ -34,17 +41,17 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
         var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
         var source = new MacLocalTokenUsageSource(Home, zone);
         var old = Written.AddDays(-45);
-        var path = Write("sessions", "old", DetailedCount(10, 10));
+        var path = Write("sessions", "old", DetailedCount(10, 10) + "\n");
         File.SetLastWriteTimeUtc(path, old);
         var disabled = source.ReadUsage(Day, Day, false, false, default);
         Assert.Empty(disabled.Daily);
         Assert.Null(disabled.Analysis);
-        File.AppendAllText(path, DetailedCount(30, 20));
+        File.AppendAllText(path, DetailedCount(30, 20) + "\n");
         File.SetLastWriteTimeUtc(path, old);
         // If the disabled call had enumerated the old file, growth would reactivate it now.
         Assert.Empty(source.ReadUsage(Day, Day, false, true, default).Analysis!.Days);
 
-        File.AppendAllText(path, DetailedCount(40, 10) + DetailedCount(40, 10));
+        File.AppendAllText(path, DetailedCount(40, 10) + "\n" + DetailedCount(40, 10) + "\n");
         File.SetLastWriteTimeUtc(path, old);
         var local = source.ReadUsage(Day, Day, false, true, default);
         Assert.Empty(local.Daily);
@@ -68,12 +75,12 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
     [Fact]
     public void EnablingAnalysisRebuildsWithinOneSharedBudgetAndReleasesDetailsOnStop()
     {
-        var path = Write("sessions", "large", DetailedCount(10, 10));
+        var path = Write("sessions", "large", DetailedCount(10, 10) + "\n");
         using (var stream = File.OpenWrite(path))
         {
             stream.Position = LocalTokenIndex.RolloutByteLimit - 1;
             stream.WriteByte((byte)'\n');
-            stream.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20)));
+            stream.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20) + "\n"));
         }
         File.SetLastWriteTimeUtc(path, Written);
         using var stop = new CancellationTokenSource();
@@ -106,94 +113,6 @@ public sealed class MacLocalTokenUsageSourceTests : IDisposable
         cancelOnOpen = false;
         Assert.Equal(30L, Assert.Single(source.ReadRecent(yesterday, Day, default)).Tokens);
     }
-
-    [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(false, true, true)]
-    [InlineData(true, true, true)]
-    public void RebuildingAnalysisKeepsOnlyAVerifiedChartUntilItCatchesUp(
-        bool changeOldTail, bool switchBack, bool cancelOnAppend)
-    {
-        var path = Write("sessions", "growing", DetailedCount(10, 10));
-        const int oldTail = 2 * LocalTokenIndex.RolloutByteLimit;
-        using (var file = File.OpenWrite(path))
-        {
-            file.Position = oldTail - 1;
-            file.WriteByte((byte)'\n');
-            file.Write(Encoding.UTF8.GetBytes(DetailedCount(30, 20)));
-        }
-        using var stop = new CancellationTokenSource();
-        var cancelOnOpen = false;
-        var source = new MacLocalTokenUsageSource(Home, TimeZoneInfo.Utc, file =>
-        {
-            if (cancelOnOpen) stop.Cancel();
-            return MacActivityFiles.OpenRollout(file);
-        });
-        LocalTokenReading Read(bool analysis) => source.ReadUsage(Day.AddDays(-1), Day, true, analysis, default);
-
-        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
-        Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
-        Assert.Equal(30L, Assert.Single(Read(false).Daily).Tokens);
-        Assert.Equal(30L, Assert.Single(Read(true).Daily).Tokens);
-
-        // A rewrite beyond the first two passes must invalidate the chart even
-        // when the detail cursor's shorter prefix still matches and the log grew.
-        if (changeOldTail)
-        {
-            using var file = File.OpenWrite(path);
-            file.Position = oldTail;
-            file.Write(Encoding.UTF8.GetBytes(DetailedCount(20, 10)));
-        }
-        File.AppendAllText(path, DetailedCount(changeOldTail ? 30 : 40, 10));
-        if (cancelOnAppend)
-        {
-            cancelOnOpen = true;
-            Assert.Throws<OperationCanceledException>(() =>
-                source.ReadUsage(Day.AddDays(-1), Day, true, true, stop.Token));
-            cancelOnOpen = false;
-            // Disabling analysis cancels its in-flight read. The chart can resume
-            // at its own boundary only if that older prefix is still valid.
-            if (changeOldTail)
-            {
-                Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
-                Assert.Equal(10L, Assert.Single(Read(false).Daily).Tokens);
-            }
-            Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(Read(false).Daily).Tokens);
-            return;
-        }
-        var rebuilding = Read(true);
-        Assert.True(rebuilding.Analysis!.IsPartial);
-        Assert.Equal(10L, Assert.Single(rebuilding.Analysis.Days).Totals.Total);
-        Assert.Equal(changeOldTail ? 10L : 30L, Assert.Single(rebuilding.Daily).Tokens);
-        var finished = Read(!switchBack);
-        Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Daily).Tokens);
-        if (switchBack) Assert.Null(finished.Analysis);
-        else
-        {
-            Assert.False(finished.Analysis!.IsPartial);
-            Assert.Equal(changeOldTail ? 30L : 40L, Assert.Single(finished.Analysis.Days).Totals.Total);
-        }
-    }
-
-    private static string DetailedCount(long total, long last) =>
-        JsonSerializer.Serialize(new
-        {
-            timestamp = "2026-12-08T16:00:00Z",
-            type = "event_msg",
-            payload = new
-            {
-                type = "token_count",
-                info = new { total_token_usage = Breakdown(total), last_token_usage = Breakdown(last) }
-            }
-        }) + "\n";
-
-    private static object Breakdown(long count) => new
-    {
-        total_tokens = count, input_tokens = count * 8 / 10, cached_input_tokens = count / 2,
-        cache_write_input_tokens = 0, output_tokens = count / 5, reasoning_output_tokens = 0
-    };
 
     [Fact]
     public async Task HomePanelCombinesRealWorkerResultsFromSyntheticCliAndLogsWithoutAFileCache()

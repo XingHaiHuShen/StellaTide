@@ -178,6 +178,26 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
     }
 
     [Fact]
+    public void AChangedRevisionOutsideTheSamplesRebuildsTheLiveChartWithinTheUsualBudget()
+    {
+        var path = LargeLog();
+        File.AppendAllText(path, Count(18, 1));
+        File.SetLastWriteTimeUtc(path, Today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        var revision = TestRevision;
+        var source = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => revision);
+        Assert.Equal(10, Tokens(source));
+        Assert.Equal(18, Tokens(source));
+        Assert.Equal(18, Tokens(source));
+
+        RewriteAtSameTimes(path, 13);
+        revision = SHA256.HashData("new revision"u8);
+        Assert.Equal(13, Tokens(source));
+        // The old +7 no longer matches. The final +1 follows a valid baseline.
+        Assert.Equal(14, Tokens(source));
+        Assert.Equal(revision, Assert.Single(SavedEntries().Values).Revision);
+    }
+
+    [Fact]
     public void EqualStampRewriteBetweenBudgetedPassesInvalidatesTheIndexedPrefix()
     {
         var path = LargeLog();

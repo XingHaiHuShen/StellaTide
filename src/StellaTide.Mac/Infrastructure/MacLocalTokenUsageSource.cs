@@ -83,7 +83,7 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
             // The chart may use verified counts until the same file's details have caught up.
             foreach (var (name, entry) in _indexes)
             {
-                var previous = entry.File.Length == entry.Index.Position ? entry.Index : null;
+                var previous = entry.Index.IsCompleteAt(entry.File.Length) ? entry.Index : null;
                 _indexes[name] = new(entry.File, new LocalTokenIndex(collectAnalysis: true), previous);
             }
         }
@@ -173,8 +173,12 @@ internal sealed class MacLocalTokenUsageSource(string? codexHome = null, TimeZon
         {
             // Preserve the last verified file stamp, never the interrupted read's
             // newer one. The next pass must recheck growth and the chart prefix.
-            if (prior?.Previous is { } chart && index == prior.Index)
-                _indexes[name] = new(prior.File, new LocalTokenIndex(collectAnalysis: true), chart);
+            if (prior != null && index == prior.Index)
+            {
+                if (index.Position == start && index.IsCompleteAt(prior.File.Length)) _indexes[name] = prior;
+                else if (prior.Previous is { } chart)
+                    _indexes[name] = new(prior.File, new LocalTokenIndex(collectAnalysis: true), chart);
+            }
             throw;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

@@ -107,12 +107,15 @@ public sealed class LocalTokenIndexTests
         var buffer = new byte[16];
         index.Read(stream, Today, UtcPlusEight, buffer, buffer.Length, CancellationToken.None);
         Assert.True(index.MatchesPrefix(stream));
+        Assert.True(index.IsCompleteAt(buffer.Length));
+        Assert.False(index.IsCompleteAt(stream.Length));
 
         stream.InterruptAt = buffer.Length * 2;
         Assert.Throws<IOException>(() =>
             index.Read(stream, Today, UtcPlusEight, buffer, int.MaxValue, CancellationToken.None));
         Assert.Equal(stream.InterruptAt, index.Position);
         Assert.False(index.MatchesPrefix(stream));
+        Assert.False(index.IsCompleteAt(index.Position));
         Assert.Throws<OperationCanceledException>(() =>
             index.Read(stream, Today, UtcPlusEight, buffer, int.MaxValue, new CancellationToken(true)));
 
