@@ -523,6 +523,7 @@
   <data name="Sources_FiveHours" xml:space="preserve"><value>5h</value></data>
   <data name="Sources_Weekly" xml:space="preserve"><value>Weekly</value></data>
   <data name="Sources_Minimum" xml:space="preserve"><value>Lowest</value></data>
+  <data name="Sources_ShowingOther" xml:space="preserve"><value> (now {0})</value></data>
   <data name="Sources_ShowingWeekly" xml:space="preserve"><value> (now weekly)</value></data>
   <data name="Sources_ShowingFiveHours" xml:space="preserve"><value> (now 5h)</value></data>
   <data name="Sources_Unavailable" xml:space="preserve"><value> (unavailable)</value></data>

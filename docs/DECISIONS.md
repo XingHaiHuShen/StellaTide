@@ -433,7 +433,9 @@ Use [General](ARCHITECTURE.md#general-settings) on both desktops. Only
 an explicit selection changes the preferred quota window. A temporary
 weekly-only response may reflect an account switch, so reevaluate the
 original choice on every reading. Keep Windows layout and accent controls
-and the Mac icon-only choice with their native hosts.
+and the Mac icon-only choice with their native hosts. Match the weekly
+choice by exactly seven days. A lower bound alone would also label a
+30-day window as weekly while the pace calculation rejects it.
 
 Language and local time can follow different system preferences. Reuse
 the same English and Simplified Chinese sources and format cached values

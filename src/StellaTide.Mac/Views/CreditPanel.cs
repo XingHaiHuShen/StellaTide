@@ -286,11 +286,12 @@ internal static class CreditPanel
             if (name.Length == 0) name = Text("模型", "Model");
             string period = window.WindowDurationMinutes switch
             {
-                300 => Text("5 小时", "5-hour"),
-                10_080 => Text("每周", "Weekly"),
-                >= 10_000 and var minutes when minutes % 1440 == 0 => Text($"{minutes / 1440} 天", $"{minutes / 1440}-day"),
-                >= 10_000 and var minutes => Text($"{minutes} 分钟", $"{minutes}-minute"),
-                _ => UsageLabelLocalizer.Localize(window.Label, CultureInfo.CurrentUICulture)
+                UsageWindow.FiveHourMinutes => Text("5 小时", "5-hour"),
+                UsageWindow.WeeklyMinutes => Localize("Sources_Weekly"),
+                >= 1440 and var minutes when minutes % 1440 == 0 => Text($"{minutes / 1440} 天", $"{minutes / 1440}-day"),
+                > 0 and var minutes when minutes % 60 == 0 => Text($"{minutes / 60} 小时", $"{minutes / 60}-hour"),
+                > 0 and var minutes => Text($"{minutes} 分钟", $"{minutes}-minute"),
+                _ => UsageLabelLocalizer.Localize(window, CultureInfo.CurrentUICulture)
             };
             string reset = window.ResetsAt is not { } date ? Localize("Usage_ResetUnavailable")
                 : date <= now ? Localize("Usage_ResetAwaitingUpdate")

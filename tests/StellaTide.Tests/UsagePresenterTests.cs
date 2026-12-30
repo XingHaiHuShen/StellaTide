@@ -84,6 +84,39 @@ public sealed class UsagePresenterTests : IDisposable
         Assert.Same(presenter.Current, published);
     }
 
+    [Theory]
+    [InlineData("zh-CN", 1440, "1 天限制")]
+    [InlineData("en-US", 43200, "30d limit")]
+    public async Task OtherPeriodUsesItsOwnDurationWithoutChangingTheSavedPreference(
+        string language, long minutes, string label)
+    {
+        var previous = Strings.Current.Culture;
+        try
+        {
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo(language));
+            var provider = new Provider { OtherMinutes = minutes };
+            await using var presenter = Create(provider);
+            await presenter.StartAsync();
+            Dispatch();
+            Assert.False(presenter.WeeklyAvailable);
+            Assert.False(presenter.FiveHourAvailable);
+            Assert.Equal(DisplayedLimitPreference.MostConstrained, presenter.DisplayedLimit);
+            Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.PreferredLimit);
+            Assert.Contains(label, presenter.Fallback);
+            var model = new UsageLimitViewModel(label, new("Weekly limit", 40, minutes, null));
+            Assert.Null(model.PinWindow);
+
+            provider.OtherMinutes = null;
+            await presenter.RefreshAsync();
+            Dispatch();
+            Assert.True(presenter.WeeklyAvailable);
+            Assert.True(presenter.FiveHourAvailable);
+            Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.DisplayedLimit);
+            Assert.Empty(presenter.Fallback);
+        }
+        finally { Strings.Current.SetCulture(previous); }
+    }
+
     [Fact]
     public async Task AnExplicitWindowDuringFallbackSurvivesRecoveryWithoutOverwritingTheLegacyFile()
     {
@@ -276,6 +309,7 @@ public sealed class UsagePresenterTests : IDisposable
     private sealed class Provider : IUsageProvider
     {
         public bool WeeklyOnly { get; set; }
+        public long? OtherMinutes { get; set; }
         public bool EmptyLimits { get; set; }
         public bool Fail { get; set; }
         public bool SignedOut { get; set; }
@@ -295,6 +329,7 @@ public sealed class UsagePresenterTests : IDisposable
 
             var weekly = new UsageWindow("Weekly limit", 65, 10_080, null);
             UsageWindow[] windows = WeeklyOnly ? [weekly] : [new("5h limit", 20, 300, null), weekly];
+            if (OtherMinutes is { } minutes) windows = [new($"{minutes}m limit", 40, minutes, null)];
             var bucket = new UsageLimitBucket("codex", "Codex", true, windows, null, null, null, null);
             return Task.FromResult(new UsageSnapshot(
                 new UsageRateLimits(EmptyLimits ? [] : [bucket], "pro", new ResetCreditSummary(1, [])),

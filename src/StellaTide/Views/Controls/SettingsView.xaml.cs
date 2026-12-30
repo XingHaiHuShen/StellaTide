@@ -39,7 +39,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         LanguagePreference languagePreference = LanguagePreference.System,
         TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
         PluginSelection selection = default,
-        bool hideScrollBars = false)
+        bool hideScrollBars = false,
+        bool weeklyLimitAvailable = true)
     {
         _suppressChangeEvents = true;
         InitializeComponent();
@@ -59,7 +60,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetWidgetDensity(widgetDensity);
         HideScrollBarsOption.IsChecked = hideScrollBars;
         SetDisplayedLimitPreference(displayedLimitPreference);
-        SetFiveHourLimitAvailability(fiveHourLimitAvailable);
+        SetLimitAvailability(fiveHourLimitAvailable, weeklyLimitAvailable);
         SetStartWithWindowsEnabled(startWithWindowsEnabled);
         SetLanguagePreference(languagePreference);
         SetTimeFormatPreference(timeFormatPreference);
@@ -372,10 +373,11 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         _suppressChangeEvents = previousSuppression;
     }
 
-    public void SetFiveHourLimitAvailability(bool available)
+    public void SetLimitAvailability(bool fiveHour, bool weekly)
     {
-        FiveHourLimitOption.IsEnabled = available;
-        ToolTipService.SetIsEnabled(FiveHourLimitOption, !available);
+        FiveHourLimitOption.IsEnabled = fiveHour;
+        ToolTipService.SetIsEnabled(FiveHourLimitOption, !fiveHour);
+        WeeklyLimitOption.IsEnabled = weekly;
     }
 
     public void SetWidgetDensity(WidgetDensity density)

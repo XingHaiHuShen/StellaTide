@@ -2,61 +2,50 @@ using StellaTide.Domain;
 
 namespace StellaTide.Application;
 
+internal readonly record struct DisplayedUsage(
+    DisplayedLimitPreference Preferred, DisplayedLimitPreference Effective, UsageWindow? Window,
+    bool HasFiveHour, bool HasWeekly, int WindowCount)
+{
+    internal bool IsFallback => Window is not null && Preferred != Effective;
+}
+
 public static class DisplayedUsageSelector
 {
-    private const long FiveHourDurationMinutes = 300;
-    private const long WeeklyDurationThresholdMinutes = 10_000;
+    internal static DisplayedLimitPreference? FixedPreference(UsageWindow window) =>
+        window.WindowDurationMinutes switch
+        {
+            UsageWindow.FiveHourMinutes => DisplayedLimitPreference.FiveHour,
+            UsageWindow.WeeklyMinutes => DisplayedLimitPreference.Weekly,
+            _ => null
+        };
+
+    // A temporary choice belongs to this reading only. Keep the original
+    // preference so the next account or refresh can restore it.
+    internal static DisplayedUsage Resolve(UsageSnapshot? snapshot, DisplayedLimitPreference preference)
+    {
+        if (snapshot is null) return new(preference, preference, null, false, false, 0);
+        var windows = snapshot.GeneralWindows;
+        var five = windows.FirstOrDefault(w => w.WindowDurationMinutes == UsageWindow.FiveHourMinutes);
+        var week = windows.FirstOrDefault(w => w.WindowDurationMinutes == UsageWindow.WeeklyMinutes);
+        var preferred = preference switch
+        {
+            DisplayedLimitPreference.MostConstrained => null,
+            DisplayedLimitPreference.Weekly => week ?? five,
+            _ => five ?? week
+        };
+        var selected = preferred ?? UsageSnapshot.MostConstrained(windows);
+        var effective = selected is null || preference == DisplayedLimitPreference.MostConstrained
+            ? preference : FixedPreference(selected) ?? DisplayedLimitPreference.MostConstrained;
+        return new(preference, effective, selected, five != null, week != null, windows.Count);
+    }
 
     public static DisplayedLimitPreference ResolvePreference(
-        UsageSnapshot snapshot,
-        DisplayedLimitPreference preference)
-    {
-        if (IsAvailable(snapshot, preference))
-        {
-            return preference;
-        }
+        UsageSnapshot snapshot, DisplayedLimitPreference preference) => Resolve(snapshot, preference).Effective;
 
-        return preference switch
-        {
-            DisplayedLimitPreference.FiveHour
-                when IsAvailable(snapshot, DisplayedLimitPreference.Weekly) =>
-                DisplayedLimitPreference.Weekly,
-            DisplayedLimitPreference.Weekly
-                when IsAvailable(snapshot, DisplayedLimitPreference.FiveHour) =>
-                DisplayedLimitPreference.FiveHour,
-            _ when IsAvailable(snapshot, DisplayedLimitPreference.MostConstrained) =>
-                DisplayedLimitPreference.MostConstrained,
-            _ => preference
-        };
-    }
-
-    public static bool IsAvailable(
-        UsageSnapshot snapshot,
-        DisplayedLimitPreference preference) => preference switch
-        {
-            DisplayedLimitPreference.FiveHour => snapshot.GeneralWindows.Any(
-                window => window.WindowDurationMinutes == FiveHourDurationMinutes),
-            DisplayedLimitPreference.Weekly => snapshot.GeneralWindows.Any(
-                window => window.WindowDurationMinutes >= WeeklyDurationThresholdMinutes),
-            DisplayedLimitPreference.MostConstrained => snapshot.MostConstrainedWindow is not null,
-            _ => false
-        };
+    public static bool IsAvailable(UsageSnapshot snapshot, DisplayedLimitPreference preference) =>
+        snapshot.GeneralWindows.Any(w => preference == DisplayedLimitPreference.MostConstrained ||
+            FixedPreference(w) == preference);
 
     public static UsageWindow? Select(
-        UsageSnapshot snapshot,
-        DisplayedLimitPreference preference)
-    {
-        var fiveHour = snapshot.GeneralWindows.FirstOrDefault(
-            window => window.WindowDurationMinutes == FiveHourDurationMinutes);
-        var weekly = snapshot.GeneralWindows.FirstOrDefault(
-            window => window.WindowDurationMinutes >= WeeklyDurationThresholdMinutes);
-
-        return preference switch
-        {
-            DisplayedLimitPreference.FiveHour => fiveHour ?? weekly ?? snapshot.MostConstrainedWindow,
-            DisplayedLimitPreference.Weekly => weekly ?? fiveHour ?? snapshot.MostConstrainedWindow,
-            DisplayedLimitPreference.MostConstrained => snapshot.MostConstrainedWindow,
-            _ => fiveHour ?? weekly ?? snapshot.MostConstrainedWindow
-        };
-    }
+        UsageSnapshot snapshot, DisplayedLimitPreference preference) => Resolve(snapshot, preference).Window;
 }

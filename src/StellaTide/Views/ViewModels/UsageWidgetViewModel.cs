@@ -112,7 +112,7 @@ public sealed record UsageWidgetViewModel
             HeadlineRemainingText = $"{Math.Round(displayed.RemainingPercent):0}%",
             HeadlineLabel = Strings.Format(
                 "Status_HeadlineRemaining",
-                UsageLabelLocalizer.Localize(displayed.Label)),
+                UsageLabelLocalizer.Localize(displayed)),
             HeadlineRemainingPercent = displayed.RemainingPercent,
             HeadlineResetsAt = displayed.ResetsAt,
             UpdatedText = Strings.Format(
@@ -134,8 +134,8 @@ public sealed record UsageWidgetViewModel
         TimeFormatPreference timeFormatPreference) => limits
         .SelectMany(limit => limit.Windows.Select(window => new UsageLimitViewModel(
             includeBucketLabel
-                ? $"{limit.Label} · {UsageLabelLocalizer.Localize(window.Label)}"
-                : UsageLabelLocalizer.Localize(window.Label),
+                ? $"{limit.Label} · {UsageLabelLocalizer.Localize(window)}"
+                : UsageLabelLocalizer.Localize(window),
             window,
             timeFormatPreference,
             includeWeeklyReference: !includeBucketLabel)))

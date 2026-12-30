@@ -14,7 +14,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
     private readonly UsageMonitor _monitor;
     private readonly WindowsTimeFormat _timeFormat;
     private readonly Action<Action> _post;
-    private DisplayedLimitPreference _preferredLimit;
+    private DisplayedUsage _selection;
     private UsageSnapshot? _snapshot;
     private UsageRefreshError? _error;
     private bool _disposed;
@@ -29,7 +29,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
         _monitor = monitor;
         _timeFormat = timeFormat;
         _post = post;
-        _preferredLimit = limitStore.Load();
+        _selection = DisplayedUsageSelector.Resolve(null, limitStore.Load());
         Quota = new DataFeed<UsageWidgetViewModel>(Current, reportError);
         _monitor.RefreshStarted += OnSyncing;
         _monitor.AccountChanged += OnAccountChanged;
@@ -41,12 +41,12 @@ internal sealed class UsagePresenter : IAsyncDisposable
     public UsageWidgetViewModel Current { get; private set; } = UsageWidgetViewModel.Loading();
     // A different account may only report one window. Resolve the current
     // display from each reading, keeping the user's choice for the next one.
-    public DisplayedLimitPreference DisplayedLimit => _snapshot is { } snapshot
-        ? DisplayedUsageSelector.ResolvePreference(snapshot, _preferredLimit)
-        : _preferredLimit;
-    internal DisplayedLimitPreference PreferredLimit => _preferredLimit;
-    public bool FiveHourAvailable => _snapshot is not null &&
-        DisplayedUsageSelector.IsAvailable(_snapshot, DisplayedLimitPreference.FiveHour);
+    public DisplayedLimitPreference DisplayedLimit => _selection.Effective;
+    internal DisplayedLimitPreference PreferredLimit => _selection.Preferred;
+    public bool FiveHourAvailable => _selection.HasFiveHour;
+    internal bool WeeklyAvailable => _selection.HasWeekly;
+    internal string Fallback => _selection.IsFallback
+        ? UsageLabelLocalizer.Fallback(_selection.Window!, Strings.Current.Culture) : "";
     public bool IsSyncing { get; private set; }
     public bool IsLive => Current.HeadlineRemainingPercent.HasValue && _error is null && !IsSyncing;
     public string? TaskbarLabel { get; private set; }
@@ -57,8 +57,8 @@ internal sealed class UsagePresenter : IAsyncDisposable
     // The source and its window are saved as one preference before rendering.
     public void SetDisplayedLimit(DisplayedLimitPreference preference)
     {
-        if (_preferredLimit == preference) return;
-        _preferredLimit = preference;
+        if (PreferredLimit == preference) return;
+        _selection = DisplayedUsageSelector.Resolve(_snapshot, preference);
         Render();
     }
 
@@ -95,6 +95,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
             if (_disposed) return;
             IsSyncing = false;
             _snapshot = null;
+            _selection = DisplayedUsageSelector.Resolve(null, PreferredLimit);
             _error = null;
             TaskbarLabel = null;
             Publish(UsageWidgetViewModel.Loading());
@@ -110,6 +111,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
 
         IsSyncing = false;
         _snapshot = snapshot;
+        _selection = DisplayedUsageSelector.Resolve(snapshot, PreferredLimit);
         _error = null;
         Render();
     });
@@ -139,7 +141,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
             return;
         }
 
-        var displayed = DisplayedUsageSelector.Select(snapshot, DisplayedLimit);
+        var displayed = _selection.Window;
         TaskbarLabel = displayed?.Label;
         var model = UsageWidgetViewModel.FromSnapshot(snapshot, displayed, _timeFormat.Current);
         if (_error is not null)

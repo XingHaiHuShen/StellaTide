@@ -115,6 +115,11 @@ elapsed fraction using ticks, round the reference and actual percentages
 separately to the nearest integer (ties to even), then subtract actual from
 reference. Keep the full precision for drawing. A missing or expired
 deadline has no comparison. A weekly-only response is valid.
+[DisplayedUsageSelector](../src/StellaTide.Core/Application/DisplayedUsageSelector.cs)
+resolves each reading from the saved choice. Only 300 and 10,080 minutes
+qualify for the fixed five-hour and weekly choices. Other windows keep
+their duration, can supply the lowest remaining value and never receive
+a weekly reference. A fallback leaves the saved choice intact.
 
 [CodexRateLimitsParser](../src/StellaTide.Core/Infrastructure/Codex/CodexRateLimitsParser.cs)
 distinguishes absent or null windows from damaged ones. A nonempty named

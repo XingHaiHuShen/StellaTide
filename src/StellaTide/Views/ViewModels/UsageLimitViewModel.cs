@@ -17,12 +17,7 @@ public sealed class UsageLimitViewModel
         DateTimeOffset? now = null)
     {
         Label = label;
-        PinWindow = window.WindowDurationMinutes switch
-        {
-            300 => DisplayedLimitPreference.FiveHour,
-            >= 10_000 => DisplayedLimitPreference.Weekly,
-            _ => null
-        };
+        PinWindow = DisplayedUsageSelector.FixedPreference(window);
         UsedPercent = window.UsedPercent;
         IsNormal = window.RemainingPercent > 25;
         UsedText = Strings.Format("Usage_UsedPercent", Math.Round(window.UsedPercent));

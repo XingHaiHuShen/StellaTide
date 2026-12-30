@@ -27,7 +27,9 @@ public sealed record UsageSnapshot(
         .OrderBy(window => window.WindowDurationMinutes ?? long.MaxValue)
         .ToArray();
 
-    public UsageWindow? MostConstrainedWindow => GeneralWindows
+    public UsageWindow? MostConstrainedWindow => MostConstrained(GeneralWindows);
+
+    internal static UsageWindow? MostConstrained(IReadOnlyList<UsageWindow> windows) => windows
         .OrderBy(window => window.RemainingPercent)
         .ThenBy(window => window.ResetsAt ?? DateTimeOffset.MaxValue)
         .FirstOrDefault();

@@ -523,6 +523,7 @@
   <data name="Sources_FiveHours" xml:space="preserve"><value>5 小时</value></data>
   <data name="Sources_Weekly" xml:space="preserve"><value>每周</value></data>
   <data name="Sources_Minimum" xml:space="preserve"><value>最低剩余</value></data>
+  <data name="Sources_ShowingOther" xml:space="preserve"><value>（暂显 {0}）</value></data>
   <data name="Sources_ShowingWeekly" xml:space="preserve"><value>（暂显每周）</value></data>
   <data name="Sources_ShowingFiveHours" xml:space="preserve"><value>（暂显 5 小时）</value></data>
   <data name="Sources_Unavailable" xml:space="preserve"><value>（暂无）</value></data>

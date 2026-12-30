@@ -266,7 +266,7 @@ public static class CodexRateLimitsParser
 
     private static string BuildWindowLabel(long? duration, string windowKey) => duration switch
     {
-        >= 10_000 => "Weekly limit",
+        UsageWindow.WeeklyMinutes => "Weekly limit",
         >= 1_440 when duration % 1_440 == 0 => $"{duration / 1_440}d limit",
         >= 60 when duration % 60 == 0 => $"{duration / 60}h limit",
         > 0 => $"{duration}m limit",

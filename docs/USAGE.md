@@ -82,6 +82,8 @@ With Codex pinned, go to **Settings → General → Display → Displayed limit*
 
 **Codex reports your plan and available limits separately.** The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. **5-hour limit (unavailable)** appears grayed out in Settings. StellaTide temporarily shows an available limit and returns to your selection when it becomes available again, even after a restart.
 
+Only an exact seven-day window is weekly. Other durations appear as reported, such as a 1-day or 30-day limit. If neither the 5-hour nor the weekly window is available, the footer shows which limit is temporarily in use.
+
 The dot on the tray icon shows how much of the selected limit remains. It's green above 25%, turns amber at 25% and turns red at 10%. The [dots beside the taskbar label](ACTIVITY_DOTS.md#taskbar) show session states.
 
 On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row.

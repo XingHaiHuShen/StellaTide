@@ -51,8 +51,7 @@ internal sealed record SourcePanelState(
         var label = $"{prefix} · {Selection}";
         if (Preferences.Pinned == QuotaSource.Codex)
         {
-            if (!codex.Options.Contains(CodexMode) && codex.Selected is MenuMode.Weekly or MenuMode.FiveHours)
-                label += Fallback(codex.Selected == MenuMode.Weekly);
+            label += codex.Fallback;
         }
         else
         {

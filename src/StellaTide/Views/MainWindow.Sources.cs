@@ -269,9 +269,7 @@ public partial class MainWindow
             var value = codex.Current;
             _trayIcon.UpdateUsage(value.HeadlineRemainingPercent);
             _taskbarLabel.UpdateUsage(codex.TaskbarLabel, value.HeadlineRemainingPercent, value.HeadlineResetsAt);
-            if (codex.PreferredLimit != codex.DisplayedLimit && value.HeadlineRemainingPercent.HasValue)
-                footer += Strings.Get(codex.DisplayedLimit == DisplayedLimitPreference.Weekly
-                    ? "Sources_ShowingWeekly" : "Sources_ShowingFiveHours");
+            if (value.HeadlineRemainingPercent.HasValue) footer += codex.Fallback;
         }
         else if (preferences.Pinned == QuotaSource.Antigravity && preferences.AntigravityEnabled)
         {

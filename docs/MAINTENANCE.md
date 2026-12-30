@@ -703,7 +703,10 @@ saving** and clean exit, then reopen and verify the selection.
 
 With one invalid window and a valid weekly limit, expect a warning,
 a visible reading, an invalid diagnostic and no manual or automatic reset.
-Repeat with a null window. Expect normal weekly-only behavior.
+Repeat with a null window. Expect normal weekly-only behavior. Reverse
+two competing general buckets, try a duplicate duration and verify zero
+mock sends. An exact week should remain selectable. A 30-day window
+should show its own duration and no weekly reference.
 
 Open **Run → Integration** and verify the session controls are available
 only there. Opening General should perform no trust queries. Repeatedly
