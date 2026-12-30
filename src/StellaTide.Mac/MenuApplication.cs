@@ -477,7 +477,7 @@ internal sealed partial class MenuApplication : IDisposable
             timeFormat: _general.TimeFormat)).Tooltip + _sessions.Summary;
         bool anchored = Get(_button, "window") != 0;
         if (!anchored) summary += Text("\n菜单栏空间不足，可尝试切换为仅图标。", "\nTry icon only to save menu bar space.");
-        int choice = Dialogs.Alert("StellaTide", summary, anchored ? Text("打开面板", "Open panel") : Text("取消", "Cancel"),
+        int choice = Dialogs.Alert("StellaTide", summary, anchored ? Text("打开面板", "Open panel") : Localize("Common_Cancel"),
             Text("仅图标", "Icon only"), Text("退出星汐", "Quit StellaTide"));
         if (choice == 0 && anchored && Get(_button, "window") != 0) Toggle();
         if (choice == 1) SetIconOnly(true);
@@ -516,7 +516,7 @@ internal sealed partial class MenuApplication : IDisposable
             if (Dialogs.Alert(Text("从钥匙串移除 GitHub 令牌？", "Remove GitHub token from Keychain?"),
                 Text("星汐将改用匿名查询。GitHub 上的令牌仍然有效。",
                     "StellaTide will use anonymous checks. The token will remain valid on GitHub."),
-                Text("取消", "Cancel"), Text("移除", "Remove")) == 1)
+                Localize("Common_Cancel"), Localize("Update_RemoveToken")) == 1)
                 _ = _updates.RemoveTokenAsync();
         }
         else if (Dialogs.RequestGitHubToken(action == ChannelAction.Replace) is { } candidate)

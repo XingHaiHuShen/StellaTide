@@ -186,7 +186,7 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
         var parts = new List<Part>
         {
             new Logo(new(Inset, 14, 26, 26)),
-            new Caption(new(52, 16, 110, 23), Text("设置", "Settings"), LabelStyle.Heading),
+            new Caption(new(52, 16, 110, 23), Localize("Common_Settings"), LabelStyle.Heading),
             new Control(new(171, 12, 87, 30), Localize("Settings_TabPlugins"), Command.PluginSettings,
                 Enabled: update?.HandingOff != true),
             new Control(new(261, 12, 76, 30), Text("完成", "Done"), Command.Settings)
@@ -281,7 +281,7 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
     {
         parts.Add(new Rule(new(Inset, y, Inner, 1)));
         parts.Add(new Caption(new(Inset, y + 13, 170, 21),
-            Text("软件更新", "Software update") + $" · {Program.VersionNumber}", LabelStyle.Limit));
+            Localize("Update_Title") + $" · {Program.VersionNumber}", LabelStyle.Limit));
         var action = new Rect(190, y + 7, 148, 30);
         parts.Add(update.Stage switch
         {

@@ -19,7 +19,6 @@
   <data name="Common_Restart" xml:space="preserve"><value>重启</value></data>
   <data name="Common_Settings" xml:space="preserve"><value>设置</value></data>
   <data name="Common_Unlimited" xml:space="preserve"><value>不限量</value></data>
-  <data name="Main_ActivityRunning" xml:space="preserve"><value>Codex 任务正在运行</value></data>
   <data name="Main_RefreshUsage" xml:space="preserve"><value>刷新用量</value></data>
   <data name="Main_ShowCompact" xml:space="preserve"><value>显示紧凑视图</value></data>
   <data name="Main_ShowDetails" xml:space="preserve"><value>显示详情</value></data>
@@ -230,9 +229,7 @@
   <data name="Update_SaveFailed" xml:space="preserve"><value>无法保存启动时检查更新的设置。</value></data>
   <data name="Update_RolledBack" xml:space="preserve"><value>更新未能完成，已恢复此前版本。</value></data>
   <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows 无法打开 GitHub 页面。</value></data>
-  <data name="Settings_Description" xml:space="preserve"><value>选择星汐的外观和行为。</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>返回用量</value></data>
-  <data name="Settings_PageApplied" xml:space="preserve"><value>选项即时生效</value></data>
   <data name="Settings_TabGeneral" xml:space="preserve"><value>通用</value></data>
   <data name="Settings_SessionActivity" xml:space="preserve"><value>会话监测</value></data>
   <data name="Settings_ActivityHint" xml:space="preserve"><value>关闭后停止监测，保留已安装的钩子和未读提醒。</value></data>
@@ -258,19 +255,13 @@
   <data name="Settings_FollowSystem" xml:space="preserve"><value>跟随系统</value></data>
   <data name="Settings_FiveHourUnavailableOption" xml:space="preserve"><value>5 小时限制（不可用）</value></data>
   <data name="Settings_ViewHookConfiguration" xml:space="preserve"><value>查看钩子配置</value></data>
-  <data name="Settings_SectionGeneral" xml:space="preserve"><value>常规</value></data>
   <data name="Settings_StartWithWindows" xml:space="preserve"><value>开机启动</value></data>
   <data name="Settings_StartWithWindowsDescription" xml:space="preserve"><value>登录 Windows 时启动小组件</value></data>
   <data name="Settings_Theme_Title" xml:space="preserve"><value>主题</value></data>
-  <data name="Settings_Theme_Description" xml:space="preserve"><value>跟随 Windows 主题，或固定使用一种主题。</value></data>
-  <data name="Settings_Theme_System" xml:space="preserve"><value>跟随 Windows</value></data>
-  <data name="Settings_Theme_SystemDescription" xml:space="preserve"><value>随 Windows 应用主题切换</value></data>
   <data name="Settings_Theme_SystemAutomation" xml:space="preserve"><value>使用 Windows 主题</value></data>
   <data name="Settings_Theme_Light" xml:space="preserve"><value>浅色</value></data>
-  <data name="Settings_Theme_LightDescription" xml:space="preserve"><value>浅色界面和深色文字</value></data>
   <data name="Settings_Theme_LightAutomation" xml:space="preserve"><value>使用浅色主题</value></data>
   <data name="Settings_Theme_Dark" xml:space="preserve"><value>深色</value></data>
-  <data name="Settings_Theme_DarkDescription" xml:space="preserve"><value>深色界面和浅色文字</value></data>
   <data name="Settings_Theme_DarkAutomation" xml:space="preserve"><value>使用深色主题</value></data>
   <data name="Settings_Accent_Title" xml:space="preserve"><value>强调色</value></data>
   <data name="Settings_Accent_Blue" xml:space="preserve"><value>蓝色</value></data>
@@ -278,56 +269,28 @@
   <data name="Settings_Accent_Teal" xml:space="preserve"><value>青色</value></data>
   <data name="Settings_Accent_Emerald" xml:space="preserve"><value>翠绿色</value></data>
   <data name="Settings_Accent_Pink" xml:space="preserve"><value>粉色</value></data>
-  <data name="Settings_Accent_Automation" xml:space="preserve"><value>使用{0}强调色</value></data>
   <data name="Settings_Accent_BlueAutomation" xml:space="preserve"><value>使用蓝色强调色</value></data>
   <data name="Settings_Accent_VioletAutomation" xml:space="preserve"><value>使用紫色强调色</value></data>
   <data name="Settings_Accent_TealAutomation" xml:space="preserve"><value>使用青色强调色</value></data>
   <data name="Settings_Accent_EmeraldAutomation" xml:space="preserve"><value>使用翠绿色强调色</value></data>
   <data name="Settings_Accent_PinkAutomation" xml:space="preserve"><value>使用粉色强调色</value></data>
   <data name="Settings_Layout_Title" xml:space="preserve"><value>小组件布局</value></data>
-  <data name="Settings_Layout_Description" xml:space="preserve"><value>选择桌面小组件显示的信息量。</value></data>
   <data name="Settings_Layout_Compact" xml:space="preserve"><value>紧凑</value></data>
-  <data name="Settings_Layout_CompactDescription" xml:space="preserve"><value>快速查看用量摘要</value></data>
   <data name="Settings_Layout_CompactAutomation" xml:space="preserve"><value>使用紧凑布局</value></data>
   <data name="Settings_Layout_Detailed" xml:space="preserve"><value>详情</value></data>
-  <data name="Settings_Layout_DetailedDescription" xml:space="preserve"><value>显示完整用量明细</value></data>
   <data name="Settings_Layout_DetailedAutomation" xml:space="preserve"><value>使用详情布局</value></data>
   <data name="Settings_HideScrollBars" xml:space="preserve"><value>隐藏滚动条</value></data>
   <data name="Settings_HideScrollBarsDescription" xml:space="preserve"><value>隐藏主面板和设置页的滚动条，仍可用滚轮或触控板滚动。</value></data>
-  <data name="Settings_SectionUsage" xml:space="preserve"><value>用量</value></data>
   <data name="Settings_DisplayedLimit_Title" xml:space="preserve"><value>显示的限制</value></data>
   <data name="Settings_DisplayedLimit_Description" xml:space="preserve"><value>选择小组件、任务栏标签和托盘图标显示的限制。</value></data>
-  <data name="Settings_DisplayedLimit_FiveHourDescription" xml:space="preserve"><value>显示全局五小时用量窗口</value></data>
-  <data name="Settings_DisplayedLimit_FiveHourAutomation" xml:space="preserve"><value>显示 5 小时限制</value></data>
   <data name="Settings_DisplayedLimit_FiveHourUnavailable" xml:space="preserve"><value>Codex 未返回此账户的全局 5 小时限制。</value></data>
-  <data name="Settings_DisplayedLimit_WeeklyDescription" xml:space="preserve"><value>显示全局每周用量窗口</value></data>
-  <data name="Settings_DisplayedLimit_WeeklyAutomation" xml:space="preserve"><value>显示每周限制</value></data>
   <data name="Settings_DisplayedLimit_MostConstrained" xml:space="preserve"><value>剩余额度最少</value></data>
-  <data name="Settings_DisplayedLimit_MostConstrainedDescription" xml:space="preserve"><value>显示当前剩余比例最低的可用限制</value></data>
-  <data name="Settings_DisplayedLimit_MostConstrainedAutomation" xml:space="preserve"><value>显示剩余额度最少的限制</value></data>
-  <data name="Settings_SectionFeatures" xml:space="preserve"><value>功能</value></data>
   <data name="Settings_Language_Title" xml:space="preserve"><value>语言</value></data>
-  <data name="Settings_Language_Description" xml:space="preserve"><value>选择英语或简体中文，也可让 Windows 自动选择。</value></data>
-  <data name="Settings_Language_System" xml:space="preserve"><value>跟随 Windows</value></data>
-  <data name="Settings_Language_SystemDescription" xml:space="preserve"><value>Windows 为简体中文时使用简体中文，否则使用英语。</value></data>
-  <data name="Settings_Language_SystemAutomation" xml:space="preserve"><value>跟随 Windows 显示语言</value></data>
   <data name="Settings_Language_English" xml:space="preserve"><value>English</value></data>
-  <data name="Settings_Language_EnglishDescription" xml:space="preserve"><value>始终使用英语</value></data>
-  <data name="Settings_Language_EnglishAutomation" xml:space="preserve"><value>使用英语</value></data>
   <data name="Settings_Language_Chinese" xml:space="preserve"><value>简体中文</value></data>
-  <data name="Settings_Language_ChineseDescription" xml:space="preserve"><value>始终使用简体中文</value></data>
-  <data name="Settings_Language_ChineseAutomation" xml:space="preserve"><value>使用简体中文</value></data>
   <data name="Settings_TimeFormat_Title" xml:space="preserve"><value>时间格式</value></data>
-  <data name="Settings_TimeFormat_Description" xml:space="preserve"><value>选择小组件中时间的显示方式。</value></data>
-  <data name="Settings_TimeFormat_Automatic" xml:space="preserve"><value>跟随 Windows</value></data>
-  <data name="Settings_TimeFormat_AutomaticDescription" xml:space="preserve"><value>使用 Windows 区域时间格式</value></data>
-  <data name="Settings_TimeFormat_AutomaticAutomation" xml:space="preserve"><value>使用 Windows 时间格式</value></data>
   <data name="Settings_TimeFormat_TwentyFourHour" xml:space="preserve"><value>24 小时制</value></data>
-  <data name="Settings_TimeFormat_TwentyFourHourDescription" xml:space="preserve"><value>以 14:05 等格式显示时间</value></data>
-  <data name="Settings_TimeFormat_TwentyFourHourAutomation" xml:space="preserve"><value>使用 24 小时制</value></data>
   <data name="Settings_TimeFormat_TwelveHour" xml:space="preserve"><value>12 小时制</value></data>
-  <data name="Settings_TimeFormat_TwelveHourDescription" xml:space="preserve"><value>以 下午 2:05 等格式显示时间</value></data>
-  <data name="Settings_TimeFormat_TwelveHourAutomation" xml:space="preserve"><value>使用 12 小时制</value></data>
   <data name="Activity_Title" xml:space="preserve"><value>Codex 运行状态</value></data>
   <data name="Activity_Description" xml:space="preserve"><value>每个本机会话显示一个状态点</value></data>
   <data name="Activity_WaitingForApproval" xml:space="preserve"><value>等待授权</value></data>

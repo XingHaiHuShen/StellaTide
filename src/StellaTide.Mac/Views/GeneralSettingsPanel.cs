@@ -68,7 +68,7 @@ internal static class GeneralSettingsPanel
                 var groups = Enum.GetValues<AntigravityGroup>().Where(group =>
                     saved.Group == group || Available(group)).ToArray();
                 if (groups.Length > 1)
-                    Picker(GeneralOption.Group, Text("模型组", "Model group"), (int)saved.Group,
+                    Picker(GeneralOption.Group, Localize("Sources_ModelGroup"), (int)saved.Group,
                         groups.Select(group => new GeneralChoice((int)group, group == AntigravityGroup.Gemini
                             ? "Gemini" : Text("第三方模型共享额度", "Shared third-party quota"), Available(group))).ToArray());
                 var periods = AntigravityDisplay.Periods(sources.Antigravity, saved);

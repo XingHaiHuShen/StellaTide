@@ -44,6 +44,8 @@ public sealed class MacLocalizationTests : IDisposable
         {
             var chinese = CultureInfo.GetCultureInfo(name);
             MacLocalization.Apply(chinese, CultureInfo.InvariantCulture);
+            Assert.Equal("选择数据来源", SourceSettingsPanel.Choose);
+            Assert.Equal("取消", ResetPrompt.Cancel);
             Assert.Equal("累计 Token", Strings.Get("Token_Lifetime"));
             Assert.Equal("剩余 12", Strings.FormatForCulture(chinese, "Usage_CreditsRemaining", 12));
             Assert.Equal("Lifetime tokens", Strings.GetForCulture("Token_Lifetime", english));
@@ -58,6 +60,8 @@ public sealed class MacLocalizationTests : IDisposable
             Assert.Equal(("当前连续天数", "0 天"), activity.Metrics[3]);
 
             MacLocalization.Apply(english, CultureInfo.InvariantCulture);
+            Assert.Equal("Choose data sources", SourceSettingsPanel.Choose);
+            Assert.Equal("Cancel", ResetPrompt.Cancel);
             Assert.Equal("Lifetime tokens", Strings.Get("Token_Lifetime"));
             Assert.Equal("累计 Token", Strings.GetForCulture("Token_Lifetime", chinese));
             Assert.Equal("Settings", Strings.GetForCulture("Common_Settings", CultureInfo.GetCultureInfo("fr-FR")));
