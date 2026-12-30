@@ -23,6 +23,11 @@ internal enum Command
 
 internal enum LabelStyle { Heading, Plan, Limit, Value, Note, Positive, Negative, Warning, Path, Hint, Progress, Session, Detail, DetailValue, QuotaAmount }
 internal enum ChannelAction { Anonymous = 1, Personal, Replace, Remove }
+internal enum PartUpdate : byte
+{
+    Keep, Rebuild, Caption, Meter, CreditLink, TokenChart, AnalysisHitBar, AnalysisRange, PluginSwitch,
+    SessionImage, SessionDescription, Pin, Summary, Refresh, Credits
+}
 
 internal abstract record Part(Rect Bounds);
 internal sealed record ChannelPicker(Rect Box, bool Personal, bool HasToken, bool Enabled) : Part(Box);
@@ -106,42 +111,64 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
         });
     }
 
-    internal bool CanUpdateInPlace(PanelLayout previous)
+    // Validate the whole page before changing any native control. A later
+    // part can invalidate an otherwise reusable page, including a reset action.
+    internal bool CanUpdateInPlace(PanelLayout previous, Span<PartUpdate> updates = default)
     {
         if (Height != previous.Height || Parts.Count != previous.Parts.Count) return false;
+        if (!updates.IsEmpty && updates.Length < Parts.Count) return false;
         for (int i = 0; i < Parts.Count; i++)
         {
-            if (Parts[i] == previous.Parts[i]) continue;
-            if (Parts[i] is Control { SessionStates: not null } icon &&
-                previous.Parts[i] is Control { SessionStates: not null } priorIcon &&
-                icon == priorIcon with { Name = icon.Name, SessionStates = icon.SessionStates }) continue;
-            if (Parts[i].Bounds == previous.Parts[i].Bounds &&
-                (Parts[i], previous.Parts[i]) is (Meter, Meter) or (CreditLink, CreditLink)
-                    or (AnalysisHitBar, AnalysisHitBar)) continue;
-            if (Parts[i] is TokenPanel chart && previous.Parts[i] is TokenPanel priorChart &&
-                chart.Bounds == priorChart.Bounds && chart.History.Source == priorChart.History.Source &&
-                chart.History.Language == priorChart.History.Language &&
-                chart.History.Metrics.Length == priorChart.History.Metrics.Length) continue;
-            if (Parts[i] is Control { Action: Command.Refresh } refresh && previous.Parts[i] is Control oldRefresh &&
-                refresh == oldRefresh with { Enabled = refresh.Enabled }) continue;
-            if (Parts[i] is Control { PinArea: not null } pin && previous.Parts[i] is Control oldPin &&
-                pin == oldPin with { Name = pin.Name, Symbol = pin.Symbol }) continue;
-            if (Parts[i] is Control { Action: Command.GeneralSettings } footer && previous.Parts[i] is Control oldFooter &&
-                footer == oldFooter with { Name = footer.Name }) continue;
-            if (Parts[i] is Control { Action: Command.Credits } entry && previous.Parts[i] is Control oldEntry &&
-                entry == oldEntry with { Name = entry.Name, Enabled = entry.Enabled }) continue;
-            if (Parts[i] is PluginSwitch toggle && previous.Parts[i] is PluginSwitch prior &&
-                toggle == prior with { Checked = toggle.Checked }) continue;
-            if (Parts[i] is AnalysisRangePicker range && previous.Parts[i] is AnalysisRangePicker oldRange &&
-                range == oldRange with { Range = range.Range }) continue;
-            if (Parts[i] is GeneralPicker picker && previous.Parts[i] is GeneralPicker oldPicker &&
-                picker == oldPicker with { Choices = picker.Choices } &&
-                picker.Choices.AsSpan().SequenceEqual(oldPicker.Choices)) continue;
-            if (Parts[i] is not Caption label || previous.Parts[i] is not Caption old ||
-                label.Bounds != old.Bounds || label.Style != old.Style || label.Right != old.Right)
-                return false;
+            var update = UpdateFor(Parts[i], previous.Parts[i]);
+            if (update == PartUpdate.Rebuild) return false;
+            if (!updates.IsEmpty) updates[i] = update;
         }
         return true;
+    }
+
+    private static PartUpdate UpdateFor(Part current, Part previous)
+    {
+        if (current == previous) return PartUpdate.Keep;
+        if (current.Bounds != previous.Bounds) return PartUpdate.Rebuild;
+        return (current, previous) switch
+        {
+            (Caption label, Caption old) when label.Style == old.Style && label.Right == old.Right => PartUpdate.Caption,
+            (Meter, Meter) => PartUpdate.Meter,
+            (CreditLink, CreditLink) => PartUpdate.CreditLink,
+            (AnalysisHitBar, AnalysisHitBar) => PartUpdate.AnalysisHitBar,
+            (TokenPanel chart, TokenPanel old) when chart.History.Source == old.History.Source &&
+                chart.History.Language == old.History.Language &&
+                chart.History.Days.Length == old.History.Days.Length &&
+                chart.History.Metrics.Length == old.History.Metrics.Length => PartUpdate.TokenChart,
+            (PluginSwitch toggle, PluginSwitch old) when toggle == old with { Checked = toggle.Checked } =>
+                PartUpdate.PluginSwitch,
+            (AnalysisRangePicker range, AnalysisRangePicker old) when range == old with { Range = range.Range } =>
+                PartUpdate.AnalysisRange,
+            (GeneralPicker picker, GeneralPicker old) when picker == old with { Choices = picker.Choices } &&
+                picker.Choices.AsSpan().SequenceEqual(old.Choices) => PartUpdate.Keep,
+            (Control button, Control old) => ButtonUpdate(button, old),
+            _ => PartUpdate.Rebuild
+        };
+    }
+
+    private static PartUpdate ButtonUpdate(Control button, Control old)
+    {
+        if (button is { Action: Command.Sessions, SessionStates: { } states } &&
+            old.SessionStates is { } prior && button == old with { Name = button.Name, SessionStates = states })
+        {
+            if (!states.AsSpan().SequenceEqual(prior)) return PartUpdate.SessionImage;
+            return button.Name == old.Name ? PartUpdate.Keep : PartUpdate.SessionDescription;
+        }
+        return button switch
+        {
+            { Action: Command.Refresh } when button == old with { Enabled = button.Enabled } => PartUpdate.Refresh,
+            { PinArea: not null, Symbol: not null } when old.Symbol != null &&
+                button == old with { Name = button.Name, Symbol = button.Symbol } => PartUpdate.Pin,
+            { Action: Command.GeneralSettings } when button == old with { Name = button.Name } => PartUpdate.Summary,
+            { Action: Command.Credits, Symbol: not null } when button == old with
+                { Name = button.Name, Enabled = button.Enabled } => PartUpdate.Credits,
+            _ => PartUpdate.Rebuild
+        };
     }
 
     internal static PanelLayout Build(QuotaPanel panel, Reading reading, bool settings,

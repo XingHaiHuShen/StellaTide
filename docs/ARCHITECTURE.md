@@ -163,7 +163,9 @@ refresh, warnings and session list remain available in either case.
 [PanelViewport](../src/StellaTide.Mac/Views/PanelViewport.cs) measures the
 screen containing the status button in points. Short screens use a scrolling
 document. A redraw restores the offset and keyboard focus within a page
-without transferring focus to a different reset card.
+without transferring focus to a different reset card. The managed layout
+plans changes for the whole page before AppKit updates any parts. Structural
+changes, a different action target or an unknown change require a rebuild.
 
 [Credits & Limits](../src/StellaTide.Mac/Views/CreditPanel.cs) adds one row
 after Overview when a response has extra data. It moves to a header button

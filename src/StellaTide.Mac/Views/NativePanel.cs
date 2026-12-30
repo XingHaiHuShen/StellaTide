@@ -114,7 +114,9 @@ internal sealed class NativePanel
     {
         int height = PanelViewport.Height(layout.Height, availableHeight ?? AvailableHeight);
         bool samePage = _layout != null && _pageKey == pageKey;
-        bool update = samePage && layout.CanUpdateInPlace(_layout!);
+        int count = samePage ? layout.Parts.Count : 0;
+        Span<PartUpdate> updates = count <= 128 ? stackalloc PartUpdate[count] : new PartUpdate[count];
+        bool update = samePage && layout.CanUpdateInPlace(_layout!, updates);
         bool resize = !update || height != _height;
         int index = focus is { } action ? layout.FocusIndex(action) : -1;
         nint child = 0;
@@ -128,7 +130,7 @@ internal sealed class NativePanel
                 else if (FocusedPart(old) is { } previous) index = PanelViewport.RestoredFocus(layout, previous);
             }
         }
-        if (update) UpdatePage(layout);
+        if (update) UpdatePage(layout, updates);
         if (resize)
         {
             double top = 0;
@@ -157,71 +159,71 @@ internal sealed class NativePanel
     private Part? FocusedPart(nint focus) =>
         CurrentPart(focus) ?? CurrentPart(Get(focus, "superview")) as CreditLink;
 
-    private void UpdatePage(PanelLayout layout)
+    private void UpdatePage(PanelLayout layout, ReadOnlySpan<PartUpdate> updates)
     {
         // Preserve keyboard focus, tooltips and scrolling while session ages,
         // optional names, module selections or download progress change.
         var children = Get(_page, "subviews");
         for (int i = 0; i < layout.Parts.Count; ++i)
         {
-            if (layout.Parts[i] == _layout!.Parts[i]) continue;
+            if (updates[i] == PartUpdate.Keep) continue;
             var child = Get(children, "objectAtIndex:", i);
-            if (layout.Parts[i] is PluginSwitch toggle)
+            var part = layout.Parts[i];
+            switch (updates[i])
             {
-                Send(child, "setState:", toggle.Checked ? 1 : 0);
-            }
-            else if (layout.Parts[i] is AnalysisRangePicker range)
-            {
-                Send(child, "setSelectedSegment:", range.Selected);
-            }
-            else if (layout.Parts[i] is AnalysisHitBar hit)
-            {
-                hit.Update(child);
-            }
-            else if (layout.Parts[i] is Control { SessionStates: { } states } icon &&
-                _layout.Parts[i] is Control { SessionStates: { } oldStates })
-            {
-                if (!states.AsSpan().SequenceEqual(oldStates))
-                    Send(child, "setImage:", MenuActivityIcon.PanelImage(_host, states));
-                DescribeButton(child, icon.Name);
-            }
-            else if (layout.Parts[i] is Control { PinArea: not null, Symbol: { } symbol } pin)
-            {
-                // Keep the same tracking area and first responder while the
-                // pin fills under the pointer or changes from the keyboard.
-                var position = Get(child, "imagePosition");
-                Send(child, "setImage:", Get(Class("NSImage"), "imageWithSystemSymbolName:accessibilityDescription:",
-                    Str(symbol), Str(pin.Name)));
-                Send(child, "setImagePosition:", position);
-                DescribeButton(child, pin.Name);
-            }
-            else if (layout.Parts[i] is Control { Action: Command.GeneralSettings } footer)
-            {
-                Send(child, "setTitle:", Str(footer.Name));
-                if (footer.Bounds.Width > 200) FitSummary(child, footer);
-            }
-            else if (layout.Parts[i] is Control { Action: Command.Refresh or Command.Credits } control)
-            {
-                Set(child, "setEnabled:", control.Enabled);
-                if (control.Action == Command.Credits) DescribeButton(child, control.Name);
-            }
-            else if (layout.Parts[i] is Meter meter)
-            {
-                _meters[child] = meter;
-                Set(child, "setNeedsDisplay:", true);
-            }
-            else if (layout.Parts[i] is TokenPanel tokens)
-            {
-                _tokens.Update(tokens);
-            }
-            else if (layout.Parts[i] is CreditLink link)
-            {
-                UpdateCreditLink(child, link);
-            }
-            else if (layout.Parts[i] is Caption caption)
-            {
-                Send(child, "setStringValue:", Str(caption.Value));
-                FormatLabel(child, caption);
+                case PartUpdate.PluginSwitch:
+                    Send(child, "setState:", ((PluginSwitch)part).Checked ? 1 : 0);
+                    break;
+                case PartUpdate.AnalysisRange:
+                    Send(child, "setSelectedSegment:", ((AnalysisRangePicker)part).Selected);
+                    break;
+                case PartUpdate.AnalysisHitBar:
+                    ((AnalysisHitBar)part).Update(child);
+                    break;
+                case PartUpdate.SessionImage:
+                case PartUpdate.SessionDescription:
+                    var icon = (Control)part;
+                    if (updates[i] == PartUpdate.SessionImage)
+                        Send(child, "setImage:", MenuActivityIcon.PanelImage(_host, icon.SessionStates!));
+                    DescribeButton(child, icon.Name);
+                    break;
+                case PartUpdate.Pin:
+                    // Keep the tracking area and first responder while the pin fills.
+                    var pin = (Control)part;
+                    var position = Get(child, "imagePosition");
+                    Send(child, "setImage:", Get(Class("NSImage"), "imageWithSystemSymbolName:accessibilityDescription:",
+                        Str(pin.Symbol!), Str(pin.Name)));
+                    Send(child, "setImagePosition:", position);
+                    DescribeButton(child, pin.Name);
+                    break;
+                case PartUpdate.Summary:
+                    var footer = (Control)part;
+                    Send(child, "setTitle:", Str(footer.Name));
+                    if (footer.Bounds.Width > 200) FitSummary(child, footer);
+                    break;
+                case PartUpdate.Refresh:
+                case PartUpdate.Credits:
+                    var control = (Control)part;
+                    Set(child, "setEnabled:", control.Enabled);
+                    if (updates[i] == PartUpdate.Credits) DescribeButton(child, control.Name);
+                    break;
+                case PartUpdate.Meter:
+                    _meters[child] = (Meter)part;
+                    Set(child, "setNeedsDisplay:", true);
+                    break;
+                case PartUpdate.TokenChart:
+                    _tokens.Update((TokenPanel)part);
+                    break;
+                case PartUpdate.CreditLink:
+                    UpdateCreditLink(child, (CreditLink)part);
+                    break;
+                case PartUpdate.Caption:
+                    var caption = (Caption)part;
+                    Send(child, "setStringValue:", Str(caption.Value));
+                    FormatLabel(child, caption);
+                    break;
+                default:
+                    throw new InvalidOperationException();
             }
         }
         _layout = layout;
