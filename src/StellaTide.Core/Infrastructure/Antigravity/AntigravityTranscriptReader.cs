@@ -25,6 +25,7 @@ internal sealed class AntigravityTranscriptReader(
     {
         internal long Seen;
         internal long Visited;
+        internal bool Grew;
         internal bool Pending = true;
         internal Metadata? Observed;
         internal Stamp Stamp;
@@ -92,6 +93,7 @@ internal sealed class AntigravityTranscriptReader(
                 token.ThrowIfCancellationRequested();
                 if (remaining < AntigravityTranscriptIndex.MinimumReadBudget + CheckAllowance) break;
                 file.Visited = _scan;
+                file.Grew = false;
                 try
                 {
                     Scan(path, file, lastDay, zone, ref buffer, ref remaining, token);
@@ -126,12 +128,13 @@ internal sealed class AntigravityTranscriptReader(
         var oldest = conversations.OrderBy(item => item.File.Visited).Take(FilesPerScan);
         if (conversations.Count <= FilesPerScan) return oldest;
 
-        // A long-lived writer may still have yesterday's date or a stale write
-        // time. Prefer known recent activity, including growth observed by length.
+        // A long-lived writer may leave the write time unchanged. Confirmed
+        // growth takes precedence for one pass, then idle files rotate again.
         // Two large files can consume at most a quarter of the byte budget.
         var recent = conversations
             .Where(item => item.File.RelevantThrough.DayNumber >= _lastDay.DayNumber - 1)
-            .OrderByDescending(item => item.File.Observed?.Written)
+            .OrderByDescending(item => item.File.Grew && item.File.Visited == _scan - 1)
+            .ThenByDescending(item => item.File.Observed?.Written)
             .ThenBy(item => item.File.Visited)
             .Take(2).ToArray();
         return recent.Concat(oldest.Where(item => !recent.Contains(item))).Take(FilesPerScan);
@@ -327,6 +330,7 @@ internal sealed class AntigravityTranscriptReader(
         // A concurrent append also requires rechecking the old chart's longer
         // prefix. Never publish a mixed read after a detectable rewrite.
         if (length > current.Length && !Matches(index, stream, buffer, ref remaining)) return;
+        file.Grew = grew || length > current.Length;
         file.Index = index;
         file.Stamp = after;
         file.Pending = index.Position < length || length != current.Length;

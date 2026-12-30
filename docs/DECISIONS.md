@@ -191,6 +191,18 @@ On Windows, a bounded rotation checks completed files for equal-stamp
 edits during a run. Keep scanning directory metadata even for old logs.
 A writer can resume in an old directory without updating the write time.
 
+Keep a short in-memory history of exact snapshot fingerprints. A delayed
+replay must not rewind the daily baseline. A permanent high-water mark
+would lose increments after a real counter reset. The Windows chart cache
+therefore rebuilds pre-fix totals and uses bounded header and tail reads
+to recover recent evidence without storing event identities.
+
+For Antigravity, give observed growth priority within the two existing
+recent slots. Keep rotating the other slots through older files. The
+deduplication set can derive the date from its UTC timestamp and the
+scan's time zone. Size it as entries arrive because a large previous
+history can shrink to a single record after a scope change.
+
 See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 
 ## D09. Treat credit redemption as irreversible

@@ -461,8 +461,13 @@ opens only the [desktop transcript](https://antigravity.google/docs/hooks/#commo
 under `~/.gemini/antigravity/brain/<UUID>/.system_generated/logs/`.
 Host adapters check directories and the opened file. When more than 128
 transcripts compete for a scan, at most two of the 128 slots go first to
-recent activity. The remaining slots rotate by least recent inspection,
-so older files can resume growing. The
+files that grew on the preceding pass, then to recently modified files.
+The remaining slots rotate by least recent inspection,
+so older files can resume growing. Prefix checks, parsing and read-ahead
+share the 16 MiB per-file and 128 MiB per-pass read limits. An indexed
+prefix of up to 16 KiB is verified in full, including when an append takes
+the file over that threshold. For a small file the old prefix and appended
+rows share one buffer. The
 [index](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptIndex.cs)
 reads top-level counters for completed model responses, groups UTC times by local
 day and adds ordinary input, cache reads and explicit writes once. It uses
