@@ -394,7 +394,10 @@ hints or parser rules.
 startup, about every two minutes, on quota notifications and on manual refresh.
 Each general window also schedules checks at its reset time and, if still needed,
 5 and 20 seconds later. Coincident deadlines share a request. A successful
-snapshot replaces the schedule.
+snapshot replaces the schedule. Hold a synthetic read in flight, send
+several ordinary notifications and expect one follow-up. Repeat with a
+switch or sign-out and check that the old deadlines are gone. A transient
+network failure must retain the remaining checks.
 
 - **Transport.** Each read attempt has a 20-second timeout. A transient failure
   gets one retry after one second. If that retry reports a rate-limit connection

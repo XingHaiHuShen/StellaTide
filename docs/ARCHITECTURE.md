@@ -544,8 +544,11 @@ parsers convert payloads into domain records.
 a replacement read. Only the latest account can publish a quota result. The
 monitor also detects a changed or lost fingerprint on a successful read.
 An explicit sign-in failure invalidates the corresponding account data even
-before a fingerprint arrives. Temporary connection errors preserve the last
-reading. On Windows a pending account clears the panel, taskbar and tray.
+before a fingerprint arrives. A switch or sign-out cancels old reset checks
+and pending quota notifications. During a read, ordinary notifications queue
+at most one follow-up through the end of that follow-up. Manual reset
+preflights keep their own queued read. A transient failure retains the last
+reading and future reset checks. On Windows a pending account clears the panel, taskbar and tray.
 `TokenActivityMonitor` clears old totals immediately, rejects late replies
 and keeps machine-local counts available while the new account is pending.
 The Windows history and quota connections can finish in either order. If

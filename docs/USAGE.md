@@ -96,7 +96,7 @@ When you use less than the reference, the margin is positive and the stripes ext
 
 ### When limits refresh
 
-StellaTide checks Codex limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time.
+StellaTide checks Codex limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time. Changes reported during a check trigger one follow-up. Signing out or switching accounts cancels the previous account's scheduled checks.
 
 With less than a day to go, the Compact panel and the Overview section in Detailed show a countdown and the local reset time, such as `Resets in 47m · 19:18`. The countdown switches to `Resets in under 1m` for the last minute.
 
