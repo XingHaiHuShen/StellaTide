@@ -71,6 +71,48 @@ public sealed class LocalTokenIndexTests
         Assert.Equal(17, Assert.Single(LocalTokenIndex.Summarize([index, restored], Today, Today)).Tokens);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(16_384)]
+    public void RestoredReplayChecksShareOneBoundedReadWithHeaderRecoveryOnlyOnFirstAppend(int separation)
+    {
+        var header = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"test\"}}\n";
+        var first = Count(110, 110, "2026-12-09T00:00:01Z");
+        var second = Count(220, 110, "2026-12-09T00:00:02Z");
+        // With the wider separation, only the second snapshot fits in the old tail.
+        var text = header + new string('x', 80_000) + "\n" + first + new string(' ', separation) + "\n" + second;
+        using var stream = new CountingStream(Encoding.UTF8.GetBytes(text));
+        var original = new LocalTokenIndex();
+        var buffer = new byte[512];
+        original.Read(stream, Today, UtcPlusEight, buffer, int.MaxValue, default);
+        var restored = new LocalTokenIndex(original.Position, original.Fingerprint!, original.Baseline, original.Inherited);
+        stream.BytesRead = 0;
+        Assert.True(restored.MatchesPrefix(stream));
+        Assert.Equal(LocalTokenIndex.FullySampledLength, stream.BytesRead);
+
+        using var longer = new CountingStream(Encoding.UTF8.GetBytes(text + first + second +
+            Count(330, 110, "2026-12-09T00:00:03Z")));
+        Assert.True(restored.MatchesPrefix(longer));
+        Assert.InRange(longer.BytesRead, 1, LocalTokenIndex.FullySampledLength + 16 * 1024);
+        longer.BytesRead = 0;
+        Assert.True(restored.MatchesPrefix(longer));
+        Assert.Equal(LocalTokenIndex.FullySampledLength, longer.BytesRead);
+        restored.Read(longer, Today, UtcPlusEight, buffer, int.MaxValue, default);
+        Assert.Equal(110L, Assert.Single(restored.DailyTokens).Value);
+    }
+
+    private sealed class CountingStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public int BytesRead { get; set; }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var count = base.Read(buffer);
+            BytesRead += count;
+            return count;
+        }
+    }
+
     [Fact]
     public void SampleCoversStartMiddleAndFormerEndAndDetectsTruncation()
     {

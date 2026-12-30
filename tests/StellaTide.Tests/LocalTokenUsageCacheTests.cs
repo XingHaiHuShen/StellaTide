@@ -76,15 +76,40 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
         Assert.Equal(220, Tokens(restored));
     }
 
-    [Fact]
-    public void RejectsAPreOwnershipCacheEvenWithAValidChecksum()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestartRecoversReplayEvidenceAtTheOldEndOfALongChart(bool header)
+    {
+        var first = Count(110, 110, "2026-12-08T18:00:01Z");
+        var second = Count(220, 110, "2026-12-08T18:00:02Z");
+        var path = Write((header ? "{\"type\":\"session_meta\",\"payload\":{\"id\":\"private-test\"}}\n" : "") +
+            new string('x', 64 * 1024) + "\n" + first + second);
+        LocalTokenUsageSource Reader() => new(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        Assert.Equal(220, Tokens(Reader()));
+        var saved = File.ReadAllBytes(CacheFile);
+        Assert.DoesNotContain("private-test", Encoding.UTF8.GetString(saved), StringComparison.Ordinal);
+        Assert.DoesNotContain("18:00:01", Encoding.UTF8.GetString(saved), StringComparison.Ordinal);
+
+        var restored = Reader();
+        Assert.Equal(220, Tokens(restored));
+        File.AppendAllText(path, first + second + Count(330, 110, "2026-12-08T18:00:03Z"));
+        Assert.Equal(330, Tokens(restored));
+        Assert.Equal(330, Tokens(Reader()));
+        Assert.Equal(330, Tokens(new LocalTokenUsageSource(_home, TimeZoneInfo.Utc)));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void RejectsAPreReplayOrPreOwnershipCacheEvenWithAValidChecksum(int version)
     {
         Write(Count(110, 110));
         Assert.Equal(110, Tokens(Open()));
         var files = SavedEntries();
         Assert.Single(files.Values).Days[Today.AddDays(-1)] = 330;
         var obsolete = JsonSerializer.SerializeToUtf8Bytes(new LocalTokenUsageCache.Snapshot(
-            2, LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc),
+            version, LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc),
             Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today, files));
         File.WriteAllBytes(CacheFile, [.. SHA256.HashData(obsolete), .. obsolete]);
         Assert.Equal(110, Tokens(Open()));

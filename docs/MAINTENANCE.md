@@ -607,8 +607,8 @@ daily counts for fully indexed files, file metadata and validation hashes. Its
 limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
 
 The reader checks the cache format, checksum, Codex home, time zone and date
-range. Format 3 replaces earlier indexes on first use. It adds the inherited
-state without saving a session ID. The samples cover all bytes
+range. Format 4 replaces earlier indexes on first use and keeps the
+inherited state without saving a session ID. The samples cover all bytes
 through 768 bytes. For larger logs, an equal-length restore also requires a
 matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded

@@ -618,9 +618,13 @@ can retain the last complete chart only if the interrupted read left that
 index intact. Verify its identity and prefix again before reuse.
 
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
-Format 3 adds a nullable inherited flag. On the first append to a restored
-entry with a known header, the reader reloads ownership in memory from
-the bounded prefix or rebuilds the index. Thread IDs stay out of the cache.
+Format 4 invalidates totals built before delayed replay detection without
+adding fields. The index remembers up to eight recent snapshots in memory,
+matching the original timestamp, cumulative count, increment and line digest.
+On the first append after restore, the header and tail share a 16 KiB read
+allowance. Ownership takes priority. Only a matching counter baseline permits
+reuse of the tail's replay evidence. Missing ownership evidence requires a
+rebuild. Thread IDs and snapshot identities stay out of the cache.
 The reader matches the current Codex home, time zone and 28-day window, then checks
 each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)
 supplement timestamps when the samples leave gaps. Each live pass also
