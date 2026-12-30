@@ -73,6 +73,10 @@ jobs:
   publish-release:
     needs: verify-release
     runs-on: windows-latest
+    # Serialize only publication. The default single pending slot would drop other verified tags.
+    concurrency:
+      group: stellatide-windows-publish
+      queue: max
     permissions:
       contents: write
     steps:
@@ -82,6 +86,69 @@ jobs:
           artifact-ids: ${{ needs.verify-release.outputs.artifact-id }}
           path: artifacts/release
           digest-mismatch: error
+
+      - name: Require a newer Windows version after waiting for the publisher
+        id: release-order
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Read-ReleaseJson($response, $name) {
+            # ConvertFrom-Json can accept a truncated array as a complete page list.
+            try { $json = [System.Text.Json.JsonDocument]::Parse(($response -join "`n")) }
+            catch { throw "Invalid GitHub $name response." }
+            try { return $json.RootElement.Clone() }
+            finally { $json.Dispose() }
+          }
+          function Read-WindowsVersion($tag) {
+            $version = $null
+            if ($tag -isnot [string] -or $tag.Length -lt 2 -or
+                ![Version]::TryParse($tag.Substring(1), [ref]$version) -or
+                $version.Build -lt 0 -or $version.Revision -ge 0 -or
+                !$tag.Equals("v$version", [StringComparison]::Ordinal)) {
+              throw 'Expected a canonical Windows release tag (vX.Y.Z).'
+            }
+            return $version
+          }
+          function Read-PublishedVersion($release) {
+            try {
+              $draft = $release.GetProperty('draft').GetBoolean()
+              $preview = $release.GetProperty('prerelease').GetBoolean()
+              if ($draft -or $preview) { return }
+              $tag = $release.GetProperty('tag_name').GetString()
+            }
+            catch { throw 'Cannot verify the publication status of a GitHub release.' }
+            if ($tag -and $tag.StartsWith('mac-v', [StringComparison]::Ordinal)) { return }
+            Read-WindowsVersion $tag
+          }
+
+          $candidate = Read-WindowsVersion $env:GITHUB_REF_NAME
+          $api = "repos/$env:GITHUB_REPOSITORY/releases"
+          $response = gh api "$api/latest"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read GitHub Latest.' }
+          $latest = Read-PublishedVersion (Read-ReleaseJson $response 'Latest')
+          if (!$latest) { throw 'GitHub Latest must be a published stable Windows release.' }
+
+          # An older workflow could have moved Latest behind another published version.
+          $response = gh api "$($api)?per_page=100" --paginate --slurp
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read all GitHub release pages.' }
+          $pages = Read-ReleaseJson $response 'release list'
+          if ($pages.ValueKind -ne 'Array') { throw 'Expected a list of GitHub release pages.' }
+          $highest = $latest
+          $foundLatest = $false
+          foreach ($page in $pages.EnumerateArray()) {
+            if ($page.ValueKind -ne 'Array') { throw 'Invalid GitHub release page.' }
+            foreach ($release in $page.EnumerateArray()) {
+              $published = Read-PublishedVersion $release
+              if ($published -eq $latest) { $foundLatest = $true }
+              if ($published -gt $highest) { $highest = $published }
+            }
+          }
+          if (!$foundLatest) { throw 'GitHub Latest is missing from the release list. Check the list before retrying.' }
+          if ($candidate -le $highest) {
+            throw "Blocked v$candidate because Windows v$highest is already published. A new release must be newer."
+          }
 
       - name: Publish GitHub release
         shell: pwsh

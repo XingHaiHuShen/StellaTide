@@ -275,6 +275,10 @@ extra checksum downloads (`ecfd304`). See `0a901b0`, `8d5ecee` and the
 Matching a tag to the project version alone can still produce a ZIP the
 updater rejects. Check the tagged commit's main CI job and exercise the real
 parser and installer on the built package before granting publication access.
+Serialize only final Windows publication. A newer tag can finish its checks
+first, so compare numeric versions against Latest and all published Windows
+releases while holding the queue slot. Reject equal or older candidates
+and incomplete evidence. Mac releases leave Latest to Windows.
 
 GitHub's generated PR titles mix languages and describe implementation details.
 Write [two short change lists](RELEASING.md#write-the-release-notes) per version
