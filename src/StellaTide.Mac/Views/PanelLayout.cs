@@ -276,7 +276,7 @@ internal sealed partial record PanelLayout(int Height, List<Part> Parts)
         return SoftwareUpdate(parts, y + 192, update, checkOnLaunch, panel.TimeFormat);
     }
 
-    private static PanelLayout SoftwareUpdate(List<Part> parts, int y, UpdateState update, bool checkOnLaunch,
+    internal static PanelLayout SoftwareUpdate(List<Part> parts, int y, UpdateState update, bool checkOnLaunch,
         TimeFormatPreference timeFormat)
     {
         parts.Add(new Rule(new(Inset, y, Inner, 1)));

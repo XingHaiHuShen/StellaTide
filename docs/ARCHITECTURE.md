@@ -166,6 +166,9 @@ document. A redraw restores the offset and keyboard focus within a page
 without transferring focus to a different reset card. The managed layout
 plans changes for the whole page before AppKit updates any parts. Structural
 changes, a different action target or an unknown change require a rebuild.
+For software updates, the layout defines each action and its enabled state.
+The menu resolves the sender against the current page before dispatch and
+the updater rechecks its own state. AppKit owns callbacks, focus and lifetime.
 
 [Credits & Limits](../src/StellaTide.Mac/Views/CreditPanel.cs) adds one row
 after Overview when a response has extra data. It moves to a header button
