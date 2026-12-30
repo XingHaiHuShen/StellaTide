@@ -319,14 +319,6 @@ public sealed class MacLocalTokenUsageSourceTests : LocalTokenReadingScenarios, 
         Assert.Empty(source.ReadRecent(Day.AddDays(1), Day.AddDays(1), default));
     }
 
-    private sealed class DarwinFactAttribute : FactAttribute
-    {
-        public DarwinFactAttribute()
-        {
-            if (!OperatingSystem.IsMacOS()) Skip = "Requires native Darwin file metadata and permissions.";
-        }
-    }
-
     [DarwinFact]
     public void MacChangeTimeDetectsSameSizeEditsOutsideAllPrefixSamples()
     {

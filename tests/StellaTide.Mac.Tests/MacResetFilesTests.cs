@@ -170,14 +170,6 @@ public sealed class MacResetFilesTests : IDisposable
         Assert.Null(recovered.ReadAttempts());
     }
 
-    private sealed class DarwinFactAttribute : FactAttribute
-    {
-        public DarwinFactAttribute()
-        {
-            if (!OperatingSystem.IsMacOS()) Skip = "Requires Darwin file types, permissions and links.";
-        }
-    }
-
     [DarwinFact]
     [SupportedOSPlatform("macos")]
     public void UpgradeProbeRequiresPrivateSingleLinkGrantFiles()

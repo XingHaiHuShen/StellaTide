@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -244,10 +245,10 @@ public sealed class MacActivitySignalsTests : IDisposable
         Assert.False(Directory.Exists(tooLong));
     }
 
-    [Fact]
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
     public async Task MacRejectsSharedDirectoriesAndLinks()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         MacActivitySignals.EnsurePrivateDirectory(_directory);
         var mode = File.GetUnixFileMode(_directory);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, mode);
@@ -266,10 +267,10 @@ public sealed class MacActivitySignalsTests : IDisposable
         Assert.Equal("preserve", await File.ReadAllTextAsync(target));
     }
 
-    [Fact]
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
     public async Task MacReclaimsOnlyADisconnectedSocketAfterAnUncleanExit()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         MacActivitySignals.EnsurePrivateDirectory(_directory);
         var temporary = Path.Combine(_directory, "old.sock");
         using (var abandoned = NewSocket())

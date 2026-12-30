@@ -27,14 +27,6 @@ public sealed class MacAntigravityLocatorTests
             argument => Assert.Equal(path, argument));
     }
 
-    private sealed class DarwinFactAttribute : FactAttribute
-    {
-        public DarwinFactAttribute()
-        {
-            if (!OperatingSystem.IsMacOS()) Skip = "Requires Darwin file identity, permissions and links.";
-        }
-    }
-
     [DarwinFact]
     [SupportedOSPlatform("macos")]
     public void MissingFileLinkOrUnverifiedFileInsideSelectedBundleIsNeverRun()

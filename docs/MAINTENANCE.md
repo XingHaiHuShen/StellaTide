@@ -128,6 +128,12 @@ version=$(dotnet msbuild src/StellaTide.Mac/StellaTide.Mac.csproj -nologo -getPr
 dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "artifacts/mac-preview/StellaTide-Mac-$version-arm64.zip"
 ```
 
+The PR's [offline release tests](../scripts/test_mac_release.py) check the
+Mac project version against the actual bilingual notes and the download
+links and ZIP names in all four English and Simplified Chinese guides.
+The Apple-only signing check and platform-specific .NET tests report
+explicit skips on unsupported hosts.
+
 Use `python` if that is the Python 3 command on Windows. The packer runs
 the [menu tests](../tests/StellaTide.Mac.Tests/), builds the self-contained
 executable and signs the assembled app. It verifies the resource seal,
