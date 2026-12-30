@@ -80,7 +80,7 @@ With Codex pinned, go to **Settings → General → Display → Displayed limit*
 | Weekly limit | 55%. |
 | Most constrained | 55%. StellaTide picks the general limit with the lowest percentage remaining. If two limits tie, it picks the one that resets sooner. |
 
-**Codex reports your plan and available limits separately.** The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. **5-hour limit (unavailable)** appears grayed out in Settings. StellaTide temporarily shows an available limit and returns to your selection when it becomes available again, even after a restart.
+**Codex reports your plan and available limits separately.** StellaTide displays the older `team` plan name as **Business**. The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. The drop-down list in Settings shows **5-hour limit (unavailable)** in gray. The closed picker keeps your original selection while the panel uses an available limit. Select the temporary limit to keep it. Otherwise StellaTide returns to your selection when it becomes available again, even after a restart.
 
 Only an exact seven-day window is weekly. Other durations appear as reported, such as a 1-day or 30-day limit. If neither the 5-hour nor the weekly window is available, the footer shows which limit is temporarily in use.
 

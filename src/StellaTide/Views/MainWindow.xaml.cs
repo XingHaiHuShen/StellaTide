@@ -197,8 +197,7 @@ public partial class MainWindow : Window
         }
 
         DataContext = model;
-        _settingsView?.SetLimitAvailability(_run.Usage.FiveHourAvailable, _run.Usage.WeeklyAvailable);
-        _settingsView?.SetDisplayedLimitPreference(_run.Usage.DisplayedLimit);
+        _settingsView?.ShowCodexLimit(_run.Usage.LimitSelection);
         RefreshPinned();
         // A live reading can resize Compact. Detailed keeps the reader's
         // position until they reopen the panel or switch pages.
@@ -312,8 +311,6 @@ public partial class MainWindow : Window
         var view = new SettingsView(
             _themeController.Preference,
             _density,
-            _run?.Usage.DisplayedLimit ?? DisplayedLimitPreference.FiveHour,
-            _run?.Usage.FiveHourAvailable == true,
             _startupRegistration.IsEnabled,
             _run?.Activity,
             _run?.Activity.Hooks,
@@ -323,8 +320,7 @@ public partial class MainWindow : Window
             _languageController.Preference,
             _timeFormat.Current,
             _sections.Current,
-            DetailedView.HideScrollBars,
-            weeklyLimitAvailable: _run?.Usage.WeeklyAvailable == true);
+            DetailedView.HideScrollBars);
         view.ThemePreferenceChanged += _themeController.SetPreference;
         view.AccentPaletteChanged += _themeController.SetAccentPalette;
         view.WidgetDensityChanged += SetDensity;

@@ -57,7 +57,7 @@ internal static class ActivityHookSetupChecks
     private static WeakReference OpenAndDetach(ContentControl host, ActivityStub service, AppThemeController theme)
     {
         var page = new SettingsView(ThemePreference.Dark, WidgetDensity.Compact,
-            DisplayedLimitPreference.FiveHour, true, false, service, service, service,
+            false, service, service, service,
             PluginOption.ForSource(QuotaSource.Codex));
         host.Content = page;
         Drain();

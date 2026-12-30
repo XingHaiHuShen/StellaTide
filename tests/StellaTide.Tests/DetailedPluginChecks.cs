@@ -60,7 +60,7 @@ internal static class DetailedPluginChecks
             // With only Antigravity left, the switch uses the same session directly.
             modules.Select(enabled);
             var view = new SettingsView(ThemePreference.System, WidgetDensity.Compact,
-                DisplayedLimitPreference.FiveHour, false, false, null, null, null,
+                false, null, null, null,
                 PluginOption.ForSource(QuotaSource.Antigravity), selection: modules.Current);
             view.ShowSources(new(false, true, QuotaSource.Antigravity), new(), false, false);
             view.ShowPluginPage();

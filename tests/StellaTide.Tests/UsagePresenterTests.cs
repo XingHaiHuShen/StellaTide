@@ -43,7 +43,7 @@ public sealed class UsagePresenterTests : IDisposable
         Assert.Null(presenter.Current.HeadlineRemainingPercent);
         Assert.Null(presenter.Current.ResetCredits);
         Assert.Null(presenter.TaskbarLabel);
-        Assert.False(presenter.FiveHourAvailable);
+        Assert.False(presenter.LimitSelection.HasFiveHour);
         provider.SignedOut = false;
         await presenter.RefreshAsync();
         Dispatch();
@@ -65,8 +65,8 @@ public sealed class UsagePresenterTests : IDisposable
         Dispatch();
 
         Assert.True(presenter.IsLive);
-        Assert.False(presenter.FiveHourAvailable);
-        Assert.Equal(DisplayedLimitPreference.Weekly, presenter.DisplayedLimit);
+        Assert.False(presenter.LimitSelection.HasFiveHour);
+        Assert.Equal(DisplayedLimitPreference.Weekly, presenter.LimitSelection.Effective);
         Assert.Equal(DisplayedLimitPreference.FiveHour, Limits.Load());
         Assert.Equal("Weekly limit", presenter.TaskbarLabel);
         Assert.Equal(35d, presenter.Current.HeadlineRemainingPercent);
@@ -78,7 +78,7 @@ public sealed class UsagePresenterTests : IDisposable
         provider.WeeklyOnly = false;
         await presenter.RefreshAsync();
         Dispatch();
-        Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.DisplayedLimit);
+        Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.LimitSelection.Effective);
         Assert.Equal("5h limit", presenter.TaskbarLabel);
         Assert.Equal(80d, presenter.Current.HeadlineRemainingPercent);
         Assert.Same(presenter.Current, published);
@@ -98,10 +98,10 @@ public sealed class UsagePresenterTests : IDisposable
             await using var presenter = Create(provider);
             await presenter.StartAsync();
             Dispatch();
-            Assert.False(presenter.WeeklyAvailable);
-            Assert.False(presenter.FiveHourAvailable);
-            Assert.Equal(DisplayedLimitPreference.MostConstrained, presenter.DisplayedLimit);
-            Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.PreferredLimit);
+            Assert.False(presenter.LimitSelection.HasWeekly);
+            Assert.False(presenter.LimitSelection.HasFiveHour);
+            Assert.Equal(DisplayedLimitPreference.MostConstrained, presenter.LimitSelection.Effective);
+            Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.LimitSelection.Preferred);
             Assert.Contains(label, presenter.Fallback);
             var model = new UsageLimitViewModel(label, new("Weekly limit", 40, minutes, null));
             Assert.Null(model.PinWindow);
@@ -109,9 +109,9 @@ public sealed class UsagePresenterTests : IDisposable
             provider.OtherMinutes = null;
             await presenter.RefreshAsync();
             Dispatch();
-            Assert.True(presenter.WeeklyAvailable);
-            Assert.True(presenter.FiveHourAvailable);
-            Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.DisplayedLimit);
+            Assert.True(presenter.LimitSelection.HasWeekly);
+            Assert.True(presenter.LimitSelection.HasFiveHour);
+            Assert.Equal(DisplayedLimitPreference.FiveHour, presenter.LimitSelection.Effective);
             Assert.Empty(presenter.Fallback);
         }
         finally { Strings.Current.SetCulture(previous); }
@@ -128,7 +128,7 @@ public sealed class UsagePresenterTests : IDisposable
         provider.WeeklyOnly = false;
         await presenter.RefreshAsync();
         Dispatch();
-        Assert.Equal(DisplayedLimitPreference.MostConstrained, presenter.DisplayedLimit);
+        Assert.Equal(DisplayedLimitPreference.MostConstrained, presenter.LimitSelection.Effective);
         Assert.Equal(35d, presenter.Current.HeadlineRemainingPercent);
         Assert.False(File.Exists(Path.Combine(_root.FullName, "limit.txt")));
     }
@@ -230,7 +230,7 @@ public sealed class UsagePresenterTests : IDisposable
         Dispatch();
 
         Assert.False(presenter.IsLive);
-        Assert.False(presenter.FiveHourAvailable);
+        Assert.False(presenter.LimitSelection.HasFiveHour);
         Assert.Null(presenter.TaskbarLabel);
         Assert.Null(presenter.Current.HeadlineRemainingPercent);
         Assert.Null(presenter.Current.ResetCredits);

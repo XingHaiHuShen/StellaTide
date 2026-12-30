@@ -28,8 +28,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     internal SettingsView(
         ThemePreference themePreference,
         WidgetDensity widgetDensity,
-        DisplayedLimitPreference displayedLimitPreference,
-        bool fiveHourLimitAvailable,
         bool startWithWindowsEnabled,
         ISessionActivityPlugin? sessionActivity,
         IActivityHookSetupService? activityHookSetupService,
@@ -39,8 +37,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         LanguagePreference languagePreference = LanguagePreference.System,
         TimeFormatPreference timeFormatPreference = TimeFormatPreference.Automatic,
         PluginSelection selection = default,
-        bool hideScrollBars = false,
-        bool weeklyLimitAvailable = true)
+        bool hideScrollBars = false)
     {
         _suppressChangeEvents = true;
         InitializeComponent();
@@ -59,8 +56,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetSelectedAccentPalette(accentPalette);
         SetWidgetDensity(widgetDensity);
         HideScrollBarsOption.IsChecked = hideScrollBars;
-        SetDisplayedLimitPreference(displayedLimitPreference);
-        SetLimitAvailability(fiveHourLimitAvailable, weeklyLimitAvailable);
         SetStartWithWindowsEnabled(startWithWindowsEnabled);
         SetLanguagePreference(languagePreference);
         SetTimeFormatPreference(timeFormatPreference);
@@ -360,24 +355,24 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SettingsScrollViewer.ScrollToTop();
     }
 
-    public void SetDisplayedLimitPreference(DisplayedLimitPreference preference)
+    internal void ShowCodexLimit(DisplayedUsage selection)
     {
         var previousSuppression = _suppressChangeEvents;
         _suppressChangeEvents = true;
-        DisplayedLimitPicker.SelectedItem = preference switch
+        try
         {
-            DisplayedLimitPreference.Weekly => WeeklyLimitOption,
-            DisplayedLimitPreference.MostConstrained => MostConstrainedLimitOption,
-            _ => FiveHourLimitOption
-        };
-        _suppressChangeEvents = previousSuppression;
-    }
-
-    public void SetLimitAvailability(bool fiveHour, bool weekly)
-    {
-        FiveHourLimitOption.IsEnabled = fiveHour;
-        ToolTipService.SetIsEnabled(FiveHourLimitOption, !fiveHour);
-        WeeklyLimitOption.IsEnabled = weekly;
+            FiveHourLimitOption.IsEnabled = selection.HasFiveHour;
+            ToolTipService.SetIsEnabled(FiveHourLimitOption, !selection.HasFiveHour);
+            WeeklyLimitOption.IsEnabled = selection.HasWeekly;
+            // Preselecting the fallback would prevent choosing it explicitly in one click.
+            DisplayedLimitPicker.SelectedItem = selection.Preferred switch
+            {
+                DisplayedLimitPreference.Weekly => WeeklyLimitOption,
+                DisplayedLimitPreference.MostConstrained => MostConstrainedLimitOption,
+                _ => FiveHourLimitOption
+            };
+        }
+        finally { _suppressChangeEvents = previousSuppression; }
     }
 
     public void SetWidgetDensity(WidgetDensity density)

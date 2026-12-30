@@ -94,13 +94,13 @@ public sealed class WindowsSourceTests : IDisposable
         var next = both.PinCodex(DisplayedLimitPreference.MostConstrained);
         await using (var sources = Host())
         {
-            Assert.Equal(DisplayedLimitPreference.Weekly, sources.Codex!.Usage.PreferredLimit);
+            Assert.Equal(DisplayedLimitPreference.Weekly, sources.Codex!.Usage.LimitSelection.Preferred);
             using (File.Open(InRoot("data-sources.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 Assert.False(sources.TryChange(next));
                 Assert.True(sources.SettingsError);
                 Assert.Equal(both, sources.Preferences);
-                Assert.Equal(DisplayedLimitPreference.Weekly, sources.Codex.Usage.PreferredLimit);
+                Assert.Equal(DisplayedLimitPreference.Weekly, sources.Codex.Usage.LimitSelection.Preferred);
                 Assert.Empty(_root.GetFiles("*.tmp"));
             }
             Assert.Equal((both, false), Store.Load(false));
@@ -110,7 +110,7 @@ public sealed class WindowsSourceTests : IDisposable
         }
         await using var reopened = Host();
         Assert.Equal(next, reopened.Preferences);
-        Assert.Equal(DisplayedLimitPreference.MostConstrained, reopened.Codex!.Usage.PreferredLimit);
+        Assert.Equal(DisplayedLimitPreference.MostConstrained, reopened.Codex!.Usage.LimitSelection.Preferred);
     }
 
     [Fact]

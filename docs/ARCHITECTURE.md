@@ -723,6 +723,13 @@ startup in **General**. The shared choices have stable values. Each host
 keeps its own storage and presentation. Login registration requires an
 explicit action on a new installation.
 
+The shared limit selection keeps the preference, effective display and
+available choices together. A temporary fallback changes the displayed
+quota while the selector retains the preference until the user changes it.
+The shared formatter trims plan identifiers and recognizes aliases without
+case sensitivity, including `team` as Business and `prolite` as Pro.
+Windows shows ChatGPT for an unknown plan and Mac omits the label.
+
 - Windows keeps layout and accent choices. `AppThemeController` applies the
   theme and palette, `AppLanguageController` updates bindings and
   `TimeTextFormatter` formats local times. The shell owns the active time

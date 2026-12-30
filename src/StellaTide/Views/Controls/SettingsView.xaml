@@ -374,14 +374,20 @@
                                           Style="{StaticResource SettingsPicker}">
                                     <ComboBoxItem x:Name="WeeklyLimitOption" Content="{localization:Loc Usage_WeeklyLimit}" />
                                     <ComboBoxItem x:Name="FiveHourLimitOption"
+                                                  Content="{localization:Loc Usage_FiveHourLimit}"
                                                   ToolTipService.ShowOnDisabled="True"
                                                   ToolTip="{localization:Loc Settings_DisplayedLimit_FiveHourUnavailable}">
                                         <ComboBoxItem.Style>
                                             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource SettingsPickerItem}">
-                                                <Setter Property="Content" Value="{localization:Loc Usage_FiveHourLimit}" />
                                                 <Style.Triggers>
                                                     <Trigger Property="IsEnabled" Value="False">
-                                                        <Setter Property="Content" Value="{localization:Loc Settings_FiveHourUnavailableOption}" />
+                                                        <Setter Property="ContentTemplate">
+                                                            <Setter.Value>
+                                                                <DataTemplate>
+                                                                    <TextBlock Text="{localization:Loc Settings_FiveHourUnavailableOption}" />
+                                                                </DataTemplate>
+                                                            </Setter.Value>
+                                                        </Setter>
                                                     </Trigger>
                                                 </Style.Triggers>
                                             </Style>

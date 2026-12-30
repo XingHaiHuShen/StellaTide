@@ -722,6 +722,9 @@ taskbar position and auto-hide behavior.
 In **General**, check the display choices and startup state in both languages
 and themes. With a synthetic CLI, exercise a weekly-only reading followed by
 both windows. The original limit must return unless the user chose another.
+Repeat with the same weekly-only reading. Choose weekly once and reopen
+Settings. Both the picker and the panel should stay on weekly when the
+five-hour limit returns.
 Move the open Settings page between monitors with different scales and
 negative coordinates, then back. Check its height, focus and scroll position.
 On a short work area, scroll Compact to the second limit and reset time

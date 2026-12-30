@@ -125,7 +125,7 @@ public partial class MainWindow
     {
         if (_settingsView == null) return;
         _settingsView.ShowSources(_sources.Preferences, _sources.Antigravity.Current, _sources.Busy, _sources.SettingsError);
-        if (_run != null) _settingsView.SetDisplayedLimitPreference(_run.Usage.DisplayedLimit);
+        if (_run != null) _settingsView.ShowCodexLimit(_run.Usage.LimitSelection);
     }
 
     private void ChooseAgy()
@@ -240,7 +240,7 @@ public partial class MainWindow
     {
         var codex = preferences.Pinned == QuotaSource.Codex;
         var label = codex ? "Codex" : ShortGroup(preferences.Group);
-        var period = codex ? _run?.Usage.PreferredLimit : preferences.Window;
+        var period = codex ? _run?.Usage.LimitSelection.Preferred : preferences.Window;
         var window = Strings.Get(period switch
         {
             DisplayedLimitPreference.Weekly => "Sources_Weekly",
@@ -258,7 +258,7 @@ public partial class MainWindow
         var preferences = _sources.Preferences;
         var codex = _run?.Usage;
         var pinCodex = preferences.CodexEnabled && preferences.Pinned == QuotaSource.Codex;
-        UsageLimitRow.SetPinnedWindow(this, pinCodex ? codex?.PreferredLimit : null);
+        UsageLimitRow.SetPinnedWindow(this, pinCodex ? codex?.LimitSelection.Preferred : null);
         var reading = _sources.Antigravity.Current;
         var updated = _viewing == QuotaSource.Codex ? codex?.Current.UpdatedText :
             AntigravityDisplay.Sync(reading, _timeFormat.Current);

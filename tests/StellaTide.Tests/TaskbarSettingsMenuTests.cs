@@ -126,8 +126,6 @@ public sealed class TaskbarSettingsMenuTests
                     var settings = new SettingsView(
                         themePreference: preference,
                         widgetDensity: WidgetDensity.Compact,
-                        displayedLimitPreference: DisplayedLimitPreference.FiveHour,
-                        fiveHourLimitAvailable: true,
                         startWithWindowsEnabled: false,
                         sessionActivity: new StubActivityPlugin(),
                         activityHookSetupService: new StubActivityHookSetupService(),
@@ -141,8 +139,6 @@ public sealed class TaskbarSettingsMenuTests
                 var liveSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
-                    displayedLimitPreference: DisplayedLimitPreference.FiveHour,
-                    fiveHourLimitAvailable: true,
                     startWithWindowsEnabled: false,
                     sessionActivity: new StubActivityPlugin(),
                     activityHookSetupService: new StubActivityHookSetupService(),
@@ -165,8 +161,6 @@ public sealed class TaskbarSettingsMenuTests
                 var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
-                    displayedLimitPreference: DisplayedLimitPreference.Weekly,
-                    fiveHourLimitAvailable: false,
                     startWithWindowsEnabled: true,
                     sessionActivity: activity,
                     activityHookSetupService: new StubActivityHookSetupService(),
@@ -182,6 +176,7 @@ public sealed class TaskbarSettingsMenuTests
                     timeFormatPreference: TimeFormatPreference.TwentyFourHour,
                     selection: new PluginSelection(4 | 16),
                     hideScrollBars: true);
+                usageSettings.ShowCodexLimit(DisplayedUsageSelector.Resolve(null, DisplayedLimitPreference.Weekly));
                 Assert.True(Assert.IsType<CheckBox>(usageSettings.FindName("HideScrollBarsOption")).IsChecked);
                 Assert.Equal(ScrollBarVisibility.Hidden,
                     Assert.IsType<ScrollViewer>(usageSettings.FindName("SettingsScrollViewer")).VerticalScrollBarVisibility);
