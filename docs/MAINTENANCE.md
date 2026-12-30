@@ -627,6 +627,13 @@ retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
 `PermissionRequest` only signals a live approval request. Review trusted
 commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
 
+With disposable hook files, lock each file briefly and simulate a failed
+trust query both with and without the permission command. Resume at the
+previous cursor only after trust is verified. Test explicit disablement,
+withdrawal of trust and a change during the query separately. Reject any
+preview that would move another handler within its group. In a 500-result
+receipt batch expect only the final list, with newer live turns intact.
+
 For installations with the 1.3.2 through 2.1.0 commands,
 [review the four lifecycle changes](ACTIVITY_DOTS.md#updating-existing-hooks)
 and recheck trust in Codex. The permission command is unchanged. With a

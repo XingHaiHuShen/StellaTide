@@ -415,10 +415,17 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     // All state changes and event delivery are ordered by _transitionLock.
     private void SetTurn(string id, TrackedTurn? turn)
     {
+        if (UpdateTurn(id, turn)) PublishChanges();
+    }
+
+    // Return whether the visible list may have changed. A single receipt
+    // response can update many turns before we need to rebuild that list.
+    private bool UpdateTurn(string id, TrackedTurn? turn)
+    {
         var previous = _turns.GetValueOrDefault(id);
         if (previous == turn)
         {
-            return;
+            return false;
         }
 
         // A live turn can finish and be read before the startup file unlocks.
@@ -441,7 +448,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             previous.Order == turn.Order && previous.Origin.TurnId == turn.Origin.TurnId &&
             previous.Status == turn.Status && previous.QuestionsPending == turn.QuestionsPending)
         {
-            return;
+            return false;
         }
 
         if (previous?.Expires != turn?.Expires)
@@ -456,7 +463,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 Wake();
             }
         }
-        PublishChanges();
+        return true;
     }
 
     // The visible list can change independently of _turns, including when a
@@ -619,6 +626,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
         lock (_transitionLock)
         {
+            var changed = false;
             foreach (var result in results)
             {
                 var id = result.Origin.SessionId;
@@ -629,13 +637,14 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 // Missing receipts and transport failures are inconclusive.
                 if (states?.GetValueOrDefault(id) == CodexReadState.Read)
                 {
-                    SetTurn(id, null);
+                    changed |= UpdateTurn(id, null);
                 }
                 else if (!result.Observed)
                 {
-                    SetTurn(id, result with { Observed = true });
+                    changed |= UpdateTurn(id, result with { Observed = true });
                 }
             }
+            if (changed) PublishChanges();
         }
     }
 

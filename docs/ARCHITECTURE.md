@@ -957,6 +957,9 @@ a pending reminder intact.
 `IActivityReminderStore` saves at most one pending outcome per session in
 `activity-reminders.json`. Restart preserves the result time. The monitor
 rechecks saved outcomes before displaying them and retains unresolved results.
+Apply each receipt only to the same tracked turn. Publish at most one final
+list per read-state response. Live hook and Bridge events keep their own
+immediate publication paths.
 If the file is temporarily unreadable, defer writes and merge on a normal
 poll once access returns. Retry failed saves with the latest state on normal
 polls and clean shutdown. A lock that outlives the process can prevent new

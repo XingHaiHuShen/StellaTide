@@ -389,6 +389,35 @@ public sealed class CodexActivityMonitorTests
     }
 
     [Fact]
+    public async Task OneReceiptBatchPublishesOnlyTheFinalReminderList()
+    {
+        var store = new MemoryReminders();
+        store.Save(Enumerable.Range(0, 500).Select(i => new ActivityReminder(
+            $"session-{i}", "turn", i % 2 == 0 ? CodexTurnStatus.Completed : CodexTurnStatus.Failed,
+            DateTime.UtcNow.Ticks)).ToArray());
+        var states = new Dictionary<string, CodexReadState> { ["session-0"] = CodexReadState.Read };
+        var receipts = new FakeReadStateReader((_, _) =>
+            Task.FromResult<IReadOnlyDictionary<string, CodexReadState>>(states));
+        var reader = new FakeCompletionReader((_, _, _) => throw new InvalidOperationException());
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readStateReader: receipts, reminderStore: store);
+        var counts = new List<int>();
+        monitor.SessionsChanged += sessions => counts.Add(sessions.Count);
+        await monitor.StartAsync();
+        await monitor.ReconcileAsync();
+        Assert.Equal([499], counts);
+        Assert.Equal(store.Load().Select(r => r.SessionId), monitor.Sessions.Select(s => s.SessionId));
+
+        await monitor.ReconcileAsync();
+        Assert.Equal([499], counts);
+        foreach (var reminder in store.Load()) states[reminder.SessionId] = CodexReadState.Read;
+        await monitor.ReconcileAsync();
+        Assert.Equal([499, 0], counts);
+        Assert.Empty(store.Load());
+    }
+
+    [Fact]
     public async Task RestartRechecksOnlyTrackedResultsBeforeShowingAnUnreadReminder()
     {
         var store = new MemoryReminders();
