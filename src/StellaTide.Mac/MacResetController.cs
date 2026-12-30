@@ -25,6 +25,7 @@ internal sealed record MacResetState(AutoResetState? Automatic = null, bool Read
     internal RateLimitResetUseStatus? ManualResult { get; init; }
     internal bool CanRetry => Pending && Original is not null && Ready && !StorageError &&
         Source?.ResetSource?.ResetCredits is { AvailableCount: > 0 } credits &&
+        ResetCreditSelection.HasGeneralWindow(Source.ResetSource, Source.FetchedAt) &&
         (Original.CreditId is null || credits.Credits?.Any(card =>
             card.Id == Original.CreditId && card.ExpiresAt == Original.Expiry) == true);
 

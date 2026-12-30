@@ -242,6 +242,25 @@ public sealed class MacManualResetTests : IAsyncDisposable
         Assert.Single(Writes());
     }
 
+    [Fact]
+    public async Task PendingCountOnlyRequestWaitsForAValidWindowAndRetainsItsKey()
+    {
+        await StartAsync("reset-count-lost");
+        Assert.Equal(RateLimitResetUseStatus.Failed, await Controller.UseAsync(Choice(), Yes));
+        var original = Assert.Single(Writes()).GetProperty("idempotencyKey").GetGuid();
+        _mode = "reset-count-past";
+        await _monitor.RefreshAsync();
+        Assert.True(State.Pending);
+        Assert.False(State.CanRetry);
+        Assert.DoesNotContain(Page().Parts, part => part is Control { Action: Command.UseReset, Enabled: true });
+        Assert.Single(Writes());
+        _mode = "reset-count-retry";
+        await _monitor.RefreshAsync();
+        Assert.True(State.CanRetry);
+        Assert.Equal(RateLimitResetUseStatus.Reset, await Controller.UseAsync(Choice(), Yes));
+        Assert.Equal([original, original], Writes().Select(write => write.GetProperty("idempotencyKey").GetGuid()));
+    }
+
     [Theory]
     [InlineData("reset-count-lost", "reset-count-retry")]
     [InlineData("reset-disconnect", "reset-already")]

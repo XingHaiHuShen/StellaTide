@@ -186,7 +186,8 @@ diagnostics or display preferences.
 
 [ResetCreditSelection](../src/StellaTide.Core/Domain/ResetCreditSelection.cs)
 builds a separate internal view of verified credits and general windows for the
-current account. A missing list allows a count-only manual request. A rejected
+current account. With a current general window, a missing list allows a
+count-only manual request. A rejected
 list cannot authorize that fallback. Each button binds one credit from the
 current snapshot, including when dates coincide. Replacing the reading
 retires the old controls. Confirmation defaults to Cancel.
@@ -740,9 +741,11 @@ shutdown saves active permissions for the next run.
 
 Manual confirmation and automatic checks reserve one
 [RateLimitResetUseCase](../src/StellaTide.Core/Application/RateLimitResetUseCase.cs)
-slot. Both need fresh limits for the displayed account. An account change
-invalidates confirmation even if the same account returns. A manual request
-can use a count alone. Windows also offers the unlisted balance of a partial
+slot. Both need fresh limits for the displayed account and at least one
+current, trusted general quota window. A weekly window alone qualifies.
+Malformed windows block redemption. An account change invalidates confirmation
+even if the same account returns. A count can substitute for a missing card
+list. Windows also offers the unlisted balance of a partial
 list when every row is verified. Neither host turns rejected details into
 permission to choose an arbitrary card. A selected card must still match
 its ID, type, grant and expiry. Automation requires a specific valid card,

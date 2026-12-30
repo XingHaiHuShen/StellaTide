@@ -28,6 +28,8 @@ public sealed class UsageMonitor : IAsyncDisposable
 
     internal string? AccountKey => _account?.Key;
     internal UsageRateLimits? CurrentResetLimits => _currentResetLimits;
+    internal bool IsCurrentForManualReset(UsageRateLimits limits) =>
+        ReferenceEquals(limits, _currentResetLimits) && ResetCreditSelection.HasGeneralWindow(limits, _clock.GetUtcNow());
     internal bool IsAccountPending => _account?.Pending == true;
     internal object? AccountGeneration => _account;
     internal event Action? AccountChanged;

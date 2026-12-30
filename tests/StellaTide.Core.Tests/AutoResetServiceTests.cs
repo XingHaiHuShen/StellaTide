@@ -16,7 +16,7 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
     public AutoResetServiceTests()
     {
         _source = new Source(_clock);
-        _monitor = new UsageMonitor(_source);
+        _monitor = new UsageMonitor(_source, clock: new QuotaClock(_clock));
         _reset = new RateLimitResetUseCase(_source, _monitor);
         _service = new AutoResetService(_monitor, _reset, _preferences, _clock);
     }
@@ -260,6 +260,21 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
             new ResetContext("first"), CancellationToken.None);
         Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result?.Status);
         Assert.Empty(_source.Used);
+    }
+
+    [Fact]
+    public async Task ManualUseRechecksTheGeneralWindowAfterWaitingForTheWriter()
+    {
+        _source.WindowReset = At(1);
+        await _monitor.RefreshAsync();
+        _source.BeforeWrite = _ =>
+        {
+            _clock.JumpWithoutFiring(1);
+            return Task.CompletedTask;
+        };
+        Assert.Equal(RateLimitResetUseStatus.NoCredit, (await _reset.UseAsync("one")).Status);
+        Assert.Empty(_source.Used);
+        Assert.Equal(At(1), _clock.GetUtcNow());
     }
 
     [Fact]
@@ -799,6 +814,12 @@ public sealed class AutoResetServiceTests : IAsyncLifetime, IAsyncDisposable
             else _enabled.Remove(accountKey);
             return true;
         }
+    }
+
+    // Both services see the same instant but only the automatic timer moves on Advance.
+    private sealed class QuotaClock(TimeProvider clock) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
     }
 
     private sealed class Source(TimeProvider clock) : IUsageProvider, IRateLimitResetConsumer

@@ -215,6 +215,46 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("missing", false)]
+    [InlineData("empty", false)]
+    [InlineData("model", false)]
+    [InlineData("partial", false)]
+    [InlineData("expired", false)]
+    [InlineData("weekly", true)]
+    public async Task ManualPreflightRequiresACurrentGeneralWindowEvenWithVerifiedCredits(string mode, bool allowed)
+    {
+        foreach (var countOnly in new[] { false, true })
+        {
+            var original = Reading(countOnly ? "count" : "valid");
+            _session.Reading = original;
+            await _monitor.RefreshAsync();
+            var reply = new Dictionary<string, object>
+            {
+                ["accountId"] = original.GetProperty("accountId"),
+                ["rateLimitResetCredits"] = original.GetProperty("rateLimitResetCredits")
+            };
+            var weekly = new { usedPercent = 0, windowDurationMins = 10_080 };
+            if (mode != "missing") reply["rateLimits"] = mode switch
+            {
+                "empty" => new { },
+                "model" => new { limitId = "model", primary = weekly },
+                "partial" => new { primary = new { usedPercent = "invalid" }, secondary = weekly },
+                "expired" => new { secondary = new { usedPercent = 1, resetsAt = 10 } },
+                _ => new { secondary = weekly }
+            };
+            var sent = _session.Sends;
+            var result = await _reset.TryUseAsync(countOnly ? null : "original", _ =>
+            {
+                _session.Reading = JsonSerializer.SerializeToElement(reply);
+                return Task.FromResult(true);
+            });
+            Assert.Equal(allowed ? 1 : 0, _session.Sends - sent);
+            Assert.Equal(allowed ? RateLimitResetUseStatus.Reset : RateLimitResetUseStatus.NoCredit, result?.Status);
+            if (!allowed) Assert.False(File.Exists(_journal));
+        }
+    }
+
+    [Theory]
     [InlineData("count", true)]
     [InlineData("partial", true)]
     [InlineData("incomplete", false)]

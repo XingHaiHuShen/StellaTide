@@ -121,7 +121,7 @@ internal static class FakeCli
         const string card = "card-" + Marker;
         const string changed = """{"method":"account/updated","params":{}}""";
         if (scenario == "reset-switch") Console.WriteLine(changed);
-        bool countOnly = scenario is "reset-count" or "reset-count-lost";
+        bool countOnly = scenario is "reset-count" or "reset-count-lost" or "reset-count-past";
         long? expires = scenario switch
         {
             "reset-permanent" => null,
@@ -154,7 +154,11 @@ internal static class FakeCli
         var result = new
         {
             accountId = scenario switch { "reset-no-account" => null, "reset-other-account" => "other", _ => Marker },
-            rateLimits = new { primary = new { usedPercent = 20, windowDurationMins = 300 }, secondary },
+            rateLimits = new
+            {
+                primary = new { usedPercent = 20, windowDurationMins = 300, resetsAt = scenario == "reset-count-past" ? 10 : (int?)null },
+                secondary
+            },
             rateLimitResetCredits = credits
         };
         Console.WriteLine(JsonSerializer.Serialize(new { id = 2, result }));

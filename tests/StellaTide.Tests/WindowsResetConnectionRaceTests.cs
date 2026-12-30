@@ -120,7 +120,11 @@ public sealed class WindowsResetConnectionRaceTests
         Console.OutputEncoding = new UTF8Encoding(false);
         static void Reply(long id, object result) => Console.WriteLine(JsonSerializer.Serialize(new { id, result }));
         static void Notify(string method) => Console.WriteLine(JsonSerializer.Serialize(new { method }));
-        var quota = new { accountId = role, rateLimitResetCredits = new { availableCount = 1 } };
+        var quota = new
+        {
+            accountId = role, rateLimitResetCredits = new { availableCount = 1 },
+            rateLimits = new { secondary = new { usedPercent = 10, windowDurationMins = 10_080 } }
+        };
         long? waiting = null;
         var hold = role == "B";
         var failNextRead = false;

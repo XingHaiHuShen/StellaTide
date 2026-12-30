@@ -234,7 +234,8 @@ internal sealed class MacUsageProvider(
             if (_last.AccountKey is { } previous && previous != limits?.AccountKey) _accountRevision++;
             _last = (location, report, limits?.AccountKey, snapshot is not null);
             // Even a same-account read can supersede a card before the write.
-            _lastPreflight = limits is { HasMalformedWindows: false } ? ticket : null;
+            _lastPreflight = ticket is not null && snapshot is not null &&
+                ResetCreditSelection.HasGeneralWindow(snapshot.ResetLimits, snapshot.FetchedAt) ? ticket : null;
         }
 
         if (snapshot is null)

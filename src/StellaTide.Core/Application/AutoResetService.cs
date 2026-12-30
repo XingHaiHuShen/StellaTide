@@ -384,9 +384,6 @@ internal sealed class AutoResetService : IAsyncDisposable
         RateLimitResetUseStatus? status = null;
         var submitted = false;
         UsageRateLimits? verified = null;
-        static bool HasUsage(UsageRateLimits limits, DateTimeOffset now) =>
-            limits.Limits.Any(bucket => bucket.IsGeneral && bucket.Windows.Any(window =>
-                window.UsedPercent > 0 && (window.ResetsAt is null || window.ResetsAt > now)));
 
         bool Confirm(UsageSnapshot? fresh)
         {
@@ -412,7 +409,7 @@ internal sealed class AutoResetService : IAsyncDisposable
                     status = RateLimitResetUseStatus.NoCredit;
                     return false;
                 }
-                if (!HasUsage(fresh.ResetLimits, now))
+                if (!ResetCreditSelection.HasGeneralWindow(fresh.ResetLimits, now, requireUsage: true))
                 {
                     status = RateLimitResetUseStatus.NothingToReset;
                     return false;
@@ -434,7 +431,7 @@ internal sealed class AutoResetService : IAsyncDisposable
                     verified is null || !ReferenceEquals(verified, _limits) ||
                     !ReferenceEquals(verified, _monitor.CurrentResetLimits) || now < target.GrantedAt ||
                     now < target.Due || now >= target.Batch.ExpiresAt || target.Batch.ExpiresAt - now > LeadTime ||
-                    !HasUsage(verified, now))
+                    !ResetCreditSelection.HasGeneralWindow(verified, now, requireUsage: true))
                     throw new OperationCanceledException(source.Token);
             }
         }
