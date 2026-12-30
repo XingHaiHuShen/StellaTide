@@ -25,6 +25,7 @@ internal static class DetailedPluginChecks
         VerifyFaultIsolation();
         VerifyBuiltIns(directory);
         VerifyWeeklyMargin();
+        VerifyLiveCountdown();
     }
 
     internal static void VerifyModuleSaveFailure(string directory)
@@ -155,6 +156,52 @@ internal static class DetailedPluginChecks
             Assert.Equal(stripes.CornerRadius.TopLeft, clip.RadiusX);
             Assert.Equal(stripes.CornerRadius.TopLeft, clip.RadiusY);
         }
+    }
+
+    private static void VerifyLiveCountdown()
+    {
+        using var source = new HwndSource(new HwndSourceParameters("StellaTide countdown")
+        {
+            WindowStyle = 0, Width = 380, Height = 100
+        });
+        var reset = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(3).AddHours(14));
+        var window = new UsageWindow("Weekly", 25, 10_080, reset);
+        var row = new UsageLimitRow
+        {
+            ShowLiveResetCountdown = true,
+            DataContext = new UsageLimitViewModel("Weekly", window, TimeFormatPreference.TwentyFourHour)
+        };
+        source.RootVisual = row;
+        Drain();
+        Assert.True(row.IsCountingDown);
+        var initial = row.ResetStatusLabel.Text;
+        row.DataContext = new UsageLimitViewModel("Weekly", window, TimeFormatPreference.TwelveHour);
+        Assert.NotEqual(initial, row.ResetStatusLabel.Text);
+
+        foreach (var seconds in new[] { 61, 60, 59, 1, 3600, 5, 0 })
+        {
+            var now = reset.AddSeconds(-seconds);
+            row.UpdateResetCountdown(now, timerTick: true);
+            Assert.Equal(UsageTextFormatter.FormatReset(reset, now, TimeFormatPreference.TwelveHour, true),
+                row.ResetStatusLabel.Text);
+            Assert.Equal(seconds == 0, row.ResetDeadlineReached);
+            Assert.Equal(seconds > 0, row.IsCountingDown);
+        }
+
+        row.Visibility = Visibility.Collapsed;
+        row.Visibility = Visibility.Visible;
+        Assert.False(row.ResetDeadlineReached);
+        Assert.True(row.IsCountingDown);
+        row.Visibility = Visibility.Collapsed;
+        Assert.False(row.IsCountingDown);
+        row.Visibility = Visibility.Visible;
+        Assert.True(row.IsCountingDown);
+        source.RootVisual = null;
+        Drain();
+        Assert.False(row.IsCountingDown);
+
+        static void Drain() => System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => { });
     }
 
     private static void VerifyIndependentSource()

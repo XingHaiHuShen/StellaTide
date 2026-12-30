@@ -74,6 +74,28 @@ public sealed class UsageTextFormatterTests : IDisposable
     }
 
     [Fact]
+    public void CountdownReuseMatchesFormattedTextAcrossClockJumpsInBothDirections()
+    {
+        var reset = new DateTimeOffset(2030, 1, 8, 14, 0, 0, TimeSpan.Zero);
+        var tick = TimeSpan.FromTicks(1);
+        var day = TimeSpan.FromDays(1);
+        var hour = TimeSpan.FromHours(1);
+        var minute = TimeSpan.FromMinutes(1);
+        TimeSpan[] samples = [TimeSpan.FromDays(7), day, day - tick, hour + tick, hour, hour - tick,
+            minute + tick, minute, minute - tick, tick, TimeSpan.Zero];
+
+        foreach (var (before, after) in samples.Zip(samples.Skip(1)))
+        {
+            var unchanged = Format(before) == Format(after);
+            Assert.Equal(unchanged, UsageTextFormatter.CanReusePreciseCountdown(before, after));
+            Assert.Equal(unchanged, UsageTextFormatter.CanReusePreciseCountdown(after, before));
+        }
+
+        string Format(TimeSpan remaining) => UsageTextFormatter.FormatReset(
+            reset, reset - remaining, TimeFormatPreference.TwentyFourHour, preciseCountdown: true);
+    }
+
+    [Fact]
     public void FormatResetWithPreciseCountdownHonorsTwelveHourPreference()
     {
         var culture = CultureInfo.GetCultureInfo("en-US");

@@ -51,6 +51,7 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
         ResetDeadlineReachedPropertyKey.DependencyProperty;
 
     private DispatcherTimer? _resetCountdownTimer;
+    private TimeSpan _displayedRemaining;
 
     public bool ShowWeeklyReference
     {
@@ -84,6 +85,7 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
     }
 
     public bool ResetDeadlineReached => (bool)GetValue(ResetDeadlineReachedProperty);
+    internal bool IsCountingDown => _resetCountdownTimer?.IsEnabled == true;
 
     private static void OnPinChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
@@ -110,11 +112,17 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
             RaiseEvent(new UsagePinRequestedEventArgs(period));
     }
 
-    private void UpdateResetCountdown()
+    private void UpdateResetCountdown() => UpdateResetCountdown(DateTimeOffset.Now, timerTick: false);
+
+    internal void UpdateResetCountdown(DateTimeOffset now, bool timerTick)
     {
         var model = DataContext as UsageLimitViewModel;
-        var now = DateTimeOffset.Now;
-        var reset = model?.ResetsAt;
+        var remaining = model?.ResetsAt - now;
+        // Check the wall clock every second for jumps and resume. A new model,
+        // format or visibility change always refreshes the text immediately.
+        if (timerTick && remaining is { } interval &&
+            UsageTextFormatter.CanReusePreciseCountdown(_displayedRemaining, interval)) return;
+        _displayedRemaining = remaining ?? TimeSpan.Zero;
         var text = ShowLiveResetCountdown
             ? model?.FormatResetText(now, preciseCountdown: true)
             : model?.ResetText;
@@ -123,13 +131,13 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
             ResetStatusLabel.Text = text;
         }
 
-        var deadlineReached = ShowLiveResetCountdown && reset <= now;
+        var deadlineReached = ShowLiveResetCountdown && remaining <= TimeSpan.Zero;
         if (ResetDeadlineReached != deadlineReached)
         {
             SetValue(ResetDeadlineReachedPropertyKey, deadlineReached);
         }
 
-        if (IsLoaded && IsVisible && ShowLiveResetCountdown && reset > now)
+        if (IsLoaded && IsVisible && ShowLiveResetCountdown && remaining > TimeSpan.Zero)
         {
             if (_resetCountdownTimer is null)
             {
@@ -137,7 +145,7 @@ public partial class UsageLimitRow : System.Windows.Controls.UserControl
                 {
                     Interval = TimeSpan.FromSeconds(1)
                 };
-                _resetCountdownTimer.Tick += (_, _) => UpdateResetCountdown();
+                _resetCountdownTimer.Tick += (_, _) => UpdateResetCountdown(DateTimeOffset.Now, timerTick: true);
             }
             _resetCountdownTimer.Start();
         }
