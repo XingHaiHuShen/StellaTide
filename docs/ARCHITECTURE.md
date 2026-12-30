@@ -998,8 +998,13 @@ losing the fact that it was observed. [ActivityStopHistory](../src/StellaTide.Co
 remembers the last eight ended turn IDs per session, including outstanding
 checks for stops without a start. It keeps the current result in place until
 a strictly later end is confirmed. Arrival order and a more precise hook time
-cannot break a tie in Codex's whole-second timestamps. A live start cancels
-older checks. If a later turn C supersedes a verified end B, B can still
+cannot break a tie in Codex's whole-second timestamps. A start cancels older
+checks and leaves a later stop eligible for verification. When an earlier
+turn is still active, retain the verified later reply only within its original
+eight-second deadline and re-evaluate it as the earlier turn settles.
+An unmatched historical stop can skip projecting the session list when
+there is no Bridge wait. Verification and recovery still run.
+If a later turn C supersedes a verified end B, B can still
 retire an older reminder A without creating a second reminder. The monitor
 owns the clock, serialization, receipts and delivery.
 

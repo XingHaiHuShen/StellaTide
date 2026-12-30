@@ -311,7 +311,9 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 {
                     ScheduleUnmatchedStop(signal, live);
                 }
-                PublishChanges();
+                // A historical Stop can immediately hide a Bridge-only wait.
+                // Saved results change only after the exact lookup succeeds.
+                if (live || _bridge.Interactions.Count > 0) PublishChanges();
                 return;
             }
             if (signal.Kind is CodexActivitySignalKind.TurnStarted or CodexActivitySignalKind.PermissionRequested

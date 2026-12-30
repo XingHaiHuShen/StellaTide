@@ -800,9 +800,11 @@ public sealed class CodexActivityMonitorTests
     }
 
     [Theory]
-    [InlineData(CodexActivitySignalKind.TurnStopped)]
-    [InlineData(CodexActivitySignalKind.SessionEnded)]
-    public async Task BridgeOnlyWaitPublishesItsEndEvenWhenTheStartHookWasMissed(CodexActivitySignalKind end)
+    [InlineData(CodexActivitySignalKind.TurnStopped, false)]
+    [InlineData(CodexActivitySignalKind.TurnStopped, true)]
+    [InlineData(CodexActivitySignalKind.SessionEnded, false)]
+    public async Task BridgeOnlyWaitPublishesItsEndEvenWhenTheStartHookWasMissed(
+        CodexActivitySignalKind end, bool recovered)
     {
         var bridge = ActivityBridgeSnapshot.Empty;
         await using var source = new FakeSignalSource();
@@ -816,7 +818,8 @@ public sealed class CodexActivityMonitorTests
         monitor.RefreshBridge();
         Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
         Assert.False(monitor.IsUncertain);
-        source.Publish(new(end, "s", end == CodexActivitySignalKind.SessionEnded ? null : "one", 20));
+        source.Publish(new(end, "s", end == CodexActivitySignalKind.SessionEnded ? null : "one", 20, recovered));
+        Assert.Equal([1, 0], counts);
         bridge = BridgeQuestion();
         monitor.RefreshBridge();
         Assert.Empty(monitor.Sessions);
