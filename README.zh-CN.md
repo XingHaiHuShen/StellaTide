@@ -11,7 +11,7 @@
 | 系统 | 正式版下载 | 安装与升级 |
 | --- | --- | --- |
 | Windows 10 1809 或更高版本，x64 | [StellaTide-win-x64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/latest) | [Windows 指南](docs/USAGE.zh-CN.md#首次启动) |
-| macOS 15 或更高版本，Apple 芯片 | [StellaTide-Mac-2.1.1-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.1) | [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#第一次运行) · [从预发布版升级](src/StellaTide.Mac/README.zh-CN.md#软件更新) |
+| macOS 15 或更高版本，Apple 芯片 | [StellaTide-Mac-2.1.2-arm64.zip](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.2) | [Mac 指南](src/StellaTide.Mac/README.zh-CN.md#第一次运行) · [从预发布版升级](src/StellaTide.Mac/README.zh-CN.md#软件更新) |
 
 ## 看懂 Windows 面板
 
