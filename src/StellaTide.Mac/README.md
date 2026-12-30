@@ -6,7 +6,7 @@ StellaTide runs on Apple silicon Macs with macOS 15 or later and includes .NET. 
 
 ## First launch
 
-1. Download **`StellaTide-Mac-2.1.1-arm64.zip`** from the [Mac 2.1.1 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.1). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
+1. Download **`StellaTide-Mac-2.1.2-arm64.zip`** from the [Mac 2.1.2 stable release](https://github.com/XingHaiHuShen/StellaTide/releases/tag/mac-v2.1.2). GitHub's **Latest** link is for Windows. In Terminal, type `shasum -a 256`, add a space, drag in the ZIP and press Return. Compare the first field with the SHA-256 next to the asset on GitHub.
 2. Extract the ZIP. In Finder, move **StellaTide.app** from the **`StellaTide-Mac/`** folder to a permanent folder you can write to, such as `~/Applications`. Keep its original name and open it from there to allow updates in place. Look for the menu bar icon. The app has no main window or Dock icon.
 3. [Choose your data sources](#data-sources) and click **Done**. Click the menu bar icon to check your remaining quota and reset times. For a weekly limit, **Margin −1%** means you have one percentage point less quota left than you would at an even pace. Larger differences also appear as stripes on the bar.
 4. Click the gear and open **Settings → General** to choose what appears in the menu bar, then **Back → Done**. Scroll inside the panel if space is limited. If the camera housing hides the item, double-click the installed app again to choose **Icon only** or quit. The power button at the bottom of the home panel quits StellaTide.
