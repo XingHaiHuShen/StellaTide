@@ -191,7 +191,9 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     {
         token.ThrowIfCancellationRequested();
         if (!includeActivity && !includeAnalysis) return new(QuotaSource.Antigravity, [], null);
-        var seen = new HashSet<(StepKey Key, Step Step)>();
+        // The reader rebuilds all indexes and checkpoints on a zone change.
+        // Within this scan the UTC timestamp already determines the local day.
+        var seen = new HashSet<(StepKey Key, long Total, ulong Fingerprint)>();
         var activity = includeActivity ? new SortedDictionary<DateOnly, long>() : null;
         var analysis = includeAnalysis ? new SortedDictionary<DateOnly, UsageTotals>() : null;
         DateOnly? missingThrough = null;
@@ -234,7 +236,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             // A rebuilt prefix can precede a conflict already seen later in this
             // file. Check it before deduplication so a valid fork still counts.
             if (checkpoint is not null && checkpoint._steps.GetValueOrDefault(key) != step) return;
-            if (!seen.Add((key, step))) return;
+            if (!seen.Add((key, step.Total, step.Fingerprint))) return;
             if (activity is not null)
             {
                 var tokens = activity.GetValueOrDefault(step.Day);

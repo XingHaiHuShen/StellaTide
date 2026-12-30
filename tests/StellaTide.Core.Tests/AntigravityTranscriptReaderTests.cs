@@ -457,6 +457,37 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
     }
 
     [Fact]
+    public void AZoneChangeDuringRebuildReassignsForkCopiesAndBothOccurrencesOfTheRepeatedHour()
+    {
+        var day = new DateOnly(2026, 11, 1);
+        _zone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows()
+            ? "Eastern Standard Time" : "America/New_York");
+        var previous = Step(1, timestamp: "2026-11-01T03:59:59Z");
+        var first = Step(2, timestamp: "2026-11-01T05:30:00Z");
+        var second = Step(2, timestamp: "2026-11-01T06:30:00Z");
+        var shared = Step(3, timestamp: "2026-11-01T08:00:00Z");
+        Write(First, previous + first + new string('\n', 32_768) + shared);
+        Write(Second, previous + second + shared);
+        var reader = Reader();
+        LocalTokenReading Read(bool details) => reader.ReadUsage(day.AddDays(-1), day, true, details, default);
+        Read(false);
+        var chart = Read(false);
+        Assert.Equal([56L, 168L], chart.Daily.Select(d => d.Tokens));
+        var mixed = Read(true);
+        Assert.True(mixed.Analysis!.IsPartial);
+        Assert.Equal(chart.Daily, mixed.Daily);
+
+        _zone = TimeZoneInfo.Utc;
+        Read(true);
+        var rebuilt = Read(true);
+        Assert.False(rebuilt.Analysis!.IsPartial);
+        Assert.Equal(4L, Assert.Single(rebuilt.Analysis.Days).Totals.Samples);
+        var current = Assert.Single(rebuilt.Daily);
+        Assert.Equal(day, current.Date);
+        Assert.Equal(224L, current.Tokens);
+    }
+
+    [Fact]
     public void CancellationDrainsTheHandleAndTheNextReadCanRecover()
     {
         var path = Write(First, Step(1));

@@ -466,8 +466,10 @@ so older files can resume growing. The
 [index](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptIndex.cs)
 reads top-level counters for completed model responses, groups UTC times by local
 day and adds ordinary input, cache reads and explicit writes once. It uses
-step number, UTC time and a digest of model and counters to suppress copied
-branch history. A reused step at another time counts with an uncertainty flag.
+step number, UTC time, totals and a digest of model and counters to suppress
+copied branch history. Each scan uses one time zone. A change of zone
+invalidates the indexes, so the local date is redundant in the deduplication key.
+A reused step at another time counts with an uncertainty flag.
 Contradictory values at the same step and time within one file are excluded.
 Malformed or conflicting write counters leave known subtotals unpriced,
 including matching copies that omit the write count. A verified, complete
