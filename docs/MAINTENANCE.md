@@ -700,7 +700,10 @@ a visible reading, an invalid diagnostic and no manual or automatic reset.
 Repeat with a null window. Expect normal weekly-only behavior.
 
 Open **Run → Integration** and verify the session controls are available
-only there. Expand hook details during a delayed start. Check
+only there. Opening General should perform no trust queries. Repeatedly
+open Run directly and through General. Verify one initial query per open
+and that unloaded pages are collectable even if a check returns late.
+Expand hook details during a delayed start. Check
 the transition, failure and retry, including a locked preference file.
 Disable and re-enable with an unread result. Keep the commands, check that
 the listener stops, and verify trust before resuming log recovery.

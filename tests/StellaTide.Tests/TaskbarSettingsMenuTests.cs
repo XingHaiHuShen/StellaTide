@@ -30,10 +30,15 @@ public sealed class TaskbarSettingsMenuTests
         {
             try
             {
-                var application = new App(new AppLanguageController(
-                    LanguagePreference.English,
-                    CultureInfo.GetCultureInfo("en-US")));
-                application.InitializeComponent();
+                // Pumping Loaded and Unloaded also runs the queued WPF startup callback.
+                // Load the theme directly so no widget or real services start.
+                Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"));
+                var application = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                application.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
+                    Source = new Uri("/StellaTide;component/Views/Resources/WidgetTheme.xaml", UriKind.Relative)
+                });
+                application.Resources["BooleanToVisibilityConverter"] = new BooleanToVisibilityConverter();
                 var uiFont = Assert.IsType<FontFamily>(application.FindResource("UiFont"));
                 Assert.Contains("Microsoft YaHei UI", uiFont.Source);
                 foreach (var styleKey in SharedTextStyles)
@@ -59,6 +64,7 @@ public sealed class TaskbarSettingsMenuTests
                 var window = new TaskbarLabelWindow();
                 try
                 {
+                ActivityHookSetupChecks.Verify(themeController);
                 var usageText = Assert.IsType<Run>(window.FindName("UsageText"));
                 Assert.Equal(uiFont, usageText.FontFamily);
                 var menu = Assert.IsType<ContextMenu>(window.FindName("TaskbarMenu"));

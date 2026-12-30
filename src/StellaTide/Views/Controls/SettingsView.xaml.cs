@@ -127,14 +127,27 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal void RefreshSessionMonitoring(bool starting = false, bool startFailed = false)
     {
-        if (_changingActivity || !_sources.CodexEnabled || _sessionActivity is null || _hookSetup is null || _launcher is null)
+        if (_changingActivity || !_sources.CodexEnabled || _sessionActivity is null)
             return;
         var enabled = _sessionActivity.Enabled;
         SessionMonitoringOption.IsChecked = enabled || starting;
         ShowActivityTransition(starting);
         if (startFailed) ActivityChangeError.Visibility = Visibility.Visible;
-        if (ActivityDotsHost.Content is not ActivityHookSetupControl current || current.Monitoring != enabled)
-            ActivityDotsHost.Content = new ActivityHookSetupControl(_hookSetup, _launcher, enabled);
+        UpdateHookSetup();
+    }
+
+    private void UpdateHookSetup()
+    {
+        if (!_sources.CodexEnabled || _sessionActivity is null || _hookSetup is null || _launcher is null)
+            return;
+        var enabled = _sessionActivity.Enabled;
+        if (ActivityDotsHost.Content is ActivityHookSetupControl current && current.Monitoring == enabled)
+            return;
+
+        // WPF loads collapsed children. Only Run needs the status summary.
+        ActivityDotsHost.Content = RuntimeCategory.IsChecked == true && ActivityDotsHost.Visibility == Visibility.Visible
+            ? new ActivityHookSetupControl(_hookSetup, _launcher, enabled)
+            : null;
     }
 
     private void ShowActivityTransition(bool busy)
@@ -342,6 +355,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         PluginsSection.Visibility = PluginsCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         RuntimeSection.Visibility = RuntimeCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (RuntimeCategory.IsChecked != true) ClearUpdateToken();
+        else UpdateHookSetup();
         SettingsScrollViewer.ScrollToTop();
     }
 

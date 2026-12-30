@@ -283,6 +283,8 @@ internal static class SourceSettingsChecks
         Assert.Equal(1, retry);
         Assert.Empty(changes);
         view.ShowSources(SourcePreferences.Legacy, new(), false, false);
+        Assert.Null(view.ActivityDotsHost.Content);
+        view.RuntimeCategory.IsChecked = true;
         Assert.IsType<ActivityHookSetupControl>(view.ActivityDotsHost.Content);
         Assert.Equal(selection, view.Selection);
         Assert.Equal(0, resets);
