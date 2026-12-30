@@ -119,7 +119,10 @@ deadline has no comparison. A weekly-only response is valid.
 [CodexRateLimitsParser](../src/StellaTide.Core/Infrastructure/Codex/CodexRateLimitsParser.cs)
 distinguishes absent or null windows from damaged ones. A nonempty named
 map takes precedence over the legacy bucket. A bad bucket, percentage,
-duration or reset time marks the reply as partial. Both apps can present
+duration or reset time marks the reply as partial. Multiple claims to the
+general bucket or a repeated positive duration within it also mark the reply
+as partial. For duplicates, keep only explicitly timed windows with matching
+valid usage and reset information across all copies. Both apps can present
 remaining general readings with a warning. Diagnostics still return
 `InvalidReply` and the reset projection withholds all offers.
 

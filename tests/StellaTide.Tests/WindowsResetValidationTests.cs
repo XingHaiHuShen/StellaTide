@@ -49,9 +49,19 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
                 new { usedPercent = 2, windowDurationMins = 10_080, resetsAt = now + 600 },
             _ => null
         };
+        Dictionary<string, object>? buckets = null;
+        if (variant is "conflict" or "conflict-first")
+        {
+            var general = new { primary = new { usedPercent = 0, windowDurationMins = 300 } };
+            var alias = new { limitId = "codex", primary = new { usedPercent = 65, windowDurationMins = 300 } };
+            buckets = variant == "conflict-first"
+                ? new() { ["model"] = alias, ["codex"] = general }
+                : new() { ["codex"] = general, ["model"] = alias };
+        }
         return JsonSerializer.SerializeToElement(new
         {
             accountId = "example",
+            rateLimitsByLimitId = buckets,
             rateLimits = new { primary = new
             {
                 usedPercent = variant == "overflow" ? 101 : 30,
@@ -67,6 +77,9 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
     [InlineData("bad-time", true)]
     [InlineData("overflow", true)]
     [InlineData("bad-window", true)]
+    [InlineData("conflict", true)]
+    [InlineData("conflict-first", true)]
+    [InlineData("conflict", false)]
     [InlineData("past", true)]
     [InlineData("valid", true)]
     [InlineData("incomplete", false)]
@@ -138,6 +151,8 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
     [InlineData("expiry")]
     [InlineData("type")]
     [InlineData("missing")]
+    [InlineData("conflict")]
+    [InlineData("conflict-first")]
     [InlineData("duplicate")]
     [InlineData("bad-window")]
     [InlineData("bad-duration")]

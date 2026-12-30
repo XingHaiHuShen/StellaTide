@@ -201,6 +201,10 @@ A weekly-only reply is normal. A malformed sibling window makes the whole
 snapshot unsafe for redemption even when one limit is usable for display.
 Keep that distinction in the shared parser. A warning preserves the useful
 reading without weakening preflight or reporting a successful diagnostic.
+An alias can identify the general group by itself. If multiple groups claim
+that role, their order gives no reliable priority. Keep only verified
+windows they agree on and block redemption even for identical copies.
+Apply the same rule to a repeated duration within a general group.
 
 Mac separates [display details](../src/StellaTide.Core/Domain/CreditDetails.cs)
 from [verified candidates](../src/StellaTide.Core/Domain/ResetCreditSelection.cs).

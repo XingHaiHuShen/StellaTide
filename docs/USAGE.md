@@ -289,7 +289,7 @@ The text beside **Codex** shows the sync status of your Codex limits. The dots a
 | `Connecting…` | StellaTide is making its first connection. |
 | `Syncing…` | StellaTide is checking usage. |
 | `Synced` | The last check succeeded. The bottom of the panel shows your pinned quota. Hover over **Refresh** or the bottom label for the current tab's update time. |
-| `Partial quota` | If a Codex quota window contains invalid data, StellaTide shows a warning alongside the available readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply. |
+| `Partial quota` | If Codex sends invalid data, duplicate general groups or a repeated duration within one general group, StellaTide hides conflicting numbers and keeps reliable readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply. |
 | `Update failed · last reading` | The latest check failed. The panel still shows the last successful reading. |
 | `Usage unavailable` | There's no usable reading. Follow the instructions on the panel. |
 
