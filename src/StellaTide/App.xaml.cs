@@ -32,16 +32,7 @@ public partial class App : System.Windows.Application, IDisposable
     private SystemClockMonitor? _clockMonitor;
     private GitHubUpdateSource? _updateSource;
     private UpdateService? _updates;
-    private readonly AppLanguageController? _languageController;
     private bool _disposed;
-
-    public App() { }
-
-    public App(AppLanguageController languageController)
-    {
-        ArgumentNullException.ThrowIfNull(languageController);
-        _languageController = languageController;
-    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -66,7 +57,8 @@ public partial class App : System.Windows.Application, IDisposable
             var initial = usagePreviewEnabled ? (SourcePreferences.Legacy, false)
                 : sourceStore.LoadForStartup(updateStarted != null, AppPaths.LegacyDataDirectory);
             _sections = new WindowsModuleSelection(new DetailedViewSectionsStore());
-            var language = _languageController ?? new AppLanguageController(new LanguagePreferenceStore());
+            var timeFormat = new WindowsTimeFormat(new TimeFormatPreferenceStore());
+            var language = new AppLanguageController(new LanguagePreferenceStore());
             _updateSource = new GitHubUpdateSource();
             _updates = new UpdateService(_updateSource, new WindowsUpdateInstaller(),
                 typeof(App).Assembly.GetName().Version!,
@@ -106,7 +98,7 @@ public partial class App : System.Windows.Application, IDisposable
                 var automatic = new AutoResetService(usageMonitor, resetUseCase,
                     usagePreviewEnabled ? null : new AutoResetPreferenceStore());
                 var usage = new UsagePresenter(
-                    usageMonitor, new DisplayedLimitPreferenceStore(), new TimeFormatPreferenceStore(), Post, ReportError);
+                    usageMonitor, new DisplayedLimitPreferenceStore(), timeFormat, Post, ReportError);
 
                 var modules = default(TokenModules);
                 LocalTokenUsageSource? local = null;
@@ -156,7 +148,7 @@ public partial class App : System.Windows.Application, IDisposable
                         new CodexHookConfigurationManager(), ActivityHookChangeKind.Uninstall),
                     usagePreviewEnabled ? null : preview => CodexActivityHookSetupService.ApplyChange(
                         new CodexHookConfigurationManager(), preview));
-                var manual = new RateLimitResetController(resetUseCase, () => usage.TimeFormat);
+                var manual = new RateLimitResetController(resetUseCase, () => timeFormat.Current);
                 var plugins = BuiltInPlugins.Create(
                     _sections, usage.Quota, tokens,
                     manual, ReportError, sessionActivity);
@@ -209,7 +201,7 @@ public partial class App : System.Windows.Application, IDisposable
             var window = new MainWindow(
                 _closeState,
                 _sources,
-                new TimeFormatPreferenceStore(),
+                timeFormat,
                 _sections,
                 new CodexCliLauncher(),
                 new DisplayModeStore(),

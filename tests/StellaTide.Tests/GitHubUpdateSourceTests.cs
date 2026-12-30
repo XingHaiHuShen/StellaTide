@@ -57,12 +57,21 @@ public sealed class GitHubUpdateSourceTests : IDisposable
         var release = await source.GetLatestAsync(CancellationToken.None);
         Assert.Equal("GitHub", source.Name);
         Assert.Equal(new Version(1, 10, 0), release.Version);
+        Assert.Equal($"{Releases}/tag/v1.10.0", GitHubReleaseLauncher.ReleaseUrl(release.Version));
         Assert.Equal($"• Side chats{Environment.NewLine}• Version checks", release.EnglishNotes);
         Assert.Equal($"• 侧边对话{Environment.NewLine}• 版本检查", release.ChineseNotes);
         Assert.Equal(Package.Length, release.Size);
         Assert.Equal(Hash, release.Sha256);
         Assert.Equal(Download, release.DownloadUri.OriginalString);
         Assert.Null(release.Quota);
+    }
+
+    [Fact]
+    public void ManualDownloadFallsBackToReleasesWithoutAWindowsVersion()
+    {
+        Assert.Equal(Releases, GitHubReleaseLauncher.ReleaseUrl(null));
+        Assert.Equal(Releases, GitHubReleaseLauncher.ReleaseUrl(new Version(1, 2)));
+        Assert.Equal(Releases, GitHubReleaseLauncher.ReleaseUrl(new Version(1, 2, 3, 4)));
     }
 
     [Fact]

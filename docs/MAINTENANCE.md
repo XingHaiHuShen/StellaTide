@@ -116,6 +116,12 @@ On Windows or macOS, run the shared and Mac .NET test projects and the Python te
 Only Apple silicon macOS can produce the final bundle. Use the .NET SDK
 from `global.json`, Python 3.10+ and Apple command line tools.
 
+The [socket fixtures](../tests/StellaTide.Mac.Tests/MacActivityTestPaths.cs)
+measure the entire Unix socket path in UTF-8 bytes. If even a shortened
+test path exceeds 103 bytes, use a shorter private temporary root for the
+test process (`TEMP` and `TMP` on Windows, `TMPDIR` on Mac). Keep the
+Darwin limit and the boundary tests enabled.
+
 ```sh
 dotnet test tests/StellaTide.Core.Tests -c Release
 dotnet test tests/StellaTide.MacCheck.Tests -c Release
@@ -127,6 +133,12 @@ python3 -B scripts/pack-mac-preview.py
 version=$(dotnet msbuild src/StellaTide.Mac/StellaTide.Mac.csproj -nologo -getProperty:Version)
 dotnet run --project tests/StellaTide.Mac.Tests -c Release --no-build -- --check-upgrade "artifacts/mac-preview/StellaTide-Mac-$version-arm64.zip"
 ```
+
+The PR's [offline release tests](../scripts/test_mac_release.py) check the
+Mac project version against the actual bilingual notes and the download
+links and ZIP names in all four English and Simplified Chinese guides.
+The Apple-only signing check and platform-specific .NET tests report
+explicit skips on unsupported hosts.
 
 Use `python` if that is the Python 3 command on Windows. The packer runs
 the [menu tests](../tests/StellaTide.Mac.Tests/), builds the self-contained
@@ -245,6 +257,10 @@ On an Apple silicon Mac with macOS 15 or later, check these behaviors.
   expect no listener, log recovery or title lookups. Keep hooks and an unread
   result intact. Re-enable and verify trust again. Review removal and
   compare the indices of unrelated handlers. Keep all real configurations private.
+- Use two synthetic CLIs. Switch from a manual path to automatic discovery,
+  remove the first CLI and let the second appear between quota reads. Check
+  that the old titles disappear, late trust results are ignored and the new
+  listener waits for the quota path and a fresh trust check.
 - Check a mixed group with one approval, one question and running turns.
   Try both appearances, Reduce Motion, quota and icon-only modes, and pages
   with a long title and an unnamed session. Verify that a manual interrupt
@@ -308,6 +324,8 @@ determine which changes shipped.
 | --- | --- |
 | TD-009 · Mac update handoff | A system launch block and App Translocation preceded a rollback after 90 seconds. [Location checks](../tests/StellaTide.Mac.Tests/MacUpdateInstallerTests.cs), [readiness and deferred quit](../tests/StellaTide.Mac.Tests/MacRelaunchTests.cs) and [single-instance checks](../tests/StellaTide.Mac.Tests/MacMenuInstanceTests.cs) now cover the local paths. Retire after the Apple silicon checks above pass for a quarantined cross-version download, a second launch, successful handoff and recovery. Verify the installed version and one active menu with Gatekeeper enabled. |
 | TD-010 · Mac display language | Missing satellite resources reproduce the English labels on a Chinese panel. The Mac host now embeds the shared Chinese resources. Retire after [signed startup](../tests/mac_preview_startup.py) and a clean Apple silicon installation both show the expected reset times, margin, totals, durations and day counts in each language. |
+| TD-011 · Windows DPI awareness | The Windows project requests PerMonitorV2, but the single-file executable's manifest lacks the declaration and the running windows reported system awareness. Before changing the manifest, verify actual process, thread and window awareness in the packaged app. Retire after checking negative coordinates, mixed-scale moves, label containment, auto-hide and fullscreen recovery on multiple displays. |
+| TD-012 · Antigravity rewrite during append | A synthetic edit between samples of a prefix over 16 KiB followed by an append can leave the local index stale. Actual desktop writer behavior remains unconfirmed. Revisit with a documented write contract or a reproducible desktop edit. Retire if supported writers guarantee append-only growth or a [bounded check](#antigravity-desktop-history) converges to the fresh total without exceeding either read budget. |
 
 The regression checks below record the conditions for reopening a retired item.
 
@@ -315,12 +333,12 @@ The regression checks below record the conditions for reopening a retired item.
 | --- | --- |
 | TD-001 · Overlapping resets | [Restart with pending and completed credits](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). Lock the journal during startup or a late write. Check [slow failures and retry limits](../tests/StellaTide.Core.Tests/ResetAttemptJournalTests.cs). Preserve the original key and keep an independent window 60 seconds later. |
 | TD-002 · Revoking automatic use | [Stop without a clean exit](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) and [lock the preferences file](../tests/StellaTide.Tests/AutoResetPreferenceStoreTests.cs). Check the other account separately. |
-| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). [Invalidate the selected card or quota](../tests/StellaTide.Tests/WindowsResetValidationTests.cs) or [reconnect before the write](../tests/StellaTide.Tests/WindowsResetConnectionRaceTests.cs). Expect zero reset requests. |
+| TD-003 · Stale reset confirmation | [Switch accounts during confirmation](../tests/StellaTide.Core.Tests/AutoResetServiceTests.cs) or [after key persistence](../tests/StellaTide.Tests/RateLimitResetAttemptPersistenceTests.cs). [Invalidate the selected card or quota](../tests/StellaTide.Tests/WindowsResetValidationTests.cs) or [reconnect before the write](../tests/StellaTide.Tests/WindowsResetConnectionRaceTests.cs). Expect zero reset requests. Repeat [ordinary Mac quota changes](../tests/StellaTide.Mac.Tests/MacManualResetTests.cs) and [automatic connection handshakes](../tests/StellaTide.Mac.Tests/MacAutomaticResetTests.cs) with the fake CLI. |
 | TD-004 · Account statistics | [Reject late replies after a switch](../tests/StellaTide.Core.Tests/TokenActivityMonitorTests.cs) and mismatched fingerprints in either startup order. Retain local counts. |
 | TD-005 · Diagnostic privacy | [Inject synthetic output and exception text](../tests/StellaTide.Tests/DiagnosticPrivacyTests.cs). Inspect the resulting logs. |
-| TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
+| TD-006 · Release eligibility | [Reject invalid tags and CI evidence](../tests/ReleaseSource.Tests.ps1) and [older, equal or unverified Windows releases](../tests/ReleaseOrder.Tests.ps1). [Check the Windows ZIP](RELEASING.md#check-the-windows-package) with the updater and installer. |
 | TD-007 · Equal-stamp log rewrites | [Rewrite a closed log outside all three samples](../tests/StellaTide.Tests/LocalTokenUsageCacheTests.cs) at the same length and restore all three timestamps. Restart must count the edit while reusing an unchanged file larger than one pass. Check [missing revision support](#rebuilding-local-counts) separately. |
-| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. |
+| TD-008 · Missed activity in two-ID Codex logs | [Recover a turn without a start hook](../tests/StellaTide.Core.Tests/LocalActivityEventReaderTests.cs) from single- and double-ID filenames. Reject a mismatched first ID, malformed suffixes, subagents and stale history. [Reorder hook and log events](../tests/StellaTide.Core.Tests/ActivityReconciliationTests.cs) and check both the dot and the saved result. |
 
 ## Compatibility and regression checks
 
@@ -394,7 +412,10 @@ hints or parser rules.
 startup, about every two minutes, on quota notifications and on manual refresh.
 Each general window also schedules checks at its reset time and, if still needed,
 5 and 20 seconds later. Coincident deadlines share a request. A successful
-snapshot replaces the schedule.
+snapshot replaces the schedule. Hold a synthetic read in flight, send
+several ordinary notifications and expect one follow-up. Repeat with a
+switch or sign-out and check that the old deadlines are gone. A transient
+network failure must retain the remaining checks.
 
 - **Transport.** Each read attempt has a 20-second timeout. A transient failure
   gets one retry after one second. If that retry reports a rate-limit connection
@@ -432,6 +453,9 @@ Check **Settings → Run → Updates**. A local build ahead of the public
 release stays on its current version. For a missing download, check the release tag,
 the exact `StellaTide-win-x64.zip` filename and its GitHub asset digest.
 If verification fails, check for updates again to fetch fresh metadata.
+With a newer release available, verify **Check again** fetches fresh
+metadata without downloading. The primary action still downloads the ZIP.
+The manual link should target the verified Windows tag, never a Mac tag.
 
 For a file-in-use warning, keep StellaTide open, close the app holding the file
 and retry **Restart and update**. To reproduce this in an isolated installation,
@@ -512,7 +536,11 @@ folders, tools, checkpoints and unfinished responses contribute nothing.
 Simulate an `agy` path change or sign-out, then hide Overview. Keep local history independent
 of quota. The [reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 visits up to 128 conversations per pass with a 128 MiB budget and a 16 MiB
-per-file limit. Check a split line, an old log that grows without a timestamp
+per-file limit, including prefix checks and read-ahead. With nine files
+over the per-file limit, count bytes through the open streams, check both
+limits and verify that later passes finish. Among 1,024 folders, append to a known active transcript
+beside 1,023 expired ones. Verify prompt discovery, then resume an expired
+file and verify that the rotating checks still reach it. Check a split line, an old log that grows without a timestamp
 change, a replacement and a missing file. Run the native file checks on
 [Windows](../tests/StellaTide.Tests/WindowsAntigravityTranscriptTests.cs)
 and [Mac](../tests/StellaTide.Mac.Tests/MacAntigravityTranscriptTests.cs).
@@ -535,6 +563,13 @@ to check both modules against the same 28 local dates.
   the summary. Compare an unfinished line, a conflict, a model record and
   a changed prefix with a fresh scan. A chart checkpoint must still
   exclude a conflicting record during an analysis rebuild.
+- Correct a counter between sample offsets in an old prefix of 16 KiB
+  and append a new record. The next scan must agree with a fresh read.
+  Repeat above the threshold to measure TD-012. After an unchanged scan,
+  reading the directory and open-file metadata should suffice.
+- Put a gap yesterday and another after today. Today stays complete while
+  the seven-day range includes yesterday's gap. Repeat for Codex, then
+  add an undated gap and check all three ranges.
 
 ### Checking usage analysis
 
@@ -585,12 +620,19 @@ daily counts for fully indexed files, file metadata and validation hashes. Its
 limits are 4 MiB and 4,096 entries. It contains no paths, titles or message text.
 
 The reader checks the cache format, checksum, Codex home, time zone and date
-range. Format 3 replaces earlier indexes on first use. It adds the inherited
-state without saving a session ID. The samples cover all bytes
+range. Format 4 replaces earlier indexes on first use and keeps the
+inherited state without saving a session ID. The samples cover all bytes
 through 768 bytes. For larger logs, an equal-length restore also requires a
 matching digest of the file reference and update sequence number (USN). If the
 file system provides no such revision, the reader rebuilds that file in bounded
 passes and retains its progress in memory. It never enables a change journal.
+
+Replay the first two original snapshots between totals of 220 and 330.
+The chart should finish at 330 both in memory and after a cache restore.
+Repeat with a later, genuine counter reset and check the new increments.
+Start an analysis-only rebuild of a cached large log, then enable the chart.
+The validated complete total should stay visible until the new index
+catches up. A file replacement or time zone change invalidates the shortcut.
 
 Both hosts check directory metadata about every five seconds. An old log
 first seen with a stale timestamp needs observable growth or a timestamp
@@ -599,8 +641,12 @@ than 28 days, scan once, append a current token event, then restore the
 old timestamp. Check the event on the next scan and after midnight. A
 separate archived copy with the same name must not trigger growth.
 
-The Windows restart check
-covers completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
+During normal operation Windows rotates through at most 16 otherwise
+unchanged completed files per pass. Rewrite one at the same length and
+restore its write time. Check the correction without restarting, then
+repeat with a temporarily locked file. Without a reliable revision,
+unchanged change time and a rewrite outside all samples can hide the edit.
+A restart also checks completed rewrites. NTFS can [combine repeated writes](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journal-records)
 while a handle remains open. Closing all handles before checking again lets
 NTFS finish the record. Growing files still use the append-only convention.
 A detected truncation discards the old index even if the file grows again
@@ -623,6 +669,13 @@ and write their last event. The four lifecycle hooks
 retry brief failures on the current-user pipe `StellaTide.Activity.v1`.
 `PermissionRequest` only signals a live approval request. Review trusted
 commands through [Codex hook setup](ACTIVITY_DOTS.md#first-time-setup).
+
+With disposable hook files, lock each file briefly and simulate a failed
+trust query both with and without the permission command. Resume at the
+previous cursor only after trust is verified. Test explicit disablement,
+withdrawal of trust and a change during the query separately. Reject any
+preview that would move another handler within its group. In a 500-result
+receipt batch expect only the final list, with newer live turns intact.
 
 For installations with the 1.3.2 through 2.1.0 commands,
 [review the four lifecycle changes](ACTIVITY_DOTS.md#updating-existing-hooks)
@@ -672,6 +725,9 @@ taskbar position and auto-hide behavior.
 In **General**, check the display choices and startup state in both languages
 and themes. With a synthetic CLI, exercise a weekly-only reading followed by
 both windows. The original limit must return unless the user chose another.
+Repeat with the same weekly-only reading. Choose weekly once and reopen
+Settings. Both the picker and the panel should stay on weekly when the
+five-hour limit returns.
 Move the open Settings page between monitors with different scales and
 negative coordinates, then back. Check its height, focus and scroll position.
 On a short work area, scroll Compact to the second limit and reset time
@@ -687,10 +743,16 @@ saving** and clean exit, then reopen and verify the selection.
 
 With one invalid window and a valid weekly limit, expect a warning,
 a visible reading, an invalid diagnostic and no manual or automatic reset.
-Repeat with a null window. Expect normal weekly-only behavior.
+Repeat with a null window. Expect normal weekly-only behavior. Reverse
+two competing general buckets, try a duplicate duration and verify zero
+mock sends. An exact week should remain selectable. A 30-day window
+should show its own duration and no weekly reference.
 
 Open **Run → Integration** and verify the session controls are available
-only there. Expand hook details during a delayed start. Check
+only there. Opening General should perform no trust queries. Repeatedly
+open Run directly and through General. Verify one initial query per open
+and that unloaded pages are collectable even if a check returns late.
+Expand hook details during a delayed start. Check
 the transition, failure and retry, including a locked preference file.
 Disable and re-enable with an unread result. Keep the commands, check that
 the listener stops, and verify trust before resuming log recovery.
@@ -698,8 +760,10 @@ the listener stops, and verify trust before resuming log recovery.
 For the taskbar label, leave the widget running while switching between a
 full-screen app and a maximized window at different scales. Verify that only
 full screen hides the label, then wait for two positioning ticks. The label
-should stay 102 × 40 DIPs for Codex on a horizontal taskbar, without taking focus
-or covering an open menu. Check both a lower and a higher scale. A native
+should stay 102 × 40 DIPs for Codex on a horizontal taskbar with enough
+space, without taking focus or covering an open menu. A 30-DIP bar should
+trim vertical padding. A bar shorter than the measured content or a label
+outside the primary screen should hide the label until it fits again. Check both a lower and a higher scale. A native
 resize can overwrite WPF's measured size. Each tick uses the original XAML
 dimensions for Codex or the measured source label width for Antigravity.
 Check the longer shared-group label and the return to Codex width.
@@ -757,6 +821,12 @@ specific capability exercised. Label fixture results, live results and
 untested paths separately. A passing connection check cannot replace a visit.
 
 ### Local installation and rollback
+
+In a disposable profile, test an in-place update from a managed version folder
+with the process temporary directory set to an ancestor of that folder. Check
+that the shortcut still points to the original location and only one instance
+reports ready. Simulate a failed handoff and verify that all three package
+files are restored. Keep the temporary directory change local to the test.
 
 To test distribution, first [build the portable ZIP](USAGE.md#build-a-portable-zip).
 For the x64 build, choose an existing empty folder or a separate StellaTide

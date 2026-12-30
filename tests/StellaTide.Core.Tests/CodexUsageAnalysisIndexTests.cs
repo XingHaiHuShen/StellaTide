@@ -109,6 +109,63 @@ public sealed class CodexUsageAnalysisIndexTests
     }
 
     [Fact]
+    public void DelayedSnapshotReplayAcrossMidnightKeepsTheOriginalChartAndResponseDays()
+    {
+        var first = Count(110, BeforeMidnight);
+        var second = Count(220);
+        var prefix = Header() + Response("one", 110, timestamp: BeforeMidnight) + first +
+            Response("two", 220) + second;
+        var suffix = second + first + second + Response("three", 330) + Count(330);
+        using var stream = Log(prefix + suffix);
+        var index = new LocalTokenIndex(collectAnalysis: true);
+        var buffer = new byte[127];
+        index.Read(stream, Yesterday, Zone, buffer, Encoding.UTF8.GetByteCount(prefix), default);
+        Assert.True(index.MatchesPrefix(stream));
+        index.Read(stream, Yesterday, Zone, buffer, int.MaxValue, default);
+
+        Assert.Equal([new DailyTokenUsage(Yesterday, 110), new DailyTokenUsage(Today, 220)],
+            LocalTokenIndex.Summarize([index], Yesterday, Today));
+        Assert.Equal([110L, 220L], Analysis(index).Select(day => day.Totals.Total));
+        Assert.Equal(3L, Analysis(index).Sum(day => day.Totals.Samples));
+        Assert.False(index.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void IdenticalTimesCannotDistinguishAnOldCounterFromAReset()
+    {
+        var index = Read(Header() + Response("one", 110) + Count(110) + Response("two", 220) +
+            Count(220) + Count(110) + Count(220) + Response("three", 330) + Count(330));
+        Assert.True(index.AnalysisIncomplete);
+        Assert.Equal(330L, Assert.Single(Analysis(index)).Totals.Total);
+    }
+
+    [Fact]
+    public void ARealSnapshotResetWithNewTimesStillCountsSubsequentIncrements()
+    {
+        var index = Read(Count(110, BeforeMidnight) + Count(220) +
+            Count(110, "2026-12-08T16:00:01Z") + Count(220, "2026-12-08T16:00:02Z") +
+            Count(330, "2026-12-08T16:00:03Z"));
+        Assert.Equal(440L, index.DailyTokens.Values.Sum());
+        Assert.Equal(440L, Analysis(index).Sum(day => day.Totals.Total));
+        Assert.True(index.AnalysisIncomplete); // The reset itself is not a verified increment.
+    }
+
+    [Fact]
+    public void LegacySnapshotsRejectAnOlderReplayWithoutNativeResponses()
+    {
+        var first = Count(110, BeforeMidnight);
+        var second = Count(220);
+        var index = Read(first + second + first + second + Count(330));
+        Assert.Equal(330L, index.DailyTokens.Values.Sum());
+        Assert.Equal(330L, Analysis(index).Sum(day => day.Totals.Total));
+        Assert.False(index.AnalysisIncomplete);
+        index.Reset();
+        using var newLog = Log(first);
+        index.Read(newLog, Yesterday, Zone, new byte[127], int.MaxValue, default);
+        Assert.Equal(110L, Assert.Single(index.DailyTokens).Value);
+    }
+
+    [Fact]
     public void AReplayedResponseWithALargerCounterCannotInventANewCharge()
     {
         var index = Read(Header() + Response("one", 110) + Response("two", 220) + Response("one", 330));
@@ -361,6 +418,57 @@ public sealed class CodexUsageAnalysisIndexTests
         Assert.Null(global.MissingThrough);
         unknown.Reset();
         Assert.False(unknown.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void SnapshotGapsApplyOnlyToTheRequestedLocalDaysAndFollowTheWindow()
+    {
+        var future = Today.AddDays(2);
+        var index = Read(Count(110) + Count(-1, BeforeMidnight) + Count(-1, "2026-12-10T16:00:00Z"));
+        UsageAnalysisSnapshot Range(DateOnly start, DateOnly end) =>
+            LocalTokenIndex.AnalysisSnapshot([index], start, end, scanning: false);
+        var current = Range(Yesterday, Today);
+        Assert.Equal(Yesterday, current.MissingThrough);
+        Assert.Equal(110L, Assert.Single(current.Days).Totals.Total);
+        Assert.False(Range(Today, Today).IsPartial);
+        Assert.True(Range(Yesterday, Yesterday).IsPartial);
+        index.Prune(Today);
+        Assert.False(Range(Yesterday, Today).IsPartial);
+        Assert.Equal(future, index.LastIndexedDay);
+        Assert.Equal(future, Range(Today, future).MissingThrough);
+        index.Prune(future.AddDays(1));
+        Assert.False(index.AnalysisIncomplete);
+    }
+
+    [Fact]
+    public void ACorrectedBaselineMarksEveryDiscardedSnapshotDayIncludingBeforeAFutureDate()
+    {
+        var index = Read(Header() + Count(110, BeforeMidnight) + Count(220, "2026-12-10T16:00:00Z") +
+            Response("corrected", 110));
+        var snapshot = LocalTokenIndex.AnalysisSnapshot([index], Yesterday, Today, scanning: false);
+        Assert.Equal(Yesterday, snapshot.MissingThrough);
+        Assert.Equal(110L, Assert.Single(snapshot.Days).Totals.Total);
+        Assert.Equal(Today.AddDays(2), LocalTokenIndex.AnalysisSnapshot(
+            [index], Today, Today.AddDays(2), scanning: false).MissingThrough);
+    }
+
+    [Fact]
+    public void AnOverflowAcrossRolloutsIsDatedAndAnExplicitZeroIsComplete()
+    {
+        static string Snapshot(long value) => Entry("event_msg", new
+        {
+            type = "token_count",
+            info = new { total_token_usage = new { total_tokens = value }, last_token_usage = new { total_tokens = value } }
+        });
+        var huge = Read(Snapshot(long.MaxValue));
+        var zero = Read(Snapshot(0));
+        var exact = LocalTokenIndex.AnalysisSnapshot([huge, zero], Yesterday, Today, scanning: false);
+        Assert.False(exact.IsPartial);
+        Assert.Equal(long.MaxValue, Assert.Single(exact.Days).Totals.Total);
+        var overflow = LocalTokenIndex.AnalysisSnapshot([huge, Read(Count(110))], Yesterday, Today, scanning: false);
+        Assert.True(overflow.IsPartial);
+        Assert.Equal(Today, overflow.MissingThrough);
+        Assert.Null(Assert.Single(overflow.Days).Totals.Total);
     }
 
     [Fact]

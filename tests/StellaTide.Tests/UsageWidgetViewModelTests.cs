@@ -11,7 +11,11 @@ public sealed class UsageWidgetViewModelTests
     [InlineData("plus", "Plus")]
     [InlineData("pro", "Pro")]
     [InlineData("prolite", "Pro")]
-    public void SyncedStatusKeepsTheSubscriptionPlan(string plan, string label)
+    [InlineData("  PRO  ", "Pro")]
+    [InlineData("team", "Business")]
+    [InlineData("unknown", "ChatGPT")]
+    [InlineData(null, "ChatGPT")]
+    public void SyncedStatusKeepsTheSubscriptionPlan(string? plan, string label)
     {
         var weekly = new UsageWindow("Weekly limit", 45, 10_080, DateTimeOffset.Now.AddDays(3));
         var bucket = new UsageLimitBucket("codex", "Codex", true, [weekly], null, null, null, null);

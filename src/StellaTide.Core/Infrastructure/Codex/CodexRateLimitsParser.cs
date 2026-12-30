@@ -18,6 +18,8 @@ public static class CodexRateLimitsParser
         if (result.TryGetProperty("rateLimitsByLimitId", out var buckets) &&
             buckets.ValueKind == JsonValueKind.Object && buckets.GetPropertyCount() != 0)
         {
+            var generalIndex = -1;
+            var conflictingPlans = false;
             foreach (var property in buckets.EnumerateObject())
             {
                 if (property.Value.ValueKind != JsonValueKind.Object)
@@ -25,8 +27,22 @@ public static class CodexRateLimitsParser
                     malformed = true;
                     continue;
                 }
-                limits.Add(ParseBucket(property.Value, property.Name, ref planType, ref malformed));
+                var plan = ReadString(property.Value, "planType");
+                planType ??= plan;
+                conflictingPlans |= plan is not null && plan != planType;
+                var bucket = ParseBucket(property.Value, property.Name, ref malformed);
+                if (bucket.IsGeneral && generalIndex >= 0)
+                {
+                    // An alias is valid on its own. Multiple claims have no
+                    // reliable priority, even when one key is literally codex.
+                    malformed = true;
+                    limits[generalIndex] = CommonGeneralReading(limits[generalIndex], bucket);
+                    continue;
+                }
+                if (bucket.IsGeneral) generalIndex = limits.Count;
+                limits.Add(bucket);
             }
+            if (malformed && conflictingPlans) planType = null;
         }
         else
         {
@@ -36,7 +52,10 @@ public static class CodexRateLimitsParser
             if (result.TryGetProperty("rateLimits", out var legacyBucket) && legacyBucket.ValueKind != JsonValueKind.Null)
             {
                 if (legacyBucket.ValueKind == JsonValueKind.Object)
-                    limits.Add(ParseBucket(legacyBucket, "codex", ref planType, ref malformed));
+                {
+                    planType = ReadString(legacyBucket, "planType");
+                    limits.Add(ParseBucket(legacyBucket, "codex", ref malformed));
+                }
                 else malformed = true;
             }
         }
@@ -62,24 +81,46 @@ public static class CodexRateLimitsParser
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("StellaTide.AutoReset:" + accountId)));
     }
 
+    // Clamping can make two different invalid percentages look equal.
+    private static bool ComparablePeriod(UsageWindow window) =>
+        window.WindowDurationMinutes is > 0 && !window.WasClamped && !window.HasMalformedResetTime;
+
+    // Keep only periods, usage and deadlines agreed by every general bucket.
+    private static UsageLimitBucket CommonGeneralReading(UsageLimitBucket left, UsageLimitBucket right) =>
+        new("codex", "Codex", true, left.Windows.Intersect(right.Windows).Where(ComparablePeriod).ToArray(),
+            left.Credits == right.Credits ? left.Credits : null,
+            left.IndividualLimit == right.IndividualLimit ? left.IndividualLimit : null,
+            left.ReachedState == right.ReachedState ? left.ReachedState : null,
+            left.SpendControlReached == right.SpendControlReached ? left.SpendControlReached : null)
+        {
+            UsesFallbackLabel = true
+        };
+
     private static UsageLimitBucket ParseBucket(
         JsonElement bucket,
         string fallbackId,
-        ref string? planType,
         ref bool malformed)
     {
         var limitId = ReadString(bucket, "limitId") ?? fallbackId;
         var limitName = ReadString(bucket, "limitName");
-        planType ??= ReadString(bucket, "planType");
+        var general = string.Equals(limitId, "codex", StringComparison.OrdinalIgnoreCase);
 
         var windows = new List<UsageWindow>();
         AddWindow(bucket, "primary", windows, ref malformed);
         AddWindow(bucket, "secondary", windows, ref malformed);
+        // Missing durations retain the legacy primary/secondary distinction.
+        if (general && windows.Count == 2 && windows[0].WindowDurationMinutes is > 0 &&
+            windows[0].WindowDurationMinutes == windows[1].WindowDurationMinutes)
+        {
+            malformed = true;
+            if (windows[0] == windows[1] && ComparablePeriod(windows[0])) windows.RemoveAt(1);
+            else windows.Clear();
+        }
 
         return new UsageLimitBucket(
             limitId,
             BuildBucketLabel(limitId, limitName),
-            string.Equals(limitId, "codex", StringComparison.OrdinalIgnoreCase),
+            general,
             windows
                 .OrderBy(window => window.WindowDurationMinutes ?? long.MaxValue)
                 .ToArray(),
@@ -225,7 +266,7 @@ public static class CodexRateLimitsParser
 
     private static string BuildWindowLabel(long? duration, string windowKey) => duration switch
     {
-        >= 10_000 => "Weekly limit",
+        UsageWindow.WeeklyMinutes => "Weekly limit",
         >= 1_440 when duration % 1_440 == 0 => $"{duration / 1_440}d limit",
         >= 60 when duration % 60 == 0 => $"{duration / 60}h limit",
         > 0 => $"{duration}m limit",

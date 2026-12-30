@@ -8,6 +8,25 @@ namespace StellaTide.Tests;
 public sealed class UsageTextFormatterTests : IDisposable
 {
     [Theory]
+    [InlineData("Free", "Free")]
+    [InlineData("GO", "Go")]
+    [InlineData("Plus", "Plus")]
+    [InlineData("  PRO  ", "Pro")]
+    [InlineData("ProLite", "Pro")]
+    [InlineData("team", "Business")]
+    [InlineData("business", "Business")]
+    [InlineData(" self_serve_business_usage_based ", "Business")]
+    [InlineData("Enterprise", "Enterprise")]
+    [InlineData("ENTERPRISE_CBP_USAGE_BASED", "Enterprise")]
+    [InlineData("ENT26", "Enterprise")]
+    [InlineData("Edu", "Edu")]
+    [InlineData("unrecognized", null)]
+    [InlineData(" ", null)]
+    [InlineData(null, null)]
+    public void CodexPlanAliasesUseOnlyKnownNames(string? plan, string? name) =>
+        Assert.Equal(name, UsageTextFormatter.CodexPlanName(plan));
+
+    [Theory]
     [InlineData("codex executable not found", "Codex CLI was not found on PATH.")]
     [InlineData("unauthorized: login required", "Run codex login, then refresh.")]
     [InlineData(
@@ -71,6 +90,28 @@ public sealed class UsageTextFormatterTests : IDisposable
             preciseCountdown: true);
 
         Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void CountdownReuseMatchesFormattedTextAcrossClockJumpsInBothDirections()
+    {
+        var reset = new DateTimeOffset(2030, 1, 8, 14, 0, 0, TimeSpan.Zero);
+        var tick = TimeSpan.FromTicks(1);
+        var day = TimeSpan.FromDays(1);
+        var hour = TimeSpan.FromHours(1);
+        var minute = TimeSpan.FromMinutes(1);
+        TimeSpan[] samples = [TimeSpan.FromDays(7), day, day - tick, hour + tick, hour, hour - tick,
+            minute + tick, minute, minute - tick, tick, TimeSpan.Zero];
+
+        foreach (var (before, after) in samples.Zip(samples.Skip(1)))
+        {
+            var unchanged = Format(before) == Format(after);
+            Assert.Equal(unchanged, UsageTextFormatter.CanReusePreciseCountdown(before, after));
+            Assert.Equal(unchanged, UsageTextFormatter.CanReusePreciseCountdown(after, before));
+        }
+
+        string Format(TimeSpan remaining) => UsageTextFormatter.FormatReset(
+            reset, reset - remaining, TimeFormatPreference.TwentyFourHour, preciseCountdown: true);
     }
 
     [Fact]

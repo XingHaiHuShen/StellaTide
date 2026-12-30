@@ -280,6 +280,40 @@ public sealed class MacGitHubUpdatesTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("2.0.0", "2.0.0", "2.1.0", 3)]
+    [InlineData("2.0.0", "2.0.0", "2.1.0", 2)]
+    [InlineData("2.0.0", "2.0.0", "2.1.0", 1)]
+    [InlineData("2.0.0", "2.1.0", "2.0.0", 2)]
+    [InlineData("2.1.0", "2.0.0", "2.0.0", 2)]
+    public async Task OnlyTheHighestStableVersionMustBeUnique(string first, string second, string third, int pageSize)
+    {
+        JsonNode[] items = [Release(first), Release(second), Release(third)];
+        using var source = Source(request => request.RequestUri!.OriginalString switch
+        {
+            First when pageSize == items.Length => List(items),
+            First => WithLinks(List(items[..pageSize]), $"<{Second}>; rel=\"next\""),
+            Second => List(items[pageSize..]),
+            _ => throw new InvalidOperationException("Unexpected network request.")
+        });
+
+        var latest = Assert.IsType<UpdateRelease>(await source.CheckAsync(CancellationToken.None));
+        Assert.Equal(new Version(2, 1, 0), latest.Version);
+    }
+
+    [Fact]
+    public async Task RejectsDuplicateNewestStableReleasesAcrossPages()
+    {
+        using var source = Source(request => request.RequestUri!.OriginalString switch
+        {
+            First => WithLinks(List(Release()), $"<{Second}>; rel=\"next\""),
+            Second => List(Release(), Release("2.0.0")),
+            _ => throw new InvalidOperationException("Unexpected network request.")
+        });
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
+    }
+
     [Fact]
     public async Task RejectsDuplicateTagsAndAmbiguousPackages()
     {

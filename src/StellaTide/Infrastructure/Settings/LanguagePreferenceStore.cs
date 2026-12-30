@@ -1,56 +1,21 @@
-using System.IO;
-
 namespace StellaTide.Infrastructure.Settings;
 
-public sealed class LanguagePreferenceStore
+public sealed class LanguagePreferenceStore(string? path = null)
 {
-    private readonly string _path;
+    private readonly string _path = path ?? AppPaths.LanguagePreferenceFile;
 
-    public LanguagePreferenceStore(string? path = null)
+    public LanguagePreference Load() => AppearancePreferenceFile.Read(_path).ToLowerInvariant() switch
     {
-        _path = path ?? AppPaths.LanguagePreferenceFile;
-    }
+        "english" => LanguagePreference.English,
+        "simplified-chinese" => LanguagePreference.SimplifiedChinese,
+        _ => LanguagePreference.System
+    };
 
-    public LanguagePreference Load()
-    {
-        try
+    public void Save(LanguagePreference preference) =>
+        AppearancePreferenceFile.Write(_path, preference switch
         {
-            return File.ReadAllText(_path).Trim().ToLowerInvariant() switch
-            {
-                "english" => LanguagePreference.English,
-                "simplified-chinese" => LanguagePreference.SimplifiedChinese,
-                _ => LanguagePreference.System
-            };
-        }
-        catch (IOException)
-        {
-            return LanguagePreference.System;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return LanguagePreference.System;
-        }
-    }
-
-    public void Save(LanguagePreference preference)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(
-                _path,
-                preference switch
-                {
-                    LanguagePreference.English => "english",
-                    LanguagePreference.SimplifiedChinese => "simplified-chinese",
-                    _ => "system"
-                });
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
+            LanguagePreference.English => "english",
+            LanguagePreference.SimplifiedChinese => "simplified-chinese",
+            _ => "system"
+        });
 }

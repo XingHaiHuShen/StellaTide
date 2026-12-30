@@ -5,6 +5,129 @@ namespace StellaTide.Tests;
 
 public sealed class UsageMonitorTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NotificationsDuringOneReadCoalesceWithoutReplacingAQueuedRead(bool preflight)
+    {
+        var source = new NotifyingProvider();
+        await using var monitor = new UsageMonitor(source);
+        var seen = new List<double>();
+        monitor.SnapshotUpdated += snapshot => seen.Add(snapshot.GeneralWindows.Single().UsedPercent);
+        await monitor.StartAsync();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.WaitFor = blocked.Task;
+        var current = preflight ? monitor.ReadForResetAsync(null, default) : monitor.RefreshAsync();
+        source.WaitFor = Task.CompletedTask;
+        source.NotifyQuota();
+        source.NotifyQuota();
+        await monitor.RefreshAsync(); // Repeated manual refreshes still coalesce.
+        var queued = monitor.RefreshAfterCurrentAsync();
+        Assert.Equal(2, source.Reads);
+        blocked.SetResult();
+        await Task.WhenAll(current, queued).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([1d, 2d, 3d, 4d], seen);
+    }
+
+    [Fact]
+    public async Task AProviderThatPushesOnEveryReadCannotCreateARefreshLoop()
+    {
+        var source = new NotifyingProvider();
+        await using var monitor = new UsageMonitor(source);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.OnRead = () =>
+        {
+            if (source.Reads < 10) source.NotifyQuota();
+        };
+        monitor.SnapshotUpdated += _ =>
+        {
+            if (source.Reads == 2) second.TrySetResult();
+        };
+        await monitor.StartAsync();
+        await second.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        source.OnRead = null;
+        await monitor.RefreshAfterCurrentAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(3, source.Reads);
+        source.NotifyQuota();
+        Assert.Equal(4, source.Reads);
+    }
+
+    [Theory]
+    [InlineData("sign-out", 2)]
+    [InlineData("switch", 2)]
+    [InlineData("unavailable", 5)]
+    public async Task DeadlineChecksSurviveOnlyTemporaryReadFailures(string failure, int expected)
+    {
+        var clock = new ResetTestClock();
+        var source = new NotifyingProvider();
+        await using var monitor = new UsageMonitor(source, clock: clock);
+        await monitor.StartAsync();
+        source.Failure = failure == "sign-out" ? new UsageSignInRequiredException("SignIn")
+            : new InvalidOperationException("Unavailable");
+        if (failure == "switch") source.NotifyAccount();
+        else await monitor.RefreshAsync();
+        Assert.Equal(failure != "unavailable", monitor.IsAccountPending);
+        Assert.Equal(failure == "unavailable", clock.Due.HasValue);
+        clock.Advance(120);
+        clock.FireQueuedCallback();
+        clock.Advance(5);
+        clock.Advance(15);
+        Assert.Equal(expected, source.Reads);
+        Assert.Null(clock.Due);
+    }
+
+    [Theory]
+    [InlineData("sign-out")]
+    [InlineData("switch")]
+    [InlineData("changed-key")]
+    public async Task AccountInvalidationDiscardsQueuedQuotaNotifications(string change)
+    {
+        var source = new NotifyingProvider();
+        await using var monitor = new UsageMonitor(source);
+        await monitor.StartAsync();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.WaitFor = blocked.Task;
+        if (change == "sign-out") source.Failure = new UsageSignInRequiredException("SignIn");
+        if (change == "changed-key") source.Account = "new";
+        var active = monitor.RefreshAsync();
+        source.NotifyQuota();
+        source.Failure = null;
+        source.Account = "new";
+        source.WaitFor = Task.CompletedTask;
+        if (change == "switch") source.NotifyAccount();
+        var queued = monitor.RefreshAfterCurrentAsync();
+        blocked.SetResult();
+        await Task.WhenAll(active, queued).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(change == "switch" ? 4 : 3, source.Reads);
+        Assert.Equal("new", monitor.AccountKey);
+    }
+
+    private sealed class NotifyingProvider : IUsageProvider
+    {
+        public int Reads { get; private set; }
+        public string Account { get; set; } = "first";
+        public Task WaitFor { get; set; } = Task.CompletedTask;
+        public Exception? Failure { get; set; }
+        public Action? OnRead { get; set; }
+        public event EventHandler? RateLimitsChanged;
+        public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
+        public void NotifyQuota() => RateLimitsChanged?.Invoke(this, EventArgs.Empty);
+        public void NotifyAccount() => RateLimitsChanged?.Invoke(this, new UsageAccountChangedEventArgs());
+        public async Task<UsageSnapshot> ReadUsageAsync(CancellationToken cancellationToken = default)
+        {
+            var failure = Failure;
+            var window = new UsageWindow("5h", ++Reads, 300, DateTimeOffset.UnixEpoch.AddSeconds(120));
+            var bucket = new UsageLimitBucket("codex", "Codex", true, [window], null, null, null, null);
+            var limits = new UsageRateLimits([bucket], null, null) { AccountKey = Account };
+            OnRead?.Invoke();
+            await WaitFor.WaitAsync(cancellationToken);
+            if (failure is not null) throw failure;
+            return new(limits, DateTimeOffset.UnixEpoch);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     [Fact]
     public async Task TimeoutRetriesOnceAndCanRecoverWithoutReportingOffline()
     {

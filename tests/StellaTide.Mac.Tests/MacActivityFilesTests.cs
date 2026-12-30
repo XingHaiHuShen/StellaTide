@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Settings;
 using StellaTide.Mac.Infrastructure;
@@ -28,10 +29,10 @@ public sealed class MacActivityFilesTests : IDisposable
         ThrowOnUnmappableChar = true)]
     private static extern int MakeFifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ushort mode);
 
-    [Fact]
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
     public async Task FifoWithoutAWriterCannotBlockOrBeReplacedByAnActivityCheck()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         string path = Path.Combine(Home, "activity-reminders.json");
         Assert.Equal(0, MakeFifo(path, 0x180)); // 0600
         await Task.Run(() =>
@@ -45,10 +46,10 @@ public sealed class MacActivityFilesTests : IDisposable
         }).WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    [Fact]
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
     public void ALinkAtAnyLevelOrNewlySharedReminderIsRejectedAtOpenTime()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         var file = Path.Combine(Home, "original.json");
         File.WriteAllText(file, "[]");
         const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

@@ -14,17 +14,15 @@ internal sealed class CodexUsageAnalysisIndex
     private bool _unattributedResponse;
     private long? _responseTotal;
     private Queue<string>? _recentResponses;
-    private DateOnly? _missingThrough;
 
     internal Dictionary<DateOnly, UsageTotals> Days { get; } = new();
-    internal bool UndatedGap { get; private set; }
-    internal DateOnly? MissingThrough => _missingThrough;
-    internal DateOnly LastDay => Days.Keys.Append(_missingThrough.GetValueOrDefault()).Max();
+    internal UsageAnalysisGaps? Gaps { get; private set; }
+    internal DateOnly LastDay => Days.Keys.Append(Gaps?.LastDay ?? default).Max();
 
     internal void Prune(DateOnly firstDay)
     {
         foreach (var day in Days.Keys.Where(day => day < firstDay).ToArray()) Days.Remove(day);
-        if (_missingThrough < firstDay) _missingThrough = null;
+        Gaps?.Prune(firstDay);
     }
 
     internal bool IsRelevant(ReadOnlySpan<byte> prefix) =>
@@ -87,7 +85,7 @@ internal sealed class CodexUsageAnalysisIndex
             _activeTurn = _contextTurn = _contextModel = null;
             if (Days.Count > 0 && baseline != previousSnapshot)
             {
-                MarkMissing(LastDay);
+                foreach (var discarded in Days.Keys) MarkMissing(discarded);
                 Days.Clear();
             }
         }
@@ -154,7 +152,9 @@ internal sealed class CodexUsageAnalysisIndex
             MarkMissing(day);
             model = null;
         }
-        Days[day] = Days.GetValueOrDefault(day).Add(TokenSourceProfile.Codex.Analyze(values, model));
+        var sum = Days.GetValueOrDefault(day).Add(TokenSourceProfile.Codex.Analyze(values, model));
+        if (sum.Total is null) MarkMissing(day);
+        Days[day] = sum;
 
         long? Counter(string key)
         {
@@ -167,14 +167,10 @@ internal sealed class CodexUsageAnalysisIndex
 
     internal void MarkMissing(DateOnly? day, DateOnly firstDay)
     {
-        if (day is null) UndatedGap = true;
-        else if (day >= firstDay) MarkMissing(day.Value);
+        if (day is null || day >= firstDay) MarkMissing(day);
     }
 
-    private void MarkMissing(DateOnly day)
-    {
-        if (!_missingThrough.HasValue || _missingThrough < day) _missingThrough = day;
-    }
+    private void MarkMissing(DateOnly? day) => (Gaps ??= new()).Add(day);
 
     // Parse the envelope only. A malformed message mentioning a usage event
     // in its text is not itself a missing usage observation.

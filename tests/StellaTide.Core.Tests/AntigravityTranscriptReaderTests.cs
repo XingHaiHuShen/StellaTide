@@ -201,6 +201,33 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
     }
 
     [Theory]
+    [InlineData(5 * 1024)]
+    [InlineData(16 * 1024)]
+    public void GrowthChecksTheEntireOldSmallPrefixEvenWhenCrossingTheLimit(int length)
+    {
+        var row = Step(1);
+        var before = new string(' ', 1024) + "\n";
+        var path = Write(First, before + row + new string(' ', length - before.Length - row.Length - 1) + "\n");
+        var reader = Reader();
+        LocalTokenReading Read(AntigravityTranscriptReader source) => source.ReadUsage(Day, Day, true, true, default);
+        Assert.Equal(56, Assert.Single(Read(reader).Daily).Tokens);
+
+        // A same-width correction falls between the three large-log samples.
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = before.Length;
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(Step(1, 20)));
+            stream.Position = stream.Length;
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(Step(2)));
+        }
+        _revision++;
+        var actual = Read(reader);
+        Assert.Equal(122, Assert.Single(actual.Daily).Tokens);
+        Assert.True(Read(Reader()).Analysis!.HasSameData(actual.Analysis));
+        Assert.Same(actual, Read(reader));
+    }
+
+    [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 0)]
     [InlineData(false, 1)]
@@ -457,6 +484,37 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
     }
 
     [Fact]
+    public void AZoneChangeDuringRebuildReassignsForkCopiesAndBothOccurrencesOfTheRepeatedHour()
+    {
+        var day = new DateOnly(2026, 11, 1);
+        _zone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows()
+            ? "Eastern Standard Time" : "America/New_York");
+        var previous = Step(1, timestamp: "2026-11-01T03:59:59Z");
+        var first = Step(2, timestamp: "2026-11-01T05:30:00Z");
+        var second = Step(2, timestamp: "2026-11-01T06:30:00Z");
+        var shared = Step(3, timestamp: "2026-11-01T08:00:00Z");
+        Write(First, previous + first + new string('\n', 32_768) + shared);
+        Write(Second, previous + second + shared);
+        var reader = Reader();
+        LocalTokenReading Read(bool details) => reader.ReadUsage(day.AddDays(-1), day, true, details, default);
+        Read(false);
+        var chart = Read(false);
+        Assert.Equal([56L, 168L], chart.Daily.Select(d => d.Tokens));
+        var mixed = Read(true);
+        Assert.True(mixed.Analysis!.IsPartial);
+        Assert.Equal(chart.Daily, mixed.Daily);
+
+        _zone = TimeZoneInfo.Utc;
+        Read(true);
+        var rebuilt = Read(true);
+        Assert.False(rebuilt.Analysis!.IsPartial);
+        Assert.Equal(4L, Assert.Single(rebuilt.Analysis.Days).Totals.Samples);
+        var current = Assert.Single(rebuilt.Daily);
+        Assert.Equal(day, current.Date);
+        Assert.Equal(224L, current.Tokens);
+    }
+
+    [Fact]
     public void CancellationDrainsTheHandleAndTheNextReadCanRecover()
     {
         var path = Write(First, Step(1));
@@ -471,6 +529,54 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
     }
 
     [Fact]
+    public void PrefixChecksAndReadAheadShareBothByteBudgets()
+    {
+        const int limit = AntigravityTranscriptIndex.RolloutByteLimit;
+        const int count = AntigravityTranscriptIndex.ScanByteLimit / limit + 1;
+        for (var i = 1; i <= count; i++)
+        {
+            var path = Write(Guid.NewGuid().ToString("D"), Step(i));
+            using (var file = File.OpenWrite(path))
+            {
+                file.Position = limit;
+                file.Write(System.Text.Encoding.UTF8.GetBytes("\n" + Step(count + i)));
+            }
+            File.SetLastWriteTimeUtc(path, Written);
+        }
+        var bytes = new Dictionary<string, int>();
+        var reader = new AntigravityTranscriptReader(Home,
+            path => new CountingFile(path, length => bytes[path] = bytes.GetValueOrDefault(path) + length),
+            _ => new(1, 2, 3, 1), timeZone: () => _zone);
+        long total = 0;
+        for (var pass = 0; pass < 3; pass++)
+        {
+            bytes.Clear();
+            var result = reader.ReadUsage(Day, Day, true, false, default);
+            total = Assert.Single(result.Daily).Tokens;
+            Assert.All(bytes.Values, used => Assert.InRange(used, 0, limit));
+            Assert.InRange(bytes.Values.Sum(), 0, AntigravityTranscriptIndex.ScanByteLimit);
+        }
+        Assert.Equal(2 * count * 56L, total);
+        bytes.Clear();
+        reader.ReadUsage(Day, Day, true, false, default);
+        Assert.Empty(bytes);
+    }
+
+    private sealed class CountingFile(string path, Action<int> record) : FileStream(path,
+        FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+    {
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            var count = RandomAccess.Read(SafeFileHandle, buffer, Position);
+            Position += count;
+            if (count > 0) record(count);
+            return count;
+        }
+    }
+
+    [Fact]
     public void EachPassChecksBoundedFilesWithoutStarvingTheNextConversation()
     {
         const int limit = AntigravityTranscriptReader.FilesPerScan;
@@ -480,9 +586,128 @@ public sealed class AntigravityTranscriptReaderTests : IDisposable
         Assert.True(first.IsPartial);
         Assert.Equal(limit, _opened.Count);
         Assert.Equal(56L * limit, Assert.Single(first.Days).Totals.Total);
+        _opened.Clear();
         var second = Analyze(reader, Day, Day);
         Assert.False(second.IsPartial);
+        Assert.Equal(limit, _opened.Count);
+        Assert.Distinct(_opened);
         Assert.Equal(56L * (limit + 1), Assert.Single(second.Days).Totals.Total);
+    }
+
+    [Fact]
+    public void RecentAppendsStayVisibleWhileExpiredTranscriptsStillGetTheirTurn()
+    {
+        var active = Write(First, Step(1));
+        var reader = Reader();
+        LocalTokenReading Read() => reader.ReadUsage(Day, Day, true, true, default);
+        Assert.Equal(56L, Assert.Single(Read().Daily).Tokens);
+
+        var old = Written.AddDays(-60);
+        var expired = Step(99, timestamp: "2026-10-10T00:00:00Z");
+        var other = Write(Second, expired);
+        File.SetLastWriteTimeUtc(other, old);
+        const int limit = AntigravityTranscriptReader.FilesPerScan;
+        for (var i = 0; i < 2 * limit; i++)
+            File.SetLastWriteTimeUtc(Write(Guid.NewGuid().ToString("D"), expired), old);
+
+        // The new folders alone need three passes. The old timestamps stay fixed
+        // even as both writers append, so the reader must still check length.
+        for (var i = 1; i <= 3; i++)
+        {
+            File.AppendAllText(active, Step(i + 1));
+            File.SetLastWriteTimeUtc(active, Written);
+            var reading = Read();
+            Assert.Equal(56L * (i + 1), Assert.Single(reading.Daily).Tokens);
+            Assert.Equal(i < 3, reading.Analysis!.IsPartial);
+        }
+        Assert.DoesNotContain(other, _opened);
+
+        File.AppendAllText(other, Step(5));
+        File.SetLastWriteTimeUtc(other, old);
+        for (var i = 0; i < 3; i++) Read();
+        Assert.Contains(other, _opened);
+        File.AppendAllText(other, Step(6));
+        File.SetLastWriteTimeUtc(other, old);
+        var resumed = Read();
+        Assert.Equal(336L, Assert.Single(resumed.Daily).Tokens);
+        Assert.Equal(336L, Assert.Single(resumed.Analysis!.Days).Totals.Total);
+        Assert.False(resumed.Analysis.IsPartial);
+    }
+
+    [Fact]
+    public void GrowthOutranksNewerIdleFilesForOnePassAndOtherWritersStillGetATurn()
+    {
+        var idle = Write(First, Step(1));
+        Write(Second, Step(2));
+        File.SetLastWriteTimeUtc(idle, Written.AddHours(1));
+        var writers = Enumerable.Range(0, 3).Select(i => Write(Guid.NewGuid().ToString("D"), Step(i + 3))).ToArray();
+        var stale = Written.AddHours(-6);
+        foreach (var path in writers) File.SetLastWriteTimeUtc(path, stale);
+        var reader = Reader();
+        LocalTokenReading Read()
+        {
+            _opened.Clear();
+            return reader.ReadUsage(Day, Day, true, true, default);
+        }
+        void Append(int start)
+        {
+            for (var i = 0; i < writers.Length; i++)
+            {
+                File.AppendAllText(writers[i], Step(start + i));
+                File.SetLastWriteTimeUtc(writers[i], stale);
+            }
+        }
+
+        Read();
+        Append(6);
+        Assert.Equal(8 * 56L, Assert.Single(Read().Daily).Tokens);
+        for (var i = 0; i < AntigravityTranscriptReader.FilesPerScan; i++)
+            File.SetLastWriteTimeUtc(Write(Guid.NewGuid().ToString("D"), string.Empty), Written.AddDays(-60));
+
+        Append(9);
+        Assert.Equal(10 * 56L, Assert.Single(Read().Daily).Tokens);
+        Assert.Equal(2, _opened.Count);
+        Assert.All(_opened, path => Assert.Contains(path, writers));
+        Append(12);
+        var caughtUp = Read();
+        Assert.Equal(14 * 56L, Assert.Single(caughtUp.Daily).Tokens);
+        Assert.Equal(14L, Assert.Single(caughtUp.Analysis!.Days).Totals.Samples);
+        Assert.False(caughtUp.Analysis.IsPartial);
+
+        Read();
+        Read();
+        Assert.Equal(idle, _opened[0]);
+    }
+
+    [Fact]
+    public void ARecentTranscriptIsRevalidatedAfterCancellationAndAChangeOfTimeZone()
+    {
+        var yesterday = Day.AddDays(-1);
+        var active = Write(First, Step(1, timestamp: "2026-12-08T20:00:00Z"));
+        using var stopping = new CancellationTokenSource();
+        var cancel = false;
+        var reader = Reader(() =>
+        {
+            if (cancel) stopping.Cancel();
+        });
+        Assert.Equal(yesterday, Assert.Single(Analyze(reader, yesterday, Day).Days).Date);
+        for (var i = 0; i < AntigravityTranscriptReader.FilesPerScan; i++)
+            Write(Guid.NewGuid().ToString("D"), string.Empty);
+        File.AppendAllText(active, Step(2));
+        File.SetLastWriteTimeUtc(active, Written);
+        _opened.Clear();
+        cancel = true;
+        Assert.Throws<OperationCanceledException>(() => Analyze(reader, yesterday, Day, stopping.Token));
+        Assert.Equal(active, Assert.Single(_opened));
+
+        cancel = false;
+        _zone = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        var resumed = Analyze(reader, yesterday, Day);
+        Assert.True(resumed.IsPartial);
+        var local = Assert.Single(resumed.Days);
+        Assert.Equal(Day, local.Date);
+        Assert.Equal(112L, local.Totals.Total);
+        Assert.False(Analyze(reader, yesterday, Day).IsPartial);
     }
 
     [Theory]

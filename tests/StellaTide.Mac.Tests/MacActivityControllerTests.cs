@@ -1,9 +1,11 @@
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Codex;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.Mac.Views;
+using StellaTide.Tests;
 
 namespace StellaTide.Mac.Tests;
 
@@ -14,25 +16,27 @@ public sealed class MacActivityControllerTests : IDisposable
     private const string Executable = "/Applications/StellaTide.app/Contents/MacOS/StellaTide";
     private const string ThreadId = "19ce48c7-951c-4223-aeab-a67f32fb5211";
     private const string TurnId = "6d42ded9-5099-4801-9793-3f0800962232";
-    private readonly DirectoryInfo _root = Directory.CreateDirectory(Path.Combine(
-        OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), $"st-{Guid.NewGuid():N}"[..16]));
+    private readonly DirectoryInfo _root = Directory.CreateDirectory(MacActivityTestPaths.NewDirectory());
     private readonly List<string?> _clients = [];
     private int _disposedClients;
     private volatile bool _trusted;
     private volatile bool _read;
     private volatile string _turn = "inProgress";
     private bool _badSocket;
-    private MacActivityPaths Paths => MacActivityPaths.Resolve(_root.FullName, null);
+    private bool _failRuntime;
+    private MacActivityPaths Paths => MacActivityTestPaths.Profile(_root.FullName);
     private string Hooks => Path.Combine(Paths.CodexHome, "hooks.json");
     private string Reminders => Path.Combine(Paths.Directory, "activity-reminders.json");
 
-    private MacActivityController Controller(Action<bool>? save = null, TimeSpan? trustRetryDelay = null) => new(cli =>
+    private MacActivityController Controller(Action<bool>? save = null, TimeProvider? retryClock = null,
+        Func<string, JsonElement>? reply = null) => new(cli =>
     {
+        if (_failRuntime) throw new IOException("Synthetic runtime failure.");
         _clients.Add(cli);
         var paths = Paths;
         if (_badSocket) paths = paths with { Directory = Path.Combine(paths.Directory, new string('x', 104)) };
-        return MacActivityRuntime.Create(paths, Executable, new Session(Reply, () => _disposedClients++));
-    }, save, trustRetryDelay);
+        return MacActivityRuntime.Create(paths, Executable, new Session(reply ?? Reply, () => _disposedClients++));
+    }, save, retryClock);
 
     private JsonElement Reply(string method)
     {
@@ -73,7 +77,14 @@ public sealed class MacActivityControllerTests : IDisposable
         using var output = new MemoryStream();
         bool permission = name == "PermissionRequest";
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        // As in MacActivitySignalsTests, let the writer close first on Windows.
+        // A pending Unix socket read there can otherwise miss the frame's EOF.
+        using var lead = OperatingSystem.IsWindows() && Directory.Exists(Paths.Directory)
+            ? new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified) : null;
+        if (lead != null)
+            await lead.ConnectAsync(new UnixDomainSocketEndPoint(Path.Combine(Paths.Directory, "a.sock")), deadline.Token);
         await MacActivitySignals.ReportAsync(Paths.Directory, permission, input, output, deadline.Token);
+        lead?.Shutdown(SocketShutdown.Send);
         deadline.Token.ThrowIfCancellationRequested();
         Assert.Equal(permission ? "" : "{\"continue\":true}\n", Encoding.UTF8.GetString(output.ToArray()));
     }
@@ -207,19 +218,18 @@ public sealed class MacActivityControllerTests : IDisposable
     [Fact]
     public async Task ClosingTheQuotaPanelDoesNotPostponeAutomaticTrustChecks()
     {
-        await using var controller = Controller(trustRetryDelay: TimeSpan.FromMilliseconds(250));
+        var clock = new ResetTestClock();
+        await using var controller = Controller(retryClock: clock);
         await InstallAsync(controller);
         Assert.Equal(ActivityHookSetupState.ApprovalRequired, controller.State.Status?.State);
         _trusted = true;
-        var monitoring = WaitForAsync(controller, state => state.Titles != null);
         // Closing the popover cancels any outstanding preview, including when
         // the user only opened the quota panel to look for the new dots.
-        while (!monitoring.IsCompleted)
-        {
-            controller.CancelPreview();
-            await Task.Delay(25);
-        }
-        await monitoring;
+        clock.Advance(14);
+        controller.CancelPreview();
+        Assert.Equal(clock.GetUtcNow().AddSeconds(1), clock.Due);
+        clock.Advance(1);
+        await WaitForAsync(controller, state => !state.Busy && state.Titles != null);
         Assert.Equal(ActivityHookSetupState.Active, controller.State.Status?.State);
     }
 
@@ -243,21 +253,169 @@ public sealed class MacActivityControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task CancelledTrustCheckKeepsTheInstalledHooksAvailableForReviewedRemoval()
+    {
+        var changes = new List<bool>();
+        await using var controller = Controller(changes.Add, reply: _ => throw new OperationCanceledException());
+        await controller.RefreshAsync();
+        Assert.Equal(ActivityHookSetupState.NotInstalled, controller.State.Status?.State);
+        await InstallAsync(controller);
+        Assert.Equal(ActivityIssue.Setup, controller.State.Issue);
+        Assert.Equal(ActivityHookSetupState.InstalledStatusUnavailable, controller.State.Status?.State);
+        Assert.True(controller.State.Status?.HasInstalledHandlers);
+        Assert.Null(controller.State.Titles);
+        Assert.False(Directory.Exists(Paths.Directory));
+        var page = ActivitySetupPanel.Build(controller.State);
+        Assert.True(PanelLayoutChecks.Button(page, Command.PreviewRemoval).Enabled);
+        Assert.True(PanelLayoutChecks.Button(page, Command.CheckActivity).Enabled);
+        Assert.DoesNotContain(page.Parts.OfType<Control>(), control => control.Action == Command.PreviewHooks);
+        await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
+        var stale = Assert.IsType<ActivityHookChangePreview>(controller.State.Preview);
+        File.AppendAllText(Hooks, "\n");
+        await controller.ApplyAsync(stale);
+        Assert.Equal(ActivityIssue.Change, controller.State.Issue);
+        Assert.Contains(Executable, File.ReadAllText(Hooks));
+        Assert.True(Assert.Single(changes));
+
+        await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
+        await controller.ApplyAsync(controller.State.Preview!);
+        Assert.False(controller.State.Enabled);
+        Assert.Equal(ActivityHookSetupState.NotInstalled, controller.State.Status?.State);
+        Assert.DoesNotContain(Executable, File.ReadAllText(Hooks));
+        Assert.Equal([true, false], changes);
+    }
+
+    [Fact]
+    public async Task SuccessfulRemovalSurvivesFailureToReopenTheRuntimeForVerification()
+    {
+        _trusted = true;
+        await using var controller = Controller(enabled => _failRuntime = !enabled);
+        await InstallAsync(controller);
+        Assert.NotNull(controller.State.Titles);
+        await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
+        await controller.ApplyAsync(controller.State.Preview!);
+        Assert.DoesNotContain(Executable, File.ReadAllText(Hooks));
+        Assert.False(controller.State.Enabled);
+        Assert.Null(controller.State.Titles);
+        Assert.Equal(ActivityIssue.Setup, controller.State.Issue);
+        Assert.Equal(ActivityHookSetupState.NotInstalled, controller.State.Status?.State);
+        var page = ActivitySetupPanel.Build(controller.State);
+        Assert.DoesNotContain(page.Parts.OfType<Control>(), control => control.Action == Command.PreviewRemoval);
+        Assert.True(PanelLayoutChecks.Button(page, Command.CheckActivity).Enabled);
+        _failRuntime = false;
+        await controller.RefreshAsync();
+        Assert.Equal(ActivityIssue.None, controller.State.Issue);
+        Assert.Equal(ActivityHookSetupState.NotInstalled, controller.State.Status?.State);
+    }
+
+    [Fact]
+    public async Task OnlyAFreshTrustCheckAfterTimeoutCanOpenTheListener()
+    {
+        var clock = new ResetTestClock();
+        bool stuck = true;
+        _trusted = true;
+        await using var controller = Controller(retryClock: clock,
+            reply: method => stuck ? throw new OperationCanceledException() : Reply(method));
+        await InstallAsync(controller);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(15), clock.Due);
+        Assert.Null(controller.State.Titles);
+        stuck = false;
+        clock.Advance(15);
+        await WaitForAsync(controller, state => !state.Busy && state.Titles != null);
+        Assert.Null(controller.State.PendingCheck);
+        Assert.Equal(ActivityIssue.None, controller.State.Issue);
+        Assert.Null(clock.Due);
+    }
+
+    [Fact]
+    public async Task ConfigurationChangedDuringTrustCheckCannotStartMonitoring()
+    {
+        _trusted = true;
+        var config = Path.Combine(Paths.CodexHome, "config.toml");
+        await using var controller = Controller(reply: method =>
+        {
+            File.WriteAllText(config, "[features]\nhooks = false\n");
+            return Reply(method);
+        });
+        await InstallAsync(controller);
+        Assert.Null(controller.State.Titles);
+        Assert.False(Directory.Exists(Paths.Directory));
+        await controller.RefreshAsync();
+        Assert.Equal(ActivityHookSetupState.HooksDisabled, controller.State.Status?.State);
+        Assert.True(PanelLayoutChecks.Button(ActivitySetupPanel.Build(controller.State), Command.PreviewRemoval).Enabled);
+    }
+
+    [Fact]
+    public async Task UnreadableConfigurationAfterInstallRequiresANewReviewBeforeRemoval()
+    {
+        var config = Path.Combine(Paths.CodexHome, "config.toml");
+        await using var controller = Controller(enabled =>
+        {
+            if (enabled) File.WriteAllBytes(config, [0xff]);
+        });
+        await InstallAsync(controller);
+        Assert.Null(controller.State.Titles);
+        Assert.Equal(ActivityHookSetupState.Error, controller.State.Status?.State);
+        Assert.True(PanelLayoutChecks.Button(ActivitySetupPanel.Build(controller.State), Command.PreviewRemoval).Enabled);
+        await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
+        Assert.Null(controller.State.Preview);
+        Assert.Contains(Executable, File.ReadAllText(Hooks));
+        File.WriteAllText(config, "# readable");
+        await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
+        await controller.ApplyAsync(controller.State.Preview!);
+        Assert.Equal(ActivityHookSetupState.NotInstalled, controller.State.Status?.State);
+        Assert.Equal("# readable", File.ReadAllText(config));
+    }
+
+    [Fact]
+    public async Task ADelayedTrustReplyCannotOpenTheListenerAfterAnotherCliWasSelected()
+    {
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _trusted = true;
+        await using var controller = Controller(reply: method =>
+        {
+            var result = Reply(method);
+            if (method == "hooks/list" && started.TrySetResult())
+                Assert.True(release.Wait(TimeSpan.FromSeconds(8)));
+            return result;
+        });
+        var published = false;
+        controller.Changed += () => published |= controller.State.Titles != null;
+        var installing = InstallAsync(controller);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        _trusted = false;
+        var switching = controller.SelectExecutableAsync(() => (true, "other"));
+        release.Set();
+        await Task.WhenAll(installing, switching);
+        Assert.False(published);
+        Assert.False(Directory.Exists(Paths.Directory));
+        Assert.Equal(ActivityHookSetupState.ApprovalRequired, controller.State.Status?.State);
+    }
+
+    [Fact]
     public async Task FailedListenerCanRecoverAndChangingCliRechecksTrustBeforeReopening()
     {
+        var clock = new ResetTestClock();
         _badSocket = true;
         _trusted = true;
-        await using var controller = Controller();
+        await using var controller = Controller(retryClock: clock);
         await InstallAsync(controller);
         Assert.Equal(ActivityIssue.Listener, controller.State.Issue);
+        Assert.True(controller.State.SocketPathTooLong);
         Assert.Null(controller.State.Titles);
+        Assert.Null(clock.Due);
+        clock.Advance(600);
+        clock.FireQueuedCallback();
+        Assert.False(controller.State.Busy);
         _badSocket = false;
         await controller.RefreshAsync();
+        Assert.False(controller.State.SocketPathTooLong);
         Assert.NotNull(controller.State.Titles);
         await HookAsync("UserPromptSubmit");
         await WaitForAsync(controller, CodexTurnStatus.Running);
         _trusted = false;
-        await controller.SelectExecutableAsync("other");
+        await controller.SelectExecutableAsync(() => (true, "other"));
         Assert.Equal("other", _clients.Last());
         Assert.Empty(controller.State.Sessions);
         Assert.Null(controller.State.Titles);
@@ -267,6 +425,49 @@ public sealed class MacActivityControllerTests : IDisposable
         Assert.False(controller.State.Enabled);
         Assert.Equal(ActivityHookSetupState.NotInstalled, controller.State.Status?.State);
         Assert.DoesNotContain(Executable, File.ReadAllText(Hooks));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ListenerHandoffRetriesQuicklyAndBacksOffOnlyIfTheSocketStaysBusy(bool staysBusy)
+    {
+        _trusted = true;
+        var clock = new ResetTestClock();
+        await using var owner = new MacActivitySignals(Paths.Directory);
+        await owner.StartAsync();
+        await using var controller = Controller(retryClock: clock);
+        await InstallAsync(controller);
+        if (!staysBusy)
+        {
+            await owner.DisposeAsync();
+            clock.Advance(3);
+            await WaitForAsync(controller, state => !state.Busy && state.Titles != null);
+            Assert.Null(clock.Due);
+            return;
+        }
+        foreach (int seconds in new[] { 3, 6, 12, 24, 48, 60, 60 })
+        {
+            Assert.Equal(ActivityIssue.Listener, controller.State.Issue);
+            Assert.Equal(clock.GetUtcNow().AddSeconds(seconds), clock.Due);
+            int previous = _clients.Count;
+            clock.Advance(seconds);
+            await WaitForAsync(controller, state => !state.Busy);
+            Assert.Equal(previous + 1, _clients.Count);
+        }
+        await controller.SelectExecutableAsync(() => (true, "other"));
+        Assert.Equal(clock.GetUtcNow().AddSeconds(3), clock.Due);
+        await controller.PreviewAsync(ActivityHookChangeKind.Uninstall);
+        Assert.Null(clock.Due);
+        controller.CancelPreview();
+        Assert.Equal(ActivityIssue.Listener, controller.State.Issue);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(3), clock.Due);
+        await owner.DisposeAsync();
+        await controller.RefreshAsync();
+        Assert.Null(clock.Due);
+        Assert.NotNull(controller.State.Titles);
+        await HookAsync("UserPromptSubmit");
+        await WaitForAsync(controller, CodexTurnStatus.Running);
     }
 
     [Fact]
@@ -323,12 +524,24 @@ public sealed class MacActivityControllerTests : IDisposable
     [Fact]
     public void SocketAndReminderDirectoriesAreScopedToAnAbsoluteProfile()
     {
-        Assert.Equal(Paths, MacActivityPaths.Resolve(_root.FullName, Paths.CodexHome + Path.DirectorySeparatorChar));
+        var paths = MacActivityPaths.Resolve(_root.FullName, null);
+        Assert.Equal(paths, MacActivityPaths.Resolve(_root.FullName, paths.CodexHome + Path.DirectorySeparatorChar));
         var other = MacActivityPaths.Resolve(_root.FullName, Path.Combine(_root.FullName, "other"));
-        Assert.NotEqual(Paths.Directory, other.Directory);
+        Assert.NotEqual(paths.Directory, other.Directory);
         Assert.DoesNotContain("other", Path.GetFileName(other.Directory));
         Assert.Throws<IOException>(() => MacActivityPaths.Resolve("relative", null));
         Assert.Throws<IOException>(() => MacActivityPaths.Resolve(_root.FullName, "relative"));
+    }
+
+    [Fact]
+    public void SocketPathLimitCountsUtf8BytesIncludingTheFilename()
+    {
+        MacActivityTestPaths.CheckSocketPath(Path.Combine(_root.FullName, "星"));
+        int padding = 103 - Encoding.UTF8.GetByteCount(Path.Combine(_root.FullName, "星", "a.sock"));
+        var directory = Path.Combine(_root.FullName, "星" + new string('x', padding));
+        MacActivitySignals.EnsurePrivateDirectory(directory);
+        Assert.Throws<PathTooLongException>(() => MacActivitySignals.EnsurePrivateDirectory(directory + "x"));
+        Assert.False(Directory.Exists(directory + "x"));
     }
 
     private sealed class Session(Func<string, JsonElement> reply, Action dispose) : ICodexAppServerSession

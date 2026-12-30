@@ -19,7 +19,6 @@
   <data name="Common_Restart" xml:space="preserve"><value>Restart</value></data>
   <data name="Common_Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Common_Unlimited" xml:space="preserve"><value>Unlimited</value></data>
-  <data name="Main_ActivityRunning" xml:space="preserve"><value>Codex task is running</value></data>
   <data name="Main_RefreshUsage" xml:space="preserve"><value>Refresh usage</value></data>
   <data name="Main_ShowCompact" xml:space="preserve"><value>Show compact view</value></data>
   <data name="Main_ShowDetails" xml:space="preserve"><value>Show details</value></data>
@@ -207,7 +206,7 @@
   <data name="Update_Available" xml:space="preserve"><value>Version {0} available</value></data>
   <data name="Update_Notes" xml:space="preserve"><value>What’s new</value></data>
   <data name="Update_PortableOnly" xml:space="preserve"><value>In-place updates require the portable Windows x64 build.</value></data>
-  <data name="Update_ReleasePage" xml:space="preserve"><value>View releases</value></data>
+  <data name="Update_ReleasePage" xml:space="preserve"><value>View release</value></data>
   <data name="Update_Download" xml:space="preserve"><value>Download update</value></data>
   <data name="Update_Downloading" xml:space="preserve"><value>Downloading {0}</value></data>
   <data name="Update_Progress" xml:space="preserve"><value>Download progress</value></data>
@@ -230,9 +229,7 @@
   <data name="Update_SaveFailed" xml:space="preserve"><value>Could not save the update check preference.</value></data>
   <data name="Update_RolledBack" xml:space="preserve"><value>The update failed. The previous version has been restored.</value></data>
   <data name="Settings_AboutOpenError" xml:space="preserve"><value>Windows could not open the GitHub page.</value></data>
-  <data name="Settings_Description" xml:space="preserve"><value>Choose how StellaTide looks and behaves.</value></data>
   <data name="Settings_BackToUsage" xml:space="preserve"><value>Back to usage</value></data>
-  <data name="Settings_PageApplied" xml:space="preserve"><value>Changes apply immediately</value></data>
   <data name="Settings_TabGeneral" xml:space="preserve"><value>General</value></data>
   <data name="Settings_SessionActivity" xml:space="preserve"><value>Session monitoring</value></data>
   <data name="Settings_ActivityHint" xml:space="preserve"><value>Turning this off stops monitoring and keeps your hooks and unread reminders.</value></data>
@@ -258,19 +255,13 @@
   <data name="Settings_FollowSystem" xml:space="preserve"><value>System</value></data>
   <data name="Settings_FiveHourUnavailableOption" xml:space="preserve"><value>5-hour limit (unavailable)</value></data>
   <data name="Settings_ViewHookConfiguration" xml:space="preserve"><value>View hook configuration</value></data>
-  <data name="Settings_SectionGeneral" xml:space="preserve"><value>GENERAL</value></data>
   <data name="Settings_StartWithWindows" xml:space="preserve"><value>Start with Windows</value></data>
   <data name="Settings_StartWithWindowsDescription" xml:space="preserve"><value>Launch the widget when you sign in</value></data>
   <data name="Settings_Theme_Title" xml:space="preserve"><value>Theme</value></data>
-  <data name="Settings_Theme_Description" xml:space="preserve"><value>Use the Windows setting or keep the widget in one theme.</value></data>
-  <data name="Settings_Theme_System" xml:space="preserve"><value>Use Windows setting</value></data>
-  <data name="Settings_Theme_SystemDescription" xml:space="preserve"><value>Changes with your Windows app theme</value></data>
   <data name="Settings_Theme_SystemAutomation" xml:space="preserve"><value>Use Windows theme</value></data>
   <data name="Settings_Theme_Light" xml:space="preserve"><value>Light</value></data>
-  <data name="Settings_Theme_LightDescription" xml:space="preserve"><value>Bright surfaces with dark text</value></data>
   <data name="Settings_Theme_LightAutomation" xml:space="preserve"><value>Use light theme</value></data>
   <data name="Settings_Theme_Dark" xml:space="preserve"><value>Dark</value></data>
-  <data name="Settings_Theme_DarkDescription" xml:space="preserve"><value>Dark surfaces with light text</value></data>
   <data name="Settings_Theme_DarkAutomation" xml:space="preserve"><value>Use dark theme</value></data>
   <data name="Settings_Accent_Title" xml:space="preserve"><value>Accent</value></data>
   <data name="Settings_Accent_Blue" xml:space="preserve"><value>Blue</value></data>
@@ -278,56 +269,28 @@
   <data name="Settings_Accent_Teal" xml:space="preserve"><value>Teal</value></data>
   <data name="Settings_Accent_Emerald" xml:space="preserve"><value>Emerald</value></data>
   <data name="Settings_Accent_Pink" xml:space="preserve"><value>Pink</value></data>
-  <data name="Settings_Accent_Automation" xml:space="preserve"><value>Use {0} accent</value></data>
   <data name="Settings_Accent_BlueAutomation" xml:space="preserve"><value>Use blue accent</value></data>
   <data name="Settings_Accent_VioletAutomation" xml:space="preserve"><value>Use violet accent</value></data>
   <data name="Settings_Accent_TealAutomation" xml:space="preserve"><value>Use teal accent</value></data>
   <data name="Settings_Accent_EmeraldAutomation" xml:space="preserve"><value>Use emerald accent</value></data>
   <data name="Settings_Accent_PinkAutomation" xml:space="preserve"><value>Use pink accent</value></data>
   <data name="Settings_Layout_Title" xml:space="preserve"><value>Widget layout</value></data>
-  <data name="Settings_Layout_Description" xml:space="preserve"><value>Choose how much information the desktop widget shows.</value></data>
   <data name="Settings_Layout_Compact" xml:space="preserve"><value>Compact</value></data>
-  <data name="Settings_Layout_CompactDescription" xml:space="preserve"><value>Summary at a glance</value></data>
   <data name="Settings_Layout_CompactAutomation" xml:space="preserve"><value>Use compact widget layout</value></data>
   <data name="Settings_Layout_Detailed" xml:space="preserve"><value>Detailed</value></data>
-  <data name="Settings_Layout_DetailedDescription" xml:space="preserve"><value>Full usage breakdown</value></data>
   <data name="Settings_Layout_DetailedAutomation" xml:space="preserve"><value>Use detailed widget layout</value></data>
   <data name="Settings_HideScrollBars" xml:space="preserve"><value>Hide scroll bars</value></data>
   <data name="Settings_HideScrollBarsDescription" xml:space="preserve"><value>Hide scroll bars in the main panel and Settings. You can still scroll with the mouse wheel or touchpad.</value></data>
-  <data name="Settings_SectionUsage" xml:space="preserve"><value>USAGE</value></data>
   <data name="Settings_DisplayedLimit_Title" xml:space="preserve"><value>Displayed limit</value></data>
   <data name="Settings_DisplayedLimit_Description" xml:space="preserve"><value>Choose the limit shown on the panel, taskbar and tray.</value></data>
-  <data name="Settings_DisplayedLimit_FiveHourDescription" xml:space="preserve"><value>Show the global five-hour usage window</value></data>
-  <data name="Settings_DisplayedLimit_FiveHourAutomation" xml:space="preserve"><value>Display 5-hour limit</value></data>
   <data name="Settings_DisplayedLimit_FiveHourUnavailable" xml:space="preserve"><value>Codex did not return a global 5h limit for this account.</value></data>
-  <data name="Settings_DisplayedLimit_WeeklyDescription" xml:space="preserve"><value>Show the global weekly usage window</value></data>
-  <data name="Settings_DisplayedLimit_WeeklyAutomation" xml:space="preserve"><value>Display weekly limit</value></data>
   <data name="Settings_DisplayedLimit_MostConstrained" xml:space="preserve"><value>Most constrained</value></data>
-  <data name="Settings_DisplayedLimit_MostConstrainedDescription" xml:space="preserve"><value>Show whichever available limit has the least remaining</value></data>
-  <data name="Settings_DisplayedLimit_MostConstrainedAutomation" xml:space="preserve"><value>Display most constrained limit</value></data>
-  <data name="Settings_SectionFeatures" xml:space="preserve"><value>FEATURES</value></data>
   <data name="Settings_Language_Title" xml:space="preserve"><value>Language</value></data>
-  <data name="Settings_Language_Description" xml:space="preserve"><value>Choose English or Simplified Chinese, or let Windows decide.</value></data>
-  <data name="Settings_Language_System" xml:space="preserve"><value>Use Windows setting</value></data>
-  <data name="Settings_Language_SystemDescription" xml:space="preserve"><value>Uses Simplified Chinese when Windows does. Otherwise, uses English.</value></data>
-  <data name="Settings_Language_SystemAutomation" xml:space="preserve"><value>Use Windows language</value></data>
   <data name="Settings_Language_English" xml:space="preserve"><value>English</value></data>
-  <data name="Settings_Language_EnglishDescription" xml:space="preserve"><value>Always use English</value></data>
-  <data name="Settings_Language_EnglishAutomation" xml:space="preserve"><value>Use English</value></data>
   <data name="Settings_Language_Chinese" xml:space="preserve"><value>简体中文</value></data>
-  <data name="Settings_Language_ChineseDescription" xml:space="preserve"><value>Always use Simplified Chinese</value></data>
-  <data name="Settings_Language_ChineseAutomation" xml:space="preserve"><value>Use Simplified Chinese</value></data>
   <data name="Settings_TimeFormat_Title" xml:space="preserve"><value>Time format</value></data>
-  <data name="Settings_TimeFormat_Description" xml:space="preserve"><value>Choose how times are shown throughout the widget.</value></data>
-  <data name="Settings_TimeFormat_Automatic" xml:space="preserve"><value>Use Windows setting</value></data>
-  <data name="Settings_TimeFormat_AutomaticDescription" xml:space="preserve"><value>Uses your Windows regional time format</value></data>
-  <data name="Settings_TimeFormat_AutomaticAutomation" xml:space="preserve"><value>Use Windows time format</value></data>
   <data name="Settings_TimeFormat_TwentyFourHour" xml:space="preserve"><value>24-hour</value></data>
-  <data name="Settings_TimeFormat_TwentyFourHourDescription" xml:space="preserve"><value>Show times such as 14:05</value></data>
-  <data name="Settings_TimeFormat_TwentyFourHourAutomation" xml:space="preserve"><value>Use 24-hour time format</value></data>
   <data name="Settings_TimeFormat_TwelveHour" xml:space="preserve"><value>12-hour</value></data>
-  <data name="Settings_TimeFormat_TwelveHourDescription" xml:space="preserve"><value>Show times such as 2:05 PM</value></data>
-  <data name="Settings_TimeFormat_TwelveHourAutomation" xml:space="preserve"><value>Use 12-hour time format</value></data>
   <data name="Activity_Title" xml:space="preserve"><value>Codex activity</value></data>
   <data name="Activity_Description" xml:space="preserve"><value>Show one dot per local session</value></data>
   <data name="Activity_WaitingForApproval" xml:space="preserve"><value>Waiting for approval</value></data>
@@ -355,6 +318,7 @@
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex paused the changed definitions. Review them again before activity reporting resumes.</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>Review in Codex</value></data>
   <data name="Activity_HooksDisabled" xml:space="preserve"><value>Hooks are disabled in Codex</value></data>
+  <data name="Activity_HookPositionConflict" xml:space="preserve"><value>This change would move other hooks in the same group. Check the commands in hooks.json before trying again. No changes were made.</value></data>
   <data name="Activity_HooksDisabledDescription" xml:space="preserve"><value>Set hooks = true in the [features] section of your Codex config before installing.</value></data>
   <data name="Activity_StatusUnavailable" xml:space="preserve"><value>Installed · status unavailable</value></data>
   <data name="Activity_StatusUnavailableDescription" xml:space="preserve"><value>Hooks are installed, but their trust status could not be verified.</value></data>
@@ -522,6 +486,7 @@
   <data name="Sources_FiveHours" xml:space="preserve"><value>5h</value></data>
   <data name="Sources_Weekly" xml:space="preserve"><value>Weekly</value></data>
   <data name="Sources_Minimum" xml:space="preserve"><value>Lowest</value></data>
+  <data name="Sources_ShowingOther" xml:space="preserve"><value> (now {0})</value></data>
   <data name="Sources_ShowingWeekly" xml:space="preserve"><value> (now weekly)</value></data>
   <data name="Sources_ShowingFiveHours" xml:space="preserve"><value> (now 5h)</value></data>
   <data name="Sources_Unavailable" xml:space="preserve"><value> (unavailable)</value></data>

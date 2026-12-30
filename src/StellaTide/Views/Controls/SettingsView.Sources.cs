@@ -66,7 +66,6 @@ public partial class SettingsView
             CodexPluginSettings.IsEnabled = ActivityDotsSection.IsEnabled = RunDiagnostics.IsEnabled = codex && !busy;
             if (!codex)
             {
-                // A collapsed hook control still queries the CLI on Loaded.
                 ActivityDotsHost.Content = null;
                 HookDetailsToggle.IsChecked = false;
                 _autoReset = null;

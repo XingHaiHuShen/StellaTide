@@ -60,7 +60,8 @@ public sealed class RateLimitResetUseCaseTests
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _readCount);
             return Task.FromResult(new UsageSnapshot(
-                new UsageRateLimits([], null, new ResetCreditSummary(1,
+                new UsageRateLimits([new("codex", "Codex", true, [new("Weekly", 40, 10_080, null)],
+                    null, null, null, null)], null, new ResetCreditSummary(1,
                     [new("reset-2", "available", DateTimeOffset.UnixEpoch, null, null, null)]))
                     { AccountKey = "account" },
                 FetchedAt: DateTimeOffset.Now));

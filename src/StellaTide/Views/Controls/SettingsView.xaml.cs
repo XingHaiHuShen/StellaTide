@@ -28,8 +28,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     internal SettingsView(
         ThemePreference themePreference,
         WidgetDensity widgetDensity,
-        DisplayedLimitPreference displayedLimitPreference,
-        bool fiveHourLimitAvailable,
         bool startWithWindowsEnabled,
         ISessionActivityPlugin? sessionActivity,
         IActivityHookSetupService? activityHookSetupService,
@@ -58,8 +56,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SetSelectedAccentPalette(accentPalette);
         SetWidgetDensity(widgetDensity);
         HideScrollBarsOption.IsChecked = hideScrollBars;
-        SetDisplayedLimitPreference(displayedLimitPreference);
-        SetFiveHourLimitAvailability(fiveHourLimitAvailable);
         SetStartWithWindowsEnabled(startWithWindowsEnabled);
         SetLanguagePreference(languagePreference);
         SetTimeFormatPreference(timeFormatPreference);
@@ -127,14 +123,27 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     internal void RefreshSessionMonitoring(bool starting = false, bool startFailed = false)
     {
-        if (_changingActivity || !_sources.CodexEnabled || _sessionActivity is null || _hookSetup is null || _launcher is null)
+        if (_changingActivity || !_sources.CodexEnabled || _sessionActivity is null)
             return;
         var enabled = _sessionActivity.Enabled;
         SessionMonitoringOption.IsChecked = enabled || starting;
         ShowActivityTransition(starting);
         if (startFailed) ActivityChangeError.Visibility = Visibility.Visible;
-        if (ActivityDotsHost.Content is not ActivityHookSetupControl current || current.Monitoring != enabled)
-            ActivityDotsHost.Content = new ActivityHookSetupControl(_hookSetup, _launcher, enabled);
+        UpdateHookSetup();
+    }
+
+    private void UpdateHookSetup()
+    {
+        if (!_sources.CodexEnabled || _sessionActivity is null || _hookSetup is null || _launcher is null)
+            return;
+        var enabled = _sessionActivity.Enabled;
+        if (ActivityDotsHost.Content is ActivityHookSetupControl current && current.Monitoring == enabled)
+            return;
+
+        // WPF loads collapsed children. Only Run needs the status summary.
+        ActivityDotsHost.Content = RuntimeCategory.IsChecked == true && ActivityDotsHost.Visibility == Visibility.Visible
+            ? new ActivityHookSetupControl(_hookSetup, _launcher, enabled)
+            : null;
     }
 
     private void ShowActivityTransition(bool busy)
@@ -195,7 +204,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             ? "PrimaryDialogButton" : "DialogButton");
         UpdateProgress.Visibility = model.Progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
         UpdateProgress.Value = model.Progress ?? 0;
-        ManualUpdateLink.Visibility = model.ShowManualLink ? Visibility.Visible : Visibility.Collapsed;
+        RecheckUpdateLink.Visibility = Shown(model.ShowRecheck);
+        ManualUpdateLink.Visibility = Shown(model.ShowManualLink);
         ShowUpdateChannels(model.Channels);
         var hasNotes = !string.IsNullOrWhiteSpace(model.Notes);
         ReleaseDetails.Visibility = hasNotes ? Visibility.Visible : Visibility.Collapsed;
@@ -208,6 +218,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     }
 
     private void UpdateButton_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(_updateAction);
+
+    private void RecheckUpdate_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(UpdateAction.Check);
 
     private void ManualUpdate_OnClick(object sender, RoutedEventArgs e) => UpdateRequested?.Invoke(UpdateAction.Manual);
 
@@ -342,26 +354,28 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         PluginsSection.Visibility = PluginsCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         RuntimeSection.Visibility = RuntimeCategory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (RuntimeCategory.IsChecked != true) ClearUpdateToken();
+        else UpdateHookSetup();
         SettingsScrollViewer.ScrollToTop();
     }
 
-    public void SetDisplayedLimitPreference(DisplayedLimitPreference preference)
+    internal void ShowCodexLimit(DisplayedUsage selection)
     {
         var previousSuppression = _suppressChangeEvents;
         _suppressChangeEvents = true;
-        DisplayedLimitPicker.SelectedItem = preference switch
+        try
         {
-            DisplayedLimitPreference.Weekly => WeeklyLimitOption,
-            DisplayedLimitPreference.MostConstrained => MostConstrainedLimitOption,
-            _ => FiveHourLimitOption
-        };
-        _suppressChangeEvents = previousSuppression;
-    }
-
-    public void SetFiveHourLimitAvailability(bool available)
-    {
-        FiveHourLimitOption.IsEnabled = available;
-        ToolTipService.SetIsEnabled(FiveHourLimitOption, !available);
+            FiveHourLimitOption.IsEnabled = selection.HasFiveHour;
+            ToolTipService.SetIsEnabled(FiveHourLimitOption, !selection.HasFiveHour);
+            WeeklyLimitOption.IsEnabled = selection.HasWeekly;
+            // Preselecting the fallback would prevent choosing it explicitly in one click.
+            DisplayedLimitPicker.SelectedItem = selection.Preferred switch
+            {
+                DisplayedLimitPreference.Weekly => WeeklyLimitOption,
+                DisplayedLimitPreference.MostConstrained => MostConstrainedLimitOption,
+                _ => FiveHourLimitOption
+            };
+        }
+        finally { _suppressChangeEvents = previousSuppression; }
     }
 
     public void SetWidgetDensity(WidgetDensity density)

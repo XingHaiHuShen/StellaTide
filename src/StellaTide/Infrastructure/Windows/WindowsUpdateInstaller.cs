@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -19,14 +18,12 @@ internal sealed class WindowsUpdateInstaller : IUpdateInstaller
 
     public bool IsSupported => IsPortableBuild();
 
-    [UnconditionalSuppressMessage("SingleFile", "IL3000",
-        Justification = "Both the app and runtime assemblies must be bundled for an in-place update.")]
     private static bool IsPortableBuild() =>
 #if DEBUG || ACTIVITY_PREVIEW || USAGE_PREVIEW
         false;
 #else
         OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
-        typeof(WindowsUpdateInstaller).Assembly.Location.Length == 0 && typeof(object).Assembly.Location.Length == 0 &&
+        WindowsAppHost.IsSelfContainedBundle() &&
         string.Equals(Path.GetFileName(Environment.ProcessPath), WindowsUpdateFiles.Executable, StringComparison.OrdinalIgnoreCase) &&
         !Environment.ProcessPath!.StartsWith(@"\\", StringComparison.Ordinal);
 #endif

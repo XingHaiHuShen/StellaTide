@@ -15,7 +15,10 @@ public sealed class StartupRegistrationService
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
 
         _store = store ?? new RegistryStartupRegistrationStore();
-        _startupCommand = $"\"{Path.GetFullPath(executablePath)}\"";
+        var executable = Path.GetFullPath(executablePath);
+        _startupCommand = WindowsAppHost.EntryAssemblyArgument(executable) is { } entryAssembly
+            ? $"\"{executable}\" \"{entryAssembly}\""
+            : $"\"{executable}\"";
     }
 
     public bool IsEnabled

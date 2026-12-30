@@ -21,8 +21,6 @@ internal static class LegacyPreferenceMigration
         ("detail-modules.txt", [])
     ];
 
-    public static void ImportOnce() => ImportOnce(AppPaths.LegacyDataDirectory, AppPaths.LocalDataDirectory);
-
     internal static void ImportOnce(string legacyDirectory, string targetDirectory)
     {
         try

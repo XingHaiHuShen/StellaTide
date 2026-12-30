@@ -20,8 +20,9 @@ internal static class SourceSettingsChecks
     internal static void Verify(SettingsView view)
     {
         VerifySetup();
+        VerifyCodexFallback();
         var standalone = new SettingsView(ThemePreference.System, WidgetDensity.Compact,
-            DisplayedLimitPreference.FiveHour, false, false, null, null, null, PluginOption.ForSource(QuotaSource.Antigravity));
+            false, null, null, null, PluginOption.ForSource(QuotaSource.Antigravity));
         VerifySingleSource(standalone);
         standalone.ShowSourcesPage();
         standalone.RefreshSessionMonitoring();
@@ -132,7 +133,7 @@ internal static class SourceSettingsChecks
         view.AgyLimitPicker.SelectedItem = view.AgyWeeklyOption;
         Assert.Equal(third with { Window = DisplayedLimitPreference.Weekly }, Assert.Single(changes));
         changes.Clear();
-        view.SetDisplayedLimitPreference(DisplayedLimitPreference.Weekly);
+        view.ShowCodexLimit(DisplayedUsageSelector.Resolve(null, DisplayedLimitPreference.Weekly));
         Assert.Empty(limits);
         view.ShowSources(both, reading, false, false);
         Assert.Same(view.WeeklyLimitOption, view.DisplayedLimitPicker.SelectedItem);
@@ -140,6 +141,56 @@ internal static class SourceSettingsChecks
         Assert.Equal(DisplayedLimitPreference.MostConstrained, Assert.Single(limits));
         Assert.Empty(changes);
         VerifyDisabledCodex(view, pinned.Enable(QuotaSource.Codex, false), changes);
+    }
+
+    private static void VerifyCodexFallback()
+    {
+        var five = new UsageWindow("5h limit", 20, 300, null);
+        var week = new UsageWindow("Weekly limit", 65, 10_080, null);
+        var month = new UsageWindow("30d limit", 65, 43_200, null);
+        static UsageSnapshot Reading(params UsageWindow[] windows) =>
+            new(new([new("codex", "Codex", true, windows, null, null, null, null)], "pro", null),
+                DateTimeOffset.UnixEpoch);
+
+        var view = new SettingsView(ThemePreference.System, WidgetDensity.Compact, false, null, null, null, []);
+        var changes = new List<DisplayedLimitPreference>();
+        view.DisplayedLimitPreferenceChanged += changes.Add;
+        foreach (var (available, saved, option, expected) in new[]
+        {
+            (week, DisplayedLimitPreference.FiveHour, view.WeeklyLimitOption, DisplayedLimitPreference.Weekly),
+            (month, DisplayedLimitPreference.FiveHour, view.MostConstrainedLimitOption, DisplayedLimitPreference.MostConstrained),
+            (five, DisplayedLimitPreference.Weekly, view.FiveHourLimitOption, DisplayedLimitPreference.FiveHour)
+        })
+        {
+            var sources = new SourcePreferences(true, true).PinCodex(saved);
+            var fallback = DisplayedUsageSelector.Resolve(Reading(available), saved);
+            Assert.Equal(expected, fallback.Effective);
+            view.ShowSources(sources, new(), false, false);
+            view.ShowCodexLimit(fallback);
+            view.ShowSources(sources.Pin(QuotaSource.Antigravity), new(), false, false);
+            view.ShowSources(sources, new(), false, false);
+            view.ShowCodexLimit(fallback);
+            Assert.Equal(saved, view.SelectedDisplayedLimit);
+            var selected = Assert.IsType<ComboBoxItem>(view.DisplayedLimitPicker.SelectedItem);
+            Assert.False(selected.IsEnabled);
+            // The collapsed picker binds the short name. Keep the longer
+            // availability message in the drop-down where there is room.
+            if (saved == DisplayedLimitPreference.FiveHour)
+            {
+                Assert.Equal(Strings.Get("Usage_FiveHourLimit"), selected.Content);
+                var label = Assert.IsType<TextBlock>(selected.ContentTemplate.LoadContent());
+                Assert.Equal(Strings.Get("Settings_FiveHourUnavailableOption"), label.Text);
+            }
+            Assert.True(option.IsEnabled);
+            Assert.Empty(changes);
+
+            view.DisplayedLimitPicker.SelectedItem = option;
+            Assert.Equal(expected, Assert.Single(changes));
+            view.ShowCodexLimit(DisplayedUsageSelector.Resolve(Reading(five, week), expected));
+            Assert.Same(option, view.DisplayedLimitPicker.SelectedItem);
+            Assert.Single(changes);
+            changes.Clear();
+        }
     }
 
     private static void VerifySingleSource(SettingsView view)
@@ -283,6 +334,8 @@ internal static class SourceSettingsChecks
         Assert.Equal(1, retry);
         Assert.Empty(changes);
         view.ShowSources(SourcePreferences.Legacy, new(), false, false);
+        Assert.Null(view.ActivityDotsHost.Content);
+        view.RuntimeCategory.IsChecked = true;
         Assert.IsType<ActivityHookSetupControl>(view.ActivityDotsHost.Content);
         Assert.Equal(selection, view.Selection);
         Assert.Equal(0, resets);

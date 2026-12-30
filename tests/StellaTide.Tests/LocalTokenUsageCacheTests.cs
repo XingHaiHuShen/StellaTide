@@ -22,6 +22,92 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
     private readonly string _home = Directory.CreateTempSubdirectory("StellaTide.Tests.TokenCache.").FullName;
     private string CacheFile => Path.Combine(_home, "token-activity.cache");
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void ChartJoiningAnalysisRestoresTheVerifiedCacheWithoutRewindingDetails(bool cancel, bool keepAnalysis)
+    {
+        PrepareCompleteChart();
+        var saved = File.ReadAllBytes(CacheFile);
+        var probes = 0;
+        using var stop = new CancellationTokenSource();
+        var source = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ =>
+        {
+            if (++probes == 3 && cancel) stop.Cancel();
+            return TestRevision;
+        });
+        var first = Today.AddDays(1 - TokenActivitySummary.HistoryDays);
+        var details = source.ReadUsage(first, Today, false, true, default);
+        Assert.Empty(details.Daily);
+        Assert.True(details.Analysis!.IsPartial);
+        Assert.Equal(2, probes); // Only the before/after observations of the log.
+        Assert.Equal(saved, File.ReadAllBytes(CacheFile));
+
+        if (cancel)
+        {
+            Assert.Throws<OperationCanceledException>(() => source.ReadUsage(first, Today, true, true, stop.Token));
+            Assert.Equal(saved, File.ReadAllBytes(CacheFile));
+        }
+        var joined = source.ReadUsage(first, Today, true, keepAnalysis, default);
+        Assert.Equal(220L, Assert.Single(joined.Daily).Tokens);
+        Assert.Equal(220L, Assert.Single(Assert.Single(SavedEntries().Values).Days).Value);
+        Assert.Equal(220L, Tokens(new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision)));
+        if (!keepAnalysis)
+        {
+            Assert.Null(joined.Analysis);
+            return;
+        }
+        Assert.True(joined.Analysis!.IsPartial);
+        Assert.Equal(110L, Assert.Single(joined.Analysis.Days).Totals.Total);
+        var complete = source.ReadUsage(first, Today, true, true, default);
+        Assert.False(complete.Analysis!.IsPartial);
+        Assert.Equal(220L, Assert.Single(complete.Analysis.Days).Totals.Total);
+    }
+
+    [Theory]
+    [InlineData("revision")]
+    [InlineData("replacement")]
+    [InlineData("zone")]
+    public void JoiningChartRejectsAnObsoleteCheckpoint(string change)
+    {
+        var file = PrepareCompleteChart();
+        var revision = TestRevision;
+        var zone = change == "zone"
+            ? TimeZoneInfo.CreateCustomTimeZone("other", TimeSpan.FromHours(8), "other", "other")
+            : TimeZoneInfo.Utc;
+        var source = new LocalTokenUsageSource(_home, zone, CacheFile, _ => revision);
+        var first = Today.AddDays(1 - TokenActivitySummary.HistoryDays);
+        Assert.True(source.ReadUsage(first, Today, false, true, default).Analysis!.IsPartial);
+        if (change == "revision") revision = SHA256.HashData("changed"u8);
+        if (change == "replacement")
+        {
+            File.WriteAllText(file, Count(40, 40));
+            File.SetLastWriteTimeUtc(file, Today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        }
+        var joined = source.ReadUsage(first, Today, true, true, default);
+        Assert.Equal(change == "replacement" ? 40L : 110L, Assert.Single(joined.Daily).Tokens);
+        var saved = new LocalTokenUsageCache(CacheFile).Load(LocalTokenUsageCache.ScopeFor(_home, zone), first, Today);
+        if (change == "replacement") Assert.Equal(40, Assert.Single(Assert.Single(saved!.Files.Values).Days).Value);
+        else Assert.Empty(saved!.Files);
+    }
+
+    private string PrepareCompleteChart()
+    {
+        var file = Write(Count(110, 110));
+        using (var stream = File.OpenWrite(file))
+        {
+            stream.Position = 2L * LocalTokenIndex.RolloutByteLimit - 1;
+            stream.WriteByte((byte)'\n');
+            stream.Write(Encoding.UTF8.GetBytes(Count(220, 110)));
+        }
+        File.SetLastWriteTimeUtc(file, Today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        var cold = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        Assert.Equal([110L, 110L, 220L], new[] { Tokens(cold), Tokens(cold), Tokens(cold) });
+        Assert.Single(SavedEntries());
+        return file;
+    }
+
     [Fact]
     public void RestartKeepsOnlyOwnedForkTotalsAndNeverCachesThreadIds()
     {
@@ -76,15 +162,40 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
         Assert.Equal(220, Tokens(restored));
     }
 
-    [Fact]
-    public void RejectsAPreOwnershipCacheEvenWithAValidChecksum()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestartRecoversReplayEvidenceAtTheOldEndOfALongChart(bool header)
+    {
+        var first = Count(110, 110, "2026-12-08T18:00:01Z");
+        var second = Count(220, 110, "2026-12-08T18:00:02Z");
+        var path = Write((header ? "{\"type\":\"session_meta\",\"payload\":{\"id\":\"private-test\"}}\n" : "") +
+            new string('x', 64 * 1024) + "\n" + first + second);
+        LocalTokenUsageSource Reader() => new(_home, TimeZoneInfo.Utc, CacheFile, _ => TestRevision);
+        Assert.Equal(220, Tokens(Reader()));
+        var saved = File.ReadAllBytes(CacheFile);
+        Assert.DoesNotContain("private-test", Encoding.UTF8.GetString(saved), StringComparison.Ordinal);
+        Assert.DoesNotContain("18:00:01", Encoding.UTF8.GetString(saved), StringComparison.Ordinal);
+
+        var restored = Reader();
+        Assert.Equal(220, Tokens(restored));
+        File.AppendAllText(path, first + second + Count(330, 110, "2026-12-08T18:00:03Z"));
+        Assert.Equal(330, Tokens(restored));
+        Assert.Equal(330, Tokens(Reader()));
+        Assert.Equal(330, Tokens(new LocalTokenUsageSource(_home, TimeZoneInfo.Utc)));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void RejectsAPreReplayOrPreOwnershipCacheEvenWithAValidChecksum(int version)
     {
         Write(Count(110, 110));
         Assert.Equal(110, Tokens(Open()));
         var files = SavedEntries();
         Assert.Single(files.Values).Days[Today.AddDays(-1)] = 330;
         var obsolete = JsonSerializer.SerializeToUtf8Bytes(new LocalTokenUsageCache.Snapshot(
-            2, LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc),
+            version, LocalTokenUsageCache.ScopeFor(_home, TimeZoneInfo.Utc),
             Today.AddDays(1 - TokenActivitySummary.HistoryDays), Today, files));
         File.WriteAllBytes(CacheFile, [.. SHA256.HashData(obsolete), .. obsolete]);
         Assert.Equal(110, Tokens(Open()));
@@ -175,6 +286,26 @@ public sealed class LocalTokenUsageCacheTests : IDisposable
         Assert.Equal(attempts, probes);
         Assert.Equal(LocalTokenUsageCache.KeyFor(Path.GetFileName(small)), Assert.Single(SavedEntries().Keys));
         Assert.Equal(13, Tokens(new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => null)));
+    }
+
+    [Fact]
+    public void AChangedRevisionOutsideTheSamplesRebuildsTheLiveChartWithinTheUsualBudget()
+    {
+        var path = LargeLog();
+        File.AppendAllText(path, Count(18, 1));
+        File.SetLastWriteTimeUtc(path, Today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        var revision = TestRevision;
+        var source = new LocalTokenUsageSource(_home, TimeZoneInfo.Utc, CacheFile, _ => revision);
+        Assert.Equal(10, Tokens(source));
+        Assert.Equal(18, Tokens(source));
+        Assert.Equal(18, Tokens(source));
+
+        RewriteAtSameTimes(path, 13);
+        revision = SHA256.HashData("new revision"u8);
+        Assert.Equal(13, Tokens(source));
+        // The old +7 no longer matches. The final +1 follows a valid baseline.
+        Assert.Equal(14, Tokens(source));
+        Assert.Equal(revision, Assert.Single(SavedEntries().Values).Revision);
     }
 
     [Fact]

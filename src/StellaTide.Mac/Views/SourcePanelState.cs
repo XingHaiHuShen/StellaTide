@@ -9,24 +9,25 @@ namespace StellaTide.Mac.Views;
 // popover only. The menu and footer always resolve the saved selection.
 internal sealed record SourcePanelState(
     SourcePreferences Preferences, AntigravityReading Antigravity, QuotaSource Viewing,
-    bool GeminiExpanded = true, bool? ThirdPartyExpanded = null, bool OverviewEnabled = true,
+    bool? GeminiExpanded = null, bool? ThirdPartyExpanded = null, bool OverviewEnabled = true,
     bool IconOnly = false, bool Busy = false, bool InvalidSettings = false, MenuMode CodexMode = MenuMode.FiveHours)
 {
     internal CodexTurnStatus[]? SessionStates { get; init; }
 
+    internal bool ShowGemini => GeminiExpanded ?? !AntigravityDisplay.ExpandThirdParty(Antigravity.Quota);
     internal bool ShowThirdParty => ThirdPartyExpanded ?? AntigravityDisplay.ExpandThirdParty(Antigravity.Quota);
 
     internal bool ViewingAntigravity => Preferences.AntigravityEnabled &&
         (!Preferences.CodexEnabled || Viewing == QuotaSource.Antigravity);
 
     private static string ShortGroup(AntigravityGroup group) => group == AntigravityGroup.Gemini
-        ? "Gemini" : Text("反重力 · 共享", "AG · Shared");
+        ? "Gemini" : Localize("Sources_Shared");
 
     private static string Period(DisplayedLimitPreference preference) => preference switch
     {
-        DisplayedLimitPreference.Weekly => Text("每周", "Weekly"),
-        DisplayedLimitPreference.MostConstrained => Text("最低剩余", "Lowest"),
-        _ => Text("5 小时", "5h")
+        DisplayedLimitPreference.Weekly => Localize("Sources_Weekly"),
+        DisplayedLimitPreference.MostConstrained => Localize("Sources_Minimum"),
+        _ => Localize("Sources_FiveHours")
     };
 
     internal string Selection
@@ -38,39 +39,38 @@ internal sealed record SourcePanelState(
                 return $"{ShortGroup(Preferences.Group)} · {Period(Preferences.Window)}";
             return "Codex · " + (CodexMode switch
             {
-                MenuMode.Weekly => Text("每周", "Weekly"),
-                MenuMode.Lowest => Text("最低剩余", "Lowest"),
-                _ => Text("5 小时", "5h")
+                MenuMode.Weekly => Localize("Sources_Weekly"),
+                MenuMode.Lowest => Localize("Sources_Minimum"),
+                _ => Localize("Sources_FiveHours")
             });
         }
     }
 
     internal string Footer(QuotaPanel codex)
     {
-        string prefix = IconOnly ? Text("仅图标", "Icon only") : Text("常显", "Pinned");
+        string prefix = IconOnly ? Text("仅图标", "Icon only") : Localize("Sources_Pinned");
         var label = $"{prefix} · {Selection}";
         if (Preferences.Pinned == QuotaSource.Codex)
         {
-            if (!codex.Options.Contains(CodexMode) && codex.Selected is MenuMode.Weekly or MenuMode.FiveHours)
-                label += Fallback(codex.Selected == MenuMode.Weekly);
+            label += codex.Fallback;
         }
         else
         {
             var periods = AntigravityDisplay.Periods(Antigravity, Preferences);
             if (periods.IsFallback) label += Fallback(periods.Selected?.Period == AntigravityPeriod.Weekly);
             else if (periods.Selected == null && (Antigravity.Quota != null || Antigravity.Error != null))
-                label += Text("（暂无）", " (unavailable)");
+                label += Localize("Sources_Unavailable");
         }
         return label;
     }
 
     private static string Fallback(bool weekly) => weekly
-        ? Text("（暂显每周）", " (now weekly)") : Text("（暂显 5 小时）", " (now 5h)");
+        ? Localize("Sources_ShowingWeekly") : Localize("Sources_ShowingFiveHours");
 
     internal (string Title, string Tooltip) Menu(QuotaPanel codex)
     {
         if (!Preferences.HasAny || !Preferences.SetupComplete)
-            return ("", "StellaTide · " + Text("选择数据来源", "Choose data sources"));
+            return ("", "StellaTide · " + Localize("Sources_SetupTitle"));
         if (Preferences.Pinned == QuotaSource.Codex)
         {
             var title = Preferences.BothEnabled ? "Codex " + codex.Title : codex.Title;

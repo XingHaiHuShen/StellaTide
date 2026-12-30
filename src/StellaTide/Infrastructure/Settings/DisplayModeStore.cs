@@ -1,49 +1,14 @@
-using System.IO;
-
 namespace StellaTide.Infrastructure.Settings;
 
-public sealed class DisplayModeStore
+public sealed class DisplayModeStore(string? path = null)
 {
-    private readonly string _path;
+    private readonly string _path = path ?? AppPaths.DisplayModeFile;
 
-    public DisplayModeStore(string? path = null)
-    {
-        _path = path ?? AppPaths.DisplayModeFile;
-    }
+    public WidgetDisplayMode Load() =>
+        AppearancePreferenceFile.Read(_path).Equals("taskbar", StringComparison.OrdinalIgnoreCase)
+            ? WidgetDisplayMode.TaskbarIndicator
+            : WidgetDisplayMode.DesktopWidget;
 
-    public WidgetDisplayMode Load()
-    {
-        try
-        {
-            var value = File.ReadAllText(_path).Trim();
-            return value.Equals("taskbar", StringComparison.OrdinalIgnoreCase)
-                ? WidgetDisplayMode.TaskbarIndicator
-                : WidgetDisplayMode.DesktopWidget;
-        }
-        catch (IOException)
-        {
-            return WidgetDisplayMode.DesktopWidget;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return WidgetDisplayMode.DesktopWidget;
-        }
-    }
-
-    public void Save(WidgetDisplayMode mode)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(
-                _path,
-                mode == WidgetDisplayMode.TaskbarIndicator ? "taskbar" : "widget");
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
+    public void Save(WidgetDisplayMode mode) =>
+        AppearancePreferenceFile.Write(_path, mode == WidgetDisplayMode.TaskbarIndicator ? "taskbar" : "widget");
 }

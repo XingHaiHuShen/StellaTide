@@ -192,6 +192,41 @@ public sealed class ActivityPanelTests
     }
 
     [Theory]
+    [InlineData("zh-CN", "钩子已安装", "钩子已移除", "重新检查", "取消")]
+    [InlineData("en-US", "Hooks installed", "Hooks removed", "Check again", "Cancel")]
+    public void CompletedChangesAndSocketFailuresKeepSeparateRecoveryActions(
+        string culture, string installed, string removed, string check, string cancel)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            foreach (bool install in new[] { true, false })
+            {
+                var kind = install ? ActivityHookChangeKind.Install : ActivityHookChangeKind.Uninstall;
+                var status = new ActivityHookSetupStatus(install ? ActivityHookSetupState.InstalledStatusUnavailable :
+                    ActivityHookSetupState.NotInstalled, HasInstalledHandlers: install);
+                var page = ActivitySetupPanel.Build(new(install, status, Issue: ActivityIssue.Setup) { PendingCheck = kind });
+                CheckBounds(page);
+                Assert.Contains(page.Parts.OfType<Caption>(), c => c.Value == (install ? installed : removed));
+                Assert.Contains(page.Parts.OfType<Caption>(), c => c.Value.Contains("MAC_ACTIVITY_CHECK", StringComparison.Ordinal));
+                Assert.Equal(check, Button(page, Command.CheckActivity).Name);
+                Assert.True(Button(page, install ? Command.PreviewRemoval : Command.PreviewHooks).Enabled);
+                var preview = ActivitySetupPanel.Build(new(Preview: new(kind, true, "synthetic")));
+                Assert.Equal(cancel, Button(preview, Command.CancelHooks).Name);
+            }
+
+            var failure = ActivitySetupPanel.Build(new(true, new(ActivityHookSetupState.Active, HasInstalledHandlers: true),
+                Issue: ActivityIssue.Listener) { SocketPathTooLong = true });
+            CheckBounds(failure);
+            Assert.Contains(failure.Parts.OfType<Caption>(), c => c.Value.Contains("MAC_ACTIVITY_PATH", StringComparison.Ordinal));
+            Assert.True(Button(failure, Command.CheckActivity).Enabled);
+            Assert.True(Button(failure, Command.PreviewRemoval).Enabled);
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
+    }
+
+    [Theory]
     [InlineData("zh-CN", "会话监测", "确认安装并启用")]
     [InlineData("en-US", "Session monitoring", "Install and enable")]
     public void SetupAndAllSixStatusesFitInBothLanguages(string culture, string heading, string confirmation)

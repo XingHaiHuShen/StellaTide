@@ -28,7 +28,7 @@ internal static class ActivitySetupPanel
         parts.Add(new Rule(new(18, 53, 316, 1)));
         parts.Add(new Caption(new(18, 69, 184, 21), Status(activity), LabelStyle.Limit));
         parts.Add(new Control(new(207, 63, 131, 30), busy ? Text("检查中…", "Checking…") :
-            Text("重新检查", "Check again"), Command.CheckActivity, Enabled: !busy));
+            Localize("Common_CheckAgain"), Command.CheckActivity, Enabled: !busy));
         parts.Add(new Caption(new(18, 99, 316, 64), Hint(activity),
             activity.Issue == ActivityIssue.None ? LabelStyle.Hint : LabelStyle.Warning));
 
@@ -61,7 +61,7 @@ internal static class ActivitySetupPanel
     private static PanelLayout Preview(List<Part> parts, ActivityHookChangePreview preview, bool busy)
     {
         bool install = preview.Kind == ActivityHookChangeKind.Install;
-        parts.Add(new Control(new(261, 12, 76, 30), Text("取消", "Cancel"), Command.CancelHooks, Enabled: !busy));
+        parts.Add(new Control(new(261, 12, 76, 30), Localize("Common_Cancel"), Command.CancelHooks, Enabled: !busy));
         parts.Add(new Rule(new(18, 53, 316, 1)));
         parts.Add(new Caption(new(18, 68, 316, 21), Text("预览 hooks.json 改动", "Review hooks.json changes"), LabelStyle.Limit));
         parts.Add(new Caption(new(18, 98, 316, 64), install
@@ -80,6 +80,10 @@ internal static class ActivitySetupPanel
 
     private static string Status(MacActivityState activity) => activity.Issue switch
     {
+        ActivityIssue.None or ActivityIssue.Setup when activity.PendingCheck == ActivityHookChangeKind.Install =>
+            Text("钩子已安装", "Hooks installed"),
+        ActivityIssue.None or ActivityIssue.Setup when activity.PendingCheck == ActivityHookChangeKind.Uninstall =>
+            Text("钩子已移除", "Hooks removed"),
         ActivityIssue.Listener => Text("连接失败", "Listener unavailable"),
         ActivityIssue.Setup => Text("检查失败", "Check failed"),
         ActivityIssue.Change => Text("更改未完成", "Change failed"),
@@ -90,17 +94,28 @@ internal static class ActivitySetupPanel
             ActivityHookSetupState.ApprovalRequired => Text("等待信任", "Trust required"),
             ActivityHookSetupState.Modified => Text("钩子已变更", "Hooks changed"),
             ActivityHookSetupState.HooksDisabled => Text("钩子已停用", "Hooks disabled"),
-            ActivityHookSetupState.Active => activity.Enabled ? Text("监测中", "Monitoring") : Text("监测已关闭", "Monitoring off"),
+            ActivityHookSetupState.Active => activity.Enabled ? Text("监测中", "Monitoring") : Localize("Activity_Off"),
             ActivityHookSetupState.InstalledStatusUnavailable => Text("暂时无法核实", "Trust unavailable"),
-            ActivityHookSetupState.Error => Text("设置不可用", "Setup unavailable"),
+            ActivityHookSetupState.Error => Localize("Activity_SetupUnavailable"),
             _ => Text("正在检查…", "Checking…")
         }
     };
 
     private static string Hint(MacActivityState activity) => activity.Issue switch
     {
+        ActivityIssue.None when activity.Busy && activity.PendingCheck != null =>
+            Text("正在核实更新后的配置…", "Checking the updated configuration…"),
+        ActivityIssue.Listener when activity.SocketPathTooLong =>
+            Text("用户主目录下的监听路径超过 103 个 UTF-8 字节。路径缩短后再重新检查。MAC_ACTIVITY_PATH",
+                "The socket path under your home folder exceeds 103 UTF-8 bytes. Check again after shortening it. MAC_ACTIVITY_PATH"),
         ActivityIssue.Listener => Text("无法打开本机监听。请检查是否已运行另一份星汐，或检查用户目录权限。MAC_ACTIVITY_SOCKET",
             "Check for another running copy or restricted home folder access. MAC_ACTIVITY_SOCKET"),
+        ActivityIssue.Setup when activity.PendingCheck == ActivityHookChangeKind.Install =>
+            Text("尚未核实信任状态，监测暂停。请在 Codex 的 /hooks 中核对五项命令，然后重新检查。MAC_ACTIVITY_CHECK",
+                "Monitoring is paused. Review all five hooks in Codex /hooks, then check trust again. MAC_ACTIVITY_CHECK"),
+        ActivityIssue.Setup when activity.PendingCheck == ActivityHookChangeKind.Uninstall =>
+            Text("监测已关闭。暂时无法复核配置，请重新检查。MAC_ACTIVITY_CHECK",
+                "Monitoring is off. The configuration could not be verified. Check again. MAC_ACTIVITY_CHECK"),
         ActivityIssue.Setup => Text("请检查 Codex 位置及配置目录权限，然后重试。MAC_ACTIVITY_CHECK",
             "Check the Codex executable and configuration folder access. MAC_ACTIVITY_CHECK"),
         ActivityIssue.Change => Text("配置可能已变化或无法写入。请重新检查，确认预览后再试。MAC_ACTIVITY_EDIT",
@@ -120,8 +135,8 @@ internal static class ActivitySetupPanel
                 ? Text("菜单栏每个点代表一个会话，超过 25 个显示总数。点开星汐查看详情，在 Codex 中处理授权和回答。",
                     "One dot per session, a count above 25. Open StellaTide for details. Handle approvals and questions in Codex.")
                 : Text("已信任五项钩子。开启后，菜单栏会显示会话状态。", "All five hooks are trusted. Turn on monitoring for menu bar dots."),
-            ActivityHookSetupState.InstalledStatusUnavailable => Text("请检查 Codex CLI 支持 /hooks，确认选择的 Codex 和配置目录与日常使用的一致。",
-                "Check that the selected CLI supports /hooks and uses the same Codex configuration as your session."),
+            ActivityHookSetupState.InstalledStatusUnavailable => Text("钩子已安装。请检查所选的 Codex CLI 支持 /hooks，且配置目录与日常使用的一致。",
+                "Hooks are installed. Check that the selected CLI supports /hooks and uses the same configuration as your session."),
             ActivityHookSetupState.Error when activity.Status.Detail == "unsafeLocation" =>
                 Text("请将星汐移到「应用程序」并重新打开，再设置钩子。", "Move StellaTide to Applications and reopen it before setting up hooks."),
             ActivityHookSetupState.Error when activity.Status.Detail == "hookConflict" =>

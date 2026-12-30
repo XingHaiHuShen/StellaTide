@@ -16,7 +16,7 @@ internal sealed partial class MenuApplication
     private QuotaSource _viewing;
     private TokenChart? _antigravityChart;
     private UsageAnalysisRange _antigravityRange;
-    private bool _geminiExpanded = true;
+    private bool? _geminiExpanded;
     private bool? _thirdPartyExpanded;
     private bool _iconOnly;
     private bool _invalidSettings;
@@ -63,7 +63,7 @@ internal sealed partial class MenuApplication
 
     private void ResetGroups()
     {
-        _geminiExpanded = true;
+        _geminiExpanded = null;
         _thirdPartyExpanded = null;
     }
 
@@ -261,7 +261,7 @@ internal sealed partial class MenuApplication
                 break;
             case Command.ToggleGemini:
                 if (_page != Page.Home || _viewing != QuotaSource.Antigravity) return true;
-                _geminiExpanded = !_geminiExpanded;
+                _geminiExpanded = !SourceState().ShowGemini;
                 Render(focus: command);
                 return true;
             case Command.ToggleThirdParty:

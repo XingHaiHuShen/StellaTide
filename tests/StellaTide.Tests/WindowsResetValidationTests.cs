@@ -49,9 +49,19 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
                 new { usedPercent = 2, windowDurationMins = 10_080, resetsAt = now + 600 },
             _ => null
         };
+        Dictionary<string, object>? buckets = null;
+        if (variant is "conflict" or "conflict-first")
+        {
+            var general = new { primary = new { usedPercent = 0, windowDurationMins = 300 } };
+            var alias = new { limitId = "codex", primary = new { usedPercent = 65, windowDurationMins = 300 } };
+            buckets = variant == "conflict-first"
+                ? new() { ["model"] = alias, ["codex"] = general }
+                : new() { ["codex"] = general, ["model"] = alias };
+        }
         return JsonSerializer.SerializeToElement(new
         {
             accountId = "example",
+            rateLimitsByLimitId = buckets,
             rateLimits = new { primary = new
             {
                 usedPercent = variant == "overflow" ? 101 : 30,
@@ -67,6 +77,9 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
     [InlineData("bad-time", true)]
     [InlineData("overflow", true)]
     [InlineData("bad-window", true)]
+    [InlineData("conflict", true)]
+    [InlineData("conflict-first", true)]
+    [InlineData("conflict", false)]
     [InlineData("past", true)]
     [InlineData("valid", true)]
     [InlineData("incomplete", false)]
@@ -138,6 +151,8 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
     [InlineData("expiry")]
     [InlineData("type")]
     [InlineData("missing")]
+    [InlineData("conflict")]
+    [InlineData("conflict-first")]
     [InlineData("duplicate")]
     [InlineData("bad-window")]
     [InlineData("bad-duration")]
@@ -197,6 +212,46 @@ public sealed class WindowsResetValidationTests : IAsyncDisposable
         Assert.Equal(RateLimitResetUseStatus.NoCredit, result.Status);
         Assert.Equal(0, _session.Sends);
         Assert.Equal("[]", File.ReadAllText(_journal));
+    }
+
+    [Theory]
+    [InlineData("missing", false)]
+    [InlineData("empty", false)]
+    [InlineData("model", false)]
+    [InlineData("partial", false)]
+    [InlineData("expired", false)]
+    [InlineData("weekly", true)]
+    public async Task ManualPreflightRequiresACurrentGeneralWindowEvenWithVerifiedCredits(string mode, bool allowed)
+    {
+        foreach (var countOnly in new[] { false, true })
+        {
+            var original = Reading(countOnly ? "count" : "valid");
+            _session.Reading = original;
+            await _monitor.RefreshAsync();
+            var reply = new Dictionary<string, object>
+            {
+                ["accountId"] = original.GetProperty("accountId"),
+                ["rateLimitResetCredits"] = original.GetProperty("rateLimitResetCredits")
+            };
+            var weekly = new { usedPercent = 0, windowDurationMins = 10_080 };
+            if (mode != "missing") reply["rateLimits"] = mode switch
+            {
+                "empty" => new { },
+                "model" => new { limitId = "model", primary = weekly },
+                "partial" => new { primary = new { usedPercent = "invalid" }, secondary = weekly },
+                "expired" => new { secondary = new { usedPercent = 1, resetsAt = 10 } },
+                _ => new { secondary = weekly }
+            };
+            var sent = _session.Sends;
+            var result = await _reset.TryUseAsync(countOnly ? null : "original", _ =>
+            {
+                _session.Reading = JsonSerializer.SerializeToElement(reply);
+                return Task.FromResult(true);
+            });
+            Assert.Equal(allowed ? 1 : 0, _session.Sends - sent);
+            Assert.Equal(allowed ? RateLimitResetUseStatus.Reset : RateLimitResetUseStatus.NoCredit, result?.Status);
+            if (!allowed) Assert.False(File.Exists(_journal));
+        }
     }
 
     [Theory]

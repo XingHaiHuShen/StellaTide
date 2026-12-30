@@ -30,10 +30,15 @@ public sealed class TaskbarSettingsMenuTests
         {
             try
             {
-                var application = new App(new AppLanguageController(
-                    LanguagePreference.English,
-                    CultureInfo.GetCultureInfo("en-US")));
-                application.InitializeComponent();
+                // Pumping Loaded and Unloaded also runs the queued WPF startup callback.
+                // Load the theme directly so no widget or real services start.
+                Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"));
+                var application = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                application.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
+                    Source = new Uri("/StellaTide;component/Views/Resources/WidgetTheme.xaml", UriKind.Relative)
+                });
+                application.Resources["BooleanToVisibilityConverter"] = new BooleanToVisibilityConverter();
                 var uiFont = Assert.IsType<FontFamily>(application.FindResource("UiFont"));
                 Assert.Contains("Microsoft YaHei UI", uiFont.Source);
                 foreach (var styleKey in SharedTextStyles)
@@ -59,6 +64,7 @@ public sealed class TaskbarSettingsMenuTests
                 var window = new TaskbarLabelWindow();
                 try
                 {
+                ActivityHookSetupChecks.Verify(themeController);
                 var usageText = Assert.IsType<Run>(window.FindName("UsageText"));
                 Assert.Equal(uiFont, usageText.FontFamily);
                 var menu = Assert.IsType<ContextMenu>(window.FindName("TaskbarMenu"));
@@ -120,8 +126,6 @@ public sealed class TaskbarSettingsMenuTests
                     var settings = new SettingsView(
                         themePreference: preference,
                         widgetDensity: WidgetDensity.Compact,
-                        displayedLimitPreference: DisplayedLimitPreference.FiveHour,
-                        fiveHourLimitAvailable: true,
                         startWithWindowsEnabled: false,
                         sessionActivity: new StubActivityPlugin(),
                         activityHookSetupService: new StubActivityHookSetupService(),
@@ -135,8 +139,6 @@ public sealed class TaskbarSettingsMenuTests
                 var liveSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
-                    displayedLimitPreference: DisplayedLimitPreference.FiveHour,
-                    fiveHourLimitAvailable: true,
                     startWithWindowsEnabled: false,
                     sessionActivity: new StubActivityPlugin(),
                     activityHookSetupService: new StubActivityHookSetupService(),
@@ -159,8 +161,6 @@ public sealed class TaskbarSettingsMenuTests
                 var usageSettings = new SettingsView(
                     themePreference: ThemePreference.System,
                     widgetDensity: WidgetDensity.Compact,
-                    displayedLimitPreference: DisplayedLimitPreference.Weekly,
-                    fiveHourLimitAvailable: false,
                     startWithWindowsEnabled: true,
                     sessionActivity: activity,
                     activityHookSetupService: new StubActivityHookSetupService(),
@@ -176,6 +176,7 @@ public sealed class TaskbarSettingsMenuTests
                     timeFormatPreference: TimeFormatPreference.TwentyFourHour,
                     selection: new PluginSelection(4 | 16),
                     hideScrollBars: true);
+                usageSettings.ShowCodexLimit(DisplayedUsageSelector.Resolve(null, DisplayedLimitPreference.Weekly));
                 Assert.True(Assert.IsType<CheckBox>(usageSettings.FindName("HideScrollBarsOption")).IsChecked);
                 Assert.Equal(ScrollBarVisibility.Hidden,
                     Assert.IsType<ScrollViewer>(usageSettings.FindName("SettingsScrollViewer")).VerticalScrollBarVisibility);
@@ -447,12 +448,18 @@ public sealed class TaskbarSettingsMenuTests
         Assert.Equal("Download update", button.Content);
         Assert.Equal(package.EnglishNotes, notes.Text);
         VerifyLocalizedReleaseNotes(view, package);
+        var recheck = view.RecheckUpdateLink;
+        Assert.Equal(Visibility.Visible, recheck.Visibility);
+        Assert.Equal("Check again", new TextRange(recheck.ContentStart, recheck.ContentEnd).Text);
+        Assert.IsType<Hyperlink>(recheck.Inlines.FirstInline).RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Downloading);
+        Assert.Equal(Visibility.Collapsed, recheck.Visibility);
         Assert.Equal(Visibility.Visible, progress.Visibility);
         Assert.Equal(42, progress.Value);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show(UpdatePhase.Ready);
+        Assert.Equal(Visibility.Collapsed, recheck.Visibility);
         Assert.Equal(Visibility.Collapsed, progress.Visibility);
         Assert.Equal("Restart and update", button.Content);
         foreach (var (reason, key) in new[]
@@ -474,8 +481,17 @@ public sealed class TaskbarSettingsMenuTests
         Show(UpdatePhase.Installing);
         Assert.Equal(Visibility.Collapsed, button.Visibility);
         Show(UpdatePhase.Available, portable: false);
+        Assert.Equal(Visibility.Visible, recheck.Visibility);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Assert.Equal([UpdateAction.Download, UpdateAction.Cancel, UpdateAction.Restart, UpdateAction.Manual], actions);
+        Show(UpdatePhase.DownloadFailed);
+        Assert.Equal(Visibility.Visible, recheck.Visibility);
+        Assert.Equal(Visibility.Visible, view.ManualUpdateLink.Visibility);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Show(UpdatePhase.CheckFailed);
+        Assert.Equal(Visibility.Collapsed, recheck.Visibility);
+        Assert.Equal(Visibility.Visible, view.ManualUpdateLink.Visibility);
+        Assert.Equal([UpdateAction.Check, UpdateAction.Download, UpdateAction.Cancel, UpdateAction.Restart,
+            UpdateAction.Manual, UpdateAction.Download], actions);
         VerifyUpdateChannels(view, package);
 
         view.ShowPluginPage();
@@ -521,6 +537,7 @@ public sealed class TaskbarSettingsMenuTests
             language.SetPreference(LanguagePreference.System);
             Show(package);
             Assert.Equal("更新内容", view.ReleaseNotesToggle.Content);
+            Assert.Equal("重新检查", new TextRange(view.RecheckUpdateLink.ContentStart, view.RecheckUpdateLink.ContentEnd).Text);
             Assert.Equal(package.ChineseNotes, view.ReleaseNotes.Text);
             Assert.True(view.ReleaseNotesToggle.IsChecked);
             view.ShowUpdate(UpdateCardViewModel.Create(

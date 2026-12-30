@@ -147,7 +147,7 @@ public sealed class RateLimitResetUseCase
                     VerifyBeforeSend();
                     // A newer reading can invalidate the preflight while the request
                     // key is saved, even if the account itself did not change.
-                    if (context.ManualAt.HasValue && !ReferenceEquals(fresh?.ResetLimits, _usageMonitor.CurrentResetLimits))
+                    if (context.ManualAt.HasValue && (fresh is null || !_usageMonitor.IsCurrentForManualReset(fresh.ResetLimits)))
                         throw new ResetCreditUnavailableException();
                     context.BeforeSend?.Invoke();
                     // An automatic validation can itself wait on the scheduler.
@@ -206,7 +206,8 @@ public sealed class RateLimitResetUseCase
         bool retryPending, out RateLimitResetCredit? selected)
     {
         selected = null;
-        if (fresh.ResetLimits.ResetCredits is not { AvailableCount: > 0 } credits) return false;
+        if (fresh.ResetLimits.ResetCredits is not { AvailableCount: > 0 } credits ||
+            !ResetCreditSelection.HasGeneralWindow(fresh.ResetLimits, fresh.FetchedAt)) return false;
         // Repeating a pending count-only request uses its original key even
         // if a later response has started listing individual cards.
         if (creditId is null) return offered is null && (fresh.CanUseNextReset || retryPending);

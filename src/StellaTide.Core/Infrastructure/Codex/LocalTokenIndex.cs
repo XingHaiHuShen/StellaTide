@@ -15,13 +15,19 @@ internal sealed class LocalTokenIndex
     public const int RolloutByteLimit = 16 * 1024 * 1024;
     public const int FullySampledLength = TokenLogSample.FullCoverage;
     private const int MaximumEventBytes = 16 * 1024;
+    private const int RecentSnapshotLimit = 8;
 
     private ArrayBufferWriter<byte>? _pending;
     private bool _skipLine;
     private long _previousTotal;
     private byte[]? _restoredBaseline;
+    private bool _restoredContext;
+    private Queue<Snapshot>? _recentSnapshots;
+    private long _lastSnapshotTime;
     private CodexRolloutOwnership _ownership;
     private CodexUsageAnalysisIndex? _analysis;
+
+    private readonly record struct Snapshot(long Time, long Total, long Last, int Content);
 
     public LocalTokenIndex(bool collectAnalysis = false)
     {
@@ -44,7 +50,7 @@ internal sealed class LocalTokenIndex
     public byte[] Baseline => _restoredBaseline ?? HashBaseline(_previousTotal);
     internal bool? Inherited => _ownership.Inherited;
     public bool HasPartialLine => _skipLine || _pending is { WrittenCount: > 0 };
-    public bool AnalysisIncomplete => _analysis?.MissingThrough != null || _analysis?.UndatedGap == true;
+    public bool AnalysisIncomplete => _analysis?.Gaps?.Any == true;
     internal DateOnly LastIndexedDay
     {
         get
@@ -57,12 +63,21 @@ internal sealed class LocalTokenIndex
     // Daily counts and the scan cursor remain useful when only Token Activity is enabled.
     public void ClearAnalysis() => _analysis = null;
 
+    // A cancelled read can advance the cursor without finishing its prefix sample.
+    internal bool IsCompleteAt(long length) => Position == length && Fingerprint is not null;
+
     internal static UsageAnalysisSnapshot AnalysisSnapshot(IEnumerable<LocalTokenIndex> indexes,
         DateOnly firstDay, DateOnly lastDay, bool scanning)
     {
         var days = SummarizeAnalysis(indexes, firstDay, lastDay);
-        var globalGap = scanning || indexes.Any(index => index.HasPartialLine || index._analysis?.UndatedGap == true);
-        var missing = globalGap ? null : indexes.Max(index => index._analysis?.MissingThrough);
+        var globalGap = scanning || indexes.Any(index => index.HasPartialLine || index._analysis?.Gaps?.Undated == true);
+        var missing = globalGap ? null : indexes.Max(index => index._analysis?.Gaps?.LatestInRange(firstDay, lastDay));
+        if (!globalGap)
+        {
+            // Valid per-file totals can still overflow when merged across rollouts.
+            foreach (var day in days)
+                if (day.Totals.Total is null && (!missing.HasValue || day.Date > missing)) missing = day.Date;
+        }
         return new(QuotaSource.Codex, UsageAnalysisScope.Local, lastDay, days,
             globalGap || missing.HasValue, missing);
     }
@@ -70,7 +85,57 @@ internal sealed class LocalTokenIndex
     public bool MatchesPrefix(Stream stream) =>
         Position == 0 || Fingerprint is not null && stream.Length >= Position &&
         TokenLogSample.Compute(stream, Position).AsSpan().SequenceEqual(Fingerprint) &&
-        (stream.Length == Position || _ownership.RestoreForAppend(stream, Position, MaximumEventBytes));
+        (stream.Length == Position || _restoredBaseline is null || _restoredContext || RestoreForAppend(stream));
+
+    // Only the first append needs the header and recent snapshots. Share one
+    // bounded read allowance. A late owner ID takes priority over replay evidence.
+    private bool RestoreForAppend(Stream stream)
+    {
+        var length = (int)Math.Min(Position, MaximumEventBytes);
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            var bytes = buffer.AsMemory(0, length);
+            var head = Position == length ? length : Inherited is null ? 0 : 1024;
+            stream.Position = 0;
+            stream.ReadExactly(bytes.Span[..head]);
+            while (!_ownership.RestoreHeader(bytes.Span[..head]))
+            {
+                if (head == length || bytes.Span[..head].Contains((byte)'\n')) return false;
+                var next = Math.Min(length, head * 2);
+                stream.ReadExactly(bytes.Span[head..next]);
+                head = next;
+            }
+
+            if (Position > length)
+            {
+                bytes = bytes[head..];
+                stream.Position = Position - bytes.Length;
+                stream.ReadExactly(bytes.Span);
+                // The start of the tail may be inside an arbitrary JSON record.
+                var newline = bytes.Span.IndexOf((byte)'\n');
+                bytes = newline < 0 ? default : bytes[(newline + 1)..];
+            }
+            if (!bytes.IsEmpty)
+            {
+                // Parse only the old boundary. Never replace the chart, counter
+                // or thread ownership with state inferred from a partial log.
+                var tail = new LocalTokenIndex();
+                tail.IndexChunk(bytes, DateOnly.MaxValue, TimeZoneInfo.Utc);
+                if (tail.Baseline.AsSpan().SequenceEqual(_restoredBaseline))
+                {
+                    _recentSnapshots = tail._recentSnapshots;
+                    _lastSnapshotTime = tail._lastSnapshotTime;
+                }
+            }
+            _restoredContext = true;
+            return true;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
 
     // Only a completed chart for the same file can stand in during a detail rebuild.
     // Check its longer prefix too. Validating the detail cursor alone misses edits
@@ -159,6 +224,9 @@ internal sealed class LocalTokenIndex
         _skipLine = false;
         _previousTotal = 0;
         _restoredBaseline = null;
+        _restoredContext = false;
+        _recentSnapshots = null;
+        _lastSnapshotTime = 0;
         _ownership = new();
         Fingerprint = null;
         DailyTokens.Clear();
@@ -268,7 +336,7 @@ internal sealed class LocalTokenIndex
             }
             else if (count && IsType(root, "event_msg") && IsType(payload, "token_count"))
             {
-                IndexSnapshot(root, payload, firstDay, localZone);
+                IndexSnapshot(root, payload, line.Span, firstDay, localZone);
             }
             else
             {
@@ -283,7 +351,8 @@ internal sealed class LocalTokenIndex
         }
     }
 
-    private void IndexSnapshot(JsonElement root, JsonElement payload, DateOnly firstDay, TimeZoneInfo localZone)
+    private void IndexSnapshot(JsonElement root, JsonElement payload, ReadOnlySpan<byte> line,
+        DateOnly firstDay, TimeZoneInfo localZone)
     {
         // Rate-limit-only notifications have no usage to count.
         if (!payload.TryGetProperty("info", out var info) || info.ValueKind == JsonValueKind.Null) return;
@@ -305,6 +374,11 @@ internal sealed class LocalTokenIndex
             (!info.TryGetProperty("last_usage_includes_reasoning", out var reasoning) ||
              reasoning.ValueKind == JsonValueKind.Null);
 
+        var timestamp = Timestamp(root);
+        var uncertainReset = timestamp?.UtcTicks <= _lastSnapshotTime && total < _previousTotal;
+        if (!isContextEstimate && last > 0 && timestamp is { } time && IsReplay(time.UtcTicks, total, last, line))
+            return;
+
         // Duplicate snapshots keep the same total. A first or reset snapshot can include inherited history.
         // For the first event after restart, validate the delta without persisting a
         // lifetime counter that may include inherited usage outside the 28-day window.
@@ -318,25 +392,56 @@ internal sealed class LocalTokenIndex
         var owned = _ownership.OwnsSnapshot(payload);
         if (owned == false) return;
 
-        if (LocalDay(root, localZone) is not { } day)
+        if (LocalDay(timestamp, localZone) is not { } day)
         {
             _analysis?.MarkMissing(null, firstDay);
         }
         else if (day >= firstDay)
         {
             if (isIncrement) DailyTokens[day] = AddTokens(DailyTokens.GetValueOrDefault(day), last);
-            if (owned is null) _analysis?.MarkMissing(day, firstDay);
-            else _analysis?.ObserveSnapshot(payload, latest, day, last, total, isIncrement);
+            if (owned is null || uncertainReset) _analysis?.MarkMissing(day, firstDay);
+            if (owned == true) _analysis?.ObserveSnapshot(payload, latest, day, last, total, isIncrement);
         }
     }
 
-    private static DateOnly? LocalDay(JsonElement root, TimeZoneInfo zone)
+    // Never rewind the baseline for an exact, older snapshot. An equal count
+    // with a new timestamp can be a legitimate reset and must still advance it.
+    private bool IsReplay(long time, long total, long last, ReadOnlySpan<byte> line)
+    {
+        var hash = new HashCode();
+        hash.AddBytes(line);
+        var snapshot = new Snapshot(time, total, last, hash.ToHashCode());
+        _recentSnapshots ??= new(RecentSnapshotLimit);
+        if (_recentSnapshots.Contains(snapshot))
+        {
+            if (time > _lastSnapshotTime)
+            {
+                // A replay can start before the restored tail. Once it reaches
+                // an exact known snapshot, resume there without billing it twice.
+                _previousTotal = total;
+                _restoredBaseline = null;
+                _lastSnapshotTime = time;
+                return true;
+            }
+            return time < _lastSnapshotTime;
+        }
+        _lastSnapshotTime = time;
+        if (_recentSnapshots.Count == RecentSnapshotLimit) _recentSnapshots.Dequeue();
+        _recentSnapshots.Enqueue(snapshot);
+        return false;
+    }
+
+    private static DateOnly? LocalDay(JsonElement root, TimeZoneInfo zone) => LocalDay(Timestamp(root), zone);
+
+    private static DateOnly? LocalDay(DateTimeOffset? timestamp, TimeZoneInfo zone) =>
+        timestamp is { } time ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time, zone).DateTime) : null;
+
+    private static DateTimeOffset? Timestamp(JsonElement root)
     {
         if (!root.TryGetProperty("timestamp", out var time) || time.ValueKind != JsonValueKind.String) return null;
         try
         {
-            return time.TryGetDateTimeOffset(out var timestamp)
-                ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timestamp, zone).DateTime) : null;
+            return time.TryGetDateTimeOffset(out var timestamp) ? timestamp : null;
         }
         catch (InvalidOperationException)
         {

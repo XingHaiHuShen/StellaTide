@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'ReleaseOrder.Tests.ps1')
 $check = Join-Path $PSScriptRoot '..\scripts\test-release-source.ps1'
 $sha = 'a' * 40
 $version = '1.2.3'

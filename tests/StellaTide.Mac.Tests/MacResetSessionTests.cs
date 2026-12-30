@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using StellaTide.Application;
 using StellaTide.Diagnostics;
+using StellaTide.Infrastructure.Codex;
 using StellaTide.Mac.Infrastructure;
 using StellaTide.MacCheck;
 using StellaTide.MacCheck.Tests;
@@ -29,6 +30,57 @@ public sealed class MacResetSessionTests
 
     private static object Parameters(bool next = false) =>
         next ? new { idempotencyKey = "test-operation" } : new { idempotencyKey = "test-operation", creditId = Card };
+
+    [Fact]
+    public async Task PendingSwitchToAnotherCliTakesPriorityOverAnOldProbeNotification()
+    {
+        var launches = new List<string>();
+        var provider = new MacUsageProvider(Locate, (file, argument) =>
+        {
+            if (argument == "app-server") launches.Add(file);
+            return Start(argument, launches.Count == 2 ? "reset-legacy-handshake" : "reset-success");
+        });
+        // Deliver the new selection just before the monitor receives the old probe's callback.
+        provider.RateLimitsChanged += (_, change) =>
+        {
+            if (change is UsageAccountChangedEventArgs { RefreshInProgress: true })
+                provider.SelectExecutable(Selected);
+        };
+        await using var monitor = new UsageMonitor(provider);
+        using var timeout = new CancellationTokenSource(Deadline);
+        await monitor.StartAsync(timeout.Token);
+        await monitor.RefreshAsync(timeout.Token);
+        await monitor.RefreshAfterCurrentAsync(timeout.Token);
+        Assert.Equal([Automatic, Automatic, Selected, Selected], launches);
+        Assert.False(monitor.IsAccountPending);
+    }
+
+    [Fact]
+    public async Task RetiredOrdinaryProbeIgnoresLaterNotificationsEvenBeforeThePipeCloses()
+    {
+        using var timeout = new CancellationTokenSource(Deadline);
+        var name = MacRelaunch.PipeName(Guid.NewGuid());
+        using var signal = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await using var rpc = new JsonRpcConnection();
+        var retired = 0;
+        var delivered = 0;
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rpc.NotificationReceived += (_, method) =>
+        {
+            if (method == "account/updated" && ++delivered == 2) received.TrySetResult();
+        };
+        var report = CheckReport.For(Locate(null), Program.VersionNumber);
+        var reading = await CodexProbe.ReadQuotaAsync(rpc, report, FakeCli.Launch("reset-watch", name),
+            timeout.Token, accountChanged: () => retired++);
+        Assert.Equal(CheckResult.Ready, reading.Report.Result);
+        await signal.WaitForConnectionAsync(timeout.Token);
+        await signal.ReadExactlyAsync(new byte[sizeof(int)], timeout.Token);
+        signal.WriteByte(1);
+        signal.Flush();
+        await received.Task.WaitAsync(timeout.Token);
+        Assert.Equal(0, retired);
+    }
 
     [Theory]
     [InlineData("reset-success", "reset")]

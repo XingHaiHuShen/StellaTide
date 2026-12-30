@@ -115,11 +115,19 @@ elapsed fraction using ticks, round the reference and actual percentages
 separately to the nearest integer (ties to even), then subtract actual from
 reference. Keep the full precision for drawing. A missing or expired
 deadline has no comparison. A weekly-only response is valid.
+[DisplayedUsageSelector](../src/StellaTide.Core/Application/DisplayedUsageSelector.cs)
+resolves each reading from the saved choice. Only 300 and 10,080 minutes
+qualify for the fixed five-hour and weekly choices. Other windows keep
+their duration, can supply the lowest remaining value and never receive
+a weekly reference. A fallback leaves the saved choice intact.
 
 [CodexRateLimitsParser](../src/StellaTide.Core/Infrastructure/Codex/CodexRateLimitsParser.cs)
 distinguishes absent or null windows from damaged ones. A nonempty named
 map takes precedence over the legacy bucket. A bad bucket, percentage,
-duration or reset time marks the reply as partial. Both apps can present
+duration or reset time marks the reply as partial. Multiple claims to the
+general bucket or a repeated positive duration within it also mark the reply
+as partial. For duplicates, keep only explicitly timed windows with matching
+valid usage and reset information across all copies. Both apps can present
 remaining general readings with a warning. Diagnostics still return
 `InvalidReply` and the reset projection withholds all offers.
 
@@ -155,7 +163,12 @@ refresh, warnings and session list remain available in either case.
 [PanelViewport](../src/StellaTide.Mac/Views/PanelViewport.cs) measures the
 screen containing the status button in points. Short screens use a scrolling
 document. A redraw restores the offset and keyboard focus within a page
-without transferring focus to a different reset card.
+without transferring focus to a different reset card. The managed layout
+plans changes for the whole page before AppKit updates any parts. Structural
+changes, a different action target or an unknown change require a rebuild.
+For software updates, the layout defines each action and its enabled state.
+The menu resolves the sender against the current page before dispatch and
+the updater rechecks its own state. AppKit owns callbacks, focus and lifetime.
 
 [Credits & Limits](../src/StellaTide.Mac/Views/CreditPanel.cs) adds one row
 after Overview when a response has extra data. It moves to a header button
@@ -176,7 +189,8 @@ diagnostics or display preferences.
 
 [ResetCreditSelection](../src/StellaTide.Core/Domain/ResetCreditSelection.cs)
 builds a separate internal view of verified credits and general windows for the
-current account. A missing list allows a count-only manual request. A rejected
+current account. With a current general window, a missing list allows a
+count-only manual request. A rejected
 list cannot authorize that fallback. Each button binds one credit from the
 current snapshot, including when dates coincide. Replacing the reading
 retires the old controls. Confirmation defaults to Cancel.
@@ -212,6 +226,13 @@ requires preview and a destination. The diagnostic excludes paths, raw
 messages, identities, balances, reset records and deadlines. The standalone
 probe and regular refreshes have no redemption path.
 
+Quota discovery supplies the activity client with its actual executable.
+An automatic change or an explicit selection retires the old reader and
+trust result on the activity queue. While the CLI is missing, local hook
+configuration remains inspectable and activity waits for quota discovery.
+Rediscovery preserves the user's path preference. An explicit reselection
+can retry a missing version number without changing the account.
+
 [MacActivityController](../src/StellaTide.Mac/MacActivityController.cs)
 serializes preview, installation, trust checks and listener ownership. The
 default is off. A review identifies only StellaTide's commands. Confirmation
@@ -222,6 +243,11 @@ match the selected configuration file, enabled state, timeout and trusted
 status. A CLI change, withdrawn trust or unverifiable status stops the
 listener, the session event reader and the current session display. Pending approval is
 rechecked automatically. Users can turn monitoring off and keep the commands.
+A successful file edit takes effect independently of the trust check. If that
+check fails, keep the last confirmed installation or removal and review the
+file again before another edit. Trust retries wait 15 seconds. Listener
+failures start with a three-second handoff delay and back off to one minute.
+A socket path over 103 UTF-8 bytes requires a manual recheck after correction.
 
 [MacActivityRuntime](../src/StellaTide.Mac/Infrastructure/MacActivityRuntime.cs)
 connects the [shared monitor](#session-activity-and-unread-results) to
@@ -245,8 +271,9 @@ prereleases and Windows tags. The installer requires the matching
 `StellaTide-Mac-X.Y.Z-arm64.zip` and `StellaTide-Mac/` root. Only the
 [0.6.2 transition build](RELEASING.md#upgrades-from-mac-previews) accepts
 both the old preview format and stable Mac releases. The scan is limited to
-ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page or
-invalid newest package fails the check. Only a higher version lights the
+ten pages of 50 releases, 2 MiB per page and 15 seconds. A failed page,
+a tie for the highest stable version across all pages or an invalid newest
+package fails the check. Duplicates of older versions do not affect selection. Only a higher version lights the
 gear. Settings displays the current language's plain-text change list.
 
 For personal checks, [MacUpdateKeychain](../src/StellaTide.Mac/Infrastructure/MacUpdateKeychain.cs)
@@ -328,8 +355,13 @@ See [D12](DECISIONS.md#d12-validate-the-mac-shell-independently),
 ## Startup and data ownership
 
 `Program` handles activity hooks, the update helper and [diagnostics](#local-diagnostics)
-before normal WPF startup. A normal launch from a temporary
-ZIP location copies the executable and embedded license to
+before normal WPF startup. Only a self-contained single-file build can move
+from a temporary ZIP location. [WindowsAppHost](../src/StellaTide/Infrastructure/Windows/WindowsAppHost.cs)
+also identifies the DLL argument for restart and login registration under
+`dotnet.exe`. An in-place update retains the managed app directory and
+its shortcuts even if the version changes and the temporary root includes
+that directory. The new process must report readiness itself.
+An eligible launch copies the executable and embedded license to
 `%LOCALAPPDATA%\StellaTide\app\<version>` and relaunches there. On first normal launch,
 `App` acquires the single-instance mutex and records the source choice before
 `LegacyPreferenceMigration` fills missing preferences from the eight supported
@@ -396,13 +428,18 @@ zero is valid, and a missing reset suppresses countdown and weekly pace.
 keeps the saved choice distinct from the displayed window. Both pickers
 preserve a temporarily unavailable choice and offer the available alternative.
 The lowest percentage compares only percentages in the chosen group.
+Overview initially opens the first group with a usable reading, preferring
+Gemini. Zero counts and percentages qualify. With no usable reading, the
+first group present stays open to show the reason. Manual choices for
+each group survive refreshes independently of the pin.
 Overview consumes the same reading as the pin. Session dots and credits
 continue to use only Codex. Desktop token history runs independently of the CLI.
 
 ### Token sources
 
 The [module list for each source](../src/StellaTide.Core/Application/Plugins/PluginOption.cs)
-governs availability in both settings pages. Each enabled client with at least one token module selected has one
+governs availability in both settings pages. Each enabled client with at
+least one token module selected has one
 [monitor](../src/StellaTide.Core/Application/TokenActivityMonitor.cs). A local
 tick or manual refresh calls `ReadLocalTokens` once with the inclusive dates
 and two collection flags. `LocalTokenReading` and `TokenReadings` carry the
@@ -432,12 +469,22 @@ skip model and price analysis.
 The [Antigravity reader](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptReader.cs)
 opens only the [desktop transcript](https://antigravity.google/docs/hooks/#common-input-fields)
 under `~/.gemini/antigravity/brain/<UUID>/.system_generated/logs/`.
-Host adapters check directories and the opened file. The
+Host adapters check directories and the opened file. When more than 128
+transcripts compete for a scan, at most two of the 128 slots go first to
+files that grew on the preceding pass, then to recently modified files.
+The remaining slots rotate by least recent inspection,
+so older files can resume growing. Prefix checks, parsing and read-ahead
+share the 16 MiB per-file and 128 MiB per-pass read limits. An indexed
+prefix of up to 16 KiB is verified in full, including when an append takes
+the file over that threshold. For a small file the old prefix and appended
+rows share one buffer. The
 [index](../src/StellaTide.Core/Infrastructure/Antigravity/AntigravityTranscriptIndex.cs)
 reads top-level counters for completed model responses, groups UTC times by local
 day and adds ordinary input, cache reads and explicit writes once. It uses
-step number, UTC time and a digest of model and counters to suppress copied
-branch history. A reused step at another time counts with an uncertainty flag.
+step number, UTC time, totals and a digest of model and counters to suppress
+copied branch history. Each scan uses one time zone. A change of zone
+invalidates the indexes, so the local date is redundant in the deduplication key.
+A reused step at another time counts with an uncertainty flag.
 Contradictory values at the same step and time within one file are excluded.
 Malformed or conflicting write counters leave known subtotals unpriced,
 including matching copies that omit the write count. A verified, complete
@@ -450,7 +497,9 @@ outlives quota errors and path changes, and drains before replacement.
 and the priced subset in memory. Each source normalizes cache reads and writes
 as parts of input, and reasoning as part of output. Sum cache reads and input
 before dividing. Unknown fields propagate independently. A known gap affects
-only ranges that include it. An unfinished scan can affect every range.
+only ranges that include it. Both sources retain distinct gap dates and
+use the latest one within the requested interval. An undated gap, a scan
+still in progress or more than 65,536 distinct gap dates can affect every range.
 The [Codex](../src/StellaTide.Core/Domain/CodexApiRates.cs) and
 [Antigravity](../src/StellaTide.Core/Domain/AntigravityApiRates.cs) adapters
 price identified samples before aggregation, so context tiers apply to each
@@ -537,12 +586,23 @@ requests with replies. It ignores malformed envelopes without a matching ID.
 A malformed error for a pending ID fails only that request. Endpoint-specific
 parsers convert payloads into domain records.
 
-`UsageMonitor` invalidates the current account on `account/updated` and queues
-a replacement read. Only the latest account can publish a quota result. The
-monitor also detects a changed or lost fingerprint on a successful read.
+`JsonRpcConnection` recognizes only an unambiguous `account/updated` with
+`reason: "workspaceRoutingReady"` as initial routing for the same account.
+The required read on that connection still runs. Other reasons, including
+null and missing reasons, invalidate the current confirmation. On Windows
+`UsageMonitor` queues a replacement read. An ordinary Mac probe invalidates
+the old account immediately and can repeat a read crossed by a switch once
+on the same connection within the original deadline. A further switch
+discards the stale result. Only the latest account can publish a quota result.
+The monitor detects a changed or lost fingerprint on a successful read.
+An unusable Mac response can still identify a different account. This
+evidence stays in memory and out of the diagnostic report.
 An explicit sign-in failure invalidates the corresponding account data even
-before a fingerprint arrives. Temporary connection errors preserve the last
-reading. On Windows a pending account clears the panel, taskbar and tray.
+before a fingerprint arrives. A switch or sign-out cancels old reset checks
+and pending quota notifications. During a read, ordinary notifications queue
+at most one follow-up through the end of that follow-up. Manual reset
+preflights keep their own queued read. A transient failure retains the last
+reading and future reset checks. On Windows a pending account clears the panel, taskbar and tray.
 `TokenActivityMonitor` clears old totals immediately, rejects late replies
 and keeps machine-local counts available while the new account is pending.
 The Windows history and quota connections can finish in either order. If
@@ -565,26 +625,37 @@ bounded scan. When a timestamp crosses the cutoff, carry over the indexed
 length and last relevant day. Active and archived copies have separate
 observations. Event dates still determine which counts appear.
 
-Both sources use [the same sample](../src/StellaTide.Core/Infrastructure/TokenLogSample.cs)
-for an indexed prefix. Each host verifies file identity. During an analysis
+Codex and larger Antigravity prefixes use [the same three samples](../src/StellaTide.Core/Infrastructure/TokenLogSample.cs).
+Each host verifies file identity. During an analysis
 rebuild a previously completed chart can cover a shorter detail cursor
 while the old chart prefix remains verifiable. A shorter file, replacement
 or sample mismatch invalidates the checkpoint. The current index takes
-over once it catches up, even if its totals are lower.
+over once it catches up, even if its totals are lower. On Mac, cancellation
+can retain the last complete chart only if the interrupted read left that
+index intact. Verify its identity and prefix again before reuse.
 
 `LocalTokenUsageCache` stores only complete local counts and validation metadata.
-Format 3 adds a nullable inherited flag. On the first append to a restored
-entry with a known header, the reader reloads ownership in memory from
-the bounded prefix or rebuilds the index. Thread IDs stay out of the cache.
+Format 4 invalidates totals built before delayed replay detection without
+adding fields. The index remembers up to eight recent snapshots in memory,
+matching the original timestamp, cumulative count, increment and line digest.
+On the first append after restore, the header and tail share a 16 KiB read
+allowance. Ownership takes priority. Only a matching counter baseline permits
+reuse of the tail's replay evidence. Missing ownership evidence requires a
+rebuild. Thread IDs and snapshot identities stay out of the cache.
 The reader matches the current Codex home, time zone and 28-day window, then checks
 each log before reusing it. On Windows, [file revisions](../src/StellaTide/Infrastructure/Windows/FileChangeStamp.cs)
-supplement timestamps when the samples leave gaps. Only a completed file with
+supplement timestamps when the samples leave gaps. Each live pass also
+rotates through at most 16 completed files whose directory metadata is
+unchanged. Changes enter the normal bounded rebuild path. Only a completed file with
 enough evidence for a later restore enters the cache. The reader distinguishes
 the previous file size from its scan position. Growing logs use the Codex
 append-only convention and sample the indexed prefix. A mismatch triggers
 a rescan of that file within the usual byte limits. Cache failure
-leaves the in-memory reader operational. The hidden Token Activity view keeps the
-latest model and refreshes the chart when visible again.
+leaves the in-memory reader operational. An analysis-only run bypasses the
+chart cache. Enabling the chart mid-scan can restore a validated checkpoint
+without disturbing the analysis cursor. The hidden Token Activity view keeps
+the latest model and refreshes when visible. An analysis-only change leaves
+an unchanged visible chart and its tooltips bound in place.
 
 ## Built-in plugins
 
@@ -661,13 +732,26 @@ startup in **General**. The shared choices have stable values. Each host
 keeps its own storage and presentation. Login registration requires an
 explicit action on a new installation.
 
+The shared limit selection keeps the preference, effective display and
+available choices together. A temporary fallback changes the displayed
+quota while the selector retains the preference until the user changes it.
+The shared formatter trims plan identifiers and recognizes aliases without
+case sensitivity, including `team` as Business and `prolite` as Pro.
+Windows shows ChatGPT for an unknown plan and Mac omits the label.
+
 - Windows keeps layout and accent choices. `AppThemeController` applies the
   theme and palette, `AppLanguageController` updates bindings and
-  `TimeTextFormatter` formats local times. [WidgetPageLayout](../src/StellaTide/Views/WidgetPageLayout.cs)
+  `TimeTextFormatter` formats local times. The shell owns the active time
+  preference across source changes. Six appearance stores share file I/O
+  while keeping their own formats and defaults. The Run page creates its
+  session control on demand and detaches it on unload. [WidgetPageLayout](../src/StellaTide/Views/WidgetPageLayout.cs)
   fits the open page to the current monitor's work area in device-independent
   units. The window recalculates its height after a move, DPI change or work
   area change. Compact, Detailed and Settings can each scroll on short screens.
-  Quota refreshes preserve the Detailed scroll offset. On vertical taskbars,
+  Quota refreshes preserve the Detailed scroll offset. Horizontal taskbars
+  may trim vertical padding down to the measured text and icon height.
+  Hide the label until it fits inside both the taskbar and primary screen.
+  On vertical taskbars,
   the label sits above the notification area. If the full row cannot fit, the
   dots and value stack and the tooltip supplies the complete source.
 - Mac [user defaults](../src/StellaTide.Mac/MacGeneralPreferences.cs) store
@@ -698,9 +782,11 @@ shutdown saves active permissions for the next run.
 
 Manual confirmation and automatic checks reserve one
 [RateLimitResetUseCase](../src/StellaTide.Core/Application/RateLimitResetUseCase.cs)
-slot. Both need fresh limits for the displayed account. An account change
-invalidates confirmation even if the same account returns. A manual request
-can use a count alone. Windows also offers the unlisted balance of a partial
+slot. Both need fresh limits for the displayed account and at least one
+current, trusted general quota window. A weekly window alone qualifies.
+Malformed windows block redemption. An account change invalidates confirmation
+even if the same account returns. A count can substitute for a missing card
+list. Windows also offers the unlisted balance of a partial
 list when every row is verified. Neither host turns rejected details into
 permission to choose an arbitrary card. A selected card must still match
 its ID, type, grant and expiry. Automation requires a specific valid card,
@@ -718,6 +804,9 @@ apart are independent. If startup cannot read the journal, suspend scheduling
 and retry on quota refresh. Keep only the account fingerprint and verified
 grant and expiry times for matching, then match each receipt before pruning.
 
+An interrupted account check before submission delays the next automatic
+check for that account and deadline by 5 seconds, then 20 seconds on further
+interruptions. The pause stays in memory and consumes no submission attempt.
 Reserve automatic attempts before writing. After a failed submission, count
 the 5 and 20 second delays from the failure, even across restarts. Never
 retry at or past expiry. Keep unsaved deadlines in memory and retry saving
@@ -733,7 +822,7 @@ invalidates the write, even while another refresh is waiting for its reply.
 
 On Mac, [MacResetSession](../src/StellaTide.Mac/Infrastructure/MacResetSession.cs)
 keeps the preflight connection open for at most one write. A CLI change,
-account notification or superseding reading invalidates that write. An
+account switch signal or superseding reading invalidates that write. An
 unconfirmed request blocks conflicting use for its account. Manual retries require
 confirmation and stop background retries. A confirmed dated card stays
 blocked by ID until expiry even if a stale response lists it again.
@@ -771,7 +860,16 @@ and locks acquired after the check can still require retries or rollback.
 [`UpdateService`](../src/StellaTide/Application/Updates/UpdateService.cs) owns the state shared
 by Settings, the taskbar and the tray. Closing Settings leaves a requested download running.
 The default startup check runs once. Download and restart each require a separate user action.
+An available update keeps its primary action and offers a separate recheck.
+Manual installation links to the verified Windows version on the project's
+GitHub repository, falling back to its release list without a verified version.
 The update path uses no Codex session or credentials.
+
+Both hosts select their own channel and construct the expected filename and
+URL. [GitHubReleaseMetadata](../src/StellaTide.Core/Infrastructure/Updates/GitHubReleaseMetadata.cs)
+requires one matching uploaded asset with a bounded length, exact URL and
+SHA-256 digest. It also reads the bilingual notes and defines the allowed
+asset redirect hosts and path prefix. Credentials remain with each host.
 
 - `IUpdateSource` supplies the release descriptor and a disposable, verified ZIP.
   `GitHubUpdateSource` selects the stable Windows x64 asset from the project's latest
@@ -899,8 +997,13 @@ The menu bar tooltip contains counts and states only alongside quota.
    read from the observed boundary within the normal per-file and scan
    budgets. A locked file or exhausted budget leaves the change pending.
    Windows pauses the reader with its cursor intact during a temporary
-   trust failure. An internal five-second timeout also starts the 15-second
-   pause. A configuration change permits an earlier check.
+   trust failure, including a sharing lock on either configuration file
+   or a failed lifecycle query while the permission hook is absent. An
+   internal five-second timeout also starts the 15-second pause. A
+   configuration change permits an earlier check and invalidates a pending
+   positive result. Explicit runtime disablement or withdrawal of trust
+   resets the cursor. Hook changes preserve third-party group and handler
+   positions or stop before writing.
    Mac stops monitoring until it can confirm all five hooks.
    After explicit disablement recovery resumes from a new baseline.
    A newer historical end can retire an older reminder without
@@ -931,8 +1034,13 @@ losing the fact that it was observed. [ActivityStopHistory](../src/StellaTide.Co
 remembers the last eight ended turn IDs per session, including outstanding
 checks for stops without a start. It keeps the current result in place until
 a strictly later end is confirmed. Arrival order and a more precise hook time
-cannot break a tie in Codex's whole-second timestamps. A live start cancels
-older checks. If a later turn C supersedes a verified end B, B can still
+cannot break a tie in Codex's whole-second timestamps. A start cancels older
+checks and leaves a later stop eligible for verification. When an earlier
+turn is still active, retain the verified later reply only within its original
+eight-second deadline and re-evaluate it as the earlier turn settles.
+An unmatched historical stop can skip projecting the session list when
+there is no Bridge wait. Verification and recovery still run.
+If a later turn C supersedes a verified end B, B can still
 retire an older reminder A without creating a second reminder. The monitor
 owns the clock, serialization, receipts and delivery.
 
@@ -946,6 +1054,9 @@ a pending reminder intact.
 `IActivityReminderStore` saves at most one pending outcome per session in
 `activity-reminders.json`. Restart preserves the result time. The monitor
 rechecks saved outcomes before displaying them and retains unresolved results.
+Apply each receipt only to the same tracked turn. Publish at most one final
+list per read-state response. Live hook and Bridge events keep their own
+immediate publication paths.
 If the file is temporarily unreadable, defer writes and merge on a normal
 poll once access returns. Retry failed saves with the latest state on normal
 polls and clean shutdown. A lock that outlives the process can prevent new

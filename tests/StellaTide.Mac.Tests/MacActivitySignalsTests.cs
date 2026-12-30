@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -9,11 +10,20 @@ namespace StellaTide.Mac.Tests;
 
 public sealed class MacActivitySignalsTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(),
-        $"st-activity-{Guid.NewGuid():N}");
+    private readonly string _directory = MacActivityTestPaths.NewDirectory();
     private string PathName => Path.Combine(_directory, "a.sock");
     private UnixDomainSocketEndPoint Endpoint => new(PathName);
     private readonly Channel<CodexActivitySignal> _signals = Channel.CreateUnbounded<CodexActivitySignal>();
+
+    [Fact]
+    public void FixtureReportsTheFullUtf8LengthBeforeStartingAListener()
+    {
+        var directory = new string('星', 35);
+        var error = Assert.Throws<PathTooLongException>(() => MacActivityTestPaths.CheckSocketPath(directory));
+        Assert.Contains("112 UTF-8 bytes", error.Message);
+        Assert.Contains("TEMP", error.Message);
+        Assert.DoesNotContain(directory, error.Message);
+    }
 
     private MacActivitySignals Source()
     {
@@ -240,14 +250,14 @@ public sealed class MacActivitySignalsTests : IDisposable
         Assert.True(error is SocketException or IOException);
         Assert.Equal("preserve", await File.ReadAllTextAsync(PathName));
         string tooLong = Path.Combine(_directory, new string('星', 35));
-        Assert.Throws<IOException>(() => MacActivitySignals.EnsurePrivateDirectory(tooLong));
+        Assert.Throws<PathTooLongException>(() => MacActivitySignals.EnsurePrivateDirectory(tooLong));
         Assert.False(Directory.Exists(tooLong));
     }
 
-    [Fact]
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
     public async Task MacRejectsSharedDirectoriesAndLinks()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         MacActivitySignals.EnsurePrivateDirectory(_directory);
         var mode = File.GetUnixFileMode(_directory);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, mode);
@@ -266,10 +276,10 @@ public sealed class MacActivitySignalsTests : IDisposable
         Assert.Equal("preserve", await File.ReadAllTextAsync(target));
     }
 
-    [Fact]
+    [DarwinFact]
+    [SupportedOSPlatform("macos")]
     public async Task MacReclaimsOnlyADisconnectedSocketAfterAnUncleanExit()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         MacActivitySignals.EnsurePrivateDirectory(_directory);
         var temporary = Path.Combine(_directory, "old.sock");
         using (var abandoned = NewSocket())

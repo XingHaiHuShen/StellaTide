@@ -11,6 +11,20 @@ internal sealed record UsageRefreshError(string ResourceKey, string? Detail = nu
 
 public static class UsageTextFormatter
 {
+    private static readonly TimeSpan DayLabelThreshold = TimeSpan.FromDays(1);
+
+    internal static string? CodexPlanName(string? planType) => planType?.Trim().ToLowerInvariant() switch
+    {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "pro" or "prolite" => "Pro",
+        "team" or "business" or "self_serve_business_usage_based" => "Business",
+        "enterprise" or "enterprise_cbp_usage_based" or "ent26" => "Enterprise",
+        "edu" => "Edu",
+        _ => null
+    };
+
     internal static UsageRefreshError DescribeError(string message)
     {
         if (message.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
@@ -38,6 +52,15 @@ public static class UsageTextFormatter
         message.Contains("failed to fetch codex rate limits", StringComparison.OrdinalIgnoreCase) &&
         message.Contains("error sending request", StringComparison.OrdinalIgnoreCase);
 
+    // For a fixed reset and format, the precise label shows the day or whole
+    // minutes. Expiry also changes the row's state, even in the final minute.
+    internal static bool CanReusePreciseCountdown(TimeSpan displayed, TimeSpan remaining)
+    {
+        if (displayed <= TimeSpan.Zero || remaining <= TimeSpan.Zero) return false;
+        if (displayed >= DayLabelThreshold && remaining >= DayLabelThreshold) return true;
+        return displayed.Ticks / TimeSpan.TicksPerMinute == remaining.Ticks / TimeSpan.TicksPerMinute;
+    }
+
     public static string FormatReset(
         DateTimeOffset reset,
         DateTimeOffset? now = null,
@@ -50,7 +73,7 @@ public static class UsageTextFormatter
             return Strings.Get(preciseCountdown ? "Usage_ResetAwaitingUpdate" : "Usage_ResetsNow");
         }
 
-        if (remaining < TimeSpan.FromHours(24))
+        if (remaining < DayLabelThreshold)
         {
             var resetTime = TimeTextFormatter.FormatTime(reset, timeFormatPreference);
             if (!preciseCountdown)

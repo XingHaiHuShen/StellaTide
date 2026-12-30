@@ -96,11 +96,38 @@ public sealed class ResetCreditSelectionTests
     [InlineData("""{"availableCount":2,"credits":[null]}""", false)]
     public void OnlyARealCountWithoutDetailsPermitsServerSelection(string summary, bool allowed)
     {
-        var raw = Parse("{\"accountId\":\"example\",\"rateLimitResetCredits\":" + summary + "}");
+        var raw = Parse("{\"accountId\":\"example\",\"rateLimitResetCredits\":" + summary + "}") with { Limits = [General] };
         var selection = Assert.IsType<ResetCreditSummary>(Project(raw).ResetCredits);
         Assert.Equal(raw.ResetCredits!.AvailableCount, selection.AvailableCount);
         if (allowed) Assert.Null(selection.Credits);
         else Assert.Empty(selection.Credits!);
+    }
+
+    [Fact]
+    public void CardDetailsAndCountsDoNotReplaceACurrentGeneralWindow()
+    {
+        var weekly = new UsageWindow("Weekly", 0, 10_080, Now.AddMinutes(1));
+        foreach (var raw in new[] { Limits(1), Limits(1, Card("one")) })
+        {
+            foreach (UsageLimitBucket[] invalid in new UsageLimitBucket[][]
+            {
+                [], [General with { Windows = [] }], [General with { IsGeneral = false }],
+                [General with { Windows = [weekly with { ResetsAt = Now }] }]
+            })
+            {
+                var projected = Project(raw with { Limits = invalid });
+                Assert.Equal(1, projected.ResetCredits!.AvailableCount);
+                Assert.Empty(projected.ResetCredits.Credits!);
+                Assert.False(new UsageSnapshot(raw, Now) { ResetSource = projected }.CanUseNextReset);
+                Assert.Equal(Account, projected.AccountKey);
+                Assert.False(ResetCreditSelection.HasGeneralWindow(projected, Now));
+            }
+            var valid = Project(raw with { Limits = [General with { Windows = [weekly] }] });
+            Assert.NotNull(valid.ResetCredits);
+            Assert.True(ResetCreditSelection.HasGeneralWindow(valid, Now));
+            Assert.False(ResetCreditSelection.HasGeneralWindow(valid, Now, requireUsage: true));
+            Assert.False(ResetCreditSelection.HasGeneralWindow(valid, Now.AddMinutes(1)));
+        }
     }
 
     [Fact]
@@ -124,7 +151,7 @@ public sealed class ResetCreditSelectionTests
     public void MissingAndInvalidCountsAuthorizeNothing()
     {
         Assert.Null(Project(Limits(1) with { ResetCredits = null }).ResetCredits);
-        var raw = Parse("""{"accountId":"example","rateLimitResetCredits":{"availableCount":-1}}""");
+        var raw = Parse("""{"accountId":"example","rateLimitResetCredits":{"availableCount":-1}}""") with { Limits = [General] };
         Assert.Equal(0, raw.ResetCredits!.AvailableCount);
         Assert.Null(Project(raw).ResetCredits);
     }
@@ -145,7 +172,7 @@ public sealed class ResetCreditSelectionTests
                 {"id":"untyped","status":"available","grantedAt":10,"expiresAt":1900000050}
             ]}}
             """);
-        var choices = Project(raw).ResetCredits!.Credits!;
+        var choices = Project(raw with { Limits = [General] }).ResetCredits!.Credits!;
         Assert.Equal(["未命名 1", "a", "b", "forever"], choices.Select(card => card.Id));
         Assert.True(choices[^1].HasNoExpiry);
         Assert.Null(choices[^1].ExpiresAt);
@@ -165,7 +192,7 @@ public sealed class ResetCreditSelectionTests
             ]}}
             """);
         Assert.Single(raw.ResetCredits!.Credits!);
-        Assert.Empty(Project(raw).ResetCredits!.Credits!);
+        Assert.Empty(Project(raw with { Limits = [General] }).ResetCredits!.Credits!);
         Assert.Empty(CreditDetails.From(raw, Now)!.Resets!.Expirations);
     }
 

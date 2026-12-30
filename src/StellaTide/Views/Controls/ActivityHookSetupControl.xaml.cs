@@ -17,7 +17,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(10);
     private readonly IActivityHookSetupService _setupService;
     private readonly ICodexLauncher _codexLauncher;
-    private readonly CancellationTokenSource _lifetime = new();
+    private volatile CancellationTokenSource? _lifetime;
     private Window? _hostWindow;
     private ActivityHookSetupStatus? _lastStatus;
     private string? _errorMessage;
@@ -25,9 +25,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
     private bool? _instructionCommandCopied;
     private bool _refreshInProgress;
     private bool _refreshTrustOnActivation;
-    private bool _stringsSubscribed;
     private bool _hooksRemoved;
-    private volatile bool _disposed;
 
     public ActivityHookSetupControl(
         IActivityHookSetupService setupService,
@@ -49,17 +47,10 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
 
     private async void ActivityHookSetupControlOnLoaded(object sender, RoutedEventArgs e)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        if (!_stringsSubscribed)
-        {
-            Strings.Current.PropertyChanged += StringsOnPropertyChanged;
-            _stringsSubscribed = true;
-        }
-
+        // A collapsed child can receive Loaded again when its presenter becomes visible.
+        if (_lifetime is not null) return;
+        _lifetime = new CancellationTokenSource();
+        Strings.Current.PropertyChanged += StringsOnPropertyChanged;
         _hostWindow = Window.GetWindow(this);
         if (_hostWindow is not null)
         {
@@ -67,23 +58,22 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
             _hostWindow.Closed += HostWindowOnClosed;
         }
 
-        await RefreshStatusAsync();
+        if (Monitoring) await RefreshStatusAsync();
+        else DataContext = ActivityHookSetupViewModel.Disabled(_hooksRemoved, _errorResourceKey);
     }
 
     private void ActivityHookSetupControlOnUnloaded(object sender, RoutedEventArgs e) =>
-        DisposeControl();
+        Detach();
 
     private void HostWindowOnClosed(object? sender, EventArgs e) =>
-        DisposeControl();
+        Detach();
 
-    private void DisposeControl()
+    private void Detach()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
+        if (_lifetime is not { } lifetime) return;
+        _lifetime = null;
+        _refreshInProgress = _refreshTrustOnActivation = false;
+        Strings.Current.PropertyChanged -= StringsOnPropertyChanged;
         if (_hostWindow is not null)
         {
             _hostWindow.Activated -= HostWindowOnActivated;
@@ -91,14 +81,8 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
             _hostWindow = null;
         }
 
-        if (_stringsSubscribed)
-        {
-            Strings.Current.PropertyChanged -= StringsOnPropertyChanged;
-            _stringsSubscribed = false;
-        }
-
-        _lifetime.Cancel();
-        _lifetime.Dispose();
+        lifetime.Cancel();
+        lifetime.Dispose();
     }
 
     private async void HostWindowOnActivated(object? sender, EventArgs e)
@@ -112,7 +96,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
 
     private async Task RefreshStatusAsync()
     {
-        if (!Monitoring || _refreshInProgress || _disposed)
+        if (!Monitoring || _refreshInProgress || _lifetime is not { } lifetime)
         {
             return;
         }
@@ -127,9 +111,11 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
         InstructionText.Visibility = Visibility.Collapsed;
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             timeout.CancelAfter(StatusTimeout);
-            var status = await _setupService.GetStatusAsync(timeout.Token);
+            var status = await _setupService.GetStatusAsync(timeout.Token).WaitAsync(timeout.Token);
+            // Unload may run after the reply arrives but before the dispatcher resumes us.
+            timeout.Token.ThrowIfCancellationRequested();
             _lastStatus = status;
             var viewModel = ActivityHookSetupViewModel.FromStatus(status);
             DataContext = viewModel;
@@ -138,20 +124,17 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
                 _refreshTrustOnActivation = false;
             }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
         catch (OperationCanceledException)
         {
-            SetError(resourceKey: "Activity_StatusTimeout");
+            if (_lifetime == lifetime) SetError(resourceKey: "Activity_StatusTimeout");
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            SetError(message: ex.Message);
+            if (_lifetime == lifetime) SetError(message: ex.Message);
         }
         finally
         {
-            _refreshInProgress = false;
+            if (_lifetime == lifetime) _refreshInProgress = false;
         }
     }
 
@@ -166,7 +149,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
 
     private async Task ReviewAndApplyAsync(ActivityHookChangeKind kind)
     {
-        if (_disposed || (!Monitoring && kind != ActivityHookChangeKind.Uninstall)) return;
+        if (_lifetime is not { } lifetime || (!Monitoring && kind != ActivityHookChangeKind.Uninstall)) return;
         try
         {
             var preview = _setupService.PrepareChange(kind);
@@ -176,7 +159,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
                 {
                     Owner = Window.GetWindow(this)
                 };
-                if (reviewWindow.ShowDialog() != true || _disposed) return;
+                if (reviewWindow.ShowDialog() != true || _lifetime != lifetime) return;
                 _setupService.ApplyChange(preview);
             }
 
@@ -190,10 +173,11 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            if (Monitoring) SetError(message: ex.Message);
+            var key = ex is HookPositionConflictException ? HookPositionConflictException.ResourceKey : null;
+            if (Monitoring) SetError(message: ex.Message, resourceKey: key);
             else
             {
-                _errorResourceKey = "Activity_RemovalFailed";
+                _errorResourceKey = key ?? "Activity_RemovalFailed";
                 DataContext = ActivityHookSetupViewModel.Disabled(error: _errorResourceKey);
             }
         }
@@ -218,7 +202,7 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
 
     private void StringsOnPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != "Item[]" || _disposed)
+        if (e.PropertyName != "Item[]" || _lifetime is null)
         {
             return;
         }

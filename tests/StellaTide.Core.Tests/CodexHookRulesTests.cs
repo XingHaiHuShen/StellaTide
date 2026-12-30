@@ -46,9 +46,9 @@ public sealed class CodexHookRulesTests
         var root = JsonNode.Parse("""
             {"hooks":{"Stop":[
               {"hooks":[
-                {"type":"command","command":"former","timeout":3},
                 {"type":"command","command":"other","timeout":3},
-                {"type":"command","command":"lifecycle","timeout":3}
+                {"type":"command","command":"lifecycle","timeout":3},
+                {"type":"command","command":"former","timeout":3}
               ]},
               {"matcher":"specific","hooks":[{"type":"command","command":"lifecycle","timeout":3}]}
             ]}}
@@ -56,8 +56,10 @@ public sealed class CodexHookRulesTests
         var changes = Edit(root, true);
         Assert.True(changes.HasRecognizedHandlers);
         Assert.False(changes.PermissionOnlyUpdate);
-        Assert.Equal(5, changes.Changes.Count(change => change.Added));
-        Assert.Equal(["former", "lifecycle"], changes.Changes.Where(change => !change.Added).Select(change => change.Command));
+        Assert.Equal(4, changes.Changes.Count(change => change.Added));
+        Assert.Equal("former", Assert.Single(changes.Changes, change => !change.Added).Command);
+        Assert.Equal("other", root["hooks"]!["Stop"]![0]!["hooks"]![0]!["command"]!.GetValue<string>());
+        Assert.Equal("lifecycle", root["hooks"]!["Stop"]![0]!["hooks"]![1]!["command"]!.GetValue<string>());
         Assert.False(Edit(root, true).HasChanges);
         root["hooks"]!.AsObject().Remove("PermissionRequest");
         Assert.True(Edit(root, true).PermissionOnlyUpdate);
@@ -81,6 +83,7 @@ public sealed class CodexHookRulesTests
     [InlineData("timeoutSec", 9)]
     [InlineData("timeoutSec", null)]
     [InlineData("enabled", false)]
+    [InlineData("enabled", null)]
     [InlineData("eventName", "stop")]
     [InlineData("trustStatus", "unknown")]
     [InlineData("trustStatus", "managed")]
@@ -91,7 +94,9 @@ public sealed class CodexHookRulesTests
         Assert.Equal(CodexHookTrustEvaluation.Active, trust.ParsePermission(Reply(hook)));
         if (value is null) hook.Remove(property);
         else hook[property] = JsonSerializer.SerializeToNode(value);
-        Assert.Equal(CodexHookTrustEvaluation.Unavailable, trust.ParsePermission(Reply(hook)));
+        Assert.Equal(property == "enabled" && value is false
+            ? CodexHookTrustEvaluation.Disabled : CodexHookTrustEvaluation.Unavailable,
+            trust.ParsePermission(Reply(hook)));
     }
 
     [Fact]

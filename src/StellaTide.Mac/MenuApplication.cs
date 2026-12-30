@@ -14,7 +14,7 @@ namespace StellaTide.Mac;
 // its state events under one lock. Publish an immutable reading to the next UI tick.
 internal sealed partial class MenuApplication : IDisposable
 {
-    private enum Page { Home, Settings, General, Activity, Plugins, Usage, Credits, Sources, Sessions }
+    internal enum Page { Home, Settings, General, Activity, Plugins, Usage, Credits, Sources, Sessions }
 
     private const string DisabledPluginsKey = "DisabledPlugins";
     private const string DisableUpdateCheckKey = "DisableUpdateCheckOnLaunch";
@@ -142,7 +142,7 @@ internal sealed partial class MenuApplication : IDisposable
             }
             else if (action is Command.UseReset or Command.ToggleAutoReset) HandleReset(sender);
             else if (action is Command.EnableLogin or Command.DisableLogin) ChangeLogin(sender);
-            else Perform(action);
+            else Perform(action, sender);
         });
         Bind("togglePlugin:", sender =>
         {
@@ -477,30 +477,42 @@ internal sealed partial class MenuApplication : IDisposable
             timeFormat: _general.TimeFormat)).Tooltip + _sessions.Summary;
         bool anchored = Get(_button, "window") != 0;
         if (!anchored) summary += Text("\n菜单栏空间不足，可尝试切换为仅图标。", "\nTry icon only to save menu bar space.");
-        int choice = Dialogs.Alert("StellaTide", summary, anchored ? Text("打开面板", "Open panel") : Text("取消", "Cancel"),
+        int choice = Dialogs.Alert("StellaTide", summary, anchored ? Text("打开面板", "Open panel") : Localize("Common_Cancel"),
             Text("仅图标", "Icon only"), Text("退出星汐", "Quit StellaTide"));
         if (choice == 0 && anchored && Get(_button, "window") != 0) Toggle();
         if (choice == 1) SetIconOnly(true);
         if (choice == 2) Perform(Command.Quit);
     }
 
+    internal static (UpdateChannel? Channel, ChannelAction? Dialog) ChannelSelection(UpdateState state, ChannelAction action)
+    {
+        if (!state.CanChangeChannel) return default;
+        return action switch
+        {
+            ChannelAction.Anonymous => (UpdateChannel.GitHubAnonymous, null),
+            ChannelAction.Personal when state.Access.HasToken => (UpdateChannel.GitHubPersonal, null),
+            ChannelAction.Personal => (null, action),
+            ChannelAction.Replace or ChannelAction.Remove when state.Access.HasToken => (null, action),
+            _ => default
+        };
+    }
+
     private void SelectChannel(nint picker)
     {
         var state = _updates.State;
         var action = NativePanel.ReadChannelAction(picker, state.Access.Preferred == UpdateChannel.GitHubPersonal);
-        if (_relaunch != null || !state.CanChangeChannel || _tokenDialog != null) return;
-        if (action == ChannelAction.Anonymous || action == ChannelAction.Personal && state.Access.HasToken)
+        if (_relaunch != null || _tokenDialog != null) return;
+        var selection = ChannelSelection(state, action);
+        if (selection.Channel is { } channel)
         {
-            _updates.SelectChannel(action == ChannelAction.Personal
-                ? UpdateChannel.GitHubPersonal : UpdateChannel.GitHubAnonymous);
+            _updates.SelectChannel(channel);
             return;
         }
-        if (action != ChannelAction.Personal &&
-            (!state.Access.HasToken || action is not (ChannelAction.Replace or ChannelAction.Remove))) return;
+        if (selection.Dialog is not { } dialog) return;
 
         // Finish menu tracking and closing the transient popover before opening
         // the modal editor. Otherwise the popover can take back keyboard focus.
-        _tokenDialog = action;
+        _tokenDialog = dialog;
         if (_panel?.IsVisible == true) _panel.Close();
         else OnMainThread(_target, "editToken:");
     }
@@ -516,7 +528,7 @@ internal sealed partial class MenuApplication : IDisposable
             if (Dialogs.Alert(Text("从钥匙串移除 GitHub 令牌？", "Remove GitHub token from Keychain?"),
                 Text("星汐将改用匿名查询。GitHub 上的令牌仍然有效。",
                     "StellaTide will use anonymous checks. The token will remain valid on GitHub."),
-                Text("取消", "Cancel"), Text("移除", "Remove")) == 1)
+                Localize("Common_Cancel"), Localize("Update_RemoveToken")) == 1)
                 _ = _updates.RemoveTokenAsync();
         }
         else if (Dialogs.RequestGitHubToken(action == ChannelAction.Replace) is { } candidate)
@@ -530,7 +542,17 @@ internal sealed partial class MenuApplication : IDisposable
         }
     }
 
-    private void Perform(Command command)
+    internal static (Page Destination, Command? Focus) SettingsNavigation(Page current, Page generalBack, Page pluginsBack) =>
+        current switch
+        {
+            Page.Settings => (Page.Home, null),
+            Page.General => (generalBack, Command.GeneralSettings),
+            Page.Plugins => (pluginsBack, Command.PluginSettings),
+            Page.Usage => (Page.Settings, Command.PluginSettings),
+            _ => (Page.Settings, null)
+        };
+
+    private void Perform(Command command, nint sender = 0)
     {
         if (_relaunch != null || (_updates.State.HandingOff && command != Command.Settings)) return;
         if (PerformSourceCommand(command)) return;
@@ -562,16 +584,10 @@ internal sealed partial class MenuApplication : IDisposable
                 Render(focus: command);
                 break;
             case Command.Settings:
-                var returning = _page;
-                _page = _page == Page.Settings ? Page.Home :
-                    _page == Page.General ? _generalBackPage : _page == Page.Plugins ? _pluginsBackPage : Page.Settings;
+                var navigation = SettingsNavigation(_page, _generalBackPage, _pluginsBackPage);
+                _page = navigation.Destination;
                 _sessions.Hide();
-                Render(focus: returning switch
-                {
-                    Page.General => Command.GeneralSettings,
-                    Page.Plugins or Page.Usage => Command.PluginSettings,
-                    _ => null
-                });
+                Render(focus: navigation.Focus);
                 break;
             case Command.GeneralSettings:
                 if (_page is not (Page.Settings or Page.Home)) return;
@@ -647,34 +663,6 @@ internal sealed partial class MenuApplication : IDisposable
                 _codexPath = null;
                 run.SelectExecutable(null);
                 break;
-            case Command.CheckOnLaunch:
-                _checkOnLaunch = !_checkOnLaunch;
-                Send(Defaults, "setInteger:forKey:", _checkOnLaunch ? 0 : 1, Str(DisableUpdateCheckKey));
-                Render();
-                break;
-            case Command.CheckUpdates:
-                _ = _updates.CheckAsync();
-                break;
-            case Command.Download:
-                _ = _updates.DownloadAsync();
-                break;
-            case Command.BrowserDownload:
-                if (_updates.BrowserDownload is { } download) Dialogs.DownloadInBrowser(download);
-                break;
-            case Command.CancelDownload:
-                _updates.CancelDownload();
-                break;
-            case Command.RestartUpdate:
-                _ = _updates.RestartAsync();
-                break;
-            case Command.ShowInFinder:
-                if (_updates.State.Stage == UpdateStage.RecoveryRequired)
-                {
-                    if (_updates.FinderPath is { } backup) Dialogs.Reveal(backup);
-                }
-                else if (_updates.State.Stage is UpdateStage.Downloaded or UpdateStage.ManualInstall)
-                    _ = RevealVerifiedUpdateAsync();
-                break;
             case Command.Export:
                 if (CurrentReading is { Refreshing: false, Report: { } report })
                 {
@@ -685,7 +673,45 @@ internal sealed partial class MenuApplication : IDisposable
             case Command.Quit:
                 Send(_application, "terminate:", 0);
                 break;
+            default:
+                if (_page == Page.Settings)
+                    UpdateHandler(_panel?.CurrentPart(sender), command)?.Invoke(this);
+                break;
         }
+    }
+
+    // An update can replace a button while AppKit is delivering its action.
+    // Use the current layout for availability and let MacUpdater recheck the operation.
+    internal static Action<MenuApplication>? UpdateHandler(Part? sender, Command command)
+    {
+        if (sender is not Control { Enabled: true } button || button.Action != command) return null;
+        return command switch
+        {
+            Command.CheckOnLaunch => static app =>
+            {
+                app._checkOnLaunch = !app._checkOnLaunch;
+                Send(Defaults, "setInteger:forKey:", app._checkOnLaunch ? 0 : 1, Str(DisableUpdateCheckKey));
+                app.Render();
+            },
+            Command.CheckUpdates => static app => _ = app._updates.CheckAsync(),
+            Command.Download => static app => _ = app._updates.DownloadAsync(),
+            Command.BrowserDownload => static app =>
+            {
+                if (app._updates.BrowserDownload is { } download) Dialogs.DownloadInBrowser(download);
+            },
+            Command.CancelDownload => static app => app._updates.CancelDownload(),
+            Command.RestartUpdate => static app => _ = app._updates.RestartAsync(),
+            Command.ShowInFinder => static app =>
+            {
+                if (app._updates.State.Stage == UpdateStage.RecoveryRequired)
+                {
+                    if (app._updates.FinderPath is { } backup) Dialogs.Reveal(backup);
+                }
+                else if (app._updates.State.Stage is UpdateStage.Downloaded or UpdateStage.ManualInstall)
+                    _ = app.RevealVerifiedUpdateAsync();
+            },
+            _ => null
+        };
     }
 
     private async Task RevealVerifiedUpdateAsync()

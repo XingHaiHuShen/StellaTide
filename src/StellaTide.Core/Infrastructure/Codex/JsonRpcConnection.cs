@@ -164,11 +164,25 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
             if (root.TryGetProperty("method", out var method))
             {
                 if (method.TextOrNull() is not { } name) ReportInvalidOutput();
-                else if (!root.TryGetProperty("id", out _)) NotificationReceived?.Invoke(this, name);
+                else if (!root.TryGetProperty("id", out _) &&
+                    (name != "account/updated" || !IsInitialRoutingReady(root)))
+                    NotificationReceived?.Invoke(this, name);
                 return;
             }
             CompletePendingRequest(root);
         }
+    }
+
+    // Codex announces the initial workspace route on each new connection.
+    // That connection already reads fresh limits. Only an unambiguous
+    // same-owner signal may skip invalidating an open confirmation.
+    private static bool IsInitialRoutingReady(JsonElement root)
+    {
+        if (!root.TryGetProperty("params", out var parameters) || parameters.ValueKind != JsonValueKind.Object ||
+            !parameters.TryGetProperty("reason", out var reason) || reason.TextOrNull() != "workspaceRoutingReady")
+            return false;
+        return root.EnumerateObject().Count(p => p.NameEquals("params")) == 1 &&
+            parameters.EnumerateObject().Count(p => p.NameEquals("reason")) == 1;
     }
 
     private void ReportInvalidOutput()

@@ -20,6 +20,7 @@ internal sealed record UpdateCardViewModel(
 {
     internal UpdateChannelViewModel? Channels { get; init; }
     internal Version? ReleaseVersion { get; init; }
+    internal bool ShowRecheck => Action is UpdateAction.Download or UpdateAction.Manual;
 
     internal static UpdateCardViewModel Create(UpdateState state, Version installed, string source, bool canInstall,
         TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)

@@ -12,6 +12,7 @@ namespace StellaTide.Infrastructure.Antigravity;
 internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
 {
     internal const int ReadBufferSize = 64 * 1024;
+    internal const int FullPrefixLimit = 16 * 1024;
     internal const int RolloutByteLimit = 16 * 1024 * 1024;
     internal const int ScanByteLimit = 128 * 1024 * 1024;
     private const int MaximumLineBytes = 256 * 1024;
@@ -25,8 +26,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     private long? _unfinishedStart;
     private bool _skipping;
     private byte[]? _sample;
-    private DateOnly? _missingThrough;
-    private bool _undatedGap;
+    private UsageAnalysisGaps? _gaps;
     private int _corrections;
 
     // No global response ID is exposed. Forks can reproduce a whole prefix with the
@@ -37,25 +37,61 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     private sealed class Analysis
     {
         internal readonly Dictionary<StepKey, UsageTotals> Samples = new();
-        internal readonly Dictionary<long, DateOnly> LatestDays = new();
+        internal readonly Dictionary<long, DateOnly> FirstDays = new();
         internal HashSet<StepKey>? InvalidWrites;
+
+        // Each distinct reuse makes the later day uncertain. An out-of-order
+        // future timestamp must not hide a second use inside the current window.
+        internal DateOnly? TrackDay(long number, DateOnly day)
+        {
+            if (FirstDays.TryAdd(number, day)) return null;
+            var first = FirstDays[number];
+            if (day >= first) return day;
+            FirstDays[number] = day;
+            return first;
+        }
     }
 
     internal long Position { get; private set; }
     internal bool HasPartialLine => _unfinishedStart.HasValue || _skipping;
-    internal bool IsIncomplete => _undatedGap || _missingThrough.HasValue;
+    internal bool IsIncomplete => _gaps?.Any == true;
     internal DateOnly LastIndexedDay { get; private set; }
 
     // During a read, steps can only be added or have a count or price invalidated.
     // Gaps and a split line can change coverage even when no count changes.
-    private (int Steps, int Corrections, DateOnly? MissingThrough, bool UndatedGap, bool PartialLine) SummaryState =>
-        (_steps.Count, _corrections, _missingThrough, _undatedGap, HasPartialLine);
+    private (int Steps, int Corrections, int MissingDays, bool UndatedGap, bool PartialLine) SummaryState =>
+        (_steps.Count, _corrections, _gaps?.Count ?? 0, _gaps?.Undated == true, HasPartialLine);
 
     internal void ClearAnalysis() => _analysis = null;
 
-    internal bool MatchesPrefix(Stream stream) =>
-        Position == 0 || _sample is not null && stream.Length >= Position &&
-        TokenLogSample.Compute(stream, Position).AsSpan().SequenceEqual(_sample);
+    // For a small transcript a single read can both check the whole old
+    // prefix and supply new rows. Large prefixes keep the three-sample cap.
+    internal int PrefixBytes => Position > FullPrefixLimit ? TokenLogSample.FullCoverage : (int)Position;
+
+    internal bool MatchesPrefix(Stream stream, byte[]? buffer = null, int buffered = 0) =>
+        Position == 0 || _sample is not null && (buffered == 0 ? stream.Length : buffered) >= Position &&
+        Sample(stream, buffer, buffered).AsSpan().SequenceEqual(_sample);
+
+    private byte[] Sample(Stream stream, byte[]? buffer, int buffered)
+    {
+        if (Position > FullPrefixLimit) return TokenLogSample.Compute(stream, Position);
+        var size = (int)Position;
+        if (buffered >= size) return SHA256.HashData(buffer.AsSpan(0, size));
+        // Crossing the limit, a line-limited pass or a concurrent append can
+        // still require a full check of a previously small prefix.
+        var bytes = buffer?.Length >= size ? buffer : new byte[size];
+        var prefix = bytes.AsSpan(0, size);
+        try
+        {
+            stream.Position = 0;
+            stream.ReadExactly(prefix);
+            return SHA256.HashData(prefix);
+        }
+        finally
+        {
+            prefix.Clear();
+        }
+    }
 
     internal void Reset()
     {
@@ -65,31 +101,34 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         _unfinishedStart = null;
         _skipping = false;
         _sample = null;
-        _missingThrough = null;
-        _undatedGap = false;
+        _gaps = null;
         _corrections = 0;
         LastIndexedDay = default;
     }
 
     internal void Prune(DateOnly firstDay)
     {
+        var previousCount = _steps.Count;
         foreach (var (key, step) in _steps)
         {
             if (step.Day >= firstDay) continue;
             _steps.Remove(key);
             _analysis?.Samples.Remove(key);
             _analysis?.InvalidWrites?.Remove(key);
-            if (_analysis is not null && _analysis.LatestDays.GetValueOrDefault(key.Number) < firstDay)
-                _analysis.LatestDays.Remove(key.Number);
         }
-        if (_missingThrough < firstDay) _missingThrough = null;
+        if (_steps.Count != previousCount && _analysis is not null)
+        {
+            _analysis.FirstDays.Clear();
+            foreach (var (key, step) in _steps) _analysis.TrackDay(key.Number, step.Day);
+        }
+        _gaps?.Prune(firstDay);
         if (LastIndexedDay < firstDay) LastIndexedDay = default;
     }
 
     // Keep the observed EOF, but only a byte offset for a split line. The next scan
     // rereads that line within its budget. No transcript bytes survive this call.
     internal (int Consumed, bool SummaryChanged) Read(Stream stream, DateOnly firstDay, TimeZoneInfo zone,
-        byte[] buffer, int remaining, CancellationToken token)
+        byte[] buffer, int remaining, CancellationToken token, int buffered = 0)
     {
         byte[]? lineBuffer = null;
         try
@@ -97,9 +136,9 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             token.ThrowIfCancellationRequested();
             var start = _unfinishedStart ?? Position;
             var budget = Math.Min(remaining, RolloutByteLimit);
-            if (budget <= Position - start || stream.Length == Position) return default;
+            if (budget <= Position - start || (buffered == 0 ? stream.Length : buffered) == Position) return default;
             var before = SummaryState;
-            stream.Position = start;
+            if (buffered == 0) stream.Position = start;
             _sample = null;
             _unfinishedStart = null;
             var consumed = 0;
@@ -109,11 +148,14 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             while (consumed < budget && lines < LinesPerPass)
             {
                 token.ThrowIfCancellationRequested();
-                var count = stream.Read(buffer, 0, Math.Min(buffer.Length, budget - consumed));
+                var offset = buffered == 0 ? 0 : (int)start + consumed;
+                var count = buffered == 0
+                    ? stream.Read(buffer, 0, Math.Min(buffer.Length, budget - consumed))
+                    : Math.Min(buffered - offset, budget - consumed);
                 if (count == 0) break;
                 consumed += count;
                 Position = start + consumed;
-                var chunk = buffer.AsSpan(0, count);
+                var chunk = buffer.AsSpan(offset, count);
                 while (!chunk.IsEmpty && lines < LinesPerPass)
                 {
                     var end = chunk.IndexOf((byte)'\n');
@@ -153,7 +195,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             // Read-ahead at the line limit still counts against the host's scan budget.
             Position = cursor;
             if (pending != 0 && !_skipping) _unfinishedStart = cursor - pending;
-            _sample = TokenLogSample.Compute(stream, Position);
+            _sample = Sample(stream, buffer, buffered);
             return (consumed, SummaryState != before);
         }
         finally
@@ -178,7 +220,9 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
     {
         token.ThrowIfCancellationRequested();
         if (!includeActivity && !includeAnalysis) return new(QuotaSource.Antigravity, [], null);
-        var seen = new HashSet<(StepKey Key, Step Step)>();
+        // The reader rebuilds all indexes and checkpoints on a zone change.
+        // Within this scan the UTC timestamp already determines the local day.
+        var seen = new HashSet<(StepKey Key, long Total, ulong Fingerprint)>();
         var activity = includeActivity ? new SortedDictionary<DateOnly, long>() : null;
         var analysis = includeAnalysis ? new SortedDictionary<DateOnly, UsageTotals>() : null;
         DateOnly? missingThrough = null;
@@ -201,8 +245,9 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         foreach (var (index, checkpoint) in indexes)
         {
             token.ThrowIfCancellationRequested();
-            undatedGap |= index._undatedGap || index.HasPartialLine;
-            if (index._missingThrough is { } missing && missing >= firstDay) MarkGap(missing);
+            undatedGap |= index._gaps?.Undated == true || index.HasPartialLine;
+            if (includeAnalysis && !undatedGap && index._gaps?.LatestInRange(firstDay, lastDay) is { } gap)
+                MarkGap(gap);
             foreach (var (key, step) in index._steps) Add(index, checkpoint, key, step);
         }
         token.ThrowIfCancellationRequested();
@@ -220,7 +265,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
             // A rebuilt prefix can precede a conflict already seen later in this
             // file. Check it before deduplication so a valid fork still counts.
             if (checkpoint is not null && checkpoint._steps.GetValueOrDefault(key) != step) return;
-            if (!seen.Add((key, step))) return;
+            if (!seen.Add((key, step.Total, step.Fingerprint))) return;
             if (activity is not null)
             {
                 var tokens = activity.GetValueOrDefault(step.Day);
@@ -314,7 +359,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         if (!invalid && (seen & (Column.Source | Column.Type)) == 0) return;
         if (created is null)
         {
-            _undatedGap = true;
+            MarkMissing(null);
             return;
         }
         var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(created.Value, zone).DateTime);
@@ -387,15 +432,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         _steps.Add(key, step);
         if (_analysis is null) return;
 
-        // A transcript can reuse a number at a new time. Keep both observations
-        // but flag their dates because no stable request ID confirms the pairing.
-        var latest = step.Day;
-        if (_analysis.LatestDays.TryGetValue(key.Number, out var priorDay))
-        {
-            if (priorDay > latest) latest = priorDay;
-            MarkMissing(latest);
-        }
-        _analysis.LatestDays[key.Number] = latest;
+        if (_analysis.TrackDay(key.Number, step.Day) is { } repeated) MarkMissing(repeated);
         if (invalidWrites) SuppressPrice();
         else _analysis.Samples.Add(key,
             TokenSourceProfile.Antigravity.Analyze(usage, model.IsEmpty ? null : model.ToString()));
@@ -445,10 +482,7 @@ internal sealed class AntigravityTranscriptIndex(bool collectAnalysis = false)
         }
     }
 
-    private void MarkMissing(DateOnly day)
-    {
-        if (!_missingThrough.HasValue || _missingThrough < day) _missingThrough = day;
-    }
+    private void MarkMissing(DateOnly? day) => (_gaps ??= new()).Add(day);
 
     private static long? Count(ref Utf8JsonReader reader) =>
         reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var count) && count >= 0 ? count : null;

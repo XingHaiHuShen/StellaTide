@@ -91,9 +91,9 @@ internal static class CodexCheck
             }
             if (windows.Length == 0) return new(CheckResult.NoGeneralQuota);
             return new(CheckResult.Ready,
-                FiveHours: windows.Any(w => w.WindowDurationMinutes == 300),
-                Weekly: windows.Any(w => w.WindowDurationMinutes >= 10_000),
-                Other: windows.Any(w => w.WindowDurationMinutes is not (300 or >= 10_000)),
+                FiveHours: windows.Any(w => w.WindowDurationMinutes == UsageWindow.FiveHourMinutes),
+                Weekly: windows.Any(w => w.WindowDurationMinutes == UsageWindow.WeeklyMinutes),
+                Other: windows.Any(w => w.WindowDurationMinutes is not (UsageWindow.FiveHourMinutes or UsageWindow.WeeklyMinutes)),
                 ResetTime: windows.Any(w => w.ResetsAt.HasValue))
             {
                 Limits = parsed

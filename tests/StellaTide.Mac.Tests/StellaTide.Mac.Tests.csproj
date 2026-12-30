@@ -14,6 +14,7 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <ProjectReference Include="../../src/StellaTide.Mac/StellaTide.Mac.csproj" />
     <Compile Include="../StellaTide.Tests/ResetTestClock.cs" Link="ResetTestClock.cs" />
+    <Compile Include="../StellaTide.Tests/LocalTokenReadingScenarios.cs" Link="LocalTokenReadingScenarios.cs" />
     <!-- Run the same synthetic stdio CLI that exercises the standalone diagnostic. -->
     <Compile Include="../StellaTide.MacCheck.Tests/FakeCli.cs;../../tools/StellaTide.MacCheck/Program.cs" LinkBase="Fixture" />
   </ItemGroup>

@@ -2,6 +2,7 @@ using System.Globalization;
 using StellaTide.Application.Updates;
 using StellaTide.Mac.Views;
 using static StellaTide.Mac.Tests.PanelLayoutChecks;
+using Page = StellaTide.Mac.MenuApplication.Page;
 
 namespace StellaTide.Mac.Tests;
 
@@ -18,6 +19,65 @@ public sealed class UpdatePanelTests
         var panel = new QuotaPanel("50%", "", "Pro", "Updated", "", [], MenuMode.Weekly,
             [MenuMode.FiveHours, MenuMode.Weekly, MenuMode.Lowest, MenuMode.Icon]);
         return PanelLayout.Build(panel, new(Refreshing: false), settings, null, false, state, startup);
+    }
+
+    [Fact]
+    public void OnlyEnabledUpdateButtonsDispatchTheirOwnAction()
+    {
+        foreach (var stage in Enum.GetValues<UpdateStage>())
+        foreach (var release in new[] { Offer, null })
+        {
+            var section = PanelLayout.SoftwareUpdate([], 0, new(stage, release), true, default);
+            foreach (var button in section.Parts.OfType<Control>())
+            {
+                Assert.Equal(button.Enabled, MenuApplication.UpdateHandler(button, button.Action) != null);
+                Assert.Null(MenuApplication.UpdateHandler(null, button.Action));
+            }
+        }
+
+        var ready = Button(Build(new(UpdateStage.Downloaded, Offer)), Command.RestartUpdate);
+        Assert.Null(MenuApplication.UpdateHandler(ready, Command.CheckUpdates));
+        var done = Button(Build(new()), Command.Settings);
+        Assert.Null(MenuApplication.UpdateHandler(done, done.Action));
+    }
+
+    [Fact]
+    public void ChannelCommandsSelectOrPromptOnlyWhenThePickerIsAvailable()
+    {
+        foreach (var stage in Enum.GetValues<UpdateStage>())
+        foreach (bool saved in new[] { false, true })
+        {
+            var state = new UpdateState(stage) { Access = new(saved, UpdateChannel.GitHubAnonymous) };
+            var picker = Assert.Single(Build(state).Parts.OfType<ChannelPicker>());
+            void Check(ChannelAction action, UpdateChannel? channel = null, ChannelAction? dialog = null) =>
+                Assert.Equal(picker.Enabled ? (channel, dialog) : default, MenuApplication.ChannelSelection(state, action));
+
+            Check(ChannelAction.Anonymous, UpdateChannel.GitHubAnonymous);
+            if (saved) Check(ChannelAction.Personal, UpdateChannel.GitHubPersonal);
+            else Check(ChannelAction.Personal, dialog: ChannelAction.Personal);
+            Check(ChannelAction.Replace, dialog: saved ? ChannelAction.Replace : null);
+            Check(ChannelAction.Remove, dialog: saved ? ChannelAction.Remove : null);
+            Check((ChannelAction)0);
+        }
+    }
+
+    [Fact]
+    public void SettingsAndDoneKeepTheirReturnTargetsDuringUpdates()
+    {
+        foreach (var stage in Enum.GetValues<UpdateStage>())
+        {
+            var state = new UpdateState(stage, Offer);
+            Assert.True(Button(Build(state, settings: false), Command.Settings).Enabled);
+            Assert.True(Button(Build(state), Command.Settings).Enabled);
+        }
+        Assert.Equal((Page.Settings, (Command?)null), MenuApplication.SettingsNavigation(Page.Home, Page.Home, Page.Home));
+        Assert.Equal((Page.Home, (Command?)null), MenuApplication.SettingsNavigation(Page.Settings, Page.Settings, Page.Settings));
+        Assert.Equal((Page.Home, (Command?)Command.GeneralSettings),
+            MenuApplication.SettingsNavigation(Page.General, Page.Home, Page.Settings));
+        Assert.Equal((Page.Home, (Command?)Command.PluginSettings),
+            MenuApplication.SettingsNavigation(Page.Plugins, Page.Settings, Page.Home));
+        Assert.Equal((Page.Settings, (Command?)Command.PluginSettings),
+            MenuApplication.SettingsNavigation(Page.Usage, Page.Home, Page.Home));
     }
 
     [Theory]

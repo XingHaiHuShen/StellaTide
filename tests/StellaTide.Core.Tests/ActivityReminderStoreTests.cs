@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json;
 using StellaTide.Application;
 using StellaTide.Infrastructure.Settings;
@@ -84,10 +85,18 @@ public sealed class ActivityReminderStoreTests : IDisposable
         }
     }
 
-    [Fact]
+    private sealed class FileSystemFactAttribute : FactAttribute
+    {
+        public FileSystemFactAttribute(bool windows)
+        {
+            if (OperatingSystem.IsWindows() != windows)
+                Skip = windows ? "Requires Windows file sharing rules." : "Requires Unix file permissions.";
+        }
+    }
+
+    [FileSystemFact(windows: true)]
     public void WindowsSharingViolationKeepsThePreviousSnapshotAndRemovesTemporaryFiles()
     {
-        if (!OperatingSystem.IsWindows()) return; // Unix permits replacing a file while another handle is open.
         var store = new ActivityReminderStore(StatePath);
         store.Save([_result]);
         using (File.Open(StatePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -100,10 +109,10 @@ public sealed class ActivityReminderStoreTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(StatePath)!, "*.tmp"));
     }
 
-    [Fact]
+    [FileSystemFact(windows: false)]
+    [UnsupportedOSPlatform("windows")]
     public void UnixSnapshotsStayPrivateAndExistingPublicPathsAreLeftUntouched()
     {
-        if (OperatingSystem.IsWindows()) return;
         const UnixFileMode file = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         const UnixFileMode directory = file | UnixFileMode.UserExecute;
         var parent = Path.GetDirectoryName(StatePath)!;

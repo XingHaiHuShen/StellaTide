@@ -32,10 +32,10 @@ internal sealed partial record PanelLayout
         int logo = (Width - 32 - titleWidth) / 2;
         parts.Add(new Logo(new(logo, 14, 26, 26), CenterWithTitle: true));
         parts.Add(new Caption(new(logo + 32, 16, titleWidth, 23),
-            Text("星汐", "StellaTide"), LabelStyle.Heading));
+            Localize("Sources_Brand"), LabelStyle.Heading));
         bool available = update.Release != null;
         parts.Add(new Control(new(304, 11, 32, 32), available
-            ? Text("设置，有可用更新", "Settings, update available") : Text("设置", "Settings"),
+            ? Text("设置，有可用更新", "Settings, update available") : Localize("Common_Settings"),
             Command.Settings, "gearshape", Badge: available));
         Control Quit(int top) => new(new(302, top, 34, 30), Text("退出星汐", "Quit StellaTide"), Command.Quit, "power",
             Enabled: !update.HandingOff);
@@ -199,7 +199,7 @@ internal sealed partial record PanelLayout
                 }
                 var value = AntigravityDisplay.Value(bucket);
                 parts.Add(new Caption(new(x, y + 18, width - 30, 32), value, LabelStyle.QuotaAmount));
-                var reset = bucket.Disabled ? Text("已停用", "Disabled") : bucket.Available
+                var reset = bucket.Disabled ? Localize("SourceHome_Disabled") : bucket.Available
                     ? AntigravityDisplay.Reset(bucket, now, timeFormat) : Text("暂无可用读数", "Reading unavailable");
                 // Keep the clock and its AM/PM marker together in a narrow column.
                 if (width < Inner) reset = reset.Replace(" · ", "\n", StringComparison.Ordinal);
@@ -217,7 +217,7 @@ internal sealed partial record PanelLayout
             }
             y = bottom;
         }
-        Group(AntigravityGroup.Gemini, Command.ToggleGemini, state.GeminiExpanded);
+        Group(AntigravityGroup.Gemini, Command.ToggleGemini, state.ShowGemini);
         Group(AntigravityGroup.ThirdParty, Command.ToggleThirdParty, state.ShowThirdParty);
         return y;
     }

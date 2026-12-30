@@ -17,6 +17,7 @@ public sealed class MacAutomaticResetTests : IAsyncLifetime, IAsyncDisposable
     private string Folder => Path.Combine(MacBundleVerifierCheck.PhysicalPath(_home.FullName), "Resets");
     private string Trace => Path.Combine(_home.FullName, "requests.jsonl");
     private string _scenario = "reset-success";
+    private int _starts;
     private UsageMonitor _monitor = null!;
     private MacResetController _controller = null!;
     private UsageSnapshot? _shown;
@@ -28,12 +29,85 @@ public sealed class MacAutomaticResetTests : IAsyncLifetime, IAsyncDisposable
     {
         var files = Assert.IsType<MacResetFiles>(MacResetFiles.TryOpen(Folder));
         var provider = new MacUsageProvider(_ => new(CliSource.Path, "/synthetic/codex", true, false),
-            (_, argument) => argument == "--version" ? FakeCli.Launch("version") : FakeCli.Launch(_scenario, Trace));
+            (_, argument) =>
+            {
+                if (argument == "--version") return FakeCli.Launch("version");
+                Interlocked.Increment(ref _starts);
+                return FakeCli.Launch(_scenario, Trace);
+            });
         _monitor = new UsageMonitor(provider);
         _controller = new MacResetController(_monitor, files, () => _changed.Release(), _clock);
         _monitor.SnapshotUpdated += snapshot => _shown = snapshot;
         await _monitor.StartAsync();
         Assert.True(State.Ready);
+    }
+
+    [Fact]
+    public async Task InitialRoutingOnEveryConnectionDoesNotInterruptAutomaticUse()
+    {
+        var generation = _monitor.AccountGeneration;
+        _scenario = "reset-routing";
+        Enable();
+        await TriggerAsync(60, RateLimitResetUseStatus.Reset);
+        Assert.Same(generation, _monitor.AccountGeneration);
+        Assert.Single(RequestKeys());
+        Assert.Null(_clock.Due);
+        Assert.Equal(3, _starts);
+    }
+
+    [Theory]
+    [InlineData("reset-legacy-handshake")]
+    [InlineData("reset-switch")]
+    public async Task RepeatedSwitchesRecheckInPlaceAndDelayUnsentPreflights(string scenario)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        _scenario = scenario;
+        Enable();
+        foreach (var (advance, delay) in new[] { (60, 5), (5, 20) })
+        {
+            var before = _starts;
+            _clock.Advance(advance);
+            while (_clock.Due is null) await _changed.WaitAsync(timeout.Token);
+            Assert.Equal(_clock.GetUtcNow().AddSeconds(delay), _clock.Due);
+            Assert.Equal(before + 2, _starts); // cancelled preflight and one short-lived replacement
+            Assert.False(State.Pending);
+            Assert.False(File.Exists(Trace));
+            _clock.FireQueuedCallback();
+            Assert.False(Automatic.IsRunning);
+        }
+        _scenario = "reset-success";
+        await TriggerAsync(20, RateLimitResetUseStatus.Reset);
+        Assert.Single(RequestKeys());
+        Assert.Null(_clock.Due);
+    }
+
+    [Fact]
+    public async Task UnclassifiedHandshakeOnEveryConnectionStopsBeforeTheNextDelayWouldPassExpiry()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        _scenario = "reset-legacy-handshake";
+        Enable();
+        foreach (var (advance, delay) in new[] { (60, 5), (5, 20), (20, 20) })
+        {
+            _clock.Advance(advance);
+            while (_clock.Due is null) await _changed.WaitAsync(timeout.Token);
+            Assert.Equal(_clock.GetUtcNow().AddSeconds(delay), _clock.Due);
+        }
+
+        // The last replacement read finishes with 15 seconds left on the card.
+        var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _monitor.SnapshotUpdated += _ => refreshed.TrySetResult();
+        _clock.Advance(20);
+        await refreshed.Task.WaitAsync(timeout.Token);
+        while (State.Busy) await _changed.WaitAsync(timeout.Token);
+        _controller.Recheck();
+        Assert.True(Automatic.Enabled);
+        Assert.Null(_clock.Due);
+        _clock.FireQueuedCallback();
+        Assert.False(Automatic.IsRunning);
+        _clock.Advance(15);
+        Assert.Equal(9, _starts); // initial read, then four pairs of preflight and replacement
+        Assert.False(File.Exists(Trace));
     }
 
     [Fact]

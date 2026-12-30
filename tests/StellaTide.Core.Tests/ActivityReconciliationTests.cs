@@ -24,6 +24,138 @@ public sealed class ActivityReconciliationTests : IDisposable
             readLocalEvents: read, clock: _clock, readStateReader: new CodexReadStateReader(_history), reminderStore: Store);
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task LateRolloutCannotCancelANewerStopOrReviveItAfterAnotherStart(bool hookFirst, bool startsC)
+    {
+        var batch = new TaskCompletionSource<IReadOnlyList<CodexActivitySignal>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _history.Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = false;
+        await using var monitor = CreateMonitor((_, token) =>
+        {
+            if (delivered) return Task.FromResult<IReadOnlyList<CodexActivitySignal>>([]);
+            delivered = true;
+            return batch.Task.WaitAsync(token);
+        });
+        monitor.SessionsChanged += sessions =>
+        {
+            if (sessions.Any(s => s.SessionId == "marker")) applied.TrySetResult();
+        };
+        await monitor.StartAsync();
+        _clock.Advance(21);
+        if (hookFirst)
+        {
+            _signals.Stop("B", 16);
+            await _history.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        // The marker proves the entire local batch was applied before the lookup returns.
+        batch.SetResult([
+            new(CodexActivitySignalKind.TurnStarted, Session, "A", At(10).UtcTicks),
+            new(CodexActivitySignalKind.TurnStopped, Session, "A", At(12).UtcTicks),
+            new(CodexActivitySignalKind.TurnStarted, Session, "B", At(13).UtcTicks),
+            new(CodexActivitySignalKind.TurnStopped, Session, "B", At(16).UtcTicks),
+            new(CodexActivitySignalKind.TurnStarted, "marker", "m", At(21).UtcTicks)
+        ]);
+        await applied.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        // The lookup may still see the snapshot from before C started.
+        if (startsC) _signals.Start("C", 19);
+        _history.Release.SetResult();
+        await monitor.ReconcileAsync();
+        if (startsC)
+        {
+            Assert.Equal(new CodexSessionActivity(Session, "C", CodexTurnStatus.Running),
+                Assert.Single(monitor.Sessions, s => s.SessionId == Session));
+            Assert.Empty(Store.Load());
+            return;
+        }
+
+        Assert.Equal(new CodexSessionActivity(Session, "B", CodexTurnStatus.Completed, At(16)),
+            Assert.Single(monitor.Sessions, s => s.SessionId == Session));
+        Assert.Equal(new ActivityReminder(Session, "B", CodexTurnStatus.Completed, At(16).UtcTicks),
+            Assert.Single(Store.Load()));
+        _history.Read = true;
+        await monitor.ReconcileAsync();
+        _history.Read = false;
+        _signals.Start("B", 13);
+        _signals.Stop("B", 16);
+        await monitor.ReconcileAsync();
+        Assert.DoesNotContain(monitor.Sessions, s => s.SessionId == Session);
+        Assert.Empty(Store.Load());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewerStopSurvivesAMissingStartEvenWhenThePreviousStopWasLost(bool stoppedA)
+    {
+        await using var monitor = CreateMonitor();
+        await monitor.StartAsync();
+        _clock.Advance(21);
+        _signals.Start("A", 10);
+        if (stoppedA) _signals.Stop("A", 12);
+        _signals.Stop("B", 16);
+        await monitor.ReconcileAsync();
+        Assert.Equal("B", Assert.Single(monitor.Sessions).TurnId);
+        Assert.Equal("B", Assert.Single(Store.Load()).TurnId);
+    }
+
+    [Theory]
+    [InlineData("running")]
+    [InlineData("approval")]
+    [InlineData("question")]
+    [InlineData("receipt")]
+    [InlineData("same-second")]
+    [InlineData("expired")]
+    public async Task VerifiedStopWaitsForTheLiveTurnWithoutRepeatingItsLookup(string scenario)
+    {
+        var reader = new BlockedHistory { Previous = new(CodexTurnStatus.Running) };
+        var bridge = scenario == "question"
+            ? new ActivityBridgeSnapshot([new(Session, "A", false, true)], (_, _, _) => false)
+            : ActivityBridgeSnapshot.Empty;
+        await using var monitor = new CodexActivityMonitor(_signals, reader, TimeSpan.FromHours(1),
+            clock: _clock, reminderStore: Store, readBridge: () => bridge);
+        await monitor.StartAsync();
+        _clock.Advance(17);
+        _signals.Start("A", 10);
+        if (scenario == "approval") _signals.Request("A", 11);
+        _signals.Stop("B", 17);
+        await monitor.ReconcileAsync();
+        await monitor.ReconcileAsync();
+        var expected = scenario switch
+        {
+            "approval" => CodexTurnStatus.WaitingForApproval,
+            "question" => CodexTurnStatus.WaitingForAnswer,
+            _ => CodexTurnStatus.Running
+        };
+        Assert.Equal(new CodexSessionActivity(Session, "A", expected), Assert.Single(monitor.Sessions));
+        Assert.Empty(Store.Load());
+        Assert.Equal(1, reader.BChecks);
+
+        if (scenario == "expired") _clock.JumpWithoutFiring(9);
+        if (scenario == "receipt")
+        {
+            bridge = new([], (id, turn, status) => id == Session && turn == "B" && status == CodexTurnStatus.Completed);
+            monitor.RefreshBridge();
+        }
+        reader.Previous = new(CodexTurnStatus.Interrupted, At(scenario == "same-second" ? 16 : 12));
+        await monitor.ReconcileAsync();
+        Assert.Equal(1, reader.BChecks);
+        if (scenario is "receipt" or "same-second" or "expired")
+        {
+            Assert.Empty(monitor.Sessions);
+            Assert.Empty(Store.Load());
+            return;
+        }
+        Assert.Equal(new CodexSessionActivity(Session, "B", CodexTurnStatus.Completed, At(16)),
+            Assert.Single(monitor.Sessions));
+        Assert.Equal("B", Assert.Single(Store.Load()).TurnId);
+    }
+
+    [Theory]
     [InlineData(false, "A", false)]
     [InlineData(true, "A", false)]
     [InlineData(false, "C", false)]
@@ -226,14 +358,47 @@ public sealed class ActivityReconciliationTests : IDisposable
         Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
     }
 
+    [Fact]
+    public async Task VerifiedStopResolvesInTheSamePollAsThePreviousTurnsLateReply()
+    {
+        var reader = new BlockedHistory { Previous = new(CodexTurnStatus.Running) };
+        await using var monitor = new CodexActivityMonitor(_signals, reader, TimeSpan.FromHours(1),
+            clock: _clock, reminderStore: Store);
+        await monitor.StartAsync();
+        _clock.Advance(16);
+        _signals.Start("A", 10);
+        _signals.Stop("B", 16);
+        await monitor.ReconcileAsync();
+        Assert.Equal("A", Assert.Single(monitor.Sessions).TurnId);
+
+        // The next retry would be too late. Both replies are already definitive.
+        _clock.Advance(7);
+        reader.Previous = null;
+        var poll = monitor.ReconcileAsync();
+        await reader.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        reader.Reply.SetResult(new(CodexTurnStatus.Interrupted, At(12)));
+        await poll;
+        _clock.Advance(1);
+        Assert.Equal("B", Assert.Single(monitor.Sessions).TurnId);
+        Assert.Equal("B", Assert.Single(Store.Load()).TurnId);
+        Assert.Equal(1, reader.BChecks);
+    }
+
     private sealed class BlockedHistory : ICodexTurnCompletionReader
     {
+        public CodexTurnObservation? Previous { get; set; }
+        public int BChecks { get; private set; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<CodexTurnObservation> Reply { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<CodexTurnObservation> ReadStatusAsync(string sessionId, string turnId, CancellationToken token)
         {
-            if (turnId == "B" && !BlockB) return Task.FromResult(new CodexTurnObservation(CodexTurnStatus.Completed, At(16)));
+            if (turnId == "A" && Previous is { } previous) return Task.FromResult(previous);
+            if (turnId == "B" && !BlockB)
+            {
+                BChecks++;
+                return Task.FromResult(new CodexTurnObservation(CodexTurnStatus.Completed, At(16)));
+            }
             if (turnId == "D") return Task.FromResult(new CodexTurnObservation(CodexTurnStatus.Running));
             Entered.TrySetResult();
             return Reply.Task.WaitAsync(token);
@@ -327,20 +492,25 @@ public sealed class ActivityReconciliationTests : IDisposable
     {
         public object[] Turns { get; set; } = [Turn("B", "completed", 13, 16), Turn("A", "failed", 10, 12)];
         public bool NotLoaded { get; set; }
+        public bool Read { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource? Release { get; set; }
         public event EventHandler<string>? NotificationReceived { add { } remove { } }
         public event EventHandler<string>? DiagnosticMessage { add { } remove { } }
 
-        public Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken)
+        public async Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken)
         {
             if (method == "thread/list")
             {
-                var unread = new { revision = "1", firstUnread = new { type = "threadStart" } };
-                return Task.FromResult(JsonSerializer.SerializeToElement(new
-                    { readStates = new Dictionary<string, object> { [Session] = unread } }));
+                var receipt = new { revision = "1", firstUnread = Read ? null : new { type = "threadStart" } };
+                return JsonSerializer.SerializeToElement(new
+                    { readStates = new Dictionary<string, object> { [Session] = receipt } });
             }
             Assert.Equal("thread/turns/list", method);
             if (NotLoaded) throw new InvalidOperationException($"Codex app-server error -32600: thread not loaded: {Session}");
-            return Task.FromResult(JsonSerializer.SerializeToElement(new { data = Turns }));
+            Entered.TrySetResult();
+            if (Release is not null) await Release.Task.WaitAsync(cancellationToken);
+            return JsonSerializer.SerializeToElement(new { data = Turns });
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

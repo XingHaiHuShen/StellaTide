@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Text.Json;
 
 namespace StellaTide.Infrastructure.Codex;
@@ -47,26 +46,14 @@ internal sealed class CodexRolloutOwnership(bool? inherited = null)
     // Only the inherited flag is cached. On the first append after restart,
     // recover the ID in memory from the validated header. A nonstandard header
     // outside the bounded prefix requires an ordinary, budgeted rebuild.
-    internal bool RestoreForAppend(Stream stream, long position, int maximum)
+    internal bool RestoreHeader(ReadOnlySpan<byte> prefix)
     {
         if (_owner is not null || Inherited is null) return true;
         var saved = Inherited;
-        var length = (int)Math.Min(position, maximum);
-        var buffer = ArrayPool<byte>.Shared.Rent(length);
-        try
-        {
-            var bytes = buffer.AsSpan(0, length);
-            stream.Position = 0;
-            stream.ReadExactly(bytes);
-            var newline = bytes.IndexOf((byte)'\n');
-            ObservePrefix(newline < 0 ? bytes : bytes[..newline]);
-            Inherited = saved;
-            return _owner is not null;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-        }
+        var newline = prefix.IndexOf((byte)'\n');
+        ObservePrefix(newline < 0 ? prefix : prefix[..newline]);
+        Inherited = saved;
+        return _owner is not null;
     }
 
     // Large headers and settings can contain instructions after the IDs.

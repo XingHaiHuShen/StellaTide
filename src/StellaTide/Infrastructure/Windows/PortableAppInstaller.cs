@@ -26,6 +26,16 @@ public static class PortableAppInstaller
         IReadOnlyCollection<string> temporaryRoots,
         string localDataDirectory,
         string version,
+        out string installedExecutablePath) =>
+        TryInstallFromTemporaryLocation(currentExecutablePath, temporaryRoots, localDataDirectory, version,
+            WindowsAppHost.IsSelfContainedBundle(), out installedExecutablePath);
+
+    internal static bool TryInstallFromTemporaryLocation(
+        string currentExecutablePath,
+        IReadOnlyCollection<string> temporaryRoots,
+        string localDataDirectory,
+        string version,
+        bool selfContainedBundle,
         out string installedExecutablePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(currentExecutablePath);
@@ -44,16 +54,22 @@ public static class PortableAppInstaller
 
         var sourcePath = Path.GetFullPath(currentExecutablePath);
         installedExecutablePath = sourcePath;
-        if (!temporaryRoots.Any(root => IsDescendantOf(sourcePath, root)))
+        if (!selfContainedBundle || !temporaryRoots.Any(root => IsDescendantOf(sourcePath, root)))
         {
             return false;
         }
 
-        var installDirectory = Path.Combine(
-            Path.GetFullPath(localDataDirectory),
-            "app",
-            version);
+        var installRoot = Path.Combine(Path.GetFullPath(localDataDirectory), "app");
+        var installDirectory = Path.Combine(installRoot, version);
         var targetPath = Path.Combine(installDirectory, ExecutableName);
+        // An in-place update keeps the original version folder. Even when TEMP
+        // covers it, the helper needs this process to report startup directly.
+        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase) ||
+            IsManagedInstallation(sourcePath, installRoot))
+        {
+            return false;
+        }
+
         // In-place updates keep the original folder so existing shortcuts still work.
         // Reopening that ZIP must preserve the newer application and its license.
         if (HasNewerInstallation(targetPath, version))
@@ -72,6 +88,21 @@ public static class PortableAppInstaller
 
         installedExecutablePath = targetPath;
         return true;
+    }
+
+    private static bool IsManagedInstallation(string path, string installRoot)
+    {
+        var folder = Directory.GetParent(path);
+        if (folder is null || !string.Equals(folder.Parent?.FullName, installRoot, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Match only the directory names produced by Program, including its fallback.
+        return string.Equals(folder.Name, "unknown", StringComparison.OrdinalIgnoreCase) ||
+            Version.TryParse(folder.Name, out var version) && version.Build >= 0 && version.Revision < 0 &&
+            folder.Name == version.ToString();
     }
 
     private static bool HasNewerInstallation(string path, string version)

@@ -1,4 +1,5 @@
 using System.Globalization;
+using StellaTide.Application;
 using StellaTide.Domain;
 using StellaTide.Localization;
 
@@ -6,6 +7,17 @@ namespace StellaTide.Views.ViewModels;
 
 public sealed class TokenActivityViewModel(TokenActivitySummary activity)
 {
+    private readonly string _language = Strings.Current.Culture.Name;
+    private readonly QuotaSource _source = QuotaSource.Codex;
+
+    internal TokenActivityViewModel(TokenActivitySummary activity, QuotaSource source) : this(activity) =>
+        _source = source;
+
+    // A shared feed may publish new analysis with an equivalent daily array.
+    private TokenReadings Chart => new(activity, null, _source);
+    internal bool HasSameChart(TokenActivityViewModel other) =>
+        _language == other._language && Chart.HasSameData(other.Chart);
+
     // The feed stays active when the chart is hidden. Format only readings the view displays.
     private IReadOnlyList<DetailMetricViewModel>? _metrics;
     private IReadOnlyList<DailyUsageBarViewModel>? _dailyBars;

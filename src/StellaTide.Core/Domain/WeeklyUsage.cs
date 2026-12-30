@@ -2,7 +2,7 @@ namespace StellaTide.Domain;
 
 internal readonly record struct WeeklyUsage(double UsedPercent, double ReferenceUsedPercent)
 {
-    private const long WeekTicks = 7 * TimeSpan.TicksPerDay;
+    private const long WeekTicks = UsageWindow.WeeklyMinutes * TimeSpan.TicksPerMinute;
 
     internal double ReferenceRemainingPercent => 100d - ReferenceUsedPercent;
 
@@ -13,7 +13,7 @@ internal readonly record struct WeeklyUsage(double UsedPercent, double Reference
 
     internal static WeeklyUsage? From(UsageWindow window, DateTimeOffset now)
     {
-        if (window.WindowDurationMinutes != 10_080 || window.ResetsAt is not { } reset ||
+        if (window.WindowDurationMinutes != UsageWindow.WeeklyMinutes || window.ResetsAt is not { } reset ||
             reset < now || !double.IsFinite(window.UsedPercent))
         {
             return null;

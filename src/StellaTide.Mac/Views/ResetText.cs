@@ -6,7 +6,7 @@ namespace StellaTide.Mac.Views;
 
 internal sealed record ResetPrompt(string Title, string Explanation, string Confirm)
 {
-    internal static string Cancel => Text("取消", "Cancel");
+    internal static string Cancel => Localize("Common_Cancel");
 }
 
 internal static class ResetText

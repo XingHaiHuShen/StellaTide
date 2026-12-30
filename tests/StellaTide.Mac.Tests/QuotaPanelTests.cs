@@ -240,6 +240,11 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     [InlineData("pro", "Pro", false)]
     [InlineData("plus", "Plus", true)]
     [InlineData("pro", "Pro", true)]
+    [InlineData("  PRO  ", "Pro", true)]
+    [InlineData("prolite", "Pro", false)]
+    [InlineData("team", "Business", true)]
+    [InlineData("ent26", "Enterprise", false)]
+    [InlineData("unknown", "", true)]
     [InlineData(null, "", false)]
     public void ReturnedWindowsDecideDisplayRegardlessOfPlan(string? plan, string name, bool both)
     {
@@ -334,6 +339,36 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
         var restored = Home(Read(Week, Five), saved.Mode);
         Assert.Equal(MenuMode.FiveHours, restored.Selected);
         Assert.Equal("72%", restored.Title);
+    }
+
+    [Theory]
+    [InlineData("zh-CN", 1440, "1 天限制")]
+    [InlineData("en-US", 43200, "30d limit")]
+    [InlineData("zh-CN", 10000, "10000 分钟限制")]
+    public void UnnamedPeriodKeepsItsDurationInTheMenuAndFallback(string language, long minutes, string label)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var reading = Read(Week with { WindowDurationMinutes = minutes });
+            var panel = Home(reading, MenuMode.Weekly);
+            Assert.Equal([MenuMode.Lowest, MenuMode.Icon], panel.Options);
+            Assert.Equal(MenuMode.Lowest, panel.Selected);
+            Assert.Contains(label, panel.Tooltip);
+            var row = Assert.Single(panel.Rows!);
+            Assert.Equal(label, row.Name);
+            Assert.Null(row.Mode);
+            Assert.Null(row.Pace);
+            var source = new SourcePanelState(SourcePreferences.Legacy, new(), QuotaSource.Codex,
+                CodexMode: MenuMode.Weekly);
+            Assert.Contains(label, source.Footer(panel));
+            Assert.Empty(Home(reading, MenuMode.Lowest).Fallback);
+            var restored = Home(Read(Week, Five), MenuMode.Weekly);
+            Assert.Equal(MenuMode.Weekly, restored.Selected);
+            Assert.Empty(restored.Fallback);
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
     }
 
     [Fact]

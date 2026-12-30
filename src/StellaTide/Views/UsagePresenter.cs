@@ -12,9 +12,8 @@ namespace StellaTide.Views;
 internal sealed class UsagePresenter : IAsyncDisposable
 {
     private readonly UsageMonitor _monitor;
-    private readonly TimeFormatPreferenceStore _timeStore;
+    private readonly WindowsTimeFormat _timeFormat;
     private readonly Action<Action> _post;
-    private DisplayedLimitPreference _preferredLimit;
     private UsageSnapshot? _snapshot;
     private UsageRefreshError? _error;
     private bool _disposed;
@@ -22,15 +21,14 @@ internal sealed class UsagePresenter : IAsyncDisposable
     public UsagePresenter(
         UsageMonitor monitor,
         DisplayedLimitPreferenceStore limitStore,
-        TimeFormatPreferenceStore timeStore,
+        WindowsTimeFormat timeFormat,
         Action<Action> post,
         Action<Exception> reportError)
     {
         _monitor = monitor;
-        _timeStore = timeStore;
+        _timeFormat = timeFormat;
         _post = post;
-        _preferredLimit = limitStore.Load();
-        TimeFormat = timeStore.Load();
+        LimitSelection = DisplayedUsageSelector.Resolve(null, limitStore.Load());
         Quota = new DataFeed<UsageWidgetViewModel>(Current, reportError);
         _monitor.RefreshStarted += OnSyncing;
         _monitor.AccountChanged += OnAccountChanged;
@@ -42,13 +40,9 @@ internal sealed class UsagePresenter : IAsyncDisposable
     public UsageWidgetViewModel Current { get; private set; } = UsageWidgetViewModel.Loading();
     // A different account may only report one window. Resolve the current
     // display from each reading, keeping the user's choice for the next one.
-    public DisplayedLimitPreference DisplayedLimit => _snapshot is { } snapshot
-        ? DisplayedUsageSelector.ResolvePreference(snapshot, _preferredLimit)
-        : _preferredLimit;
-    internal DisplayedLimitPreference PreferredLimit => _preferredLimit;
-    public TimeFormatPreference TimeFormat { get; private set; }
-    public bool FiveHourAvailable => _snapshot is not null &&
-        DisplayedUsageSelector.IsAvailable(_snapshot, DisplayedLimitPreference.FiveHour);
+    internal DisplayedUsage LimitSelection { get; private set; }
+    internal string Fallback => LimitSelection.IsFallback
+        ? UsageLabelLocalizer.Fallback(LimitSelection.Window!, Strings.Current.Culture) : "";
     public bool IsSyncing { get; private set; }
     public bool IsLive => Current.HeadlineRemainingPercent.HasValue && _error is null && !IsSyncing;
     public string? TaskbarLabel { get; private set; }
@@ -59,19 +53,12 @@ internal sealed class UsagePresenter : IAsyncDisposable
     // The source and its window are saved as one preference before rendering.
     public void SetDisplayedLimit(DisplayedLimitPreference preference)
     {
-        if (_preferredLimit == preference) return;
-        _preferredLimit = preference;
+        if (LimitSelection.Preferred == preference) return;
+        LimitSelection = DisplayedUsageSelector.Resolve(_snapshot, preference);
         Render();
     }
 
-    public void SetTimeFormat(TimeFormatPreference preference)
-    {
-        TimeFormat = preference;
-        _timeStore.Save(preference);
-        Render();
-    }
-
-    public void UpdateLanguage()
+    public void Reformat()
     {
         if (_snapshot is null && _error is null)
         {
@@ -104,6 +91,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
             if (_disposed) return;
             IsSyncing = false;
             _snapshot = null;
+            LimitSelection = DisplayedUsageSelector.Resolve(null, LimitSelection.Preferred);
             _error = null;
             TaskbarLabel = null;
             Publish(UsageWidgetViewModel.Loading());
@@ -119,6 +107,7 @@ internal sealed class UsagePresenter : IAsyncDisposable
 
         IsSyncing = false;
         _snapshot = snapshot;
+        LimitSelection = DisplayedUsageSelector.Resolve(snapshot, LimitSelection.Preferred);
         _error = null;
         Render();
     });
@@ -148,9 +137,9 @@ internal sealed class UsagePresenter : IAsyncDisposable
             return;
         }
 
-        var displayed = DisplayedUsageSelector.Select(snapshot, DisplayedLimit);
+        var displayed = LimitSelection.Window;
         TaskbarLabel = displayed?.Label;
-        var model = UsageWidgetViewModel.FromSnapshot(snapshot, displayed, TimeFormat);
+        var model = UsageWidgetViewModel.FromSnapshot(snapshot, displayed, _timeFormat.Current);
         if (_error is not null)
         {
             if (displayed is null)

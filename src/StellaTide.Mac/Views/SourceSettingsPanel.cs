@@ -7,7 +7,7 @@ namespace StellaTide.Mac.Views;
 internal static class SourceSettingsPanel
 {
     internal static string Title => Text("数据来源", "Data sources");
-    internal static string Choose => Text("选择数据来源", "Choose data sources");
+    internal static string Choose => Localize("Sources_SetupTitle");
     internal static string Invalid => Text("来源设置无法读取。请重新选择要连接的客户端。",
         "Source settings could not be read. Choose the clients to connect again.");
 
@@ -39,7 +39,7 @@ internal static class SourceSettingsPanel
 
         if (state.InvalidSettings) Message(Invalid, problem: true);
         string off = Text("未启用", "Off");
-        string connecting = Text("正在连接…", "Connecting…");
+        string connecting = Localize("Status_Connecting");
         string connected = Text("已连接", "Connected");
         string failed = Text("需要检查", "Check connection");
         Source("Codex", Command.ToggleCodex, sources.CodexEnabled,
@@ -64,7 +64,7 @@ internal static class SourceSettingsPanel
                 LabelStyle.Path));
             y += 24;
             var enabled = edit && !agy.Refreshing;
-            parts.Add(new Control(new(14, y, 116, 30), Text("选择 agy…", "Choose agy…"), Command.ChooseAgy,
+            parts.Add(new Control(new(14, y, 116, 30), Localize("Sources_ChooseAgy"), Command.ChooseAgy,
                 Enabled: enabled));
             parts.Add(new Control(new(132, y, 106, 30), Text("自动查找", "Automatic"), Command.AutomaticAgy,
                 Enabled: enabled && sources.AgyPath != null));
@@ -78,8 +78,8 @@ internal static class SourceSettingsPanel
         {
             Message(Text("可多选。点「完成」后，星汐才会连接所选客户端。",
                 "Select one or both. StellaTide connects only after you choose Done."));
-            parts.Add(new Control(new(14, y, 162, 30), Text("稍后设置", "Set up later"), Command.SkipSources, Enabled: edit));
-            parts.Add(new Control(new(176, y, 162, 30), Text("完成", "Done"), Command.FinishSources,
+            parts.Add(new Control(new(14, y, 162, 30), Localize("Sources_Later"), Command.SkipSources, Enabled: edit));
+            parts.Add(new Control(new(176, y, 162, 30), Localize("Sources_Done"), Command.FinishSources,
                 Enabled: edit && sources.HasAny));
             y += 34;
         }

@@ -33,7 +33,8 @@ public static class TaskbarWindowInterop
         IntPtr windowHandle,
         IntPtr taskbar,
         double logicalWidth,
-        double logicalHeight)
+        double logicalHeight,
+        double minimumRowHeight)
     {
         if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out var taskbarRect))
         {
@@ -49,7 +50,7 @@ public static class TaskbarWindowInterop
         // GetWindowRect and SetWindowPos use the caller's coordinates. Explorer
         // can have a different DPI from the WPF window that owns this thread.
         return LabelBounds(logicalWidth, logicalHeight, GetDpiForWindow(windowHandle), bar, notification,
-            bar.Height > bar.Width ? System.Windows.Forms.Screen.PrimaryScreen?.Bounds : null);
+            System.Windows.Forms.Screen.PrimaryScreen?.Bounds, minimumRowHeight);
     }
 
     internal static bool PositionLabel(IntPtr windowHandle, IntPtr taskbar, Rectangle bounds)
@@ -84,7 +85,7 @@ public static class TaskbarWindowInterop
     }
 
     internal static TaskbarLabelPlacement LabelBounds(double logicalWidth, double logicalHeight, uint windowDpi,
-        Rectangle taskbar, Rectangle? tray, Rectangle? primaryScreen = null)
+        Rectangle taskbar, Rectangle? tray, Rectangle? primaryScreen = null, double minimumRowHeight = 16)
     {
         if (taskbar.Width <= 0 || taskbar.Height <= 0) return default;
         var scale = windowDpi > 0 ? windowDpi / 96d : 1d;
@@ -92,13 +93,15 @@ public static class TaskbarWindowInterop
         var height = (int)Math.Round(logicalHeight * scale);
         if (taskbar.Width >= taskbar.Height)
         {
+            // A short bar can give up the space above and below the row, but not its content.
+            height = Math.Min(height, taskbar.Height);
+            if (height < Math.Ceiling(minimumRowHeight * scale)) return default;
             var trayLeft = tray?.Left ?? taskbar.Right - 240;
-            var top = taskbar.Top + Math.Max(0, (taskbar.Height - height) / 2);
-            return new(new Rectangle(trayLeft - width, top, width, height), false);
+            var top = taskbar.Top + (taskbar.Height - height) / 2;
+            return Contained(new Rectangle(trayLeft - width, top, width, height), false);
         }
 
-        // A vertical taskbar can slide onto an adjacent monitor while auto-hiding.
-        // Wait for a usable tray position instead of drawing over the other desktop.
+        // On a vertical taskbar, wait for a usable tray position.
         // The 16 DIP icon needs 8 DIP of padding and 4 DIP of outer clearance.
         if (tray is not { Width: > 0, Height: > 0 } area ||
             !area.IntersectsWith(taskbar) || taskbar.Width < 28 * scale)
@@ -110,10 +113,13 @@ public static class TaskbarWindowInterop
             height = (int)Math.Round(60 * scale);
         }
         var left = taskbar.Left + (taskbar.Width - width) / 2;
-        var bounds = new Rectangle(left, area.Top - height, width, height);
-        return taskbar.Contains(bounds) && primaryScreen?.Contains(bounds) != false
-            ? new(bounds, stacked)
-            : default;
+        return Contained(new Rectangle(left, area.Top - height, width, height), stacked);
+
+        // An auto-hiding taskbar can slide onto an adjacent monitor.
+        TaskbarLabelPlacement Contained(Rectangle bounds, bool stack) =>
+            taskbar.Contains(bounds) && primaryScreen?.Contains(bounds) != false
+                ? new(bounds, stack)
+                : default;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

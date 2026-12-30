@@ -472,7 +472,17 @@ internal static class PopoverCheck
         Assert.Equal(page, panel.DisplayFullPage(more));
         Assert.NotEqual(dots, Get(sessions, "image"));
         Assert.Contains("26", Managed(Get(sessions, "accessibilityLabel")));
+        var current = PanelLayoutChecks.Button(more, Command.Sessions);
+        var renamed = more with { Parts = [.. more.Parts] };
+        var description = current.Name + " · Running";
+        renamed.Parts[more.Parts.IndexOf(current)] = current with { Name = description };
+        var image = Get(sessions, "image");
+        Assert.Equal(page, panel.DisplayFullPage(renamed));
+        Assert.Equal(image, Get(sessions, "image"));
+        Assert.Equal(description, Managed(Get(sessions, "toolTip")));
+        Assert.Equal(description, Managed(Get(sessions, "accessibilityLabel")));
         if (Flag(pin, "acceptsFirstResponder")) Assert.Equal(pin, Get(window, "firstResponder"));
+        click(sessions, Command.Sessions);
         Flag(window, "makeFirstResponder:", 0);
         Send(pin, "mouseExited:", 0);
         Assert.Equal(0, (int)Get(pin, "imagePosition"));

@@ -16,10 +16,17 @@ public sealed class WindowsResetConnectionRaceTests
     private const string Role = "STELLATIDE_TEST_RESET_ROLE";
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task CountOnlyResetRequiresTheConnectionThatReturnedThePreflight(bool reconnect, bool failFirstRead)
+    [InlineData(false, false, null)]
+    [InlineData(false, true, null)]
+    [InlineData(true, false, null)]
+    [InlineData(false, false, "routing")]
+    [InlineData(false, false, "missing")]
+    [InlineData(false, false, "legacy")]
+    [InlineData(false, false, "switch")]
+    [InlineData(false, false, "unknown")]
+    [InlineData(false, false, "duplicate")]
+    public async Task CountOnlyResetRequiresTheConnectionThatReturnedThePreflight(
+        bool reconnect, bool failFirstRead, string? boundary)
     {
         var exe = Path.ChangeExtension(typeof(DiagnosticCli).Assembly.Location, ".exe");
         Assert.True(File.Exists(exe));
@@ -49,7 +56,10 @@ public sealed class WindowsResetConnectionRaceTests
             };
             await monitor.StartAsync(token);
             var original = monitor.AccountKey;
+            var generation = monitor.AccountGeneration;
             Assert.NotNull(original);
+            if (boundary is not null)
+                await session.RequestAsync("test/nextRead", new { boundary }, token);
             if (failFirstRead)
                 await session.RequestAsync("test/failNextRead", null, token);
             var journal = Path.Combine(temp.FullName, "attempts.json");
@@ -83,10 +93,18 @@ public sealed class WindowsResetConnectionRaceTests
                 Assert.Equal(RateLimitResetUseStatus.AccountUnverified, result.Status);
                 Assert.Equal("[]", File.ReadAllText(journal));
             }
+            else if (boundary is not (null or "routing"))
+            {
+                Assert.Empty(writes);
+                Assert.Equal(boundary == "missing" ? RateLimitResetUseStatus.NoCredit :
+                    RateLimitResetUseStatus.AccountUnverified, result.Status);
+                Assert.Equal(boundary == "missing", ReferenceEquals(generation, monitor.AccountGeneration));
+            }
             else
             {
                 Assert.Equal(["test/write/A"], writes);
                 Assert.Equal(RateLimitResetUseStatus.Reset, result.Status);
+                Assert.Same(generation, monitor.AccountGeneration);
             }
         }
         finally
@@ -120,10 +138,15 @@ public sealed class WindowsResetConnectionRaceTests
         Console.OutputEncoding = new UTF8Encoding(false);
         static void Reply(long id, object result) => Console.WriteLine(JsonSerializer.Serialize(new { id, result }));
         static void Notify(string method) => Console.WriteLine(JsonSerializer.Serialize(new { method }));
-        var quota = new { accountId = role, rateLimitResetCredits = new { availableCount = 1 } };
+        var quota = new
+        {
+            accountId = role, rateLimitResetCredits = new { availableCount = 1 },
+            rateLimits = new { secondary = new { usedPercent = 10, windowDurationMins = 10_080 } }
+        };
         long? waiting = null;
         var hold = role == "B";
         var failNextRead = false;
+        string? nextRead = null;
         while (Console.ReadLine() is { } line)
         {
             var request = JsonElement.Parse(line);
@@ -133,6 +156,27 @@ public sealed class WindowsResetConnectionRaceTests
             {
                 case "initialize": Reply(id, new { }); break;
                 case "test/exit": return 0;
+                case "test/nextRead":
+                    nextRead = request.GetProperty("params").GetProperty("boundary").GetString();
+                    Reply(id, new { });
+                    break;
+                case "account/rateLimits/read" when nextRead is not null:
+                    if (nextRead == "missing")
+                        Reply(id, new { accountId = role, quota.rateLimitResetCredits });
+                    else
+                    {
+                        Console.WriteLine(nextRead switch
+                        {
+                            "routing" => """{"method":"account/updated","params":{"reason":"workspaceRoutingReady"}}""",
+                            "legacy" => """{"method":"account/updated"}""",
+                            "switch" => """{"method":"account/updated","params":{"reason":null}}""",
+                            "duplicate" => """{"method":"account/updated","params":{"reason":null,"reason":"workspaceRoutingReady"}}""",
+                            _ => """{"method":"account/updated","params":{"reason":"futureValue"}}"""
+                        });
+                        Reply(id, quota);
+                    }
+                    nextRead = null;
+                    break;
                 case "test/failNextRead":
                     failNextRead = true;
                     Reply(id, new { });

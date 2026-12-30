@@ -25,6 +25,7 @@ internal static class DetailedPluginChecks
         VerifyFaultIsolation();
         VerifyBuiltIns(directory);
         VerifyWeeklyMargin();
+        VerifyLiveCountdown();
     }
 
     internal static void VerifyModuleSaveFailure(string directory)
@@ -59,7 +60,7 @@ internal static class DetailedPluginChecks
             // With only Antigravity left, the switch uses the same session directly.
             modules.Select(enabled);
             var view = new SettingsView(ThemePreference.System, WidgetDensity.Compact,
-                DisplayedLimitPreference.FiveHour, false, false, null, null, null,
+                false, null, null, null,
                 PluginOption.ForSource(QuotaSource.Antigravity), selection: modules.Current);
             view.ShowSources(new(false, true, QuotaSource.Antigravity), new(), false, false);
             view.ShowPluginPage();
@@ -155,6 +156,52 @@ internal static class DetailedPluginChecks
             Assert.Equal(stripes.CornerRadius.TopLeft, clip.RadiusX);
             Assert.Equal(stripes.CornerRadius.TopLeft, clip.RadiusY);
         }
+    }
+
+    private static void VerifyLiveCountdown()
+    {
+        using var source = new HwndSource(new HwndSourceParameters("StellaTide countdown")
+        {
+            WindowStyle = 0, Width = 380, Height = 100
+        });
+        var reset = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(3).AddHours(14));
+        var window = new UsageWindow("Weekly", 25, 10_080, reset);
+        var row = new UsageLimitRow
+        {
+            ShowLiveResetCountdown = true,
+            DataContext = new UsageLimitViewModel("Weekly", window, TimeFormatPreference.TwentyFourHour)
+        };
+        source.RootVisual = row;
+        Drain();
+        Assert.True(row.IsCountingDown);
+        var initial = row.ResetStatusLabel.Text;
+        row.DataContext = new UsageLimitViewModel("Weekly", window, TimeFormatPreference.TwelveHour);
+        Assert.NotEqual(initial, row.ResetStatusLabel.Text);
+
+        foreach (var seconds in new[] { 61, 60, 59, 1, 3600, 5, 0 })
+        {
+            var now = reset.AddSeconds(-seconds);
+            row.UpdateResetCountdown(now, timerTick: true);
+            Assert.Equal(UsageTextFormatter.FormatReset(reset, now, TimeFormatPreference.TwelveHour, true),
+                row.ResetStatusLabel.Text);
+            Assert.Equal(seconds == 0, row.ResetDeadlineReached);
+            Assert.Equal(seconds > 0, row.IsCountingDown);
+        }
+
+        row.Visibility = Visibility.Collapsed;
+        row.Visibility = Visibility.Visible;
+        Assert.False(row.ResetDeadlineReached);
+        Assert.True(row.IsCountingDown);
+        row.Visibility = Visibility.Collapsed;
+        Assert.False(row.IsCountingDown);
+        row.Visibility = Visibility.Visible;
+        Assert.True(row.IsCountingDown);
+        source.RootVisual = null;
+        Drain();
+        Assert.False(row.IsCountingDown);
+
+        static void Drain() => System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => { });
     }
 
     private static void VerifyIndependentSource()
@@ -304,7 +351,7 @@ internal static class DetailedPluginChecks
             Assert.Same(models, panel.Children[4]);
             Assert.Same(tokens, catalog.Sections[2].Section.Feed);
             Assert.Same(tokens, catalog.Sections[3].Section.Feed);
-            VerifyAnalysis(host, analysis, tokens, catalog);
+            VerifyAnalysis(host, analysis, chart, tokens, catalog);
             catalog.Select(original);
             Assert.Null(analysis.DataContext);
             analysis.Period.IsChecked = true; // A retired control must not overwrite the next range.
@@ -373,7 +420,7 @@ internal static class DetailedPluginChecks
         new(new(count, null, null, null, null, [new(day, count)]), null);
 
     private static void VerifyAnalysis(DetailedUsageView host, DetailedUsageAnalysisSection section,
-        DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog)
+        DetailedTokenActivitySection chart, DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog)
     {
         using var source = new HwndSource(new HwndSourceParameters("StellaTide analysis test")
         {
@@ -420,9 +467,15 @@ internal static class DetailedPluginChecks
             Assert.Equal(.8, section.HitProgress.Value);
             Assert.Equal(8, section.MetricRows.Items.Count);
             Assert.Equal(selection, catalog.Selection);
+            VerifyStableChart(chart, tokens, snapshot);
+            Assert.True(section.Week.IsChecked);
+            Assert.Equal(.8, Current().HitFraction);
             var title = Current().Title;
+            var model = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
             Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
             catalog.Replay();
+            var translated = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
+            Assert.NotEqual(model.DailyBars[^1].SourceText, translated.DailyBars[^1].SourceText);
             Assert.NotEqual(title, Current().Title);
             Assert.Equal(Current().WeekLabel, section.Week.Content);
             Assert.True(section.Week.IsChecked);
@@ -453,6 +506,44 @@ internal static class DetailedPluginChecks
         }
     }
 
+    private static void VerifyStableChart(DetailedTokenActivitySection chart, DataFeed<TokenReadings> tokens,
+        UsageAnalysisSnapshot analysis)
+    {
+        var day = analysis.ThroughDate;
+        var account = new TokenActivitySummary(123, null, null, null, null, [new(day, 0)]);
+        TokenReadings Project(long count, UsageAnalysisSnapshot? details) =>
+            TokenSourceProfile.Codex.Project(new(true, true), new(QuotaSource.Codex, [new(day, count)], details),
+                day, account);
+
+        tokens.Publish(Project(1, null));
+        chart.UpdateLayout();
+        var model = Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext);
+        Assert.Equal(Strings.Get("Token_ChartSourceAccount"), model.DailyBars[^1].SourceText);
+        var bars = Assert.IsType<StackPanel>(chart.ChartContent.Child).Children.OfType<ItemsControl>().First();
+        Grid LastBar() => Assert.IsType<Grid>(VisualTreeHelper.GetChild(bars.ItemContainerGenerator.ContainerFromIndex(27), 0));
+        var bar = LastBar();
+        var tip = Assert.IsType<ToolTip>(bar.ToolTip);
+        tip.PlacementTarget = bar;
+        // An explicit account zero still wins while the local analysis changes.
+        var next = Project(2, analysis);
+        tokens.Publish(next);
+        chart.UpdateLayout();
+        Assert.Same(model, chart.ChartContent.DataContext);
+        Assert.Same(bar, LastBar());
+        Assert.Same(tip, LastBar().ToolTip);
+        Assert.Same(model.DailyBars[^1], tip.Content);
+        tip.PlacementTarget = null;
+
+        chart.Resources["AccentDataBrush"] = Brushes.Orange;
+        Assert.Same(Brushes.Orange, Assert.IsType<Border>(bar.Children[0]).Background);
+        chart.Resources.Remove("AccentDataBrush");
+        tokens.Publish(next with { Activity = next.Activity! with { LifetimeTokens = 456 } });
+        Assert.Equal("456", Assert.Single(Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext).Metrics).Value);
+        tokens.Publish(next with { Activity = next.Activity! with { WindowEndDate = day.AddDays(1) } });
+        Assert.False(Assert.IsType<TokenActivityViewModel>(chart.ChartContent.DataContext).DailyBars[^1].HasUsage);
+        tokens.Publish(next);
+    }
+
     private static void VerifyHiddenChart(DetailedUsageView host, DetailedTokenActivitySection chart,
         DataFeed<TokenReadings> tokens, DetailedPluginCatalog catalog, DateOnly day)
     {
@@ -470,6 +561,11 @@ internal static class DetailedPluginChecks
 
         var changes = 0;
         content.DataContextChanged += (_, _) => changes++;
+        host.Visibility = Visibility.Collapsed;
+        tokens.Publish(ChartReading(day, 123));
+        host.Visibility = Visibility.Visible;
+        Assert.Same(initial, content.DataContext);
+        Assert.Equal(0, changes);
         host.Visibility = Visibility.Collapsed;
         tokens.Publish(ChartReading(day, 456));
         tokens.Publish(ChartReading(day, 789));

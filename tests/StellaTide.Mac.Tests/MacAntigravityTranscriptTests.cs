@@ -5,14 +5,6 @@ namespace StellaTide.Mac.Tests;
 
 public sealed class MacAntigravityTranscriptTests
 {
-    private sealed class DarwinFactAttribute : FactAttribute
-    {
-        public DarwinFactAttribute()
-        {
-            if (!OperatingSystem.IsMacOS()) Skip = "Requires native Darwin permissions and file identity.";
-        }
-    }
-
     [DarwinFact]
     [SupportedOSPlatform("macos")]
     public void DropsPreviouslyCountedTranscriptsIfTheFileOrAnAncestorBecomesUnsafe()

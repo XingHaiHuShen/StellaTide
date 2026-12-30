@@ -70,9 +70,9 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, Wee
 
     internal static string NameFor(UsageWindow window) => window.WindowDurationMinutes switch
     {
-        300 => Text("5 小时额度", "5-hour quota"),
-        >= 10_000 => Text("每周额度", "Weekly quota"),
-        _ => UsageLabelLocalizer.Localize(window.Label)
+        UsageWindow.FiveHourMinutes => Text("5 小时额度", "5-hour quota"),
+        UsageWindow.WeeklyMinutes => Text("每周额度", "Weekly quota"),
+        _ => UsageLabelLocalizer.Localize(window, CultureInfo.CurrentUICulture)
     };
 
     internal static QuotaRow From(UsageWindow window, DateTimeOffset now,
@@ -83,10 +83,10 @@ internal sealed record QuotaRow(string Name, double Remaining, string Reset, Wee
             : Strings.Get("Usage_ResetUnavailable");
         return new(NameFor(window), window.RemainingPercent, reset, WeeklyUsage.From(window, now))
         {
-            Mode = window.WindowDurationMinutes switch
+            Mode = DisplayedUsageSelector.FixedPreference(window) switch
             {
-                300 => MenuMode.FiveHours,
-                >= 10_000 => MenuMode.Weekly,
+                DisplayedLimitPreference.FiveHour => MenuMode.FiveHours,
+                DisplayedLimitPreference.Weekly => MenuMode.Weekly,
                 _ => null
             }
         };
@@ -98,6 +98,8 @@ internal sealed record QuotaPanel(
     string Title, string Tooltip, string Plan, string Sync, string Warning,
     QuotaRow[]? Rows, MenuMode Selected, MenuMode[] Options, TimeFormatPreference TimeFormat = TimeFormatPreference.Automatic)
 {
+    internal string Fallback { get; init; } = "";
+
     internal static DisplayedLimitPreference Window(MenuMode mode) => mode switch
     {
         MenuMode.Weekly => DisplayedLimitPreference.Weekly,
@@ -109,16 +111,21 @@ internal sealed record QuotaPanel(
         TimeFormatPreference timeFormat = TimeFormatPreference.Automatic)
     {
         var snapshot = reading.Snapshot;
-        bool five = snapshot != null && DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.FiveHour);
-        bool weekly = snapshot != null && DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.Weekly);
+        var choice = DisplayedUsageSelector.Resolve(snapshot, Window(mode));
         var options = new List<MenuMode>(4);
-        if (five) options.Add(MenuMode.FiveHours);
-        if (weekly) options.Add(MenuMode.Weekly);
-        if (snapshot?.GeneralWindows.Count > 1 || options.Count == 0) options.Add(MenuMode.Lowest);
+        if (choice.HasFiveHour) options.Add(MenuMode.FiveHours);
+        if (choice.HasWeekly) options.Add(MenuMode.Weekly);
+        if (choice.WindowCount > 1 || options.Count == 0) options.Add(MenuMode.Lowest);
         options.Add(MenuMode.Icon);
 
-        var selected = options.Contains(mode) ? mode : options[0];
-        var displayed = snapshot is null ? null : DisplayedUsageSelector.Select(snapshot, Window(selected));
+        var selected = mode == MenuMode.Icon ? MenuMode.Icon : choice.Effective switch
+        {
+            DisplayedLimitPreference.FiveHour when choice.HasFiveHour => MenuMode.FiveHours,
+            DisplayedLimitPreference.Weekly when choice.HasWeekly => MenuMode.Weekly,
+            DisplayedLimitPreference.MostConstrained when options.Contains(MenuMode.Lowest) => MenuMode.Lowest,
+            _ => options[0]
+        };
+        var displayed = choice.Window;
         string value = displayed is null ? "--%" : QuotaRow.FormatPercent(displayed.RemainingPercent);
         string warning = reading.Error is { } error ? Problem(error) :
             snapshot?.RateLimits.HasMalformedWindows == true ? Localize("Warning_PartialQuota") : string.Empty;
@@ -130,15 +137,13 @@ internal sealed record QuotaPanel(
             QuotaRow.NameFor(displayed) + Text("剩余 ", " left ") + value;
         return new(mode == MenuMode.Icon ? string.Empty : value + (reading.Failed ? " !" : string.Empty),
             "StellaTide · " + summary + (warning.Length == 0 ? "" : "\n" + warning),
-            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning, overview, selected, [.. options], timeFormat);
+            UsageTextFormatter.CodexPlanName(snapshot?.RateLimits.PlanType) ?? string.Empty,
+            sync, warning, overview, selected, [.. options], timeFormat)
+        {
+            Fallback = displayed != null && mode != MenuMode.Icon && selected != mode
+                ? UsageLabelLocalizer.Fallback(displayed, CultureInfo.CurrentUICulture) : ""
+        };
     }
-
-    private static string PlanLabel(string? plan) => plan?.Trim().ToLowerInvariant() switch
-    {
-        "pro" => "Pro", "plus" => "Plus", "go" => "Go", "free" => "Free", "team" => "Team",
-        "business" => "Business", "enterprise" => "Enterprise", "edu" => "Edu",
-        _ => string.Empty
-    };
 
     internal static string Problem(CheckResult result) => result switch
     {

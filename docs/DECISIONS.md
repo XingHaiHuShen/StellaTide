@@ -187,6 +187,21 @@ prove which counts came from the child. Rebuild it and store only whether
 the checkpoint belongs to an inherited segment. Keeping the validated
 chart during a detail rebuild avoids showing the file's first few batches
 as the total. Taking the larger total would also hide genuine corrections.
+On Windows, a bounded rotation checks completed files for equal-stamp
+edits during a run. Keep scanning directory metadata even for old logs.
+A writer can resume in an old directory without updating the write time.
+
+Keep a short in-memory history of exact snapshot fingerprints. A delayed
+replay must not rewind the daily baseline. A permanent high-water mark
+would lose increments after a real counter reset. The Windows chart cache
+therefore rebuilds pre-fix totals and uses bounded header and tail reads
+to recover recent evidence without storing event identities.
+
+For Antigravity, give observed growth priority within the two existing
+recent slots. Keep rotating the other slots through older files. The
+deduplication set can derive the date from its UTC timestamp and the
+scan's time zone. Size it as entries arrive because a large previous
+history can shrink to a single record after a scope change.
 
 See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 
@@ -195,12 +210,25 @@ See `10465e2` and [cache assumptions](MAINTENANCE.md#rebuilding-local-counts).
 Cached quota can remain visible after a failed read. It cannot authorize a
 reset. Confirm the account again after the dialog and check for revocation
 before writing to Codex. Older clients with a count alone can still support
-manual use if they identify the account.
+manual use if they identify the account and supply a current general quota
+window. A model-specific limit alone cannot establish the scope of a reset.
+
+Codex can report [initial workspace routing](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#L970)
+on a new connection for the same account. Accept only that explicit reason
+without invalidating confirmation. A null, absent or unfamiliar reason may
+signal a real switch, even when the same account returns. On a short-lived
+Mac connection, handle a switch within the existing read deadline. Starting
+a new process for every notification can repeat the same handshake forever.
+Back off interrupted automatic checks independently of submitted requests.
 
 A weekly-only reply is normal. A malformed sibling window makes the whole
 snapshot unsafe for redemption even when one limit is usable for display.
 Keep that distinction in the shared parser. A warning preserves the useful
 reading without weakening preflight or reporting a successful diagnostic.
+An alias can identify the general group by itself. If multiple groups claim
+that role, their order gives no reliable priority. Keep only verified
+windows they agree on and block redemption even for identical copies.
+Apply the same rule to a repeated duration within a general group.
 
 Mac separates [display details](../src/StellaTide.Core/Domain/CreditDetails.cs)
 from [verified candidates](../src/StellaTide.Core/Domain/ResetCreditSelection.cs).
@@ -247,6 +275,10 @@ extra checksum downloads (`ecfd304`). See `0a901b0`, `8d5ecee` and the
 Matching a tag to the project version alone can still produce a ZIP the
 updater rejects. Check the tagged commit's main CI job and exercise the real
 parser and installer on the built package before granting publication access.
+Serialize only final Windows publication. A newer tag can finish its checks
+first, so compare numeric versions against Latest and all published Windows
+releases while holding the queue slot. Reject equal or older candidates
+and incomplete evidence. Mac releases leave Latest to Windows.
 
 GitHub's generated PR titles mix languages and describe implementation details.
 Write [two short change lists](RELEASING.md#write-the-release-notes) per version
@@ -413,9 +445,12 @@ can stay warm. Keep the independent quota lifecycle in [D12](#d12-validate-the-m
 
 Codex keys hook preferences by file, event and group and handler indices.
 Moving an entry can transfer a disabled setting to another command. Update
-Mac commands in place. Leave an empty group when removing it would shift
-later handlers. [Regression tests](../tests/StellaTide.Mac.Tests/MacActivityHooksTests.cs)
-cover these cases and changes between review and confirmation.
+managed commands in place. Leave an empty group when removing it would shift
+later groups. On Windows, keep the slot before a third-party command when
+consolidating copies. If that still moves another command, reject the edit.
+[Mac](../tests/StellaTide.Mac.Tests/MacActivityHooksTests.cs) and
+[Windows](../tests/StellaTide.Tests/CodexHookConfigurationManagerTests.cs)
+tests cover these cases and changes between review and confirmation.
 
 ## D17. Share display choices and defer system preferences to each host
 
@@ -423,7 +458,9 @@ Use [General](ARCHITECTURE.md#general-settings) on both desktops. Only
 an explicit selection changes the preferred quota window. A temporary
 weekly-only response may reflect an account switch, so reevaluate the
 original choice on every reading. Keep Windows layout and accent controls
-and the Mac icon-only choice with their native hosts.
+and the Mac icon-only choice with their native hosts. Match the weekly
+choice by exactly seven days. A lower bound alone would also label a
+30-day window as weekly while the pace calculation rejects it.
 
 Language and local time can follow different system preferences. Reuse
 the same English and Simplified Chinese sources and format cached values

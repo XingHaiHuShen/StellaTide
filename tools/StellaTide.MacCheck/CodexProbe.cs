@@ -53,15 +53,15 @@ internal static class CodexProbe
             .ConfigureAwait(false)).Report;
 
     // Both clients use the same RPC exchange. Only the report is eligible for export.
-    internal static async Task<(CheckReport Report, UsageRateLimits? Limits)> QueryUsageAsync(
+    internal static async Task<(CheckReport Report, UsageRateLimits? Limits, string? UnavailableOwner)> QueryUsageAsync(
         CheckReport initial, ProcessStartInfo server, CancellationToken cancellationToken,
-        bool diagnostic = false, TimeSpan? testTimeout = null)
+        bool diagnostic = false, TimeSpan? testTimeout = null, Action? accountChanged = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var rpc = new JsonRpcConnection();
         try
         {
-            return await ReadQuotaAsync(rpc, initial, server, cancellationToken, diagnostic, testTimeout)
+            return await ReadQuotaAsync(rpc, initial, server, cancellationToken, diagnostic, testTimeout, accountChanged)
                 .ConfigureAwait(false);
         }
         finally
@@ -72,13 +72,27 @@ internal static class CodexProbe
 
     // The owner supplies the connection and determines how long to keep it alive.
     // Both the standalone check and normal quota reads always close it above.
-    internal static async Task<(CheckReport Report, UsageRateLimits? Limits)> ReadQuotaAsync(
+    internal static async Task<(CheckReport Report, UsageRateLimits? Limits, string? UnavailableOwner)> ReadQuotaAsync(
         JsonRpcConnection rpc, CheckReport initial, ProcessStartInfo server, CancellationToken cancellationToken,
-        bool diagnostic = false, TimeSpan? testTimeout = null)
+        bool diagnostic = false, TimeSpan? testTimeout = null, Action? accountChanged = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var report = initial with { Stage = CheckStage.Start, Result = CheckResult.LaunchFailed };
         var watch = Stopwatch.StartNew();
+        // Only ordinary menu reads handle a switch in place. Reset sessions
+        // have their own listener, which invalidates the entire preflight.
+        var revisions = 0;
+        var scope = new Lock();
+        void OnNotification(object? sender, string method)
+        {
+            if (method != "account/updated") return;
+            lock (scope)
+            {
+                if (accountChanged is null || cancellationToken.IsCancellationRequested) return;
+                if (++revisions == 1) accountChanged();
+            }
+        }
+        if (accountChanged is not null) rpc.NotificationReceived += OnNotification;
         try
         {
             rpc.Start(server);
@@ -97,27 +111,51 @@ internal static class CodexProbe
             var hello = await rpc.RequestAsync("initialize", request, initTimer.Token).ConfigureAwait(false);
             if (hello.ValueKind != JsonValueKind.Object)
             {
-                return (Timed(report, watch, CheckResult.InvalidReply), null);
+                return (Timed(report, watch, CheckResult.InvalidReply), null, null);
             }
             await rpc.NotifyAsync("initialized", new { }, initTimer.Token).ConfigureAwait(false);
             report = report with { InitializeMs = CodexCheck.Elapsed(watch), Stage = CheckStage.Quota };
             watch.Restart();
             using var quotaTimer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             quotaTimer.CancelAfter(testTimeout ?? TimeSpan.FromSeconds(20));
-            var response = await rpc.RequestAsync("account/rateLimits/read", null, quotaTimer.Token).ConfigureAwait(false);
-            var elapsed = CodexCheck.Elapsed(watch);
-            var quota = CodexCheck.Summarize(response, keepPartialReading: !diagnostic);
-            return (report with
+            for (var attempt = 0; ; attempt++)
             {
-                QuotaMs = elapsed, Result = quota.Result, FiveHours = quota.FiveHours,
-                Weekly = quota.Weekly, Other = quota.Other, ResetTime = quota.ResetTime
-            }, quota.Limits);
+                // A handshake notice precedes the first read. If the switch
+                // crossed the read itself, recheck once on this same process
+                // within the original deadline, never by starting a new probe.
+                int before;
+                lock (scope) before = revisions;
+                var response = await rpc.RequestAsync("account/rateLimits/read", null, quotaTimer.Token).ConfigureAwait(false);
+                var elapsed = CodexCheck.Elapsed(watch);
+                var quota = CodexCheck.Summarize(response, keepPartialReading: !diagnostic);
+                var owner = !diagnostic && quota.Limits is null ? CodexRateLimitsParser.ReadAccountKey(response) : null;
+                lock (scope)
+                {
+                    // The read loop can deliver a switch while we are parsing
+                    // the preceding reply. Retire the callback only after parsing.
+                    if (before == revisions)
+                    {
+                        accountChanged = null;
+                        return (report with
+                        {
+                            QuotaMs = elapsed, Result = quota.Result, FiveHours = quota.FiveHours,
+                            Weekly = quota.Weekly, Other = quota.Other, ResetTime = quota.ResetTime
+                        }, quota.Limits, owner);
+                    }
+                    if (attempt > 0) return (Timed(report, watch, CheckResult.InvalidReply), null, null);
+                }
+            }
         }
         catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException or
             InvalidOperationException or OperationCanceledException or JsonException or ArgumentException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return (report.Stage == CheckStage.Start ? report : Timed(report, watch, CodexCheck.Classify(error)), null);
+            return (report.Stage == CheckStage.Start ? report : Timed(report, watch, CodexCheck.Classify(error)), null, null);
+        }
+        finally
+        {
+            lock (scope) accountChanged = null;
+            rpc.NotificationReceived -= OnNotification;
         }
     }
 

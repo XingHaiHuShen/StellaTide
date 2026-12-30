@@ -82,6 +82,27 @@ public sealed class UpdateServiceTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task RecheckReplacesTheOfferedReleaseWithoutStartingADownload()
+    {
+        await _service.CheckAsync();
+        _backend.Release = _backend.Release with { Version = new Version(1, 3, 0) };
+        await _service.CheckAsync();
+        Assert.Equal(new UpdateState(UpdatePhase.Available, _backend.Release), _service.Current);
+        Assert.Empty(_backend.Downloads);
+
+        _backend.Download = (_, _) => throw new TimeoutException();
+        await _service.DownloadAsync();
+        Assert.Same(_backend.Release, Assert.Single(_backend.Downloads));
+        Assert.Equal(UpdatePhase.DownloadFailed, _service.Current.Phase);
+
+        _backend.Check = _ => throw new TimeoutException();
+        await _service.CheckAsync();
+        Assert.Equal(new UpdateState(UpdatePhase.CheckFailed), _service.Current);
+        await _service.DownloadAsync();
+        Assert.Single(_backend.Downloads);
+    }
+
+    [Fact]
     public async Task DownloadContinuesWithoutViewAndOnlyReportsIncreasingInRangeProgress()
     {
         await _service.CheckAsync();

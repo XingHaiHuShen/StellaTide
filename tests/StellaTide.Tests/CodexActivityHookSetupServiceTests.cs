@@ -155,6 +155,31 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Stop", false, false)]
+    [InlineData("PermissionRequest", false, true)]
+    [InlineData("PermissionRequest", true, true)]
+    public async Task APositionConflictOnlyBlocksRecoveryWhenItAffectsLifecycleHooks(
+        string name, bool previous, bool active)
+    {
+        var root = JsonNode.Parse(CreateManager().PlanInstall().ProposedContent)!;
+        var handlers = root["hooks"]![name]![0]!["hooks"]!.AsArray();
+        if (previous) handlers[0] = CodexActivityHookDefinition.BeforeUtf8.CreateHandler(name);
+        handlers.Add(handlers[0]!.DeepClone());
+        handlers.Add(JsonNode.Parse("""{"type":"command","command":"other"}"""));
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(HooksPath, root.ToJsonString());
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(CodexActivityHookBridge.Command, "trusted", "trusted", "trusted")
+        };
+        var status = await CreateService(session).GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.Error, status.State);
+        Assert.Equal(HookPositionConflictException.ResourceKey, status.DetailResourceKey);
+        Assert.Equal(active, status.LifecycleHooksActive);
+        Assert.Equal(active ? 1 : 0, session.RequestCount);
+    }
+
+    [Theory]
     [InlineData("trusted", true, null, ActivityHookSetupState.Active)]
     [InlineData("managed", true, "*", ActivityHookSetupState.Active)]
     [InlineData("untrusted", true, null, ActivityHookSetupState.ApprovalRequired)]
@@ -324,6 +349,146 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         var status = await CreateService(session).GetStatusAsync();
 
         Assert.Equal(ActivityHookSetupState.InstalledStatusUnavailable, status.State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEnabledCopyCannotHideAnExplicitlyDisabledLifecycleCommand(bool disabledFirst)
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var active = CreateHooksListResult(CodexActivityHookBridge.Command, "trusted", "trusted", "trusted");
+        var reply = JsonNode.Parse(active.GetRawText())!;
+        var hooks = reply["data"]![0]!["hooks"]!.AsArray();
+        var disabled = hooks[1]!.DeepClone();
+        disabled["enabled"] = false;
+        hooks.Insert(disabledFirst ? 0 : hooks.Count, disabled);
+        var session = new FakeAppServerSession { Result = JsonSerializer.SerializeToElement(reply) };
+
+        var status = await CreateService(session).GetStatusAsync();
+        Assert.Equal(ActivityHookSetupState.InstalledStatusUnavailable, status.State);
+        Assert.False(status.LifecycleHooksActive);
+        Assert.False(status.PreserveRecoveryCursor);
+
+        // Older results can list the same trusted command more than once.
+        disabled["enabled"] = true;
+        session.Result = JsonSerializer.SerializeToElement(reply);
+        Assert.True((await CreateService(session).GetStatusAsync()).LifecycleHooksActive);
+        hooks.RemoveAt(disabledFirst ? 1 : 0);
+        session.Result = JsonSerializer.SerializeToElement(reply);
+        Assert.False((await CreateService(session).GetStatusAsync()).LifecycleHooksActive);
+    }
+
+    public enum Interruption
+    {
+        RuntimeDisabled, FeatureDisabled, Untrusted, Modified, Removed, Broken,
+        HooksLocked, ConfigLocked, RpcFailure, RpcFailureWithoutPermission, MissingEnabled
+    }
+
+    [Theory]
+    [InlineData(Interruption.RuntimeDisabled, false)]
+    [InlineData(Interruption.FeatureDisabled, false)]
+    [InlineData(Interruption.Untrusted, false)]
+    [InlineData(Interruption.Modified, false)]
+    [InlineData(Interruption.Removed, false)]
+    [InlineData(Interruption.Broken, false)]
+    [InlineData(Interruption.HooksLocked, true)]
+    [InlineData(Interruption.ConfigLocked, true)]
+    [InlineData(Interruption.RpcFailure, true)]
+    [InlineData(Interruption.RpcFailureWithoutPermission, true)]
+    [InlineData(Interruption.MissingEnabled, true)]
+    public async Task RecoveryResumesFromThePreviousCursorOnlyAfterTemporaryFailures(Interruption gap, bool replay)
+    {
+        var root = JsonNode.Parse(CreateManager().PlanInstall().ProposedContent)!;
+        var permission = gap != Interruption.RpcFailureWithoutPermission;
+        if (!permission) root["hooks"]!.AsObject().Remove("PermissionRequest");
+        var original = root.ToJsonString();
+        var logs = Directory.CreateDirectory(Path.Combine(_directory, "sessions"));
+        File.WriteAllText(HooksPath, original);
+        var active = CreateHooksListResult(CodexActivityHookBridge.Command, "trusted", "trusted", "trusted",
+            includePermission: permission);
+        var session = new FakeAppServerSession { Result = active };
+        var since = DateTime.UtcNow.AddMinutes(-2);
+        var recovery = new LocalActivityRecovery(_directory, CreateService(session));
+        Task<IReadOnlyList<CodexActivitySignal>> Poll() => recovery.ReadAsync(since, default);
+        Assert.Empty(await Poll());
+
+        // A version change bypasses the trust cache without relying on wall-clock delays.
+        File.WriteAllText(ConfigPath, gap == Interruption.FeatureDisabled ? "features.hooks=false" : "");
+        File.SetLastWriteTimeUtc(ConfigPath, since);
+        var reply = JsonNode.Parse(active.GetRawText())!;
+        var stop = reply["data"]![0]!["hooks"]![1]!.AsObject();
+        switch (gap)
+        {
+            case Interruption.RuntimeDisabled: stop["enabled"] = false; break;
+            case Interruption.MissingEnabled: stop.Remove("enabled"); break;
+            case Interruption.Untrusted: stop["trustStatus"] = "untrusted"; break;
+            case Interruption.Modified: stop["trustStatus"] = "modified"; break;
+            case Interruption.Removed: File.Delete(HooksPath); break;
+            case Interruption.Broken: File.WriteAllText(HooksPath, "{"); break;
+            case Interruption.RpcFailure:
+            case Interruption.RpcFailureWithoutPermission:
+                session.OnRequest = () => throw new IOException();
+                break;
+        }
+        session.Result = JsonSerializer.SerializeToElement(reply);
+        var id = Guid.NewGuid().ToString("D");
+        File.WriteAllLines(Path.Combine(logs.FullName, $"rollout-test-{id}.jsonl"),
+        [
+            JsonSerializer.Serialize(new { type = "session_meta", payload = new { id } }),
+            Event("task_started", 1), Event("task_complete", 2)
+        ]);
+        using (gap is Interruption.HooksLocked or Interruption.ConfigLocked
+            ? File.Open(gap == Interruption.HooksLocked ? HooksPath : ConfigPath, FileMode.Open, FileAccess.Read, FileShare.None)
+            : null)
+        {
+            Assert.Empty(await Poll());
+            Assert.Empty(await Poll());
+        }
+
+        session.OnRequest = null;
+        session.Result = active;
+        File.WriteAllText(HooksPath, original);
+        File.WriteAllText(ConfigPath, "");
+        File.SetLastWriteTimeUtc(ConfigPath, since.AddSeconds(30));
+        var restored = await Poll();
+        Assert.Equal(CodexActivitySignalKind.TurnStopped, restored[^1].Kind);
+        Assert.Equal(!replay, restored[^1].Recovered);
+        CodexActivitySignalKind[] expected = replay
+            ? [CodexActivitySignalKind.TurnStarted, CodexActivitySignalKind.TurnStopped] : [];
+        Assert.Equal(expected, restored.Where(signal => !signal.Recovered).Select(signal => signal.Kind));
+        Assert.Empty(await Poll());
+
+        string Event(string type, int seconds) => JsonSerializer.Serialize(new
+        {
+            timestamp = since.AddSeconds(seconds), type = "event_msg", payload = new { type, turn_id = "during" }
+        });
+    }
+
+    [Fact]
+    public async Task ATrustedReplyCannotAuthorizeReadingAfterTheConfigurationChangesDuringTheRequest()
+    {
+        var manager = CreateManager();
+        manager.Apply(manager.PlanInstall());
+        var logs = Directory.CreateDirectory(Path.Combine(_directory, "sessions"));
+        File.WriteAllText(Path.Combine(logs.FullName, "rollout-test.jsonl"), "{}\n");
+        var session = new FakeAppServerSession
+        {
+            Result = CreateHooksListResult(CodexActivityHookBridge.Command, "trusted", "trusted", "trusted"),
+            OnRequest = () => File.WriteAllText(ConfigPath, "features.hooks=false")
+        };
+        var opened = 0;
+        var recovery = new LocalActivityRecovery(_directory, CreateService(session), openRead: path =>
+        {
+            opened++;
+            return File.OpenRead(path);
+        });
+        var since = DateTime.UtcNow;
+        Assert.Empty(await recovery.ReadAsync(since, default));
+        Assert.Empty(await recovery.ReadAsync(since, default));
+        Assert.Equal(1, session.RequestCount);
+        Assert.Equal(0, opened);
     }
 
     [Fact]
@@ -557,6 +722,8 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
 
         public int RequestCount { get; private set; }
 
+        public Action? OnRequest { get; set; }
+
         public string? LastMethod { get; private set; }
 
         public Task<JsonElement> RequestAsync(
@@ -566,6 +733,7 @@ public sealed class CodexActivityHookSetupServiceTests : IDisposable
         {
             RequestCount++;
             LastMethod = method;
+            OnRequest?.Invoke();
             return Task.FromResult(Result);
         }
 

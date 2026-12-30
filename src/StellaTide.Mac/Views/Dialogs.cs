@@ -140,7 +140,7 @@ internal static class Dialogs
         string? path = Select(directory: false);
         if (string.IsNullOrEmpty(path)) return null;
         return Alert(Text("用这份 Codex 查询额度？", "Use this Codex to read quota?"), path,
-            Text("取消", "Cancel"), Text("运行", "Run")) == 1 ? path : null;
+            Localize("Common_Cancel"), Text("运行", "Run")) == 1 ? path : null;
     }
 
     internal static string? ChooseAgy()
@@ -163,7 +163,7 @@ internal static class Dialogs
         // refresh must not change the file the tester just reviewed.
         string intro = Text("仅保存下列内容，请自行决定是否分享。", "Only the following data will be saved. Sharing is optional.");
         if (Alert(Text("预览诊断报告", "Review diagnostic report"), intro + "\n\n" + report.ToJson(),
-            Text("选择文件夹…", "Choose folder…"), Text("取消", "Cancel")) != 0) return;
+            Text("选择文件夹…", "Choose folder…"), Localize("Common_Cancel")) != 0) return;
 
         if (Select(directory: true) is not { } folder) return;
         try

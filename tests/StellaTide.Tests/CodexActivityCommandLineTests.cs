@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
+using StellaTide.Application;
 using StellaTide.Infrastructure.Codex.Hooks;
 using StellaTide.Localization;
 
@@ -127,6 +129,30 @@ public sealed class CodexActivityCommandLineTests : IDisposable
         Assert.Equal(
             "安装前，请在 Codex 配置的 [features] 部分设置 hooks = true。",
             output.ToString().Trim());
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("zh-CN")]
+    public async Task PositionConflictExplainsWhyTheFileWasNotChanged(string culture)
+    {
+        Strings.Current.SetCulture(CultureInfo.GetCultureInfo(culture));
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "hooks.json");
+        var manager = new CodexHookConfigurationManager(path, Path.Combine(_directory, "config.toml"));
+        var root = JsonNode.Parse(manager.PlanInstall().ProposedContent)!;
+        root["hooks"]!["Stop"]![0]!["hooks"]!.AsArray().Add(
+            JsonNode.Parse("""{"type":"command","command":"other"}"""));
+        var original = root.ToJsonString();
+        File.WriteAllText(path, original);
+        var output = new StringWriter(CultureInfo.InvariantCulture);
+        var code = await CodexActivityCommandLine.RunInteractiveAsync(
+            ["--uninstall-activity-hooks"], new StringReader("y"), output, manager);
+        Assert.Equal(1, code);
+        var reason = Strings.Get(HookPositionConflictException.ResourceKey);
+        Assert.NotEqual(HookPositionConflictException.ResourceKey, reason);
+        Assert.Equal(Strings.Format("Activity_CommandFailure", reason), output.ToString().Trim());
+        Assert.Equal(original, File.ReadAllText(path));
     }
 
     public void Dispose()

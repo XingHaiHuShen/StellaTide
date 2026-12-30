@@ -24,32 +24,27 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
         CancellationToken cancellationToken = default)
     {
         var configurationPlan = _configurationManager.PlanInstall();
+        ActivityHookSetupStatus? setup = null;
         if (configurationPlan.Error is not null)
         {
-            var hooksDisabled = configurationPlan.ErrorKind ==
-                CodexHookConfigurationErrorKind.HooksDisabled;
-            var hasInstalledHandlers = false;
-            if (hooksDisabled)
-            {
-                var uninstallPlan = _configurationManager.PlanUninstall();
-                hasInstalledHandlers = uninstallPlan.Error is null && uninstallPlan.HasChanges;
-            }
-
-            return new ActivityHookSetupStatus(
-                hooksDisabled
-                    ? ActivityHookSetupState.HooksDisabled
-                    : ActivityHookSetupState.Error,
+            var disabled = configurationPlan.ErrorKind == CodexHookConfigurationErrorKind.HooksDisabled;
+            setup = new ActivityHookSetupStatus(
+                disabled ? ActivityHookSetupState.HooksDisabled : ActivityHookSetupState.Error,
                 configurationPlan.Error,
-                hasInstalledHandlers);
+                disabled ? _configurationManager.PlanUninstall().HasRecognizedHandlers : configurationPlan.HasRecognizedHandlers)
+            {
+                DetailResourceKey = configurationPlan.HasPositionConflict ? HookPositionConflictException.ResourceKey : null,
+                PreserveRecoveryCursor = configurationPlan.IsFileLocked
+            };
         }
-
-        if (configurationPlan.HasChanges && !configurationPlan.PermissionOnlyUpdate)
+        else if (configurationPlan.HasChanges)
         {
-            return new ActivityHookSetupStatus(
+            setup = new ActivityHookSetupStatus(
                 configurationPlan.HasRecognizedHandlers
                     ? ActivityHookSetupState.UpdateRequired
                     : ActivityHookSetupState.NotInstalled);
         }
+        if (setup is not null && !configurationPlan.PermissionOnlyUpdate) return setup;
 
         try
         {
@@ -59,11 +54,12 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
                     cancellationToken)
                 .ConfigureAwait(false);
             var lifecycle = CodexHookTrustStatusParser.ParseLifecycle(result);
-            if (configurationPlan.PermissionOnlyUpdate)
+            if (setup is not null)
             {
-                return new ActivityHookSetupStatus(ActivityHookSetupState.UpdateRequired)
+                return setup with
                 {
-                    LifecycleHooksActive = lifecycle == CodexHookTrustEvaluation.Active
+                    LifecycleHooksActive = lifecycle == CodexHookTrustEvaluation.Active,
+                    PreserveRecoveryCursor = lifecycle == CodexHookTrustEvaluation.Unavailable
                 };
             }
 
@@ -81,10 +77,7 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
         }
         catch (Exception ex)
         {
-            if (configurationPlan.PermissionOnlyUpdate)
-            {
-                return new ActivityHookSetupStatus(ActivityHookSetupState.UpdateRequired);
-            }
+            if (setup is not null) return setup with { PreserveRecoveryCursor = true };
             return new ActivityHookSetupStatus(
                 ActivityHookSetupState.InstalledStatusUnavailable,
                 ex.Message);
@@ -102,7 +95,7 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
         CodexHookConfigurationManager configuration, ActivityHookChangeKind kind)
     {
         var plan = CreatePlan(configuration, kind);
-        EnsureValid(plan);
+        plan.EnsureValid();
         return new ActivityHookChangePreview(kind, plan.HasChanges, plan.ProposedContent);
     }
 
@@ -110,7 +103,7 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
     {
         ArgumentNullException.ThrowIfNull(preview);
         var currentPlan = CreatePlan(configuration, preview.Kind);
-        EnsureValid(currentPlan);
+        currentPlan.EnsureValid();
 
         if (currentPlan.HasChanges != preview.HasChanges ||
             !string.Equals(
@@ -131,14 +124,6 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
             ? configuration.PlanInstall()
             : configuration.PlanUninstall();
 
-    private static void EnsureValid(CodexHookConfigurationPlan plan)
-    {
-        if (plan.Error is not null)
-        {
-            throw new InvalidOperationException(plan.Error);
-        }
-    }
-
     private static ActivityHookSetupStatus FromTrustEvaluation(
         CodexHookTrustEvaluation evaluation) =>
         evaluation switch
@@ -149,6 +134,11 @@ public sealed class CodexActivityHookSetupService : IActivityHookSetupService
                 new ActivityHookSetupStatus(ActivityHookSetupState.Active),
             CodexHookTrustEvaluation.Modified =>
                 new ActivityHookSetupStatus(ActivityHookSetupState.Modified),
+            CodexHookTrustEvaluation.Disabled =>
+                new ActivityHookSetupStatus(ActivityHookSetupState.InstalledStatusUnavailable)
+                {
+                    PreserveRecoveryCursor = false
+                },
             _ => new ActivityHookSetupStatus(ActivityHookSetupState.InstalledStatusUnavailable)
         };
 }

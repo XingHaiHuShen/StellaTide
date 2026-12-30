@@ -64,6 +64,7 @@ public sealed class MacManualResetTests : IAsyncDisposable
 
     [Theory]
     [InlineData("reset-success", RateLimitResetUseStatus.Reset)]
+    [InlineData("reset-routing", RateLimitResetUseStatus.Reset)]
     [InlineData("reset-permanent", RateLimitResetUseStatus.Reset)]
     [InlineData("reset-count", RateLimitResetUseStatus.Reset)]
     [InlineData("reset-no-credit", RateLimitResetUseStatus.NoCredit)]
@@ -176,6 +177,13 @@ public sealed class MacManualResetTests : IAsyncDisposable
 
     [Theory]
     [InlineData("reset-other-account")]
+    [InlineData("reset-empty")]
+    [InlineData("reset-missing")]
+    [InlineData("reset-malformed")]
+    [InlineData("reset-switch")]
+    [InlineData("reset-null")]
+    [InlineData("reset-legacy-handshake")]
+    [InlineData("reset-switch-twice")]
     [InlineData("unauthorized")]
     public async Task AnOldAlertCannotFollowAnAccountSwitchAndReturn(string change)
     {
@@ -186,6 +194,9 @@ public sealed class MacManualResetTests : IAsyncDisposable
         {
             _mode = change;
             await _monitor.RefreshAsync(token);
+            Assert.False(File.Exists(Trace));
+            Assert.Equal(change is "reset-switch-twice" or "reset-empty" or "reset-missing" or "reset-malformed"
+                or "unauthorized", _monitor.IsAccountPending);
             _mode = "reset-success";
             await _monitor.RefreshAsync(token);
             return true;
@@ -195,6 +206,27 @@ public sealed class MacManualResetTests : IAsyncDisposable
         Assert.False(Controller.SetAutomatic(true, observed));
         Assert.Null(State.ManualResult);
         Assert.False(File.Exists(Trace));
+    }
+
+    [Theory]
+    [InlineData("reset-routing")]
+    [InlineData("reset-owner-empty")]
+    public async Task SameOwnerRefreshStillRequiresAFreshSuccessfulPreflight(string scenario)
+    {
+        await StartAsync();
+        var generation = _monitor.AccountGeneration;
+        var result = await Controller.UseAsync(Choice(), async token =>
+        {
+            _mode = scenario;
+            await _monitor.RefreshAsync(token);
+            Assert.Same(generation, _monitor.AccountGeneration);
+            if (scenario == "reset-owner-empty") Assert.Null(_monitor.CurrentResetLimits);
+            _mode = "reset-success";
+            return true;
+        });
+        Assert.Equal(RateLimitResetUseStatus.Reset, result);
+        Assert.Single(Writes());
+        Assert.Equal(4, _reads);
     }
 
     [Fact]
@@ -240,6 +272,25 @@ public sealed class MacManualResetTests : IAsyncDisposable
         Assert.Contains(Page().Parts.OfType<Caption>(), caption => caption.Value.Contains("Codex", StringComparison.Ordinal)
             && caption.Value.Length > 6);
         Assert.Single(Writes());
+    }
+
+    [Fact]
+    public async Task PendingCountOnlyRequestWaitsForAValidWindowAndRetainsItsKey()
+    {
+        await StartAsync("reset-count-lost");
+        Assert.Equal(RateLimitResetUseStatus.Failed, await Controller.UseAsync(Choice(), Yes));
+        var original = Assert.Single(Writes()).GetProperty("idempotencyKey").GetGuid();
+        _mode = "reset-count-past";
+        await _monitor.RefreshAsync();
+        Assert.True(State.Pending);
+        Assert.False(State.CanRetry);
+        Assert.DoesNotContain(Page().Parts, part => part is Control { Action: Command.UseReset, Enabled: true });
+        Assert.Single(Writes());
+        _mode = "reset-count-retry";
+        await _monitor.RefreshAsync();
+        Assert.True(State.CanRetry);
+        Assert.Equal(RateLimitResetUseStatus.Reset, await Controller.UseAsync(Choice(), Yes));
+        Assert.Equal([original, original], Writes().Select(write => write.GetProperty("idempotencyKey").GetGuid()));
     }
 
     [Theory]

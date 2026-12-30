@@ -57,8 +57,8 @@ Run these checks in order.
 .\scripts\test-release-packages.ps1
 ```
 
-- `ReleaseSource.Tests.ps1` tests the tag and CI rules offline with simulated
-  GitHub responses. The ordinary .NET tests check the built version.
+- `ReleaseSource.Tests.ps1` tests the tag, CI and [publication order](../tests/ReleaseOrder.Tests.ps1)
+  rules offline with simulated GitHub responses. The ordinary .NET tests check the built version.
 - `ReleaseNotes.Tests.ps1` checks the two sections and download links offline.
 - After `publish.ps1` succeeds, [the final check](../scripts/test-release-packages.ps1)
   writes the full release body to `artifacts/release/release-notes.md`.
@@ -128,10 +128,19 @@ created `v*` tags only. Forced updates and deletions are skipped.
   tag to the project version and queries GitHub for the run and job on that
   exact commit. Once these checks pass, `verify-release` rebuilds and checks
   the Windows ZIP and the release body.
-- Only `publish-release` has write access. It downloads the verified artifact
-  by ID, checks its digest and confirms the tag still points to the same Git
-   object before publishing the Windows ZIP with `--latest`. The verified Markdown becomes
-  the GitHub release description. The ZIP is the only uploaded asset.
+- Only `publish-release` has write access. Different tags can pass verification in
+  parallel. Windows publication uses a [single queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+  with up to 100 waiting jobs. GitHub cancels additional jobs if the queue is full.
+- Once admitted, the publisher retrieves the verified artifact by ID, checks its
+  digest and reads GitHub Latest and all release pages. The tag must be numerically
+  newer than every published stable Windows version, even if Latest points to an
+  older one. Drafts, prereleases and Mac releases do not compete. A missing or
+  invalid Windows Latest, an incomplete scan or an equal or higher published version
+  stops publication. Check the reported reason before retrying a failed run.
+  Keep the original annotated tag in place.
+- The publisher rechecks the tag object immediately before creating the release
+  with `--latest`. The verified Markdown becomes the GitHub release description.
+  The Windows ZIP is the only uploaded asset.
 
 ## Verify the published release
 

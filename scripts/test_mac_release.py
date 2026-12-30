@@ -9,6 +9,7 @@ import plistlib
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import mac_release as release
@@ -62,6 +63,27 @@ class MacReleaseTests(unittest.TestCase):
 
     def fetch(self, path):
         return self.data if path == "artifacts/7/zip" else json.dumps(self.responses[path]).encode()
+
+    def test_project_version_matches_bilingual_notes_and_download_guides(self):
+        project = release.ROOT / "src/StellaTide.Mac/StellaTide.Mac.csproj"
+        versions = ElementTree.parse(project).findall("./PropertyGroup/Version")
+        self.assertEqual(len(versions), 1)
+        version = versions[0].text or ""
+        tag = f"mac-v{version}"
+        package = release.check_tag(tag, version)
+        self.assertEqual(package, f"StellaTide-Mac-{version}-arm64.zip")
+        changes = (release.ROOT / f"docs/releases/{tag}.md").read_text(encoding="utf-8-sig")
+        notes = release.release_notes(tag, package, changes)
+        releases = f"https://github.com/{release.REPO}/releases"
+        self.assertIn(f"({releases}/download/{tag}/{package})", notes.splitlines()[0])
+        self.assertIn(changes.rstrip(), notes)
+
+        for folder in (release.ROOT, project.parent):
+            for name in ("README.md", "README.zh-CN.md"):
+                with self.subTest(guide=(folder / name).relative_to(release.ROOT)):
+                    guide = (folder / name).read_text(encoding="utf-8")
+                    self.assertIn(f"]({releases}/tag/{tag})", guide)
+                    self.assertIn(package, guide)
 
     def test_only_canonical_stable_mac_tags_match_the_project(self):
         self.assertEqual(release.check_tag(TAG, "2.0.0"), PACKAGE)

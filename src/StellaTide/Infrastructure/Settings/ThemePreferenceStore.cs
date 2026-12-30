@@ -1,56 +1,21 @@
-using System.IO;
-
 namespace StellaTide.Infrastructure.Settings;
 
-public sealed class ThemePreferenceStore
+public sealed class ThemePreferenceStore(string? path = null)
 {
-    private readonly string _path;
+    private readonly string _path = path ?? AppPaths.ThemePreferenceFile;
 
-    public ThemePreferenceStore(string? path = null)
+    public ThemePreference Load() => AppearancePreferenceFile.Read(_path).ToLowerInvariant() switch
     {
-        _path = path ?? AppPaths.ThemePreferenceFile;
-    }
+        "light" => ThemePreference.Light,
+        "dark" => ThemePreference.Dark,
+        _ => ThemePreference.System
+    };
 
-    public ThemePreference Load()
-    {
-        try
+    public void Save(ThemePreference preference) =>
+        AppearancePreferenceFile.Write(_path, preference switch
         {
-            return File.ReadAllText(_path).Trim().ToLowerInvariant() switch
-            {
-                "light" => ThemePreference.Light,
-                "dark" => ThemePreference.Dark,
-                _ => ThemePreference.System
-            };
-        }
-        catch (IOException)
-        {
-            return ThemePreference.System;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return ThemePreference.System;
-        }
-    }
-
-    public void Save(ThemePreference preference)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(
-                _path,
-                preference switch
-                {
-                    ThemePreference.Light => "light",
-                    ThemePreference.Dark => "dark",
-                    _ => "system"
-                });
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
+            ThemePreference.Light => "light",
+            ThemePreference.Dark => "dark",
+            _ => "system"
+        });
 }

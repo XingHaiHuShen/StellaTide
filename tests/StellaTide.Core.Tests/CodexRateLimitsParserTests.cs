@@ -1,10 +1,118 @@
 using System.Text.Json;
+using StellaTide.Diagnostics;
+using StellaTide.Domain;
 using StellaTide.Infrastructure.Codex;
 
 namespace StellaTide.Tests;
 
 public sealed class CodexRateLimitsParserTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DuplicateGeneralBucketsExposeOnlyAgreedWindowsForDisplay(bool aliasFirst)
+    {
+        const string first = """
+            "codex":{"planType":"plus","primary":{"usedPercent":0,"windowDurationMins":300},
+                "secondary":{"usedPercent":15,"windowDurationMins":10080,"resetsAt":120}}
+            """;
+        const string alias = """
+            "alias":{"limitId":"CODEX","planType":"pro","primary":{"usedPercent":15,"windowDurationMins":10080,"resetsAt":120},
+                "secondary":{"usedPercent":65,"windowDurationMins":300}}
+            """;
+        var pair = aliasFirst ? alias + "," + first : first + "," + alias;
+        var data = JsonElement.Parse($$"""
+            {"accountId":"example","rateLimitsByLimitId":{ {{pair}},
+                "model":{"primary":{"usedPercent":92,"windowDurationMins":300} } },
+             "rateLimitResetCredits":{"availableCount":1} }
+            """);
+        var check = CodexCheck.Summarize(data);
+        Assert.Equal(CheckResult.InvalidReply, check.Result);
+        Assert.Null(check.Limits);
+        var display = CodexCheck.Summarize(data, keepPartialReading: true);
+        var limits = Assert.IsType<UsageRateLimits>(display.Limits);
+        Assert.True(limits.HasMalformedWindows);
+        Assert.Null(limits.PlanType);
+        var general = Assert.Single(limits.Limits, bucket => bucket.IsGeneral);
+        var agreed = Assert.Single(general.Windows);
+        Assert.Equal(10_080, agreed.WindowDurationMinutes);
+        Assert.Equal(15, agreed.UsedPercent);
+        Assert.Equal(92, Assert.Single(Assert.Single(limits.Limits, bucket => !bucket.IsGeneral).Windows).UsedPercent);
+        var safe = ResetCreditSelection.For(limits, limits.Limits, DateTimeOffset.UnixEpoch);
+        Assert.Null(safe.ResetCredits);
+        Assert.Empty(safe.Limits);
+    }
+
+    [Theory]
+    [InlineData(300, 20, 20, 120, 1)]
+    [InlineData(300, 20, 20, 130, 0)]
+    [InlineData(300, 20, 21, 120, 0)]
+    [InlineData(300, 101, 102, 120, 0)]
+    [InlineData(null, 20, 20, 120, 0)]
+    [InlineData(10_080, 20, 20, 120, 0)]
+    public void RepeatedGeneralBucketsCannotCombineIndependentPeriodsOrOverrideAConflict(
+        int? duration, int firstUsed, int used, int deadline, int visible)
+    {
+        var original = new
+        {
+            limitId = "codex",
+            primary = new { usedPercent = firstUsed, windowDurationMins = duration.HasValue ? 300 : (int?)null, resetsAt = 120 }
+        };
+        var other = original with
+        {
+            primary = new { usedPercent = used, windowDurationMins = duration, resetsAt = deadline }
+        };
+        var data = JsonSerializer.SerializeToElement(new
+        {
+            rateLimitsByLimitId = new { codex = original, other, copy = original },
+            rateLimits = original
+        });
+        var limits = CodexRateLimitsParser.Parse(data);
+        Assert.True(limits.HasMalformedWindows);
+        Assert.Equal(visible, Assert.Single(limits.Limits).Windows.Count);
+        Assert.Equal(CheckResult.InvalidReply, CodexCheck.Summarize(data).Result);
+    }
+
+    [Theory]
+    [InlineData(300, 20, 120, true, 1)]
+    [InlineData(300, 20, 130, true, 0)]
+    [InlineData(300, 21, 120, true, 0)]
+    [InlineData(10_080, 21, 120, false, 2)]
+    [InlineData(null, 21, 120, false, 2)]
+    public void ARepeatedExplicitPeriodInOneBucketIsAmbiguousButDistinctWindowsAreValid(
+        int? duration, int used, int deadline, bool malformed, int visible)
+    {
+        var data = JsonSerializer.SerializeToElement(new
+        {
+            rateLimits = new
+            {
+                primary = new { usedPercent = 20, windowDurationMins = duration.HasValue ? 300 : (int?)null, resetsAt = 120 },
+                secondary = new { usedPercent = used, windowDurationMins = duration, resetsAt = deadline }
+            }
+        });
+        var limits = CodexRateLimitsParser.Parse(data);
+        Assert.Equal(malformed, limits.HasMalformedWindows);
+        Assert.Equal(visible, Assert.Single(limits.Limits).Windows.Count);
+        Assert.Equal(malformed ? CheckResult.InvalidReply : CheckResult.Ready, CodexCheck.Summarize(data).Result);
+    }
+
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("null", true)]
+    public void OneGeneralAliasCanReportOnlyAWeeklyLimit(string model, bool malformed)
+    {
+        var data = JsonElement.Parse($$"""
+            {"accountId":"example","rateLimitsByLimitId":{
+                "alias":{"limitId":"codex","secondary":{"usedPercent":12,"windowDurationMins":10080} },
+                "model":{{model}} }, "rateLimitResetCredits":{"availableCount":1} }
+            """);
+        var limits = CodexRateLimitsParser.Parse(data);
+        Assert.Equal(malformed, limits.HasMalformedWindows);
+        Assert.Equal(10_080, Assert.Single(new UsageSnapshot(limits, DateTimeOffset.UnixEpoch).GeneralWindows).WindowDurationMinutes);
+        var safe = ResetCreditSelection.For(limits, limits.Limits, DateTimeOffset.UnixEpoch);
+        Assert.Equal(malformed, safe.ResetCredits is null);
+    }
+
     [Fact]
     public void UsesOnlyTheRootAccountFingerprintAndExplicitCreditType()
     {

@@ -4,6 +4,17 @@ namespace StellaTide.Domain;
 
 internal static class ResetCreditSelection
 {
+    private static bool IsCurrent(UsageWindow window, DateTimeOffset now) =>
+        !window.WasClamped && !window.HasMalformedResetTime &&
+        window.UsedPercent is >= 0 and <= 100 && window.WindowDurationMinutes is null or > 0 &&
+        (window.ResetsAt is null || window.ResetsAt > now);
+
+    // A count can stand in for card details, never for the general quota.
+    // Only automatic redemption also requires evidence of consumption.
+    internal static bool HasGeneralWindow(UsageRateLimits limits, DateTimeOffset now, bool requireUsage = false) =>
+        !limits.HasMalformedWindows && limits.Limits.Any(bucket => bucket.IsGeneral &&
+            bucket.Windows.Any(window => IsCurrent(window, now) && (!requireUsage || window.UsedPercent > 0)));
+
     internal static ResetAvailability? ForDisplay(ResetCreditSummary? summary, DateTimeOffset now)
     {
         if (summary is not { CountWasClamped: false, AvailableCount: >= 0 }) return null;
@@ -17,26 +28,22 @@ internal static class ResetCreditSelection
     {
         var account = string.IsNullOrWhiteSpace(limits.AccountKey) ? null : limits.AccountKey;
         if (limits.HasMalformedWindows) return new([], null, null) { AccountKey = account };
+        var windows = general.Where(bucket => bucket.IsGeneral)
+            .Select(bucket => new UsageLimitBucket("codex", "Codex", true,
+                bucket.Windows.Where(window => IsCurrent(window, fetchedAt)).ToArray(),
+                null, null, null, null))
+            .ToArray();
         ResetCreditSummary? resets = null;
         if (limits.ResetCredits is { CountWasClamped: false, AvailableCount: >= 0 } summary)
         {
             // null permits asking the server to choose. An empty list forbids
             // falling back to that operation when a specific card is unsafe.
             IReadOnlyList<RateLimitResetCredit>? cards = [];
-            if (account is not null && summary.AvailableCount > 0 && !summary.HasMalformedDetails)
+            if (account is not null && summary.AvailableCount > 0 && !summary.HasMalformedDetails &&
+                windows.Any(bucket => bucket.Windows.Count > 0))
                 cards = summary.Credits is { Count: > 0 } ? VerifiedCards(summary, fetchedAt, forUse: true) : null;
             resets = new(summary.AvailableCount, cards);
         }
-
-        // Normalization is useful for display. Only trustworthy general usage
-        // may justify automatic redemption on this snapshot.
-        var windows = general.Where(bucket => bucket.IsGeneral)
-            .Select(bucket => new UsageLimitBucket("codex", "Codex", true,
-                bucket.Windows.Where(window => !window.WasClamped && !window.HasMalformedResetTime &&
-                    window.UsedPercent is >= 0 and <= 100 && window.WindowDurationMinutes is null or > 0 &&
-                    (window.ResetsAt is null || window.ResetsAt > fetchedAt)).ToArray(),
-                null, null, null, null))
-            .ToArray();
         return new UsageRateLimits(windows, null, resets) { AccountKey = account };
     }
 

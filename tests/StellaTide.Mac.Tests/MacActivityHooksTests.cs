@@ -107,6 +107,7 @@ public sealed class MacActivityHooksTests : IDisposable
     [InlineData("interrupt", "untrusted", true, ActivityHookSetupState.ApprovalRequired)]
     [InlineData("sessionEnd", "modified", false, ActivityHookSetupState.Modified)]
     [InlineData("stop", "trusted", false, ActivityHookSetupState.InstalledStatusUnavailable)]
+    [InlineData("permissionRequest", "trusted", false, ActivityHookSetupState.InstalledStatusUnavailable)]
     [InlineData("userPromptSubmit", "unknown", true, ActivityHookSetupState.InstalledStatusUnavailable)]
     public async Task RecoveryRequiresAllFiveTrustedEnabledCommands(
         string eventName, string trust, bool enabled, ActivityHookSetupState expected)
@@ -117,6 +118,7 @@ public sealed class MacActivityHooksTests : IDisposable
         var status = await service.GetStatusAsync();
         Assert.Equal(expected, status.State);
         Assert.Equal(expected == ActivityHookSetupState.Active, status.LifecycleHooksActive);
+        if (!enabled) Assert.False(status.PreserveRecoveryCursor);
         Assert.True(status.HasInstalledHandlers);
         Assert.Equal("hooks/list", _session.Method);
         Assert.Equal(Home, Assert.Single(_session.Parameters.GetProperty("cwds").EnumerateArray()).GetString());

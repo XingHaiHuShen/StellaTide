@@ -162,10 +162,17 @@ public sealed class MacUpdateArchiveTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(Destination));
     }
 
-    [Fact]
+    private sealed class UnixSymlinkFactAttribute : FactAttribute
+    {
+        public UnixSymlinkFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "Creating symbolic links may require privileges on Windows.";
+        }
+    }
+
+    [UnixSymlinkFact]
     public void RejectsAnInputLinkToTheOriginalPackage()
     {
-        if (OperatingSystem.IsWindows()) return; // Creating a symlink can require administrator privileges.
         var release = Package();
         File.Move(Zip, Zip + ".original");
         File.CreateSymbolicLink(Zip, Zip + ".original");

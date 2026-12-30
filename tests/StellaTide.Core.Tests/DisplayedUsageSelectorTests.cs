@@ -1,4 +1,7 @@
+using System.Text.Json;
 using StellaTide.Application;
+using StellaTide.Diagnostics;
+using StellaTide.Infrastructure.Codex;
 using StellaTide.Domain;
 
 namespace StellaTide.Tests;
@@ -138,6 +141,33 @@ public sealed class DisplayedUsageSelectorTests
             DisplayedLimitPreference.FiveHour);
 
         Assert.Equal(DisplayedLimitPreference.FiveHour, resolved);
+    }
+
+    [Theory]
+    [InlineData(300, "5h limit", DisplayedLimitPreference.FiveHour)]
+    [InlineData(1440, "1d limit", DisplayedLimitPreference.MostConstrained)]
+    [InlineData(10000, "10000m limit", DisplayedLimitPreference.MostConstrained)]
+    [InlineData(10079, "10079m limit", DisplayedLimitPreference.MostConstrained)]
+    [InlineData(10080, "Weekly limit", DisplayedLimitPreference.Weekly)]
+    [InlineData(10081, "10081m limit", DisplayedLimitPreference.MostConstrained)]
+    [InlineData(43200, "30d limit", DisplayedLimitPreference.MostConstrained)]
+    public void OnlyExactDurationsAreNamedAcrossReadingsSettingsDiagnosticsAndPace(
+        int minutes, string label, DisplayedLimitPreference expected)
+    {
+        var data = JsonSerializer.SerializeToElement(new
+        {
+            rateLimits = new { primary = new { usedPercent = 20, windowDurationMins = minutes, resetsAt = 500 } }
+        });
+        var snapshot = new UsageSnapshot(CodexRateLimitsParser.Parse(data), DateTimeOffset.UnixEpoch);
+        var actual = Assert.Single(snapshot.GeneralWindows);
+        var report = CodexCheck.Summarize(data);
+        Assert.Equal(label, actual.Label);
+        Assert.Equal(expected, DisplayedUsageSelector.ResolvePreference(snapshot, DisplayedLimitPreference.Weekly));
+        Assert.Equal(expected == DisplayedLimitPreference.FiveHour, report.FiveHours);
+        Assert.Equal(expected == DisplayedLimitPreference.Weekly, report.Weekly);
+        Assert.Equal(expected == DisplayedLimitPreference.MostConstrained, report.Other);
+        Assert.Equal(report.Weekly, DisplayedUsageSelector.IsAvailable(snapshot, DisplayedLimitPreference.Weekly));
+        Assert.Equal(report.Weekly, WeeklyUsage.From(actual, snapshot.FetchedAt).HasValue);
     }
 
     private static UsageSnapshot CreateSnapshot(params UsageWindow[] windows) => new(

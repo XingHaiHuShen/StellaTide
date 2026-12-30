@@ -71,6 +71,8 @@ internal static class FakeCli
             Console.WriteLine("""{"method":"unrelated","params":{"text":"synthetic-private-value"}}""");
             Console.WriteLine("""{"id":42,"result":null}""");
         }
+        if (scenario == "reset-legacy-handshake")
+            Console.WriteLine("""{"method":"account/updated","params":{}}""");
         Console.WriteLine("""{"id":1,"result":{"userAgent":"synthetic-private-value"}}""");
         Require("initialized", null);
         Require("account/rateLimits/read", 2);
@@ -114,14 +116,30 @@ internal static class FakeCli
         return 0;
     }
 
-    // A reset must follow its own preflight on this process. A regular refresh
-    // closes stdin after the same quota response without sending a third request.
+    // A reset must follow its own preflight on this process. An ordinary
+    // refresh may re-read once if the account changed during the read.
     private static int Reset(string scenario, string? trace)
     {
         const string card = "card-" + Marker;
         const string changed = """{"method":"account/updated","params":{}}""";
-        if (scenario == "reset-switch") Console.WriteLine(changed);
-        bool countOnly = scenario is "reset-count" or "reset-count-lost";
+        if (scenario is "reset-switch" or "reset-switch-twice") Console.WriteLine(changed);
+        if (scenario == "reset-null")
+            Console.WriteLine("""{"method":"account/updated","params":{"reason":null}}""");
+        if (scenario == "reset-routing")
+            Console.WriteLine("""{"method":"account/updated","params":{"reason":"workspaceRoutingReady"}}""");
+        if (scenario is "reset-missing" or "reset-empty" or "reset-malformed" or "reset-owner-empty")
+        {
+            object unavailable = scenario switch
+            {
+                "reset-missing" => new { accountId = "other" },
+                "reset-malformed" => new { accountId = "other", rateLimits = new { primary = "bad" } },
+                _ => new { accountId = scenario == "reset-owner-empty" ? Marker : "other", rateLimits = new { } }
+            };
+            Console.WriteLine(JsonSerializer.Serialize(new { id = 2, result = unavailable }));
+            Console.ReadLine();
+            return 0;
+        }
+        bool countOnly = scenario is "reset-count" or "reset-count-lost" or "reset-count-past";
         long? expires = scenario switch
         {
             "reset-permanent" => null,
@@ -154,7 +172,11 @@ internal static class FakeCli
         var result = new
         {
             accountId = scenario switch { "reset-no-account" => null, "reset-other-account" => "other", _ => Marker },
-            rateLimits = new { primary = new { usedPercent = 20, windowDurationMins = 300 }, secondary },
+            rateLimits = new
+            {
+                primary = new { usedPercent = 20, windowDurationMins = 300, resetsAt = scenario == "reset-count-past" ? 10 : (int?)null },
+                secondary
+            },
             rateLimitResetCredits = credits
         };
         Console.WriteLine(JsonSerializer.Serialize(new { id = 2, result }));
@@ -172,6 +194,14 @@ internal static class FakeCli
         }
         if (Console.ReadLine() is not { } line) return 0;
         var request = JsonSerializer.Deserialize<JsonElement>(line);
+        if (scenario is "reset-switch" or "reset-switch-twice" or "reset-null" &&
+            request.GetProperty("method").GetString() == "account/rateLimits/read")
+        {
+            if (scenario == "reset-switch-twice") Console.WriteLine(changed);
+            Console.WriteLine(JsonSerializer.Serialize(new { id = 3, result }));
+            Console.ReadLine();
+            return 0;
+        }
         if (request.GetProperty("method").GetString() != "account/rateLimitResetCredit/consume" ||
             request.GetProperty("id").GetInt32() != 3) return 1;
         var fields = request.GetProperty("params");

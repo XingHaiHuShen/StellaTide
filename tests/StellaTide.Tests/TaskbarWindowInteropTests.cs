@@ -36,34 +36,75 @@ public sealed class TaskbarWindowInteropTests
         var height = label.Height;
         // Rounding to the nearest device pixel can shift the WPF value by up to half a DIP.
         const double tolerance = 0.5;
-        var anchor = new Window { Width = 900, Height = 48, WindowStyle = WindowStyle.None };
+        var anchor = new Window
+        {
+            Left = 0, Top = 0, Width = Math.Min(900, SystemParameters.PrimaryScreenWidth),
+            Height = 48, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize
+        };
         try
         {
             var target = new WindowInteropHelper(anchor).EnsureHandle();
             var hwnd = new WindowInteropHelper(label).EnsureHandle();
+            anchor.Top = -46;
+            Assert.False(label.Reposition(target));
+            anchor.Top = 0;
             // 1 DIP can be smaller than the minimum native window on a 96 DPI runner.
             var scale = System.Windows.Media.VisualTreeHelper.GetDpi(label).DpiScaleX;
             foreach (var pixels in new[] { 2, 480 })
             {
-                var size = pixels / scale;
-                var placement = TaskbarWindowInterop.GetPlacement(hwnd, target, size, size);
-                TaskbarWindowInterop.PositionLabel(hwnd, target, placement.Bounds);
+                // Simulate an external native resize, including a size that exceeds the taskbar.
+                Assert.True(TaskbarWindowInterop.PositionLabel(hwnd, target, new Rectangle(0, 0, pixels, pixels)));
                 Assert.Equal(pixels, Math.Round(label.Width * scale));
                 Assert.Equal(pixels, Math.Round(label.Height * scale));
                 for (var tick = 0; tick < 2; tick++)
                 {
-                    label.Reposition(target);
+                    Assert.True(label.Reposition(target));
                     Assert.InRange(label.Width, width - tolerance, width + tolerance);
                     Assert.InRange(label.Height, height - tolerance, height + tolerance);
                     Assert.False(label.IsVisible);
                 }
             }
             VerifyVerticalLayout(label, target, scale);
+            VerifyShortHorizontalLayout(label, anchor, target);
         }
         finally
         {
             anchor.Close();
         }
+    }
+
+    private static void VerifyShortHorizontalLayout(TaskbarLabelWindow label, Window anchor, IntPtr target)
+    {
+        var surface = Assert.IsType<Border>(label.FindName("LabelSurface"));
+        var dots = Assert.IsType<ActivityDotsIndicator>(label.FindName("ActivityDots"));
+        var text = Assert.IsType<TextBlock>(label.FindName("LabelText"));
+        anchor.Height = 30;
+        Assert.True(label.Reposition(target));
+        Assert.InRange(label.Height, 29.5, 30.5);
+        Assert.InRange(label.Width, 101.5, 102.5);
+        var size = new System.Windows.Size(label.Width, label.Height);
+        surface.Measure(size);
+        surface.Arrange(new Rect(size));
+        surface.UpdateLayout();
+        foreach (var element in new FrameworkElement[] { dots, text })
+        {
+            var top = element.TranslatePoint(new System.Windows.Point(), surface).Y;
+            var bottom = element.TranslatePoint(new System.Windows.Point(0, element.ActualHeight), surface).Y;
+            Assert.True(element.ActualHeight > 0);
+            Assert.InRange(top, 0, size.Height);
+            Assert.InRange(bottom, top, size.Height);
+            Assert.Equal(element.DesiredSize.Height, bottom - top, precision: 2);
+        }
+
+        var fontSize = text.FontSize;
+        text.FontSize = 32;
+        Assert.False(label.Reposition(target));
+        text.FontSize = fontSize;
+        anchor.Height = 15;
+        Assert.False(label.Reposition(target));
+        anchor.Height = 48;
+        Assert.True(label.Reposition(target));
+        Assert.InRange(label.Height, 39.5, 40.5);
     }
 
     private static void VerifyVerticalLayout(TaskbarLabelWindow label, IntPtr target, double scale)
@@ -172,14 +213,71 @@ public sealed class TaskbarWindowInteropTests
     }
 
     [Fact]
-    public void MovingTheTaskbarPreservesNegativeOriginsAndAutoHideOffsets()
+    public void MovingTheTaskbarPreservesNegativeOriginsAndHighDpiTrayFallback()
     {
         var top = TaskbarWindowInterop.LabelBounds(102, 40, 144,
-            new Rectangle(-1920, -900, 1920, 72), new Rectangle(-320, -900, 320, 72));
+            new Rectangle(-1920, -900, 1920, 72), new Rectangle(-320, -900, 320, 72),
+            new Rectangle(-1920, -900, 1920, 1080));
         Assert.Equal(new Rectangle(-473, -894, 153, 60), top.Bounds);
-        var hidden = TaskbarWindowInterop.LabelBounds(102, 40, 192,
-            new Rectangle(0, 1998, 2940, 96), null);
-        Assert.Equal(new Rectangle(2496, 2006, 204, 80), hidden.Bounds);
+        var fallback = TaskbarWindowInterop.LabelBounds(102, 40, 192,
+            new Rectangle(0, 1998, 2940, 96), null, new Rectangle(0, 0, 2940, 2094));
+        Assert.Equal(new Rectangle(2496, 2006, 204, 80), fallback.Bounds);
+    }
+
+    [Theory]
+    [InlineData(-46)]
+    [InlineData(1078)]
+    public void HorizontalBarsStayOffAdjacentScreensWhileAutoHidden(int top)
+    {
+        var screen = new Rectangle(0, 0, 1920, 1080);
+        var bar = new Rectangle(0, top, 1920, 48);
+        var tray = new Rectangle(1700, top, 220, 48);
+        Assert.True(TaskbarWindowInterop.LabelBounds(102, 40, 96, bar, tray, screen).Bounds.IsEmpty);
+        Assert.True(TaskbarWindowInterop.LabelBounds(102, 40, 96, bar, null, screen).Bounds.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(96, 0, 30, 102)]
+    [InlineData(96, 1050, 30, 102)]
+    [InlineData(120, 0, 38, 128)]
+    [InlineData(144, 1035, 45, 153)]
+    [InlineData(192, 0, 60, 204)]
+    public void ShortHorizontalBarsRemoveOnlyTheVerticalWhitespace(int dpi, int top, int height, int width)
+    {
+        var screen = new Rectangle(0, 0, 1920, 1080);
+        var bar = new Rectangle(0, top, 1920, height);
+        var tray = new Rectangle(1700, top, 220, height);
+        var placement = TaskbarWindowInterop.LabelBounds(102, 40, (uint)dpi, bar, tray, screen);
+        Assert.False(placement.Stacked);
+        Assert.Equal(new Rectangle(1700 - width, top, width, height), placement.Bounds);
+    }
+
+    [Fact]
+    public void HorizontalBarMustFitBothTheIconAndTheTextAtTheWindowScale()
+    {
+        var bar = new Rectangle(0, 0, 1920, 24);
+        Assert.False(TaskbarWindowInterop.LabelBounds(102, 40, 144, bar, null, minimumRowHeight: 16).Bounds.IsEmpty);
+        Assert.True(TaskbarWindowInterop.LabelBounds(102, 40, 144, bar, null, minimumRowHeight: 16.5).Bounds.IsEmpty);
+        Assert.True(TaskbarWindowInterop.LabelBounds(102, 40, 192, bar, null, minimumRowHeight: 16).Bounds.IsEmpty);
+    }
+
+    [Fact]
+    public void HorizontalBarsRequireRoomBeforeTheTrayAndKeepTheMissingTrayFallback()
+    {
+        var screen = new Rectangle(0, 0, 1920, 1080);
+        var bar = new Rectangle(0, 1032, 1920, 48);
+        var tray = new Rectangle(1700, bar.Top, 220, bar.Height);
+        Assert.Equal(new Rectangle(1598, 1036, 102, 40),
+            TaskbarWindowInterop.LabelBounds(102, 40, 96, bar, tray, screen).Bounds);
+        Assert.Equal(new Rectangle(1578, 1036, 102, 40),
+            TaskbarWindowInterop.LabelBounds(102, 40, 96, bar, null, screen).Bounds);
+        foreach (var left in new[] { 90, 1960 })
+        {
+            tray.X = left;
+            Assert.True(TaskbarWindowInterop.LabelBounds(102, 40, 96, bar, tray, screen).Bounds.IsEmpty);
+        }
+        var shortBar = new Rectangle(0, 0, 380, 48);
+        Assert.True(TaskbarWindowInterop.LabelBounds(164, 40, 96, shortBar, null, screen).Bounds.IsEmpty);
     }
 
     [Theory]

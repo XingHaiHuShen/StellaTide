@@ -58,7 +58,7 @@ Codex can still run installed hooks while the source is off. To stop these comma
 
 With both sources enabled, switch tabs on the main panel to look at either one. The taskbar and tray keep showing your pinned quota. Hide and reopen the panel to return to the pinned source. Hover over an available quota row or use Tab to reveal its pin. Activate the pin to change the quota, or open **Settings → General → Display → Pinned source**. For Codex, use **Displayed limit**. For Antigravity, choose the **Model group** and **Quota window** when available. Compact and Detailed layouts apply to Codex. Antigravity shows expandable groups in Overview.
 
-- Expand **Gemini** or **Shared quota for third-party models** in **Overview** to see 5-hour and weekly readings. Gemini opens by default. If only the third-party group is available, it opens instead. Antigravity bars show the percentage remaining. Some limits show a count. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
+- Expand **Gemini** or **Shared quota for third-party models** in **Overview** to see 5-hour and weekly readings. Gemini opens by default. If Gemini has no usable readings and the third-party group does, that group opens instead. Refreshing keeps any groups you opened or closed. Antigravity bars show the percentage remaining. Some limits show a count. A reported zero stays visible, and `—` means unavailable. Without a reset time, you can still see the balance, but there is no countdown or weekly pace comparison.
 - **Lowest remaining %** compares available percentages within one group. If that group offers only a weekly limit, StellaTide can temporarily show it for a 5-hour selection. It keeps your preference and never switches groups automatically. A disabled or invalid 5-hour reading stays unavailable. If only one percentage is available, StellaTide shows it temporarily and resumes the comparison when both return.
 - StellaTide checks pinned Antigravity quota about every five minutes or at an earlier reset. Otherwise, it checks on demand. A failed check clears the old reading. Repeated failures space out automatic retries.
 
@@ -80,11 +80,13 @@ With Codex pinned, go to **Settings → General → Display → Displayed limit*
 | Weekly limit | 55%. |
 | Most constrained | 55%. StellaTide picks the general limit with the lowest percentage remaining. If two limits tie, it picks the one that resets sooner. |
 
-**Codex reports your plan and available limits separately.** The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. **5-hour limit (unavailable)** appears grayed out in Settings. StellaTide temporarily shows an available limit and returns to your selection when it becomes available again, even after a restart.
+**Codex reports your plan and available limits separately.** StellaTide displays the older `team` plan name as **Business**. The screenshot uses sample Plus data. If Codex returns only a weekly limit for your Pro account, the panel shows `Codex · Pro · Synced` and lists only the weekly limit. The drop-down list in Settings shows **5-hour limit (unavailable)** in gray. The closed picker keeps your original selection while the panel uses an available limit. Select the temporary limit to keep it. Otherwise StellaTide returns to your selection when it becomes available again, even after a restart.
+
+Only an exact seven-day window is weekly. Other durations appear as reported, such as a 1-day or 30-day limit. If neither the 5-hour nor the weekly window is available, the footer shows which limit is temporarily in use.
 
 The dot on the tray icon shows how much of the selected limit remains. It's green above 25%, turns amber at 25% and turns red at 10%. The [dots beside the taskbar label](ACTIVITY_DOTS.md#taskbar) show session states.
 
-On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row.
+On a narrow vertical Windows 10 taskbar, the dots sit above the remaining quota. Hover over the label or dots to see the source and full reading. Wider taskbars keep the single row. On a short horizontal taskbar, StellaTide trims the space above and below the label. The label hides if its contents won't fit or would cross the screen edge, then returns when there is room.
 
 ### Read the weekly margin
 
@@ -96,7 +98,7 @@ When you use less than the reference, the margin is positive and the stripes ext
 
 ### When limits refresh
 
-StellaTide checks Codex limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time.
+StellaTide checks Codex limits every two minutes. It also checks when Codex reports a change or a general limit reaches its reset time. Changes reported during a check trigger one follow-up. Signing out or switching accounts cancels the previous account's scheduled checks.
 
 With less than a day to go, the Compact panel and the Overview section in Detailed show a countdown and the local reset time, such as `Resets in 47m · 19:18`. The countdown switches to `Resets in under 1m` for the last minute.
 
@@ -106,7 +108,7 @@ If you see `Reset time reached · Awaiting update`, Codex hasn't returned the ne
 
 If Codex offers resets, switch to **Detailed** and expand **Rate-limit resets** under **Credits & Limits** to see when they expire. Click **Use reset** or **Use next reset**, review the dialog and confirm. Codex applies the reset to an eligible limit. **You can't undo a reset once you use it.**
 
-After confirmation, StellaTide rechecks the account, card and limits. If you changed accounts, verification fails or the selected card changed, refresh and confirm again, or check in Codex. With a verified account, **Use next reset** lets Codex choose when it returns only a count. Windows also offers this option for the unlisted balance when every listed card checks out. A count can remain visible even when there is no safe action.
+After confirmation, StellaTide rechecks your account, card and limits. You need a valid general limit. A weekly limit alone is enough. If you switch accounts, even briefly, refresh and confirm again. When Codex reports only a count for resets, **Use next reset** lets it choose the card. Windows also offers this option for the unlisted balance when every listed card checks out. A count can remain visible even when there is no safe action.
 
 **Refresh** only checks usage. If the outcome of an earlier reset is still unknown, keep the pending record on your computer. If StellaTide flags a pending reset from Codex Usage Widget, check the outcome in that app first.
 
@@ -223,6 +225,8 @@ Under **Run**, use **Updates** to [check for new versions](#software-update) and
 
 Open **Settings → Run → Updates**, or right-click the taskbar label or tray icon and choose **Check for updates**. When an update is available or ready to install, this menu item shows its version and status.
 
+Choose **Check again** to look for a newer version before downloading or after a failed download. The manual download link opens the verified Windows release. If StellaTide could not verify a version, it opens the release list.
+
 When a newer version is available, expand **What’s new** to read the changes. Starting with v1.2.3, switching the app language updates this list immediately, even during a download. If the release has no list in your language, you can still download the update.
 
 **Check for updates at startup** is on by default. StellaTide checks GitHub once in the background at each launch for the latest stable Windows release. You can turn it off and still check manually.
@@ -289,7 +293,7 @@ The text beside **Codex** shows the sync status of your Codex limits. The dots a
 | `Connecting…` | StellaTide is making its first connection. |
 | `Syncing…` | StellaTide is checking usage. |
 | `Synced` | The last check succeeded. The bottom of the panel shows your pinned quota. Hover over **Refresh** or the bottom label for the current tab's update time. |
-| `Partial quota` | If a Codex quota window contains invalid data, StellaTide shows a warning alongside the available readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply. |
+| `Partial quota` | If Codex sends invalid data, duplicate general groups or a repeated duration within one general group, StellaTide hides conflicting numbers and keeps reliable readings. Diagnostics flag the reply as invalid. Manual and automatic resets require a fresh, valid reply. |
 | `Update failed · last reading` | The latest check failed. The panel still shows the last successful reading. |
 | `Usage unavailable` | There's no usable reading. Follow the instructions on the panel. |
 
