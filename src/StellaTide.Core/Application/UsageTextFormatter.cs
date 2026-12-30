@@ -13,6 +13,18 @@ public static class UsageTextFormatter
 {
     private static readonly TimeSpan DayLabelThreshold = TimeSpan.FromDays(1);
 
+    internal static string? CodexPlanName(string? planType) => planType?.Trim().ToLowerInvariant() switch
+    {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "pro" or "prolite" => "Pro",
+        "team" or "business" or "self_serve_business_usage_based" => "Business",
+        "enterprise" or "enterprise_cbp_usage_based" or "ent26" => "Enterprise",
+        "edu" => "Edu",
+        _ => null
+    };
+
     internal static UsageRefreshError DescribeError(string message)
     {
         if (message.Contains("not found", StringComparison.OrdinalIgnoreCase) ||

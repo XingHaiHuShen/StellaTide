@@ -240,6 +240,11 @@ public sealed class QuotaPanelTests : IAsyncLifetime, IAsyncDisposable
     [InlineData("pro", "Pro", false)]
     [InlineData("plus", "Plus", true)]
     [InlineData("pro", "Pro", true)]
+    [InlineData("  PRO  ", "Pro", true)]
+    [InlineData("prolite", "Pro", false)]
+    [InlineData("team", "Business", true)]
+    [InlineData("ent26", "Enterprise", false)]
+    [InlineData("unknown", "", true)]
     [InlineData(null, "", false)]
     public void ReturnedWindowsDecideDisplayRegardlessOfPlan(string? plan, string name, bool both)
     {

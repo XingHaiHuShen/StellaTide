@@ -17,7 +17,7 @@ StellaTide runs on Apple silicon Macs with macOS 15 or later and includes .NET. 
 
 To check quota, install and sign in to the CLI for each source.
 
-- **Codex** uses the [Codex CLI](https://developers.openai.com/codex/cli/). Run `codex login` if needed. The panel shows quota, available resets and 28 days of token activity. A weekly limit alone is valid. The plan label appears only when recognized in the reply. Turn on [session monitoring](#session-activity) to see the status of individual conversations.
+- **Codex** uses the [Codex CLI](https://developers.openai.com/codex/cli/). Run `codex login` if needed. The panel shows quota, available resets and 28 days of token activity. A weekly limit alone is valid. The plan label appears only when recognized in the reply. StellaTide displays the older `team` plan name as **Business**. Turn on [session monitoring](#session-activity) to see the status of individual conversations.
 - **Antigravity** uses Google's original [agy 1.6.4 for Apple silicon](#connect-google-antigravity) for read-only quota checks. It works without Codex. Token Activity and optional [Usage analysis](#usage-analysis) read local desktop app logs.
 
 On a fresh installation, select **Codex**, **Antigravity** or both under **Choose data sources**. StellaTide connects only after you click **Done**. **Set up later** saves both sources as off. StellaTide looks for `agy` only when you enable Antigravity.

@@ -8,6 +8,25 @@ namespace StellaTide.Tests;
 public sealed class UsageTextFormatterTests : IDisposable
 {
     [Theory]
+    [InlineData("Free", "Free")]
+    [InlineData("GO", "Go")]
+    [InlineData("Plus", "Plus")]
+    [InlineData("  PRO  ", "Pro")]
+    [InlineData("ProLite", "Pro")]
+    [InlineData("team", "Business")]
+    [InlineData("business", "Business")]
+    [InlineData(" self_serve_business_usage_based ", "Business")]
+    [InlineData("Enterprise", "Enterprise")]
+    [InlineData("ENTERPRISE_CBP_USAGE_BASED", "Enterprise")]
+    [InlineData("ENT26", "Enterprise")]
+    [InlineData("Edu", "Edu")]
+    [InlineData("unrecognized", null)]
+    [InlineData(" ", null)]
+    [InlineData(null, null)]
+    public void CodexPlanAliasesUseOnlyKnownNames(string? plan, string? name) =>
+        Assert.Equal(name, UsageTextFormatter.CodexPlanName(plan));
+
+    [Theory]
     [InlineData("codex executable not found", "Codex CLI was not found on PATH.")]
     [InlineData("unauthorized: login required", "Run codex login, then refresh.")]
     [InlineData(

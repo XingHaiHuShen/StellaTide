@@ -104,10 +104,12 @@ public sealed record UsageWidgetViewModel
             warning = warning == null ? message : warning + "\n" + message;
         }
 
+        var plan = snapshot.RateLimits.PlanType;
+        var planLabel = plan == "preview" ? "Preview" : UsageTextFormatter.CodexPlanName(plan) ?? "ChatGPT";
         return new UsageWidgetViewModel
         {
             StatusText = partial ? Strings.GetForCulture("Status_PartialQuota", HeaderCulture)
-                : Strings.FormatForCulture(HeaderCulture, "Status_SyncedPlan", FormatPlan(snapshot.RateLimits.PlanType) ?? "ChatGPT"),
+                : Strings.FormatForCulture(HeaderCulture, "Status_SyncedPlan", planLabel),
             StatusBrush = BrushFromHex(partial ? "#D6A15F" : "#68B88A"),
             HeadlineRemainingText = $"{Math.Round(displayed.RemainingPercent):0}%",
             HeadlineLabel = Strings.Format(
@@ -255,20 +257,6 @@ public sealed record UsageWidgetViewModel
             ? Strings.Get("Warning_SpendControlReached")
             : null;
     }
-
-    private static string? FormatPlan(string? planType) => planType switch
-    {
-        null => null,
-        "free" => "Free",
-        "go" => "Go",
-        "plus" => "Plus",
-        "pro" or "prolite" => "Pro",
-        "team" or "business" or "self_serve_business_usage_based" => "Business",
-        "enterprise" or "enterprise_cbp_usage_based" or "ent26" => "Enterprise",
-        "edu" => "Edu",
-        "preview" => "Preview",
-        _ => "ChatGPT"
-    };
 
     private static SolidColorBrush BrushFromHex(string color) =>
         new((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(color));

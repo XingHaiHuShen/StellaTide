@@ -17,7 +17,7 @@
 
 要查询额度，请安装并登录对应的 CLI。
 
-- **Codex** 使用 [Codex CLI](https://developers.openai.com/codex/cli/)，首次登录可运行 `codex login`。面板显示额度、可用重置卡和近 28 天的 Token 活动。只有每周额度也正常。套餐名称来自 Codex，缺失时留空。开启[会话监测](#会话监测)后，还能查看各会话的状态。
+- **Codex** 使用 [Codex CLI](https://developers.openai.com/codex/cli/)，首次登录可运行 `codex login`。面板显示额度、可用重置卡和近 28 天的 Token 活动。只有每周额度也正常。套餐名称来自 Codex，无法识别时留空，旧套餐标识 `team` 显示为 **Business**。开启[会话监测](#会话监测)后，还能查看各会话的状态。
 - **Antigravity** 通过 Google 官方原版 [Apple 芯片版 agy 1.6.4](#连接-google-antigravity) 只读查询额度，单独使用时无需安装 Codex。「Token 活动」和可选的[用量分析](#用量分析)读取桌面 App 的本机日志。
 
 全新安装时，在「选择数据来源」中勾选 **Codex**、**Antigravity** 或同时勾选两项。点击「完成」后星汐才会连接。选择「稍后设置」会保存为全部停用。只有启用 Antigravity 后，星汐才会查找 `agy`。

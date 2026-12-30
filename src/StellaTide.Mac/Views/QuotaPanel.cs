@@ -137,19 +137,13 @@ internal sealed record QuotaPanel(
             QuotaRow.NameFor(displayed) + Text("剩余 ", " left ") + value;
         return new(mode == MenuMode.Icon ? string.Empty : value + (reading.Failed ? " !" : string.Empty),
             "StellaTide · " + summary + (warning.Length == 0 ? "" : "\n" + warning),
-            PlanLabel(snapshot?.RateLimits.PlanType), sync, warning, overview, selected, [.. options], timeFormat)
+            UsageTextFormatter.CodexPlanName(snapshot?.RateLimits.PlanType) ?? string.Empty,
+            sync, warning, overview, selected, [.. options], timeFormat)
         {
             Fallback = displayed != null && mode != MenuMode.Icon && selected != mode
                 ? UsageLabelLocalizer.Fallback(displayed, CultureInfo.CurrentUICulture) : ""
         };
     }
-
-    private static string PlanLabel(string? plan) => plan?.Trim().ToLowerInvariant() switch
-    {
-        "pro" => "Pro", "plus" => "Plus", "go" => "Go", "free" => "Free", "team" => "Team",
-        "business" => "Business", "enterprise" => "Enterprise", "edu" => "Edu",
-        _ => string.Empty
-    };
 
     internal static string Problem(CheckResult result) => result switch
     {
