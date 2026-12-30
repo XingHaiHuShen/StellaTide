@@ -54,6 +54,8 @@ If your hooks were installed with StellaTide for Windows 1.3.2 through 2.1.0, re
 1. Open **Settings → Run → Integration → View hook configuration**. Under **Update available**, select **Review update**, check the preview, then select **Install hooks**.
 2. In Codex CLI, open `/hooks`. Match the changed commands to the preview and trust each updated command. Return to StellaTide and check the status again.
 
+If an update or removal would shift other commands in the same hook group, StellaTide leaves the file unchanged. Check that group in `hooks.json` before trying again. Review the new preview before confirming.
+
 If only `PermissionRequest` changes and the other four hooks are current and trusted, review just the permission hook. The other four keep working while approval is pending.
 
 ## Session states
@@ -179,7 +181,7 @@ StellaTide keeps two kinds of recovery records under `%LOCALAPPDATA%\StellaTide`
 - `activity-state` holds the latest lifecycle event for each session, including the session and turn IDs, event type and timestamp. StellaTide checks for changes every 500 ms while monitoring is on. It waits up to 30 seconds between retries of the same damaged record. A change in size or modification time prompts a new check on the next poll.
 - `activity-reminders.json` holds the latest unread outcome per session. StellaTide rechecks read status when monitoring starts. If the file is busy, StellaTide retries on normal checks and on clean exit. If the file stays locked, reminders seen only in memory may be lost on exit.
 
-**Missed events.** With monitoring on and the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turn off both Token Activity and Usage analysis to stop token counting. Session monitoring keeps its own setting. Disabling or removing the lifecycle hooks stops this log check. After you re-enable them, the reader starts from a new baseline. A temporary inability to verify trust pauses reading and preserves the previous position.
+**Missed events.** With monitoring on and the four lifecycle hooks enabled and trusted, StellaTide checks `CODEX_HOME/sessions` every second for new task events. Turn off both Token Activity and Usage analysis to stop token counting. Session monitoring keeps its own setting. Disabling or removing the lifecycle hooks stops this log check. After you re-enable them, the reader starts from a new baseline. A brief lock on `hooks.json` or `config.toml`, or a temporary failure to verify trust, pauses reading. StellaTide resumes from the previous position after trust is verified, even if the optional permission hook still needs an update.
 
 The reader looks for starts (`task_started` or `turn_started`), progress (`item_completed`) and endings (`task_complete`, `turn_complete` or `turn_aborted`).
 

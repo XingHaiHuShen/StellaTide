@@ -417,9 +417,12 @@ can stay warm. Keep the independent quota lifecycle in [D12](#d12-validate-the-m
 
 Codex keys hook preferences by file, event and group and handler indices.
 Moving an entry can transfer a disabled setting to another command. Update
-Mac commands in place. Leave an empty group when removing it would shift
-later handlers. [Regression tests](../tests/StellaTide.Mac.Tests/MacActivityHooksTests.cs)
-cover these cases and changes between review and confirmation.
+managed commands in place. Leave an empty group when removing it would shift
+later groups. On Windows, keep the slot before a third-party command when
+consolidating copies. If that still moves another command, reject the edit.
+[Mac](../tests/StellaTide.Mac.Tests/MacActivityHooksTests.cs) and
+[Windows](../tests/StellaTide.Tests/CodexHookConfigurationManagerTests.cs)
+tests cover these cases and changes between review and confirmation.
 
 ## D17. Share display choices and defer system preferences to each host
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using StellaTide.Application;
 
 namespace StellaTide.Infrastructure.Codex.Hooks;
 
@@ -31,10 +32,7 @@ public sealed class CodexHookConfigurationManager
     public void Apply(CodexHookConfigurationPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        if (plan.Error is not null)
-        {
-            throw new InvalidOperationException(plan.Error);
-        }
+        plan.EnsureValid();
 
         if (!plan.HasChanges)
         {
@@ -82,16 +80,21 @@ public sealed class CodexHookConfigurationManager
             if (originalExisted)
             {
                 originalContent = File.ReadAllText(_hooksPath);
-                root = JsonNode.Parse(originalContent) as JsonObject ??
-                    throw new JsonException("The root value is not an object.");
+                root = JsonNode.Parse(originalContent,
+                    documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })
+                    as JsonObject ?? throw new JsonException("The root value is not an object.");
             }
             else
             {
                 root = new JsonObject();
             }
             edit = CodexHookConfiguration.Edit(root, CodexActivityHookDefinition.Current, install,
-                IsManagedGroup, CodexActivityHookDefinition.IsPreviousCommand,
-                preservePositions: true);
+                IsManagedGroup, CodexActivityHookDefinition.IsPreviousCommand);
+        }
+        catch (HookPositionConflictException conflict)
+        {
+            return ErrorPlan(conflict.Message, CodexHookConfigurationErrorKind.InvalidConfiguration,
+                originalExisted, originalContent, conflict);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -99,7 +102,7 @@ public sealed class CodexHookConfigurationManager
                 $"Cannot safely modify '{_hooksPath}': {ex.Message}",
                 CodexHookConfigurationErrorKind.InvalidConfiguration,
                 originalExisted,
-                originalContent);
+                originalContent, ex);
         }
 
         if (!edit.HasChanges)
@@ -142,7 +145,7 @@ public sealed class CodexHookConfigurationManager
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return ErrorPlan($"Cannot verify whether Codex hooks are enabled in '{_configPath}': {ex.Message}",
-                CodexHookConfigurationErrorKind.InvalidConfiguration);
+                CodexHookConfigurationErrorKind.InvalidConfiguration, cause: ex);
         }
     }
 
@@ -166,7 +169,8 @@ public sealed class CodexHookConfigurationManager
         string error,
         CodexHookConfigurationErrorKind errorKind,
         bool originalExisted = false,
-        string? originalContent = null) =>
+        string? originalContent = null,
+        Exception? cause = null) =>
         new(
             hasChanges: false,
             proposedContent: originalContent ?? string.Empty,
@@ -174,7 +178,13 @@ public sealed class CodexHookConfigurationManager
             originalExisted,
             originalContent,
             errorKind,
-            hasRecognizedHandlers: false);
+            hasRecognizedHandlers: cause is HookPositionConflictException)
+        {
+            // Windows sharing and byte-range lock violations are transient.
+            IsFileLocked = cause is IOException && (cause.HResult & 0xFFFF) is 32 or 33,
+            HasPositionConflict = cause is HookPositionConflictException,
+            PermissionOnlyUpdate = cause is HookPositionConflictException { PermissionOnlyUpdate: true }
+        };
 }
 
 public enum CodexHookConfigurationErrorKind
@@ -215,6 +225,16 @@ public sealed class CodexHookConfigurationPlan
     public bool HasRecognizedHandlers { get; }
 
     internal bool PermissionOnlyUpdate { get; init; }
+
+    internal bool IsFileLocked { get; init; }
+
+    internal bool HasPositionConflict { get; init; }
+
+    internal void EnsureValid()
+    {
+        if (HasPositionConflict) throw new HookPositionConflictException();
+        if (Error is not null) throw new InvalidOperationException(Error);
+    }
 
     internal bool OriginalExisted { get; }
 

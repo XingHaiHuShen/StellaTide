@@ -190,10 +190,11 @@ public partial class ActivityHookSetupControl : System.Windows.Controls.UserCont
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            if (Monitoring) SetError(message: ex.Message);
+            var key = ex is HookPositionConflictException ? HookPositionConflictException.ResourceKey : null;
+            if (Monitoring) SetError(message: ex.Message, resourceKey: key);
             else
             {
-                _errorResourceKey = "Activity_RemovalFailed";
+                _errorResourceKey = key ?? "Activity_RemovalFailed";
                 DataContext = ActivityHookSetupViewModel.Disabled(error: _errorResourceKey);
             }
         }

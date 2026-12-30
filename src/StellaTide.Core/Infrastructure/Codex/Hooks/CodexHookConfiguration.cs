@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using StellaTide.Application;
 
 namespace StellaTide.Infrastructure.Codex.Hooks;
 
@@ -20,8 +21,7 @@ internal static class CodexHookConfiguration
 
     // Only edit the supplied in-memory document. Each host owns its file and preview.
     internal static CodexHookEdit Edit(JsonObject root, CodexHookDefinition definition, bool install,
-        Func<string, JsonObject, bool> managedGroup, Func<string, string, bool>? previousCommand = null,
-        bool preservePositions = false)
+        Func<string, JsonObject, bool> managedGroup, Func<string, string, bool>? previousCommand = null)
     {
         if (root["hooks"] is not null and not JsonObject)
             throw new JsonException("'hooks' is not a JSON object.");
@@ -47,61 +47,80 @@ internal static class CodexHookConfiguration
 
             var expected = definition.CreateHandler(name);
             var matches = new List<(JsonObject Group, JsonNode Handler, string Command)>();
+            int? beforeOther = null, current = null;
             foreach (var group in groups.OfType<JsonObject>())
             {
                 if (!managedGroup(name, group) || group["hooks"] is not JsonArray handlers) continue;
-                foreach (var handler in handlers.OfType<JsonObject>())
+                var first = matches.Count;
+                foreach (var node in handlers)
                 {
-                    if (handler["command"] is not JsonValue value || !value.TryGetValue<string>(out var command))
-                        continue;
                     // An old installation may differ only in its exact, host-recognized command.
-                    if (JsonNode.DeepEquals(handler, expected) ||
-                        previousCommand is not null && handler.Count == expected.Count &&
-                        JsonNode.DeepEquals(handler["type"], expected["type"]) &&
-                        JsonNode.DeepEquals(handler["timeout"], expected["timeout"]) &&
-                        previousCommand(name, command))
+                    if (node is JsonObject handler && handler["command"] is JsonValue value &&
+                        value.TryGetValue<string>(out var command) &&
+                        (JsonNode.DeepEquals(handler, expected) ||
+                            previousCommand is not null && handler.Count == expected.Count &&
+                            JsonNode.DeepEquals(handler["type"], expected["type"]) &&
+                            JsonNode.DeepEquals(handler["timeout"], expected["timeout"]) &&
+                            previousCommand(name, command)))
+                    {
+                        if (matches.Count == first && command == definition.CommandFor(name)) current ??= first;
                         matches.Add((group, handler, command));
+                    }
+                    else if (matches.Count > first)
+                    {
+                        // Upgrading this slot can keep a later third-party command in place,
+                        // even if the current command also exists in a removable position.
+                        beforeOther = first;
+                    }
                 }
             }
 
             found |= matches.Count > 0;
             if (install && matches.Count == 1 && matches[0].Command == definition.CommandFor(name)) continue;
-            var append = install;
-            if (preservePositions)
-            {
-                // Codex keys trust and enablement by event, group index and handler index.
-                // Keep an existing slot on a move and retire duplicates from the end.
-                if (install && matches.Count > 0)
-                {
-                    var command = definition.CommandFor(name);
-                    var index = Math.Max(0, matches.FindIndex(match => match.Command == command));
-                    var retained = matches[index];
-                    matches.RemoveAt(index);
-                    if (retained.Command != command)
-                    {
-                        retained.Handler["command"] = command;
-                        changes.Add(new(name, retained.Command, Added: false));
-                        changes.Add(new(name, command, Added: true));
-                    }
-                    append = false;
-                }
-                matches.Reverse();
-            }
-            foreach (var (group, handler, command) in matches)
-            {
-                var handlers = group["hooks"]!.AsArray();
-                handlers.Remove(handler);
-                // An empty nonterminal group keeps later third-party keys unchanged.
-                if (handlers.Count == 0 && group.Count == 1 && (!preservePositions || group == groups[^1]))
-                    groups.Remove(group);
-                changes.Add(new(name, command, Added: false));
-            }
-            if (append)
+            // Codex keys trust and enablement by event, group index and handler index.
+            // Only a group's first matched slot can survive consolidation without moving.
+            if (install && matches.Count == 0)
             {
                 groups.Add(new JsonObject { ["hooks"] = new JsonArray(expected) });
                 changes.Add(new(name, definition.CommandFor(name), Added: true));
+                continue;
             }
-            else if (matches.Count > 0 && groups.Count == 0)
+            if (install)
+            {
+                var command = definition.CommandFor(name);
+                var index = beforeOther ?? current ?? 0;
+                var retained = matches[index];
+                matches.RemoveAt(index);
+                if (retained.Command != command)
+                {
+                    retained.Handler["command"] = command;
+                    changes.Add(new(name, retained.Command, Added: false));
+                    changes.Add(new(name, command, Added: true));
+                }
+            }
+            matches.Reverse();
+            foreach (var (group, handler, command) in matches)
+            {
+                var handlers = group["hooks"]!.AsArray();
+                // Working backwards, any later handler still present must keep
+                // its slot. There is no empty placeholder for a single handler.
+                if (handlers[^1] != handler)
+                {
+                    // PermissionRequest is checked last. A conflict confined to
+                    // that event leaves all four lifecycle commands intact.
+                    throw new HookPositionConflictException
+                    {
+                        PermissionOnlyUpdate = install && name == CodexHookDefinition.PermissionEvent &&
+                            changes.All(change => change.EventName == CodexHookDefinition.PermissionEvent)
+                    };
+                }
+                handlers.RemoveAt(handlers.Count - 1);
+                // An empty nonterminal group keeps later third-party keys unchanged.
+                if (handlers.Count == 0 && group.Count == 1 && group == groups[^1])
+                    groups.Remove(group);
+                changes.Add(new(name, command, Added: false));
+            }
+            if (matches.Count > 0 && groups.Count == 0)
                 hooks.Remove(name);
         }
         return new(found, changes);

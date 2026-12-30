@@ -37,14 +37,18 @@ internal sealed class CodexHookTrust(CodexHookDefinition definition, string? hoo
             .ToArray();
 
         var requiredHooks = new List<JsonElement>(requiredEvents.Length);
+        var complete = true;
         foreach (var name in requiredEvents)
         {
             var matches = matchingHooks.Where(hook =>
-                ReadString(hook, "eventName") == name && HasMatchAllMatcher(hook)).Take(2).ToArray();
+                ReadString(hook, "eventName") == name && HasMatchAllMatcher(hook)).ToArray();
             // A path-scoped request must identify one user handler per event.
-            if (matches.Length == 0 || hooksPath is not null && matches.Length > 1)
+            if (hooksPath is not null && matches.Length != 1)
                 return CodexHookTrustEvaluation.Unavailable;
-            requiredHooks.Add(matches[0]);
+            // Unscoped replies can repeat a command. Check every copy so their
+            // order cannot hide an explicit opt-out or fill in a missing event.
+            complete &= matches.Length > 0;
+            requiredHooks.AddRange(matches);
         }
 
         var statuses = requiredHooks
@@ -60,7 +64,14 @@ internal sealed class CodexHookTrust(CodexHookDefinition definition, string? hoo
             return CodexHookTrustEvaluation.ApprovalRequired;
         }
 
-        if (requiredHooks.Any(hook => !ReadBoolean(hook, "enabled")))
+        // Explicit withdrawal takes precedence over missing evidence elsewhere
+        // in the reply. A missing or malformed enabled flag proves neither state.
+        if (requiredHooks.Any(hook => Enabled(hook) == JsonValueKind.False))
+        {
+            return CodexHookTrustEvaluation.Disabled;
+        }
+
+        if (!complete || requiredHooks.Any(hook => Enabled(hook) != JsonValueKind.True))
         {
             return CodexHookTrustEvaluation.Unavailable;
         }
@@ -122,9 +133,8 @@ internal sealed class CodexHookTrust(CodexHookDefinition definition, string? hoo
             ? value.GetString()
             : null;
 
-    private static bool ReadBoolean(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out var value) &&
-        value.ValueKind == JsonValueKind.True;
+    private static JsonValueKind Enabled(JsonElement hook) =>
+        hook.TryGetProperty("enabled", out var value) ? value.ValueKind : JsonValueKind.Undefined;
 }
 
 internal enum CodexHookTrustEvaluation
@@ -132,5 +142,6 @@ internal enum CodexHookTrustEvaluation
     Unavailable,
     ApprovalRequired,
     Active,
-    Modified
+    Modified,
+    Disabled
 }

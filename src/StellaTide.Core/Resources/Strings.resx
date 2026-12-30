@@ -355,6 +355,7 @@
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex paused the changed definitions. Review them again before activity reporting resumes.</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>Review in Codex</value></data>
   <data name="Activity_HooksDisabled" xml:space="preserve"><value>Hooks are disabled in Codex</value></data>
+  <data name="Activity_HookPositionConflict" xml:space="preserve"><value>This change would move other hooks in the same group. Check the commands in hooks.json before trying again. No changes were made.</value></data>
   <data name="Activity_HooksDisabledDescription" xml:space="preserve"><value>Set hooks = true in the [features] section of your Codex config before installing.</value></data>
   <data name="Activity_StatusUnavailable" xml:space="preserve"><value>Installed · status unavailable</value></data>
   <data name="Activity_StatusUnavailableDescription" xml:space="preserve"><value>Hooks are installed, but their trust status could not be verified.</value></data>

@@ -6,6 +6,11 @@ namespace StellaTide.Views.ViewModels;
 
 public sealed class ActivityHookSetupViewModel
 {
+    private static readonly SolidColorBrush PendingBrush = BrushFromHex("#D6A15F");
+    private static readonly SolidColorBrush DisabledBrush = BrushFromHex("#8993A0");
+    private static readonly SolidColorBrush ReadyBrush = BrushFromHex("#68B88A");
+    private static readonly SolidColorBrush ErrorBrush = BrushFromHex("#E16D76");
+
     private ActivityHookSetupViewModel()
     {
     }
@@ -15,8 +20,7 @@ public sealed class ActivityHookSetupViewModel
     public string Description { get; private init; } =
         Strings.Get("Activity_CheckingDescription");
 
-    public System.Windows.Media.Brush StatusBrush { get; private init; } =
-        BrushFromHex("#D6A15F");
+    public System.Windows.Media.Brush StatusBrush { get; private init; } = PendingBrush;
 
     public bool CanInstall { get; private init; }
 
@@ -36,7 +40,7 @@ public sealed class ActivityHookSetupViewModel
     {
         StatusLabel = Strings.Get("Activity_Off"),
         Description = Strings.Get(error ?? (removed ? "Activity_NoHooks" : "Activity_OffDescription")),
-        StatusBrush = BrushFromHex("#8993A0"),
+        StatusBrush = DisabledBrush,
         CanUninstall = !removed
     };
 
@@ -47,7 +51,6 @@ public sealed class ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_SetupRequired"),
                 Description = Strings.Get("Activity_SetupRequiredDescription"),
-                StatusBrush = BrushFromHex("#D6A15F"),
                 CanInstall = true,
                 CanRefresh = true
             },
@@ -56,7 +59,6 @@ public sealed class ActivityHookSetupViewModel
                 StatusLabel = Strings.Get("Activity_UpdateAvailable"),
                 Description = Strings.Get(status.LifecycleHooksActive
                     ? "Activity_AddPermission" : "Activity_UpdateDescription"),
-                StatusBrush = BrushFromHex("#D6A15F"),
                 InstallActionLabel = Strings.Get("Activity_ReviewUpdate"),
                 CanInstall = true,
                 CanUninstall = true,
@@ -67,7 +69,6 @@ public sealed class ActivityHookSetupViewModel
                 StatusLabel = Strings.Get("Activity_OneStepLeft"),
                 Description = Strings.Get(status.LifecycleHooksActive
                     ? "Activity_TrustPermission" : "Activity_ApprovalDescription"),
-                StatusBrush = BrushFromHex("#D6A15F"),
                 CodexActionLabel = Strings.Get("Activity_ApproveInCodex"),
                 CanOpenCodex = true,
                 CanUninstall = true,
@@ -77,7 +78,7 @@ public sealed class ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_Ready"),
                 Description = Strings.Get("Activity_ReadyDescription"),
-                StatusBrush = BrushFromHex("#68B88A"),
+                StatusBrush = ReadyBrush,
                 CanUninstall = true,
                 CanRefresh = true
             },
@@ -86,7 +87,6 @@ public sealed class ActivityHookSetupViewModel
                 StatusLabel = Strings.Get("Activity_ReviewRequired"),
                 Description = Strings.Get(status.LifecycleHooksActive
                     ? "Activity_TrustPermission" : "Activity_ModifiedDescription"),
-                StatusBrush = BrushFromHex("#D6A15F"),
                 CodexActionLabel = Strings.Get("Activity_ReviewInCodex"),
                 CanOpenCodex = true,
                 CanUninstall = true,
@@ -96,7 +96,7 @@ public sealed class ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_HooksDisabled"),
                 Description = Strings.Get("Activity_HooksDisabledDescription"),
-                StatusBrush = BrushFromHex("#E16D76"),
+                StatusBrush = ErrorBrush,
                 CanUninstall = status.HasInstalledHandlers,
                 CanRefresh = true
             },
@@ -108,7 +108,6 @@ public sealed class ActivityHookSetupViewModel
                     : status.Detail is null
                     ? Strings.Get("Activity_StatusUnavailableDescription")
                     : Strings.Format("Activity_StatusUnavailableWithDetail", status.Detail),
-                StatusBrush = BrushFromHex("#D6A15F"),
                 CodexActionLabel = Strings.Get("Activity_OpenHooksInCodex"),
                 CanOpenCodex = true,
                 CanUninstall = true,
@@ -117,10 +116,13 @@ public sealed class ActivityHookSetupViewModel
             _ => new ActivityHookSetupViewModel
             {
                 StatusLabel = Strings.Get("Activity_SetupUnavailable"),
-                Description = status.Detail is null
-                    ? Strings.Get("Activity_SetupUnavailableDescription")
-                    : Strings.Format("Activity_SetupErrorDetail", status.Detail),
-                StatusBrush = BrushFromHex("#E16D76"),
+                Description = status switch
+                {
+                    { DetailResourceKey: { } key } => Strings.Get(key),
+                    { Detail: { } detail } => Strings.Format("Activity_SetupErrorDetail", detail),
+                    _ => Strings.Get("Activity_SetupUnavailableDescription")
+                },
+                StatusBrush = ErrorBrush,
                 CanRefresh = true
             }
         };
@@ -129,10 +131,16 @@ public sealed class ActivityHookSetupViewModel
     {
         StatusLabel = Strings.Get("Activity_SetupUnavailable"),
         Description = message,
-        StatusBrush = BrushFromHex("#E16D76"),
+        StatusBrush = ErrorBrush,
         CanRefresh = true
     };
 
-    private static SolidColorBrush BrushFromHex(string color) =>
-        new((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(color));
+    private static SolidColorBrush BrushFromHex(string color)
+    {
+        // The summary and details share this brush. A mutable Freezable tracks its consumers.
+        var brush = new SolidColorBrush(
+            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(color));
+        brush.Freeze();
+        return brush;
+    }
 }

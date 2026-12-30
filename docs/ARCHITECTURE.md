@@ -905,8 +905,13 @@ The menu bar tooltip contains counts and states only alongside quota.
    read from the observed boundary within the normal per-file and scan
    budgets. A locked file or exhausted budget leaves the change pending.
    Windows pauses the reader with its cursor intact during a temporary
-   trust failure. An internal five-second timeout also starts the 15-second
-   pause. A configuration change permits an earlier check.
+   trust failure, including a sharing lock on either configuration file
+   or a failed lifecycle query while the permission hook is absent. An
+   internal five-second timeout also starts the 15-second pause. A
+   configuration change permits an earlier check and invalidates a pending
+   positive result. Explicit runtime disablement or withdrawal of trust
+   resets the cursor. Hook changes preserve third-party group and handler
+   positions or stop before writing.
    Mac stops monitoring until it can confirm all five hooks.
    After explicit disablement recovery resumes from a new baseline.
    A newer historical end can retire an older reminder without

@@ -257,19 +257,20 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         Assert.Contains("other-widget --codex-activity-hook", content, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void MalformedExistingJsonRemainsUntouched()
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("""{"hooks":{},"hooks":{}}""")]
+    public void MalformedExistingJsonRemainsUntouched(string malformed)
     {
         Directory.CreateDirectory(_directory);
-        const string Malformed = "{ not json";
-        File.WriteAllText(HooksPath, Malformed);
+        File.WriteAllText(HooksPath, malformed);
         var manager = CreateManager();
 
         var plan = manager.PlanInstall();
 
         Assert.NotNull(plan.Error);
         Assert.False(plan.HasChanges);
-        Assert.Equal(Malformed, File.ReadAllText(HooksPath));
+        Assert.Equal(malformed, File.ReadAllText(HooksPath));
     }
 
     [Fact]
@@ -381,6 +382,100 @@ public sealed class CodexHookConfigurationManagerTests : IDisposable
         Assert.Equal("keep me", result["description"]!.GetValue<string>());
         Assert.Equal(42, result["unknown"]!["value"]!.GetValue<int>());
         Assert.Single(result["hooks"]!["PreToolUse"]!.AsArray());
+    }
+
+    [Theory]
+    [InlineData(ActivityHookChangeKind.Install)]
+    [InlineData(ActivityHookChangeKind.Uninstall)]
+    public void AnEditThatWouldRenumberAnotherHandlerRejectsTheWholePreview(ActivityHookChangeKind kind)
+    {
+        var manager = CreateManager();
+        var root = JsonNode.Parse(manager.PlanInstall().ProposedContent)!;
+        var handlers = root["hooks"]!["Stop"]![0]!["hooks"]!.AsArray();
+        if (kind == ActivityHookChangeKind.Install) handlers.Add(handlers[0]!.DeepClone());
+        handlers.Add(JsonNode.Parse("""{"type":"command","command":"other"}"""));
+        Directory.CreateDirectory(_directory);
+        var original = root.ToJsonString();
+        File.WriteAllText(HooksPath, original);
+
+        var plan = kind == ActivityHookChangeKind.Install ? manager.PlanInstall() : manager.PlanUninstall();
+        Assert.NotNull(plan.Error);
+        Assert.False(plan.HasChanges);
+        Assert.Equal(original, plan.ProposedContent);
+        Assert.Throws<HookPositionConflictException>(() => manager.Apply(plan));
+        Assert.Throws<HookPositionConflictException>(() => CodexActivityHookSetupService.PrepareChange(manager, kind));
+        Assert.Equal(original, File.ReadAllText(HooksPath));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void UpgradeRetainsTheFirstSlotWhenRemovingItWouldRenumberAnotherCommand(
+        bool other, bool separate, bool currentFirst)
+    {
+        var manager = CreateManager();
+        var root = JsonNode.Parse(manager.PlanInstall().ProposedContent)!;
+        var groups = root["hooks"]!["Stop"]!.AsArray();
+        var handlers = groups[0]!["hooks"]!.AsArray();
+        var current = handlers[0]!.DeepClone();
+        handlers[0] = CodexActivityHookDefinition.BeforeAtomicState.CreateHandler("Stop");
+        if (other) handlers.Add(JsonNode.Parse("""{"type":"command","command":"other"}"""));
+        if (separate)
+            groups.Insert(currentFirst ? 0 : 1, new JsonObject { ["hooks"] = new JsonArray(current) });
+        else
+            handlers.Add(current);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(HooksPath, root.ToJsonString());
+
+        var plan = manager.PlanInstall();
+        Assert.Null(plan.Error);
+        Assert.True(plan.HasChanges);
+        manager.Apply(plan);
+        Assert.False(manager.PlanInstall().HasChanges);
+
+        handlers[0] = CodexActivityHookDefinition.CreateCurrentHandler("Stop");
+        if (!separate) handlers.RemoveAt(handlers.Count - 1);
+        else if (currentFirst) groups[0]!["hooks"]!.AsArray().Clear();
+        else groups.RemoveAt(1);
+        Assert.True(JsonNode.DeepEquals(root, JsonNode.Parse(File.ReadAllText(HooksPath))));
+    }
+
+    [Fact]
+    public void MixedGroupsAllowInPlaceUpgradesAndRemovalOfTrailingHandlers()
+    {
+        var manager = CreateManager();
+        var root = JsonNode.Parse(manager.PlanInstall().ProposedContent)!;
+        var handlers = root["hooks"]!["Stop"]![0]!["hooks"]!.AsArray();
+        handlers[0] = CodexActivityHookDefinition.BeforeAtomicState.CreateHandler("Stop");
+        var other = JsonNode.Parse("""{"type":"command","command":"other"}""")!;
+        handlers.Add(other);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(HooksPath, root.ToJsonString());
+        manager.Apply(manager.PlanInstall());
+        handlers[0] = CodexActivityHookDefinition.CreateCurrentHandler("Stop");
+        Assert.True(JsonNode.DeepEquals(root, JsonNode.Parse(File.ReadAllText(HooksPath))));
+
+        handlers.RemoveAt(1);
+        handlers.Insert(0, other);
+        handlers.Add(handlers[1]!.DeepClone());
+        File.WriteAllText(HooksPath, root.ToJsonString());
+        manager.Apply(manager.PlanInstall());
+        handlers.RemoveAt(2);
+        Assert.True(JsonNode.DeepEquals(root, JsonNode.Parse(File.ReadAllText(HooksPath))));
+        var review = CodexActivityHookSetupService.PrepareChange(manager, ActivityHookChangeKind.Uninstall);
+        handlers.Add(other.DeepClone());
+        var edited = root.ToJsonString();
+        File.WriteAllText(HooksPath, edited);
+        Assert.Throws<HookPositionConflictException>(() => CodexActivityHookSetupService.ApplyChange(manager, review));
+        Assert.Equal(edited, File.ReadAllText(HooksPath));
+
+        handlers.RemoveAt(2);
+        File.WriteAllText(HooksPath, root.ToJsonString());
+        manager.Apply(manager.PlanUninstall());
+        var remaining = JsonNode.Parse(File.ReadAllText(HooksPath))!["hooks"]!["Stop"]![0]!["hooks"]!.AsArray();
+        Assert.True(JsonNode.DeepEquals(other, Assert.Single(remaining)));
     }
 
     [Fact]

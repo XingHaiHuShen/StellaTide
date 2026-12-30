@@ -355,6 +355,7 @@
   <data name="Activity_ModifiedDescription" xml:space="preserve"><value>Codex 已暂停改动过的定义。请重新检查，活动报告随后会恢复。</value></data>
   <data name="Activity_ReviewInCodex" xml:space="preserve"><value>在 Codex 中检查</value></data>
   <data name="Activity_HooksDisabled" xml:space="preserve"><value>Codex 中的钩子已禁用</value></data>
+  <data name="Activity_HookPositionConflict" xml:space="preserve"><value>这次更改会移动同组的其他钩子，已保留原配置。请先检查 hooks.json 中同组的命令。</value></data>
   <data name="Activity_HooksDisabledDescription" xml:space="preserve"><value>安装前，请在 Codex 配置的 [features] 部分设置 hooks = true。</value></data>
   <data name="Activity_StatusUnavailable" xml:space="preserve"><value>已安装 · 状态不可用</value></data>
   <data name="Activity_StatusUnavailableDescription" xml:space="preserve"><value>钩子已安装，但无法验证其信任状态。</value></data>

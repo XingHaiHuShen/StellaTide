@@ -29,7 +29,7 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
             return [];
         }
 
-        var version = (File.GetLastWriteTimeUtc(_hooksPath), File.GetLastWriteTimeUtc(_configPath));
+        var version = CurrentVersion();
         if (_version != version || DateTime.UtcNow >= _checkAfter)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -47,10 +47,17 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
                 status = new(ActivityHookSetupState.InstalledStatusUnavailable, HasInstalledHandlers: true);
             }
             cancellationToken.ThrowIfCancellationRequested();
+            // A reply for the previous configuration cannot authorize a read.
+            if (status.LifecycleHooksActive && version != CurrentVersion())
+            {
+                _version = null;
+                _trusted = false;
+                return [];
+            }
             _version = version;
             _trusted = status.LifecycleHooksActive;
             if (!_trusted) accessLost?.Invoke(status);
-            if (!_trusted && status.State == ActivityHookSetupState.InstalledStatusUnavailable)
+            if (!_trusted && status.PreserveRecoveryCursor)
             {
                 // Pause while trust cannot be verified, then catch up from the same cursor.
                 _checkAfter = DateTime.UtcNow.AddSeconds(15);
@@ -70,6 +77,9 @@ internal sealed class LocalActivityRecovery(string codexHome, IActivityHookSetup
         }
         return _trusted && _reader is not null ? _reader.ReadChanges(_since, cancellationToken) : [];
     }
+
+    private (DateTime Hooks, DateTime Config) CurrentVersion() =>
+        (File.GetLastWriteTimeUtc(_hooksPath), File.GetLastWriteTimeUtc(_configPath));
 
     private void Disable()
     {

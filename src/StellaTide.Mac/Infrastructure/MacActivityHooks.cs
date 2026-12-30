@@ -62,7 +62,10 @@ internal sealed class MacActivityHooks(string codexHome, string appExecutable, I
                 CodexHookTrustEvaluation.ApprovalRequired => ActivityHookSetupState.ApprovalRequired,
                 CodexHookTrustEvaluation.Modified => ActivityHookSetupState.Modified,
                 _ => ActivityHookSetupState.InstalledStatusUnavailable
-            }, HasInstalledHandlers: true);
+            }, HasInstalledHandlers: true)
+            {
+                PreserveRecoveryCursor = evaluation == CodexHookTrustEvaluation.Unavailable
+            };
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -110,8 +113,7 @@ internal sealed class MacActivityHooks(string codexHome, string appExecutable, I
     private (CodexHookEdit Edit, bool Conflict) Edit(JsonObject root, bool install)
     {
         var conflict = false;
-        var edit = CodexHookConfiguration.Edit(root, _definition, install, ManagedGroup, PreviousCommand,
-            preservePositions: true);
+        var edit = CodexHookConfiguration.Edit(root, _definition, install, ManagedGroup, PreviousCommand);
         return (edit, conflict);
 
         bool ManagedGroup(string name, JsonObject group)
