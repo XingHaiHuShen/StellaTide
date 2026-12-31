@@ -29,38 +29,26 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Grid>
-            <Grid.Style>
-                <Style TargetType="Grid">
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding Visibility, ElementName=WindowPin}" Value="Visible">
-                            <Setter Property="Margin" Value="0,0,26,0" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Grid.Style>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding Label}"
-                       Margin="0,0,8,0"
-                       TextTrimming="CharacterEllipsis"
-                       FontFamily="{StaticResource UiFont}"
-                       FontSize="12"
-                       Foreground="{DynamicResource TextPrimary}" />
-            <TextBlock Grid.Column="1"
-                       Text="{Binding RemainingText}"
-                       Style="{StaticResource SupportingText}"
-                       Typography.NumeralAlignment="Tabular"
-                       Margin="8,0,0,0" />
-        </Grid>
-        <controls:UsagePinButton x:Name="WindowPin"
-                                 Margin="0,-3,0,-3" Height="21" Width="23"
-                                 HorizontalAlignment="Right"
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Label}"
+                   Margin="0,0,16,0"
+                   TextTrimming="CharacterEllipsis"
+                   FontFamily="{StaticResource UiFont}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextPrimary}" />
+        <controls:UsagePinButton x:Name="WindowPin" Grid.Column="1"
+                                 Margin="0,-3,3,-3" Height="21" Width="23"
                                  Visibility="Collapsed"
                                  Click="Pin_OnClick" />
-        <Grid Grid.Row="1" Margin="0,7,0,6">
+        <TextBlock Grid.Column="2"
+                   Text="{Binding RemainingText}"
+                   Style="{StaticResource SupportingText}"
+                   Typography.NumeralAlignment="Tabular" />
+        <Grid Grid.Row="1" Grid.ColumnSpan="3" Margin="0,7,0,6">
             <Grid.Style>
                 <Style TargetType="Grid">
                     <Style.Triggers>
@@ -97,7 +85,7 @@
                 </Border>
             </Grid>
         </Grid>
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="2" Grid.ColumnSpan="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
