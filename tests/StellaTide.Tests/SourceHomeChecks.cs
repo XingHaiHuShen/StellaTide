@@ -25,7 +25,7 @@ internal static class SourceHomeChecks
 
     private static void VerifyCodexPin()
     {
-        var row = new UsageLimitRow();
+        var row = new UsageLimitRow { ShowWeeklyReference = true };
         var pin = Assert.IsType<UsagePinButton>(row.FindName("WindowPin"));
         var owner = new Border { Child = row };
         var requests = new List<DisplayedLimitPreference>();
@@ -39,16 +39,19 @@ internal static class SourceHomeChecks
         Assert.Equal(Visibility.Visible, pin.Visibility);
         UsageLimitRow.SetPinnedWindow(owner, DisplayedLimitPreference.FiveHour);
         Assert.True(pin.IsPinned);
+        CheckAlignment();
         Click(pin);
         Assert.Empty(requests);
 
         row.DataContext = Limit(10_080);
         Assert.False(pin.IsPinned);
+        CheckAlignment();
         Click(pin);
         Assert.Equal(DisplayedLimitPreference.Weekly, Assert.Single(requests));
         Assert.False(pin.IsPinned);
         UsageLimitRow.SetPinnedWindow(owner, DisplayedLimitPreference.Weekly);
         Assert.True(pin.IsPinned);
+        CheckAlignment();
         UsageLimitRow.SetPinnedWindow(owner, null);
         Assert.False(pin.IsPinned);
         row.DataContext = Limit(60);
@@ -57,7 +60,25 @@ internal static class SourceHomeChecks
         Assert.Single(requests);
 
         static UsageLimitViewModel Limit(long duration) =>
-            new("Same label", new UsageWindow("Same label", 30, duration, null));
+            new("Same label", new UsageWindow("Same label", 30, duration,
+                duration == UsageWindow.WeeklyMinutes ? DateTimeOffset.Now.AddDays(5) : null),
+                includeWeeklyReference: true);
+
+        void CheckAlignment()
+        {
+            var size = new Size(308, 56);
+            owner.Measure(size);
+            owner.Arrange(new Rect(size));
+            owner.UpdateLayout();
+            var model = Assert.IsType<UsageLimitViewModel>(row.DataContext);
+            var remaining = Assert.Single(Descendants<TextBlock>(row), t => t.Text == model.RemainingText);
+            var footer = Assert.Single(Descendants<TextBlock>(row), t => t.Text == (model.WeeklyMarginText ?? model.UsedText));
+            Assert.Equal(row.ActualWidth, Right(remaining), 5);
+            Assert.Equal(Right(footer), Right(remaining), 5);
+            Assert.True(Right(pin) <= remaining.TranslatePoint(new Point(), row).X);
+
+            double Right(FrameworkElement item) => item.TranslatePoint(new Point(item.ActualWidth, 0), row).X;
+        }
     }
 
     private static void VerifyGroups()
