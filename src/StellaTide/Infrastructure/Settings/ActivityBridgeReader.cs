@@ -26,7 +26,8 @@ internal sealed class ActivityBridgeReader(string? directory = null, TimeProvide
 
     private sealed record Cached(DateTime Modified, long Size, FileState State);
     private sealed record FileState(int Version, long UpdatedAt, string[]? Receipts, Wait[]? Waits);
-    private sealed record Wait(string ThreadId, string TurnId, bool Approval, bool Question, long ApprovalEndedAt);
+    private sealed record Wait(string ThreadId, string TurnId, bool Approval, bool Question, long ApprovalEndedAt,
+        JsonElement SideChat, JsonElement ActionRequired);
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 5 };
 
@@ -104,15 +105,26 @@ internal sealed class ActivityBridgeReader(string? directory = null, TimeProvide
                 if (entry is null || !IsIdentifier(entry.ThreadId) || !IsIdentifier(entry.TurnId)) continue;
                 var key = (entry.ThreadId, entry.TurnId);
                 var existing = waits.GetValueOrDefault(key);
+                // Optional v1 flags are affirmative only on a literal true.
+                // A fresh side sample replaces that fork's old prompt state.
+                // Persistent waits retain their cross-vault union.
+                var side = entry.SideChat.ValueKind == JsonValueKind.True;
+                var action = side && entry.ActionRequired.ValueKind == JsonValueKind.True;
+                var sample = side ? DateTimeOffset.FromUnixTimeMilliseconds(state.UpdatedAt).UtcTicks : 0;
+                if (existing is { SideChat: true } && existing.SampleTicks > sample) continue;
+                if (side && sample > existing?.SampleTicks) existing = null;
                 long endedAt = 0;
                 if (entry.ApprovalEndedAt > 0 && entry.ApprovalEndedAt <= state.UpdatedAt &&
-                    now - entry.ApprovalEndedAt < LifetimeMilliseconds)
+                    (action || now - entry.ApprovalEndedAt < LifetimeMilliseconds))
                 {
-                    _expiresAt = Math.Min(_expiresAt, entry.ApprovalEndedAt + LifetimeMilliseconds);
+                    // Overlapping prompts can outlast the normal settlement
+                    // window. A live sample attests to its own boundary only.
+                    if (!action) _expiresAt = Math.Min(_expiresAt, entry.ApprovalEndedAt + LifetimeMilliseconds);
                     endedAt = DateTimeOffset.FromUnixTimeMilliseconds(entry.ApprovalEndedAt).UtcTicks;
                 }
                 waits[key] = new(entry.ThreadId, entry.TurnId, entry.Approval || existing?.Approval == true,
-                    entry.Question || existing?.Question == true, Math.Max(endedAt, existing?.ApprovalSettledTicks ?? 0));
+                    entry.Question || existing?.Question == true, Math.Max(endedAt, existing?.ApprovalSettledTicks ?? 0),
+                    side, action || existing?.ActionRequired == true, sample);
             }
         }
         return receipts.Count == 0 && waits.Count == 0 ? ActivityBridgeSnapshot.Empty :

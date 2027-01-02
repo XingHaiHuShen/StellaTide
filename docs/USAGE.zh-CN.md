@@ -312,7 +312,7 @@ Antigravity 图表依赖桌面 App 的本机记录。若只有 CLI、IDE 或云�
 
 [检查更新](#软件更新)时，星汐向 GitHub 查询公开的版本信息。验证或使用个人令牌时，星汐仅将令牌发往本项目的最新版本接口 `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`。只有点击 **下载更新** 后才会获取更新包，下载和重定向请求均不携带令牌。更新请求不含两个来源的账号、额度、会话数据或 CLI 路径。
 
-可选的 Obsidian 插件 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) 在本机向星汐提供查看回执、等待授权或回答的状态，以及查看会话时请求的标题。从 Bridge 0.3.0 起，Claudian 独立处理 Codex 已读状态。
+可选的 Obsidian 插件 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) 在本机向星汐提供主会话查看回执、待处理请求和 Codex 临时侧聊的实时状态。查看侧聊详情时，星汐才会请求主会话名称。Claudian 独立处理 Codex 已读状态。
 
 <details>
 <summary>查看 %LOCALAPPDATA%\StellaTide 中的文件用途</summary>
@@ -327,7 +327,7 @@ Antigravity 图表依赖桌面 App 的本机记录。若只有 CLI、IDE 或云�
 | `token-activity.cache` | 近 28 天 Codex 本机每日总数、文件元数据和校验摘要。缓存不含用量明细、路径、会话标题或正文 |
 | `session-activity.txt` | 是否在星汐启动时开启会话监测 |
 | `activity-state\`、`activity-reminders.json` | 恢复会话状态和待查看的结果，记录标识、事件或状态及时间 |
-| `bridge-v1\` | Bridge 的已读摘要和临时等待记录 |
+| `bridge-v1\` | Bridge 的主会话已读摘要、临时待处理请求和侧聊活动记录 |
 | `update-check.txt` | 是否在启动时检查更新 |
 | `update-token.bin` | 更新渠道选择和可选的 GitHub 个人令牌。令牌由 Windows DPAPI 按当前用户（`CurrentUser`）加密 |
 | `auto-reset-accounts.txt`、`auto-reset-accounts.txt.*.off` | 下次启动可恢复的账号指纹。星汐使用授权前会先从文件移除该账号，正常退出时再保存。原文件被占用时，单独的 `.off` 标记可以阻止旧授权恢复。 |

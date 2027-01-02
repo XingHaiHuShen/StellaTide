@@ -65,7 +65,7 @@ Each dot represents one local session, even when several commands run in paralle
 | On the panel | What it means and what to do |
 | --- | --- |
 | Purple | **Waiting for approval**. Return to the conversation to review the request and decide whether to allow it. |
-| Cyan | **Waiting for an answer**. Check for unanswered questions. |
+| Cyan | **Waiting for an answer**, or **Waiting for action** when a Claudian side chat needs your input but the request type is unclear. |
 | Pulsing blue | **Running**. Codex is still working. |
 | Solid amber | **Unconfirmed**. StellaTide is checking the turn's status. Give it a moment or check the conversation. |
 | Green | **Completed**. Open the conversation to see the result. |
@@ -75,7 +75,7 @@ When a turn needs both approval and an answer, the dot turns purple first. Once 
 
 ### Find a session on the panel
 
-Both **Compact** and **Detailed** layouts show up to six dots. StellaTide reserves one spot for each state currently present. With seven sessions running and one waiting for approval, you'll see five blue dots, one purple dot and `+2`. Hover over `+2` to see the other two sessions. Use the mouse wheel to scroll longer lists.
+Both **Compact** and **Detailed** layouts show up to six dots. StellaTide reserves one spot for each color currently present. With seven sessions running and one waiting for approval, you'll see five blue dots, one purple dot and `+2`. Hover over `+2` to see the other two sessions. Use the mouse wheel to scroll longer lists.
 
 Click any dot or `+N` to see **all tracked Codex sessions**. You can also press Tab to focus the group, press Enter to open it and use the arrow keys or Page Up and Page Down to scroll. Click the group again or press Esc to close the list. The list still shows Codex sessions while you view Antigravity quota.
 
@@ -89,13 +89,17 @@ Green and red dots show how long ago the turn ended. Restarting StellaTide prese
 
 For a Claudian session, [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) gives the open tab's custom label priority over the saved conversation title. Hover again after renaming a tab to see the new label.
 
+**Temporary side chats in Claudian** need Windows 2.1.4 and Bridge 0.5.0 or later. [Update Bridge separately](https://github.com/XingHaiHuShen/StellaTide-Bridge#install-and-update). Existing hooks work unchanged. A label such as **Side chat 02 · Weekly report** uses the parent chat name. If no name is available, only the number appears. The side chat title and opening question stay in Claudian.
+
+Even a collapsed side chat has its own dot while running. Confirmed permission requests take priority over questions. Ending the side chat or losing its signal for eight seconds clears the dot without an unread reminder. Main chats and Codex Desktop side chats keep their usual read receipts.
+
 ### Taskbar
 
 ![Taskbar indicators when idle, with 3, 9 and 25 sessions, and with a numeric count for 26 sessions](images/stella-taskbar-en.png)
 
 - **Idle.** The taskbar shows one steady gray dot. The panel hides its session dots.
 - **1–25 sessions.** Each session gets a dot. Running dots pulse in sequence in the taskbar text color. The pattern fills from the center outward when there is a center dot, moving clockwise around each ring.
-- **Order.** The first approval request leads, followed by the first unanswered question. The remaining non-running sessions keep their session order. Running sessions fill the remaining spots.
+- **Order.** The first approval request leads, followed by the first cyan dot. The remaining non-running sessions keep their session order. Running sessions fill the remaining spots.
 - **26 or more sessions.** The exact count takes the color of the first dot.
 
 Hover over the dots or the number for a breakdown by state, including unread results.

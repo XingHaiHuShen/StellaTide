@@ -2,12 +2,15 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using StellaTide.Application;
 using StellaTide.Localization;
 using StellaTide.Views.Controls;
+using StellaTide.Views.ViewModels;
 
 namespace StellaTide.Tests;
 
@@ -15,6 +18,7 @@ internal static class SessionActivityIndicatorChecks
 {
     public static void Verify()
     {
+        VerifySideChatTitles();
         foreach (var (phase, minimum) in new[] { (330, 0.46), (2450, 0.5) })
         {
             var wave = SessionActivityIndicator.CreateBreathingAnimation(phase, minimum);
@@ -86,6 +90,19 @@ internal static class SessionActivityIndicatorChecks
             Assert.Equal("会话 05 | Codex | 等待授权", AutomationProperties.GetName(waiting));
             Assert.Equal("会话 09 | Codex | 等待回答", AutomationProperties.GetName(question));
             Assert.Contains("会话 10 | Codex | 等待回答", AutomationProperties.GetName(overflow), StringComparison.Ordinal);
+
+            // Both cyan states share a dot slot, leaving room for the seventh (failed) session.
+            var action = sessions[8] with { Status = CodexTurnStatus.WaitingForAction, SideChat = true };
+            indicator.Update([sessions[0], action, sessions[9], .. sessions[4..8]]);
+            Assert.Same(question, dots.Children[1]);
+            Assert.Equal(CodexTurnStatus.WaitingForAnswer, question.Content);
+            Assert.Same(indicator.FindResource("ActivityAnswerBrush"), Face(question).Fill);
+            Assert.Same(failed, dots.Children[5]);
+            Assert.Equal("侧聊 09 | Claudian | 等待处理", AutomationProperties.GetName(question));
+            Assert.Equal("会话 10 | Codex | 等待回答", AutomationProperties.GetName(overflow));
+            Assert.Contains("等待处理 × 1", AutomationProperties.GetName(list), StringComparison.Ordinal);
+            Assert.Contains("等待回答 × 1", AutomationProperties.GetName(list), StringComparison.Ordinal);
+
             indicator.Update([sessions[7], sessions[8] with { Status = CodexTurnStatus.Running }]);
             indicator.Measure(new Size(140, 20));
             indicator.Arrange(new Rect(indicator.DesiredSize));
@@ -106,6 +123,113 @@ internal static class SessionActivityIndicatorChecks
         finally
         {
             Strings.Current.SetCulture(original);
+        }
+    }
+
+    private static void VerifySideChatTitles()
+    {
+        using var host = new HwndSource(new HwndSourceParameters("StellaTide session details")
+        {
+            WindowStyle = 0, Width = 240, Height = 60
+        });
+        var titles = new PendingTitles();
+        var indicator = new SessionActivityIndicator { MetadataReader = titles };
+        indicator.DetailPopup.Child.Opacity = 0;
+        var main = new CodexSessionActivity("main", "first", CodexTurnStatus.Running);
+        var side = new CodexSessionActivity("child", "turn", CodexTurnStatus.Running, SideChat: true);
+        indicator.Update([main, side with { SideChat = false }]);
+        host.RootVisual = indicator;
+        indicator.Measure(new Size(240, 60));
+        indicator.Arrange(new Rect(indicator.DesiredSize));
+        Drain();
+        Assert.Empty(titles.Requests);
+        OpenList();
+        var initial = Assert.Single(titles.Requests);
+        Assert.False(initial.SideChat);
+        Assert.Equal(["main", "child"], initial.Ids);
+
+        // Bridge can identify a running hook turn after its list was opened.
+        indicator.Update([main, side]);
+        Assert.True(initial.Token.IsCancellationRequested);
+        var normal = titles.Requests[1];
+        var parent = titles.Requests[2];
+        Assert.False(normal.SideChat);
+        Assert.Equal(["main"], normal.Ids);
+        Assert.True(parent.SideChat);
+        Assert.Equal(["child"], parent.Ids);
+        parent.Complete("Parent tab");
+        initial.Complete("Stale ordinary name");
+        Assert.Equal("Side chat 02 · Parent tab", SideTitle());
+        normal.Pending.SetException(new InvalidOperationException("Offline"));
+        indicator.Update([main, side with { Status = CodexTurnStatus.WaitingForAction }]);
+        Assert.Equal(3, titles.Requests.Count);
+        Assert.Equal("Side chat 02 · Parent tab", SideTitle());
+        var rows = Assert.IsType<SessionDetailRow[]>(indicator.DetailRows.ItemsSource);
+        Assert.StartsWith("Waiting for action for ", rows[^1].Status, StringComparison.Ordinal);
+
+        indicator.Update([side with { TurnId = "next" }]);
+        var previous = titles.Requests[^1];
+        Assert.Equal("Side chat 02", SideTitle());
+        indicator.Update([side with { TurnId = "latest" }]);
+        Assert.True(previous.Token.IsCancellationRequested);
+        previous.Complete("Earlier parent");
+        Assert.Equal("Side chat 02", SideTitle());
+        var active = titles.Requests[^1];
+        Assert.True(indicator.DismissList());
+        Assert.True(active.Token.IsCancellationRequested);
+        active.Complete("Closed parent");
+        Drain();
+        Assert.Null(indicator.DetailRows.ItemsSource);
+        OpenList();
+        Assert.Equal("Side chat 02", SideTitle());
+        titles.Requests[^1].Complete("Renamed");
+        Assert.Equal("Side chat 02 · Renamed", SideTitle());
+        indicator.MetadataReader = null;
+        Assert.Null(indicator.DetailRows.ItemsSource);
+        host.RootVisual = null;
+
+        void OpenList()
+        {
+            indicator.Dispatcher.Invoke(DispatcherPriority.Normal,
+                () => indicator.AllSessions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            Drain();
+            Assert.True(indicator.DetailPopup.IsOpen);
+        }
+
+        string SideTitle()
+        {
+            Drain();
+            return Assert.IsType<SessionDetailRow[]>(indicator.DetailRows.ItemsSource)[^1].Title;
+        }
+
+        static void Drain() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, () => { });
+    }
+
+    private sealed class PendingTitles : ICodexSessionMetadataReader
+    {
+        internal sealed record Request(bool SideChat, IReadOnlyList<string> Ids, CancellationToken Token)
+        {
+            internal TaskCompletionSource<IReadOnlyDictionary<string, CodexSessionMetadata>> Pending { get; } = new();
+            internal void Complete(string name) => Pending.SetResult(new Dictionary<string, CodexSessionMetadata>
+            {
+                ["child"] = new(name, "Claudian")
+            });
+        }
+
+        internal List<Request> Requests { get; } = [];
+
+        public Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadAsync(
+            IReadOnlyList<string> sessionIds, CancellationToken cancellationToken) =>
+            Enqueue(new(false, sessionIds, cancellationToken));
+
+        public Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadSideChatsAsync(
+            IReadOnlyList<string> sessionIds, CancellationToken cancellationToken) =>
+            Enqueue(new(true, sessionIds, cancellationToken));
+
+        private Task<IReadOnlyDictionary<string, CodexSessionMetadata>> Enqueue(Request request)
+        {
+            Requests.Add(request);
+            return request.Pending.Task;
         }
     }
 

@@ -9,7 +9,8 @@ public enum CodexTurnStatus
     Failed,
     NotLoaded,
     WaitingForApproval,
-    WaitingForAnswer
+    WaitingForAnswer,
+    WaitingForAction
 }
 
 public readonly record struct CodexTurnObservation(CodexTurnStatus Status, DateTimeOffset? CompletedAt = null)

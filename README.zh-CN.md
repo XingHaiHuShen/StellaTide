@@ -21,7 +21,7 @@
 
 - **剩余额度。** 图中的 `72%` 是 5 小时额度的剩余比例。你也可以让任务栏显示每周额度，或始终显示剩余比例最低的一项。
 - **每周余量。** 图中每周额度还剩 55%，按时间均匀使用应剩 40%，面板就显示「余量 +15%」。进度条上的斜纹标出这段差额。
-- **会话状态。** 一个点对应一个会话。紫点提示等待授权，青点提示等待回答。任务完成或报错后，绿点或红点会提醒你查看结果。
+- **会话状态。** 一个点对应一个会话。紫点提示等待授权，青点提示等待回答或 Claudian 侧聊有请求待处理。绿点或红点会提醒你查看完成或报错的任务。
 
 ![任务栏空闲及显示 3、9、25、26 个会话时的样子](docs/images/stella-taskbar.png)
 
@@ -59,7 +59,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | 只看额度，或查看每天用了多少 Token | [自定义面板](docs/USAGE.zh-CN.md#自定义面板) · [Windows](docs/USAGE.zh-CN.md#读懂-token-活动) 和 [Mac](src/StellaTide.Mac/README.zh-CN.md#token-活动) 的 Token 活动 |
 | 分来源查看缓存命中率、输入输出 Token 和 API 等值费用估算 | 在 [Windows](docs/USAGE.zh-CN.md#用量分析) 或 [Mac](src/StellaTide.Mac/README.zh-CN.md#用量分析) 上开启 **用量分析** |
 | 让任务栏显示会话状态点 | [安装并信任 Codex 钩子](docs/ACTIVITY_DOTS.zh-CN.md#首次启用) |
-| 在 Obsidian 里读完 Claudian 回复后清除提醒 | [安装可选的 StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) |
+| 在 Obsidian 里跟踪 Claudian 侧聊、读完主会话回复后清除提醒 | [安装可选的 StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/README.zh-CN.md) |
 | 检查并安装星汐新版 | [设置 → 运行 → 更新](docs/USAGE.zh-CN.md#软件更新) |
 | 排查额度读取或会话提醒问题 | [运行诊断](docs/USAGE.zh-CN.md#运行诊断) |
 | 从旧版迁移、构建便携版或排查用量问题 | [星汐使用指南](docs/USAGE.zh-CN.md) |

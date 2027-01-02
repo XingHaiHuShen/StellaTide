@@ -116,6 +116,71 @@ public sealed class ActivityBridgeReaderTests : IDisposable
     }
 
     [Fact]
+    public void EphemeralActivityExpiresWithoutDroppingReceiptsOrTreatingOldWaitsAsLive()
+    {
+        var sample = Snapshot(question: false);
+        var live = sample.Replace("\"approval\":false", "\"approval\":false,\"sideChat\":true,\"actionRequired\":true",
+            StringComparison.Ordinal);
+        File.WriteAllText(SnapshotPath, live);
+        var pending = Assert.Single(_reader.Read().Interactions);
+        Assert.True(pending.SideChat);
+        Assert.Equal(CodexTurnStatus.WaitingForAction, pending.Wait);
+        Assert.Equal(_clock.GetUtcNow().UtcTicks, pending.SampleTicks);
+        _clock.Now += 7999;
+        Assert.True(Assert.Single(_reader.Read().Interactions).ActionRequired);
+        _clock.Now++;
+        var expired = _reader.Read();
+        Assert.Empty(expired.Interactions);
+        Assert.True(expired.WasRead(Session, Turn, CodexTurnStatus.Completed));
+
+        _clock.Now -= 8000;
+        foreach (var text in new[] { sample, live.Replace("\"sideChat\":true", "\"sideChat\":\"true\"", StringComparison.Ordinal) })
+        {
+            File.WriteAllText(SnapshotPath, text);
+            var snapshot = _reader.Read();
+            Assert.True(snapshot.WasRead(Session, Turn, CodexTurnStatus.Completed));
+            var ordinary = Assert.Single(snapshot.Interactions);
+            Assert.False(ordinary.SideChat);
+            Assert.False(ordinary.ActionRequired);
+            Assert.Null(ordinary.Wait);
+        }
+    }
+
+    [Fact]
+    public void ALongOverlapKeepsTheRequestBoundaryOnlyForTheFreshSideHeartbeat()
+    {
+        var cutoff = _clock.Now - 12_000;
+        var live = Snapshot(ended: cutoff).Replace("\"approval\":false",
+            "\"approval\":false,\"sideChat\":true,\"actionRequired\":true", StringComparison.Ordinal);
+        File.WriteAllText(SnapshotPath, live);
+        var item = Assert.Single(_reader.Read().Interactions);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(cutoff).UtcTicks, item.ApprovalSettledTicks);
+        _clock.Now += 8000;
+        Assert.Empty(_reader.Read().Interactions);
+        File.WriteAllText(SnapshotPath, Snapshot(ended: cutoff));
+        Assert.Equal(0, Assert.Single(_reader.Read().Interactions).ApprovalSettledTicks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyTheNewestSideSampleDescribesTheCurrentRequest(bool writeNewFirst)
+    {
+        var other = Path.Combine(_directory.FullName, "fedcba9876543210.json");
+        var earlier = Snapshot().Replace("\"approval\":false",
+            "\"approval\":false,\"sideChat\":true,\"actionRequired\":true", StringComparison.Ordinal);
+        _clock.Now += 2000;
+        var newer = Snapshot(question: false).Replace("\"approval\":false",
+            "\"approval\":false,\"sideChat\":true", StringComparison.Ordinal);
+        File.WriteAllText(SnapshotPath, writeNewFirst ? newer : earlier);
+        File.WriteAllText(other, writeNewFirst ? earlier : newer);
+        var item = Assert.Single(_reader.Read().Interactions);
+        Assert.True(item.SideChat);
+        Assert.Null(item.Wait);
+        Assert.Equal(_clock.GetUtcNow().UtcTicks, item.SampleTicks);
+    }
+
+    [Fact]
     public void DifferentVaultsCanReportTheSameTurnWithoutDuplicatingIt()
     {
         File.WriteAllText(SnapshotPath, Snapshot(approval: true, question: false));

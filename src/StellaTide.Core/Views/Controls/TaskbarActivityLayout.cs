@@ -26,7 +26,7 @@ internal static class TaskbarActivityLayout
     {
         CodexTurnStatus.Running => dark ? 0xF2F2F2 : 0x202124,
         CodexTurnStatus.WaitingForApproval => dark ? 0xC7A2FF : 0x783FCA,
-        CodexTurnStatus.WaitingForAnswer => dark ? 0x42E5ED : 0x007387,
+        CodexTurnStatus.WaitingForAnswer or CodexTurnStatus.WaitingForAction => dark ? 0x42E5ED : 0x007387,
         CodexTurnStatus.Completed => dark ? 0x59D98E : 0x168247,
         CodexTurnStatus.Failed => dark ? 0xFF737D : 0xD52E40,
         _ => dark ? 0xFFAD3B : 0xBF6500
@@ -61,7 +61,7 @@ internal static class TaskbarActivityLayout
         out CodexSessionActivity[] visible)
     {
         visible = DisplaySessions(sessions);
-        return Array.ConvertAll(OrderVisible(visible), s => s.Status);
+        return Array.ConvertAll(OrderVisible(visible), s => s.DotStatus);
     }
 
     internal static CodexSessionActivity[] OrderedSessions(IReadOnlyList<CodexSessionActivity> sessions) =>
@@ -87,7 +87,7 @@ internal static class TaskbarActivityLayout
 
         void MoveFirstToFront(CodexTurnStatus status)
         {
-            var first = Array.FindIndex(ordered, s => s.Status == status);
+            var first = Array.FindIndex(ordered, s => s.DotStatus == status);
             if (first > 0)
             {
                 var session = ordered[first];

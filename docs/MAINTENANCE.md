@@ -350,7 +350,7 @@ alone cannot establish compatibility.
 | Previous widget | [Import only missing display preferences](../tests/StellaTide.Tests/LegacyPreferenceMigrationTests.cs). Keep existing hooks and handle conflicting pending redemptions separately. A completed import says nothing about an outstanding credit. |
 | Codex CLI | [Legacy quota responses](../tests/StellaTide.Core.Tests/CodexRateLimitsParserTests.cs) and [older group replies](../tests/StellaTide.Core.Tests/LocalQuestionMarkerTests.cs) have distinct parsers. Verify both payload shapes. A successful quota read does not establish support for questions or receipts. |
 | Short-lived hooks | A client can disconnect before the server accepts a buffered message. [Pipe tests](../tests/StellaTide.Tests/CodexActivityPipeTests.cs) must keep complete frames and reject partial ones. Replay a late stop after another turn starts. |
-| Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Core.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Claudian support covers its main chats. |
+| Desktop side chats | [Test the side chat's own ID](../tests/StellaTide.Core.Tests/CodexAttachedThreadTests.cs). Absence from a list, a missing receipt and a read parent are different cases. Test Claudian's [temporary forks](#obsidian-companion) separately. |
 | Claudian internals | Reproduce the affected action first. Use the feature and interface shown in Bridge settings to find the [adapter fixture](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js). Confirm [recovery](#obsidian-companion) as well as detection. |
 | Desktop UI | Check the idle dot and single-session center, a mixed group with an approval, six versus seven panel sessions, and 25 versus 26 taskbar sessions. Retain keyboard focus, taskbar interaction and the selected scale. |
 
@@ -697,7 +697,7 @@ the next scan delivers each new turn once.
 | Local session logs | With the four lifecycle hooks enabled and trusted, the activity reader checks for missed events about once a second, even with Token Activity off. Question and answer IDs are paired in memory. |
 | Codex turn status | The monitor normally checks tracked turns every three seconds. A stop hides the running dot immediately and starts a short confirmation window. Only a verified completion or failure can produce a result reminder. |
 | `activity-reminders.json` | Keeps at most one pending outcome per session across restarts. A matching read receipt or newer turn supersedes it. Ending a session alone leaves the reminder intact. |
-| `bridge-v1\` | Holds optional Bridge receipt hashes and temporary waits. Waits expire after eight seconds without an update. The widget requests titles separately for a hover or an open session list. |
+| `bridge-v1\` | Holds optional main chat receipt hashes, waits and live side chat activity. Temporary entries expire after eight seconds without an update. The widget requests titles separately for a hover or an open session list. |
 
 The relative file names above are under `%LOCALAPPDATA%\StellaTide`. The
 [recovery notes](ACTIVITY_DOTS.md#runtime-behavior-and-recovery) describe
@@ -809,6 +809,11 @@ Check the [protocol](ARCHITECTURE.md#bridge-protocol) and each affected path.
 4. **Diagnostics.** Use the [settings fixtures](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/settings.test.js)
    to test missing interfaces and recovery. An unrelated chat should keep
    working. Retry a title check by hovering over the affected chat.
+5. **Temporary side chats.** Run one next to its parent. Collapse it and check
+   its number, parent label and separate status. Exercise a generic request,
+   approval and question, including overlapping requests. Check an early Stop,
+   an unavailable thread, another turn and expiry. Only the live side dot should
+   disappear. No result or receipt should appear for the fork.
 
 For a protocol change, run the Node writer and title server against the
 Windows readers with synthetic IDs, a temporary directory and a random vault

@@ -71,7 +71,7 @@ flowchart TB
     events["Hook events, logs<br/>and receipts"] --> activity
 ```
 
-On Windows, Bridge supplies three kinds of data to the widget. Waits and receipts arrive
+On Windows, Bridge supplies live activity and main chat receipts
 through local files. Title lookups use a separate pipe on demand. Claudian
 handles Codex read status independently.
 
@@ -1084,12 +1084,21 @@ timing, event names and limits.
 ### Optional Claudian integration
 
 [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) observes Claudian's
-persistent Codex main chats. Its [adapter](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/claudian.js)
+persistent Codex main chats and their active temporary side chats. For main chats its
+[adapter](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/claudian.js)
 checks focus, visibility of the message container and the latest settled reply
 in the model. Loading existing history alone never counts as a visit. A restored
 success can match its native assistant ID even if the local turn was renumbered.
 A failure needs the observed live binding. These checks establish a visit to the
 chat, without measuring how much of the reply the user read.
+
+For a temporary fork, Bridge matches the parent and checkpoint, response scope
+and a single live ephemeral Codex session. [Side chat activity](../src/StellaTide.Core/Application/BridgeSideChat.cs)
+is keyed by the native fork thread and turn. The heartbeat can take over an
+unverified hook and cancel its outstanding completion lookup. A hook Stop alone
+cannot overrule a still-live fork. Confirmed ordinary turns and results are protected.
+Withdrawal or expiry retires only a matching saved hook Start with the same
+timestamp. A side chat produces no outcome, saved reminder or read receipt.
 
 Bridge checks capabilities as needed. A detached view or a restored chat
 without a live snapshot can be normal. A missing interface suspends the
@@ -1123,7 +1132,15 @@ metadata and rejects snapshots too far in the future.
 | --- | --- |
 | `version`, `updatedAt` | Schema number `1` and Unix time in milliseconds. Snapshots over one second in the future are ignored. |
 | `receipts` | Up to 256 digests of `threadId + LF + turnId + LF + outcome`, where outcome is `completed` or `failed`. A receipt survives restarts until evicted or removed. |
-| `waits` | Up to 64 entries with native `threadId`, `turnId`, `approval`, `question` and optional `approvalEndedAt`. Nonempty waits refresh about every two seconds. At eight seconds the reader ignores stale waits and still accepts receipts. |
+| `waits` | Up to 64 entries with native `threadId`, `turnId`, `approval`, `question` and optional `approvalEndedAt`, `sideChat`, `actionRequired`. Nonempty snapshots refresh about every two seconds. At eight seconds the reader ignores stale activity and still accepts receipts. |
+
+Bridge 0.5.0 and Windows 2.1.4 use `sideChat: true` even while a fork has
+no pending request. A matching permission hook takes priority over an explicit
+question, then `actionRequired: true` gives a generic cyan prompt. For overlapping
+requests the writer can carry the last instant before any remaining request was
+present in `approvalEndedAt`. This time may predate the eight-second window
+only if the current request still attests to it. It cannot renew a heartbeat.
+Older readers ignore the new flags. An older writer supplies no live forks.
 
 **Titles on demand.** For confirmed Claudian threads, [the widget](../src/StellaTide/Infrastructure/Settings/BridgeSessionMetadataReader.cs)
 queries [each vault](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/src/titles.js) over
@@ -1134,8 +1151,10 @@ four-byte little-endian byte count followed by UTF-8 JSON. The request
 nonce per batch. The response contains `[key, title]` pairs. Payload limits are
 8 KiB outbound from the widget and 64 KiB on return.
 
-A unique tab label wins over a saved Claudian title. Missing or conflicting
-answers fall back to the Codex name or session number. Titles stay out of
+A unique tab label wins over a saved Claudian title. Main chats fall back
+to the Codex name or session number. Live side chats use their own key to
+request the parent's label or saved name directly from Bridge. The child
+number remains visible even when the name is unavailable. Titles stay out of
 snapshots. Closing the popup releases them and cancels the optional lookup
 without interrupting activity checks.
 
