@@ -21,7 +21,7 @@ These screenshots show Codex with sample data. Some controls have moved in versi
 
 - **Remaining quota.** The `72%` in the screenshot is the share of the 5-hour limit you have left. You can also display the weekly limit or whichever limit has the lowest percentage remaining.
 - **Weekly margin.** You have 55% left. At an even pace, you'd have 40% left. The panel shows the difference as `Margin +15%` and marks it with diagonal stripes on the bar.
-- **Session dots.** Each dot represents one session. Purple means Codex needs approval, and cyan means it needs an answer. Green and red flag completed and failed tasks for you to review.
+- **Session dots.** Each dot represents one session. Purple means approval is needed. Cyan marks a question or a Claudian side chat waiting for input. Green and red flag completed and failed tasks for you to review.
 
 ![The taskbar indicator when idle and with 3, 9, 25 and 26 sessions](docs/images/stella-taskbar-en.png)
 
@@ -61,7 +61,7 @@ dotnet run --project .\src\StellaTide\StellaTide.csproj -c Release
 | Show only quota or review daily token counts | [Customize the panel](docs/USAGE.md#customize-the-panel) · Token Activity on [Windows](docs/USAGE.md#token-activity) or [Mac](src/StellaTide.Mac/README.md#token-activity) |
 | Check cache hits, input and output tokens, and estimated API costs by source | Turn on **Usage analysis** on [Windows](docs/USAGE.md#usage-analysis) or [Mac](src/StellaTide.Mac/README.md#usage-analysis) |
 | Track sessions on the taskbar | [Install and trust the Codex hooks](docs/ACTIVITY_DOTS.md#first-time-setup) |
-| Clear reminders when you read Claudian replies in Obsidian | [Install the optional StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) |
+| Track live Claudian side chats and clear main chat reminders in Obsidian | [Install the optional StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) |
 | Check for and install a new version | [Settings → Run → Updates](docs/USAGE.md#software-update) |
 | Troubleshoot a missing reading or session dot | [Run diagnostics](docs/USAGE.md#run-diagnostics) |
 | Migrate from Codex Usage Widget, build a portable ZIP or troubleshoot missing usage | [User guide](docs/USAGE.md) |

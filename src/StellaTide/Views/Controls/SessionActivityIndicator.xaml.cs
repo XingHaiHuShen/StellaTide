@@ -15,17 +15,27 @@ namespace StellaTide.Views.Controls;
 public partial class SessionActivityIndicator : System.Windows.Controls.UserControl
 {
     private const int MaximumDots = 6;
+    private readonly record struct TitleTarget(string SessionId, string TurnId, bool SideChat);
     private readonly Dictionary<string, ContentControl> _dots = new(StringComparer.Ordinal);
     private CodexSessionActivity[] _sessions = [];
     private readonly SessionActivityDetails _details = new();
     private readonly DispatcherTimer _hover = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly DispatcherTimer _age = new() { Interval = TimeSpan.FromSeconds(1) };
     private FrameworkElement? _pendingTarget;
-    private string[] _requested = [];
-    private IReadOnlyDictionary<string, CodexSessionMetadata>? _metadata;
+    private TitleTarget[] _requested = [];
+    private readonly Dictionary<string, CodexSessionMetadata> _metadata = new(StringComparer.Ordinal);
     private CancellationTokenSource? _metadataRequest;
 
-    internal ICodexSessionMetadataReader? MetadataReader { get; set; }
+    internal ICodexSessionMetadataReader? MetadataReader
+    {
+        get;
+        set
+        {
+            if (ReferenceEquals(field, value)) return;
+            CloseDetails();
+            field = value;
+        }
+    }
     internal bool HideScrollBars
     {
         set => DetailScroll.VerticalScrollBarVisibility = value
@@ -69,8 +79,8 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
     {
         _sessions = TaskbarActivityLayout.DisplaySessions(sessions);
         _details.Update(_sessions, DateTimeOffset.UtcNow);
-        // Keep each reported state represented, even if an error occurs beyond the first six.
-        var visible = _sessions.DistinctBy(s => s.Status).Concat(_sessions)
+        // Keep each color represented, even if an error occurs beyond the first six.
+        var visible = _sessions.DistinctBy(s => s.DotStatus).Concat(_sessions)
             .Select(s => s.SessionId).Distinct(StringComparer.Ordinal)
             .Take(MaximumDots).ToHashSet(StringComparer.Ordinal);
 
@@ -108,9 +118,9 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
                 Dots.Children.Remove(dot);
                 Dots.Children.Insert(index, dot);
             }
-            if (!Equals(dot.Content, session.Status))
+            if (!Equals(dot.Content, session.DotStatus))
             {
-                dot.Content = session.Status;
+                dot.Content = session.DotStatus;
                 dot.RenderTransform = Transform.Identity;
                 SetBreathing(dot, index);
                 if (session.Status == CodexTurnStatus.Completed && CanAnimate)
@@ -314,27 +324,32 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         }
     }
 
-    internal string[] DetailIds(UIElement target) =>
+    private IEnumerable<CodexSessionActivity> DetailSessions(UIElement target) =>
         _sessions.Where(s => target == AllSessions || (_dots.TryGetValue(s.SessionId, out var dot)
-            ? target == dot : target == OverflowCount)).Select(s => s.SessionId).ToArray();
+            ? target == dot : target == OverflowCount));
+
+    internal string[] DetailIds(UIElement target) =>
+        DetailSessions(target).Select(s => s.SessionId).ToArray();
 
     private void RefreshDetails()
     {
-        var ids = DetailIds(DetailPopup.PlacementTarget);
-        if (ids.Length == 0 || !IsVisible)
+        var targets = DetailSessions(DetailPopup.PlacementTarget)
+            .Select(s => new TitleTarget(s.SessionId, s.TurnId, s.SideChat)).ToArray();
+        if (targets.Length == 0 || !IsVisible)
         {
             CloseDetails();
             return;
         }
-        if (!_requested.SequenceEqual(ids))
+        if (!_requested.SequenceEqual(targets))
         {
+            // A hook can precede Bridge's identification of the very same turn.
+            _requested = targets;
             _metadataRequest?.Cancel();
-            _requested = ids;
-            _metadata = null;
+            _metadata.Clear();
             DetailScroll.ScrollToTop();
             if (MetadataReader is { } reader)
             {
-                _ = LoadMetadataAsync(reader, ids);
+                _ = LoadMetadataAsync(reader, targets);
             }
         }
         RenderRows();
@@ -342,23 +357,15 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         _age.Start();
     }
 
-    private async Task LoadMetadataAsync(ICodexSessionMetadataReader reader, string[] ids)
+    private async Task LoadMetadataAsync(ICodexSessionMetadataReader reader, TitleTarget[] targets)
     {
         // Optional reads can be cancelled without closing the shared activity connection.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         _metadataRequest = timeout;
         try
         {
-            var result = await reader.ReadAsync(ids, timeout.Token);
-            if (ReferenceEquals(_requested, ids))
-            {
-                _metadata = result;
-                RenderRows();
-            }
-        }
-        catch (Exception)
-        {
-            // Optional metadata can be unavailable. Keep the stable local labels.
+            // Render Bridge labels even while the ordinary Codex lookup is stalled.
+            await Task.WhenAll(targets.GroupBy(t => t.SideChat).Select(LoadGroupAsync));
         }
         finally
         {
@@ -367,12 +374,34 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
                 _metadataRequest = null;
             }
         }
+
+        async Task LoadGroupAsync(IGrouping<bool, TitleTarget> group)
+        {
+            var ids = group.Select(t => t.SessionId).ToArray();
+            try
+            {
+                var result = group.Key
+                    ? await reader.ReadSideChatsAsync(ids, timeout.Token)
+                    : await reader.ReadAsync(ids, timeout.Token);
+                if (timeout.IsCancellationRequested || !ReferenceEquals(_requested, targets)) return;
+                foreach (var id in ids)
+                {
+                    if (result.TryGetValue(id, out var metadata)) _metadata[id] = metadata;
+                }
+                RenderRows();
+            }
+            catch (Exception)
+            {
+                // Keep the stable local labels for the unavailable group.
+            }
+        }
     }
 
     private void RenderRows()
     {
         var now = DateTimeOffset.UtcNow;
-        var rows = _requested.Select(id => _details.Describe(id, _metadata?.GetValueOrDefault(id), now)).ToArray();
+        var rows = _requested.Select(t =>
+            _details.Describe(t.SessionId, _metadata.GetValueOrDefault(t.SessionId), now)).ToArray();
         if (DetailRows.ItemsSource is not SessionDetailRow[] previous || !previous.SequenceEqual(rows))
         {
             DetailRows.ItemsSource = rows;
@@ -386,7 +415,7 @@ public partial class SessionActivityIndicator : System.Windows.Controls.UserCont
         _pendingTarget = null;
         _requested = [];
         _metadataRequest?.Cancel();
-        _metadata = null;
+        _metadata.Clear();
         DetailPopup.IsOpen = false;
         DetailPopup.PlacementTarget = null;
         DetailRows.ItemsSource = null;

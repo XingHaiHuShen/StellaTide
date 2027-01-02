@@ -36,13 +36,21 @@ internal sealed class SessionActivityDetails
                 // starts when the widget first observes the transition.
                 var since = session.Status is CodexTurnStatus.Completed or CodexTurnStatus.Failed &&
                     session.ResultAt is { } resultAt && resultAt < now ? resultAt : now;
+                // Identifying an existing hook turn as a side chat changes its label only.
+                if (previous is not null && previous.Session.TurnId == session.TurnId &&
+                    previous.Session.Status == session.Status && previous.Session.ResultAt == session.ResultAt)
+                    since = previous.Since;
                 _entries[session.SessionId] = new(previous?.Number ?? ++_nextNumber, session, since);
             }
         }
     }
 
-    public string FallbackLabel(string id) =>
-        $"{Strings.Format("Activity_SessionNumber", _entries[id].Number)} | Codex | {StateLabel(_entries[id].Session.Status)}";
+    public string FallbackLabel(string id)
+    {
+        var entry = _entries[id];
+        var (title, source) = Label(entry, null);
+        return $"{title} | {source} | {StateLabel(entry.Session.Status)}";
+    }
 
     public SessionDetailRow Describe(string id, CodexSessionMetadata? metadata, DateTimeOffset now)
     {
@@ -54,8 +62,22 @@ internal sealed class SessionActivityDetails
         var status = entry.Session.Status;
         var format = status is CodexTurnStatus.Completed or CodexTurnStatus.Failed
             ? "Activity_ResultAge" : "Activity_StateDuration";
-        return new(metadata?.Title ?? Strings.Format("Activity_SessionNumber", entry.Number),
-            metadata?.Source ?? "Codex", Strings.Format(format, StateLabel(status), age));
+        var (title, source) = Label(entry, metadata);
+        return new(title, source, Strings.Format(format, StateLabel(status), age));
+    }
+
+    private static (string Title, string Source) Label(Entry entry, CodexSessionMetadata? metadata)
+    {
+        if (entry.Session.SideChat)
+        {
+            // Keep siblings distinguishable even when the parent's name wraps.
+            var number = Strings.Format("Activity_SideChatNumber", entry.Number);
+            var title = metadata is { Source: "Claudian", Title: { Length: > 0 } parent }
+                ? $"{number} · {parent}" : number;
+            return (title, "Claudian");
+        }
+        return (metadata?.Title ?? Strings.Format("Activity_SessionNumber", entry.Number),
+            metadata?.Source ?? "Codex");
     }
 
     internal static string StateLabel(CodexTurnStatus status) => Strings.Get(status switch
@@ -63,6 +85,7 @@ internal sealed class SessionActivityDetails
         CodexTurnStatus.Running => "Activity_Running",
         CodexTurnStatus.WaitingForApproval => "Activity_WaitingForApproval",
         CodexTurnStatus.WaitingForAnswer => "Activity_WaitingForAnswer",
+        CodexTurnStatus.WaitingForAction => "Activity_WaitingForAction",
         CodexTurnStatus.Completed => "Activity_Completed",
         CodexTurnStatus.Failed => "Activity_Failed",
         _ => "Activity_Unconfirmed"

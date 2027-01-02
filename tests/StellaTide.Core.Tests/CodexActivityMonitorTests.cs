@@ -852,6 +852,238 @@ public sealed class CodexActivityMonitorTests
         Assert.False(monitor.IsActive);
     }
 
+    private static BridgeInteraction Side(string turn = "side", bool question = false, bool action = false, long at = 0) =>
+        new("child", turn, Approval: false, Question: question, SideChat: true, ActionRequired: action, SampleTicks: at);
+
+    private static ActivityBridgeSnapshot WithSide(params BridgeInteraction[] items) => new(items, (_, _, _) => false);
+
+    [Fact]
+    public async Task SideChatHeartbeatTakesOverAnUnloadedHookUntilWithdrawalEvenAfterStop()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        var calls = 0;
+        var reader = new FakeCompletionReader((_, _, _) =>
+        {
+            calls++;
+            return Task.FromResult(CodexTurnStatus.NotLoaded);
+        });
+        var saved = new MemoryReminders();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readBridge: () => bridge, reminderStore: saved);
+        await monitor.StartAsync();
+        var start = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "child", "side", 10);
+        source.Publish(start);
+        await monitor.ReconcileAsync();
+        Assert.True(monitor.IsUncertain);
+        await monitor.ReconcileAsync();
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        bridge = WithSide(Side());
+        monitor.RefreshBridge();
+        var live = new CodexSessionActivity("child", "side", CodexTurnStatus.Running, SideChat: true);
+        Assert.Equal(live, Assert.Single(monitor.Sessions));
+        var before = calls;
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "child", "side", 20));
+        await monitor.ReconcileAsync();
+        Assert.Equal(live, Assert.Single(monitor.Sessions));
+        Assert.Equal(before, calls);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Empty(monitor.Sessions);
+        source.Publish(start with { Recovered = true });
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "child", "side", 21));
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.Empty(saved.Load());
+        Assert.Equal(before, calls);
+    }
+
+    [Fact]
+    public async Task SideChatBeforeAnyHookShowsOnlyCurrentRequestsAndRetiresItsExactReplay()
+    {
+        var bridge = WithSide(Side(at: 10));
+        await using var source = new FakeSignalSource();
+        await using var monitor = new CodexActivityMonitor(source, readBridge: () => bridge);
+        var changes = new List<bool>();
+        monitor.ActivityChanged += changes.Add;
+        await monitor.StartAsync();
+        var start = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "child", "side", 5, true);
+        source.Publish(start);
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        bridge = WithSide(Side(action: true, at: 12));
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAction, Assert.Single(monitor.Sessions).Status);
+        Assert.False(monitor.IsUncertain);
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "child", "side", 11));
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        bridge = WithSide(Side(question: true, action: true, at: 15));
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        bridge = WithSide(Side(question: true, at: 18));
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "child", "side", 16));
+        Assert.Equal(CodexTurnStatus.WaitingForAnswer, Assert.Single(monitor.Sessions).Status);
+        bridge = WithSide(Side(at: 20));
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.Running, Assert.Single(monitor.Sessions).Status);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Equal(start, Assert.Single(source.Confirmed));
+        Assert.Empty(monitor.Sessions);
+        Assert.Equal([true, false], changes);
+        bridge = WithSide(Side(at: 30));
+        monitor.RefreshBridge();
+        Assert.True(Assert.Single(monitor.Sessions).SideChat);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SideChatCanIdentifyAnApprovalOnEitherSideOfAnEarlyStop(bool permissionFirst)
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.NotLoaded));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readBridge: () => bridge);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "child", "side", 5));
+        var prompt = new CodexActivitySignal(CodexActivitySignalKind.PermissionRequested, "child", "side",
+            permissionFirst ? 10 : 12);
+        if (permissionFirst) source.Publish(prompt);
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "child", "side", 11));
+        if (!permissionFirst) source.Publish(prompt);
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        bridge = WithSide(Side(action: true, at: 15));
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+        // A sampled settlement can be the only evidence between two prompts.
+        bridge = WithSide(Side(action: true, at: 20) with { ApprovalSettledTicks = 16 });
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForAction, Assert.Single(monitor.Sessions).Status);
+        source.Publish(prompt with { TimestampTicks = 18 });
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task SideChatSupersedesAnOlderUnverifiedHookButNotANewerStart(int misses)
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.NotLoaded));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readBridge: () => bridge);
+        await monitor.StartAsync();
+        var start = new CodexActivitySignal(CodexActivitySignalKind.TurnStarted, "child", "older", 10);
+        source.Publish(start);
+        for (var i = 0; i < misses; i++) await monitor.ReconcileAsync();
+        bridge = WithSide(Side(question: true, at: 20));
+        monitor.RefreshBridge();
+        var current = new CodexSessionActivity("child", "side", CodexTurnStatus.WaitingForAnswer, SideChat: true);
+        Assert.Equal(current, Assert.Single(monitor.Sessions));
+        source.Publish(start with { TurnId = "delayed", TimestampTicks = 15 });
+        Assert.Equal(current, Assert.Single(monitor.Sessions));
+        source.Publish(start with { TurnId = "newer", TimestampTicks = 25 });
+        bridge = WithSide(Side(at: 30));
+        monitor.RefreshBridge();
+        Assert.Equal("newer", Assert.Single(monitor.Sessions).TurnId);
+        bridge = WithSide(Side(turn: "newer", at: 35));
+        monitor.RefreshBridge();
+        Assert.True(Assert.Single(monitor.Sessions).SideChat);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        Assert.Empty(monitor.Sessions);
+        Assert.Equal("newer", Assert.Single(source.Confirmed).TurnId);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SideChatWithdrawalDiscardsInFlightHookChecks(bool startFirst, bool stop)
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<CodexTurnStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new FakeCompletionReader((_, _, ct) =>
+        {
+            entered.TrySetResult();
+            return reply.Task.WaitAsync(ct);
+        }, DateTimeOffset.UtcNow.AddSeconds(3));
+        var saved = new MemoryReminders();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readBridge: () => bridge, reminderStore: saved);
+        await monitor.StartAsync();
+        var ticks = DateTimeOffset.UtcNow.UtcTicks;
+        if (startFirst) source.Publish(new(CodexActivitySignalKind.TurnStarted, "child", "side", ticks));
+        if (stop) source.Publish(new(CodexActivitySignalKind.TurnStopped, "child", "side", ticks + 1));
+        var checking = monitor.ReconcileAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        bridge = WithSide(Side(at: ticks + 2));
+        monitor.RefreshBridge();
+        Assert.True(Assert.Single(monitor.Sessions).SideChat);
+        bridge = ActivityBridgeSnapshot.Empty;
+        monitor.RefreshBridge();
+        reply.SetResult(CodexTurnStatus.Completed);
+        await checking;
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        Assert.Empty(saved.Load());
+    }
+
+    [Fact]
+    public async Task SideChatCanConfirmAPermissionAfterAStopWithoutAStart()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(CodexTurnStatus.NotLoaded));
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readBridge: () => bridge);
+        await monitor.StartAsync();
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        source.Publish(new(CodexActivitySignalKind.TurnStopped, "child", "side", now));
+        source.Publish(new(CodexActivitySignalKind.PermissionRequested, "child", "side", now + 1));
+        await monitor.ReconcileAsync();
+        Assert.Empty(monitor.Sessions);
+        bridge = WithSide(Side(action: true, at: now + 2));
+        monitor.RefreshBridge();
+        Assert.Equal(CodexTurnStatus.WaitingForApproval, Assert.Single(monitor.Sessions).Status);
+    }
+
+    [Fact]
+    public async Task SideChatHeartbeatCannotConvertAPersistentTurnOrReviveItsReadResult()
+    {
+        var bridge = ActivityBridgeSnapshot.Empty;
+        await using var source = new FakeSignalSource();
+        var status = CodexTurnStatus.Running;
+        var reader = new FakeCompletionReader((_, _, _) => Task.FromResult(status));
+        var saved = new MemoryReminders();
+        await using var monitor = new CodexActivityMonitor(source, reader, TimeSpan.FromHours(1),
+            readBridge: () => bridge, reminderStore: saved);
+        await monitor.StartAsync();
+        source.Publish(new(CodexActivitySignalKind.TurnStarted, "child", "side", 10));
+        await monitor.ReconcileAsync();
+        bridge = WithSide(Side(action: true, at: 15), Side(turn: "sibling") with { SessionId = "independent" });
+        monitor.RefreshBridge();
+        Assert.False(monitor.Sessions.Single(s => s.SessionId == "child").SideChat);
+        status = CodexTurnStatus.Completed;
+        await monitor.ReconcileAsync();
+        Assert.Equal("child", Assert.Single(saved.Load()).SessionId);
+        bridge = bridge with { WasRead = (s, t, _) => s == "child" && t == "side" };
+        monitor.RefreshBridge();
+        bridge = WithSide(Side(at: 20), Side(turn: "sibling") with { SessionId = "independent" });
+        monitor.RefreshBridge();
+        Assert.Equal("independent", Assert.Single(monitor.Sessions).SessionId);
+        await monitor.ReconcileAsync();
+        Assert.Empty(saved.Load());
+    }
+
     private static ActivityBridgeSnapshot BridgeQuestion(bool approval = false, long settledAt = 0) =>
         new([new("s", "one", approval, Question: true, ApprovalSettledTicks: settledAt)], (_, _, _) => false);
 

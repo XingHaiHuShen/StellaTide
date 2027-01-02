@@ -1,10 +1,12 @@
 namespace StellaTide.Application;
 
 public sealed record BridgeInteraction(
-    string SessionId, string TurnId, bool Approval, bool Question, long ApprovalSettledTicks = 0)
+    string SessionId, string TurnId, bool Approval, bool Question, long ApprovalSettledTicks = 0,
+    bool SideChat = false, bool ActionRequired = false, long SampleTicks = 0)
 {
     public CodexTurnStatus? Wait => Approval ? CodexTurnStatus.WaitingForApproval :
-        Question ? CodexTurnStatus.WaitingForAnswer : null;
+        Question ? CodexTurnStatus.WaitingForAnswer :
+        SideChat && ActionRequired ? CodexTurnStatus.WaitingForAction : null;
 }
 
 // A companion can acknowledge only a specific result. Its transient interaction

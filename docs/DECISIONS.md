@@ -147,6 +147,13 @@ refresh alone is insufficient reason to add another writer. Recheck the
 [adapter](https://github.com/XingHaiHuShen/StellaTide-Bridge/blob/main/tests/claudian.test.js) when Claudian changes
 its capabilities. Verify actual visits independently of the connection badge.
 
+Claudian's temporary Codex forks can be absent from a second app-server's
+history even while tools are running. Use the live binding in Bridge for
+these dots and withdraw them when the binding ends or expires. Inferring
+a result from a hook Stop would risk a permanent unread reminder. A side
+title may contain the opening prompt, so request only the verified parent's
+name on demand and keep the side chat number visible.
+
 ## D08. Bound the cost of a resident widget
 
 Account history changes less often than local activity. Query at plugin start,

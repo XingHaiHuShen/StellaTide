@@ -23,6 +23,24 @@ internal sealed class BridgeSessionMetadataReader(ICodexSessionMetadataReader co
         var original = await codex.ReadAsync(sessionIds, cancellationToken).ConfigureAwait(false);
         var targets = original.Where(pair => pair.Value.Source == "Claudian" && sessionIds.Contains(pair.Key))
             .Select(pair => pair.Key).ToArray();
+        return await ReadVaultsAsync(original, targets, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadSideChatsAsync(
+        IReadOnlyList<string> sessionIds, CancellationToken cancellationToken)
+    {
+        // Only a live Bridge observation identifies an ephemeral side chat.
+        // Its own thread key resolves the parent label without consulting Codex.
+        var targets = sessionIds.Distinct(StringComparer.Ordinal).ToArray();
+        var fallback = targets.ToDictionary(id => id, _ => new CodexSessionMetadata(null, "Claudian"),
+            StringComparer.Ordinal);
+        return ReadVaultsAsync(fallback, targets, cancellationToken);
+    }
+
+    private async Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadVaultsAsync(
+        IReadOnlyDictionary<string, CodexSessionMetadata> original, string[] targets,
+        CancellationToken cancellationToken)
+    {
         if (targets.Length == 0)
         {
             return original;

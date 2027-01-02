@@ -109,6 +109,19 @@ public sealed class TaskbarActivityLayoutTests
     }
 
     [Fact]
+    public void AnUnclassifiedRequestSharesTheQuestionDotAndKeepsItsOwnLabel()
+    {
+        CodexSessionActivity[] sessions = [
+            new("error", "a", CodexTurnStatus.Failed),
+            new("side", "b", CodexTurnStatus.WaitingForAction, SideChat: true),
+            new("approval", "c", CodexTurnStatus.WaitingForApproval)
+        ];
+        Assert.Equal([CodexTurnStatus.WaitingForApproval, CodexTurnStatus.WaitingForAnswer, CodexTurnStatus.Failed],
+            TaskbarActivityLayout.Order(sessions, out var visible));
+        Assert.Equal(CodexTurnStatus.WaitingForAction, visible[1].Status);
+    }
+
+    [Fact]
     public void WaveIsStaggeredByRunningCountAndNeverPulsesANonRunningNumber()
     {
         Assert.False(TaskbarActivityLayout.HasWave(0, 0));

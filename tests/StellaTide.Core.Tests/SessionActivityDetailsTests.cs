@@ -9,6 +9,40 @@ namespace StellaTide.Tests;
 public sealed class SessionActivityDetailsTests
 {
     [Fact]
+    public void SideChatsKeepTheirNumbersAcrossStateChangesAndOnlyShowTheParentOnDemand()
+    {
+        var culture = Strings.Current.Culture;
+        try
+        {
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo("en-US"));
+            var details = new SessionActivityDetails();
+            var now = DateTimeOffset.UnixEpoch;
+            var first = new CodexSessionActivity("first", "one", CodexTurnStatus.Running, SideChat: true);
+            var second = first with { SessionId = "second", TurnId = "two" };
+            var parent = new CodexSessionMetadata(new string('X', 128), "Claudian");
+            details.Update([new("main", "zero", CodexTurnStatus.Running), first with { SideChat = false }, second], now);
+            now = now.AddSeconds(3);
+            details.Update([first, second], now);
+            Assert.Equal("Side chat 02 | Claudian | Running", details.FallbackLabel("first"));
+            Assert.Equal($"Side chat 02 · {parent.Title}", details.Describe("first", parent, now).Title);
+            Assert.Equal($"Side chat 03 · {parent.Title}", details.Describe("second", parent, now).Title);
+            Assert.Equal("Side chat 02 | Claudian | Running for 3s",
+                details.Describe("first", new("Other client", "Codex Desktop"), now).ToString());
+
+            Strings.Current.SetCulture(CultureInfo.GetCultureInfo("zh-CN"));
+            details.Update([second, first with { Status = CodexTurnStatus.WaitingForAnswer }], now);
+            Assert.Equal("侧聊 02 | Claudian | 等待回答", details.FallbackLabel("first"));
+            Assert.Equal("侧聊 02 · 主标签 | Claudian | 等待回答 4 秒",
+                details.Describe("first", new("主标签", "Claudian"), now.AddSeconds(4)).ToString());
+            Assert.Equal("侧聊 03 | Claudian | 运行中 7 秒", details.Describe("second", null, now.AddSeconds(4)).ToString());
+        }
+        finally
+        {
+            Strings.Current.SetCulture(culture);
+        }
+    }
+
+    [Fact]
     public void RestoredResultTimeSurvivesReorderingAndDoesNotLeakIntoANewLiveState()
     {
         var details = new SessionActivityDetails();

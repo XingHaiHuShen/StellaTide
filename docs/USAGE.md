@@ -323,7 +323,7 @@ Token Activity and [Usage analysis](#usage-analysis) read local Codex or Antigra
 
 When [checking for updates](#software-update), StellaTide requests public release details from GitHub. To verify or use your personal token, it sends the token only to `https://api.github.com/repos/XingHaiHuShen/StellaTide/releases/latest`. Downloads start only after you click **Download update**. Downloads and redirects never carry the token. Update requests exclude accounts, quota, session data and CLI paths for both sources.
 
-The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin provides local receipts, wait states for approvals and questions, and titles when you view session details. Claudian handles Codex read status separately.
+The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bridge) plugin provides main chat receipts, pending requests and live activity for temporary Codex side chats. Viewing session details requests the parent name for a side chat. Claudian handles Codex read status separately.
 
 <details>
 <summary>Files in %LOCALAPPDATA%\StellaTide</summary>
@@ -338,7 +338,7 @@ The optional [StellaTide Bridge](https://github.com/XingHaiHuShen/StellaTide-Bri
 | `token-activity.cache` | Local Codex daily totals for up to 28 days, file metadata and validation hashes. The cache contains no usage breakdown, paths, session titles or message text. |
 | `session-activity.txt` | Whether session monitoring starts with StellaTide |
 | `activity-state\`, `activity-reminders.json` | IDs, events or states and timestamps used to restore session activity and pending results |
-| `bridge-v1\` | Read receipt hashes and temporary wait states from Bridge |
+| `bridge-v1\` | Main chat receipt hashes, temporary requests and side chat activity from Bridge |
 | `update-check.txt` | Whether to check for updates at startup |
 | `update-token.bin` | Update channel selection and optional GitHub token. Windows DPAPI encrypts the token for the current user (`CurrentUser`). |
 | `auto-reset-accounts.txt`, `auto-reset-accounts.txt.*.off` | Account fingerprints eligible for restoration. StellaTide removes an account before activating its permission and saves it again on clean exit. An `.off` marker can block a stale permission when the file is locked. |

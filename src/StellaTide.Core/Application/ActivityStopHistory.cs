@@ -12,22 +12,55 @@ internal sealed class ActivityStopHistory
         internal CodexTurnObservation? Confirmed { get; set; }
     }
 
-    private readonly Dictionary<string, Queue<string>> _ended = new(StringComparer.Ordinal);
+    private readonly record struct Stop(string Turn, bool Confirmed, long? Permission);
+    private readonly Dictionary<string, List<Stop>> _ended = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Session, string Turn), Candidate> _pending = [];
 
     internal IEnumerable<TrackedTurn> Pending => _pending.Values.Select(p => p.Check);
     internal IEnumerable<TrackedTurn> Unconfirmed => _pending.Values.Where(p => p.Confirmed is null).Select(p => p.Check);
     internal bool HasPending => _pending.Count != 0;
 
-    internal bool Ended(string session, string turn) =>
-        _ended.TryGetValue(session, out var ended) && ended.Contains(turn);
-
-    internal void Remember(string session, string turn)
+    private Stop? Find(string session, string turn)
     {
-        if (!_ended.TryGetValue(session, out var ended)) _ended[session] = ended = new();
-        if (ended.Contains(turn)) return;
-        ended.Enqueue(turn);
-        if (ended.Count > 8) _pending.Remove((session, ended.Dequeue()));
+        if (_ended.TryGetValue(session, out var ended))
+        {
+            foreach (var entry in ended)
+                if (entry.Turn == turn) return entry;
+        }
+        return null;
+    }
+
+    // An early hook Stop can be superseded by a live side chat. A verified
+    // terminal result remains final even after its reminder has been read.
+    internal bool Ended(string session, string turn, bool confirmedOnly = false) =>
+        Find(session, turn) is { } stop && (!confirmedOnly || stop.Confirmed);
+
+    // A Stop can reach the pipe before Bridge identifies an ephemeral fork.
+    // Cancelling just this lookup also invalidates an in-flight response.
+    internal bool CancelCheck(string session, string turn, out long? permission)
+    {
+        permission = Find(session, turn)?.Permission;
+        return _pending.Remove((session, turn));
+    }
+
+    internal void Remember(string session, string turn, bool confirmed = false, long? permission = null)
+    {
+        if (!_ended.TryGetValue(session, out var ended)) _ended[session] = ended = [];
+        for (var i = 0; i < ended.Count; ++i)
+        {
+            var prior = ended[i];
+            if (prior.Turn != turn) continue;
+            if (confirmed) ended[i] = new(turn, true, null);
+            else if (!prior.Confirmed && permission > (prior.Permission ?? 0))
+                ended[i] = prior with { Permission = permission };
+            return;
+        }
+        if (ended.Count == 8)
+        {
+            _pending.Remove((session, ended[0].Turn));
+            ended.RemoveAt(0);
+        }
+        ended.Add(new(turn, confirmed, permission));
     }
 
     internal void Track(TrackedTurn check, long priorTicks)
@@ -92,6 +125,7 @@ internal sealed class ActivityStopHistory
             return null;
         }
         _pending.Remove(key);
+        Remember(session, check.Origin.TurnId!, confirmed: true);
         if (end <= cutoff) return null;
 
         AdvanceCutoff(session, end);

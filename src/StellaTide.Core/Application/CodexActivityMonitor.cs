@@ -1,7 +1,12 @@
 namespace StellaTide.Application;
 
 public sealed record CodexSessionActivity(
-    string SessionId, string TurnId, CodexTurnStatus Status, DateTimeOffset? ResultAt = null);
+    string SessionId, string TurnId, CodexTurnStatus Status, DateTimeOffset? ResultAt = null, bool SideChat = false)
+{
+    // A generic request shares the question indicator but keeps its own label.
+    internal CodexTurnStatus DotStatus => Status == CodexTurnStatus.WaitingForAction
+        ? CodexTurnStatus.WaitingForAnswer : Status;
+}
 
 public sealed class CodexActivityMonitor : IAsyncDisposable
 {
@@ -26,6 +31,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly ITimer _expiry;
     private readonly Dictionary<string, TrackedTurn> _turns = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Session, string Turn), BridgeSideChat> _sideChats = [];
     private readonly ActivityStopHistory _stops = new();
     private readonly Dictionary<string, long> _sessionEnds = new(StringComparer.Ordinal);
     private Task? _reconciliationTask;
@@ -82,8 +88,9 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         {
             lock (_transitionLock)
             {
-                return IsActive && !Sessions.Any(t => t.Status is
-                    CodexTurnStatus.Running or CodexTurnStatus.WaitingForApproval or CodexTurnStatus.WaitingForAnswer);
+                var sessions = Sessions;
+                return HasActivity(sessions) && !sessions.Any(t => t.Status is CodexTurnStatus.Running or
+                    CodexTurnStatus.WaitingForApproval or CodexTurnStatus.WaitingForAnswer or CodexTurnStatus.WaitingForAction);
             }
         }
     }
@@ -95,18 +102,25 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             lock (_transitionLock)
             {
                 return _turns.Values.OrderBy(t => t.Order).Select(DisplayWithBridge)
-                    .OfType<CodexSessionActivity>().Concat(AdditionalWaits()).ToArray();
+                    .OfType<CodexSessionActivity>().Concat(AdditionalBridgeSessions()).ToArray();
             }
         }
     }
 
-    private IEnumerable<CodexSessionActivity> AdditionalWaits() =>
-        _bridge.Interactions.Where(w => w.Wait.HasValue && !_turns.ContainsKey(w.SessionId) &&
-            !_stops.Ended(w.SessionId, w.TurnId)).DistinctBy(w => w.SessionId)
-            .Select(w => new CodexSessionActivity(w.SessionId, w.TurnId, w.Wait!.Value));
+    private IEnumerable<CodexSessionActivity> AdditionalBridgeSessions() =>
+        _bridge.Interactions.Where(w => !_turns.ContainsKey(w.SessionId)).Select(BridgeDisplay)
+            .OfType<CodexSessionActivity>().DistinctBy(s => s.SessionId);
+
+    private CodexSessionActivity? BridgeDisplay(BridgeInteraction item)
+    {
+        if (item.SideChat)
+            return _sideChats.GetValueOrDefault((item.SessionId, item.TurnId))?.Display(item);
+        return item.Wait is { } wait && !_stops.Ended(item.SessionId, item.TurnId)
+            ? new(item.SessionId, item.TurnId, wait) : null;
+    }
 
     private CodexTurnStatus? BridgeWait(CodexActivitySignal origin) =>
-        _bridge.Interactions.FirstOrDefault(w => w.SessionId == origin.SessionId && w.TurnId == origin.TurnId)?.Wait;
+        _bridge.Interactions.FirstOrDefault(w => !w.SideChat && w.SessionId == origin.SessionId && w.TurnId == origin.TurnId)?.Wait;
 
     private CodexSessionActivity? DisplayWithBridge(TrackedTurn turn)
     {
@@ -114,9 +128,11 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
         {
             // Another turn may have reached a prompt before its Start arrived.
             // A transient wait can take priority without clearing a saved outcome.
-            var other = _bridge.Interactions.FirstOrDefault(w => w.SessionId == turn.Origin.SessionId &&
-                w.TurnId != turn.Origin.TurnId && w.Wait.HasValue && !_stops.Ended(w.SessionId, w.TurnId));
-            if (other is not null) return new(other.SessionId, other.TurnId, other.Wait!.Value);
+            foreach (var item in _bridge.Interactions)
+            {
+                if (item.SessionId == turn.Origin.SessionId && item.TurnId != turn.Origin.TurnId &&
+                    BridgeDisplay(item) is { } other) return other;
+            }
             return turn.Display;
         }
         var wait = BridgeWait(turn.Origin);
@@ -152,7 +168,11 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 }
             }
         }
-        lock (_transitionLock) { PublishChanges(); }
+        lock (_transitionLock)
+        {
+            UpdateSideChats(_bridge);
+            PublishChanges();
+        }
         _source.SignalReceived += SourceOnSignalReceived;
         await _source.StartAsync(cancellationToken).ConfigureAwait(false);
         if (_completionReader is not null)
@@ -187,6 +207,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
     internal void RefreshBridge()
     {
         var snapshot = _readBridge!();
+        List<CodexActivitySignal>? retired;
         lock (_transitionLock)
         {
             if (_disposed != 0 || ReferenceEquals(_bridge, snapshot))
@@ -194,6 +215,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 return;
             }
             _bridge = snapshot;
+            retired = UpdateSideChats(snapshot);
             foreach (var (id, turn) in _turns.ToArray())
             {
                 if (turn.Result && snapshot.WasRead(id, turn.Origin.TurnId!, turn.Status))
@@ -205,7 +227,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 else if (turn.ApprovalTicks.HasValue)
                 {
                     var interaction = snapshot.Interactions.FirstOrDefault(w =>
-                        w.SessionId == id && w.TurnId == turn.Origin.TurnId);
+                        !w.SideChat && w.SessionId == id && w.TurnId == turn.Origin.TurnId);
                     if (interaction is { Approval: false } && interaction.ApprovalSettledTicks > turn.ApprovalTicks)
                     {
                         _turns[id] = turn with
@@ -219,6 +241,61 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             }
             PublishChanges();
         }
+        // The source checks the exact saved timestamp under its own mutex.
+        // Keep that I/O outside the transition lock. This is not a read receipt.
+        if (retired is not null)
+            foreach (var start in retired) _source.AcknowledgeCompletion(start);
+    }
+
+    private List<CodexActivitySignal>? UpdateSideChats(ActivityBridgeSnapshot snapshot)
+    {
+        List<CodexActivitySignal>? retired = null;
+        if (_sideChats.Count > 0)
+        {
+            var live = snapshot.Interactions.Where(i => i.SideChat).Select(i => (i.SessionId, i.TurnId)).ToHashSet();
+            foreach (var (key, prior) in _sideChats)
+            {
+                if (live.Contains(key)) continue;
+                _sideChats.Remove(key);
+                _stops.Remember(key.Session, key.Turn);
+                if (prior.SavedStart is { } start) (retired ??= []).Add(start);
+            }
+        }
+        foreach (var item in snapshot.Interactions)
+        {
+            if (!item.SideChat) continue;
+            var id = item.SessionId;
+            var key = (id, item.TurnId);
+            if (_sideChats.TryGetValue(key, out var side))
+            {
+                side.Update(item);
+                continue;
+            }
+            if (_stops.Ended(id, item.TurnId, confirmedOnly: true)) continue;
+            _turns.TryGetValue(id, out var current);
+            side = new(item.SampleTicks);
+            if (current?.Origin.TurnId != item.TurnId)
+            {
+                // As with a newer Start, retire an older hook-only replay.
+                // Leave saved results and independently confirmed turns alone.
+                if (current is { FromHook: true, Corroborated: false, Result: false, Pending: false } &&
+                    side.PredatesFirstSample(current.ProgressTicks) && BridgeWait(current.Origin) is null)
+                {
+                    _stops.Remember(id, current.Origin.TurnId!);
+                    UpdateTurn(id, null);
+                }
+                current = null;
+            }
+            if (current is { Result: true } or { Corroborated: true }) continue;
+            if (_restoreStops?.GetValueOrDefault(id) is { Stop: { } stop } prior && stop.TurnId == item.TurnId)
+                _restoreStops[id] = prior with { Stop = null };
+            var checking = _stops.CancelCheck(id, item.TurnId, out var permission);
+            if (checking) ScheduleExpiry();
+            if (current is not null) UpdateTurn(id, null);
+            _sideChats.Add(key, side);
+            side.Update(item, current, checking || current?.Pending == true ? permission : null);
+        }
+        return retired;
     }
 
     private async Task ReadLocalEventsAsync(CancellationToken cancellationToken)
@@ -266,6 +343,15 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
 
             var id = signal.SessionId;
             var live = signal.IsLive(fromHook, _startedAt);
+            if (signal.TurnId is { } turnId && _sideChats.TryGetValue((id, turnId), out var side))
+            {
+                if (fromHook)
+                {
+                    side.ObserveHook(signal);
+                    if (signal.Kind == CodexActivitySignalKind.PermissionRequested) PublishChanges();
+                }
+                return;
+            }
             _turns.TryGetValue(id, out var current);
             if (signal.Kind == CodexActivitySignalKind.ToolBatchCompleted)
             {
@@ -319,12 +405,21 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
             if (signal.Kind is CodexActivitySignalKind.TurnStarted or CodexActivitySignalKind.PermissionRequested
                 or CodexActivitySignalKind.ToolCompleted && signal.TurnId is not null)
             {
-                if (_stops.Ended(id, signal.TurnId) ||
-                    signal.TimestampTicks > 0 && signal.TimestampTicks <= _sessionEnds.GetValueOrDefault(id))
+                var requesting = signal.Kind == CodexActivitySignalKind.PermissionRequested;
+                if (_stops.Ended(id, signal.TurnId))
+                {
+                    // Do not display, extend or invalidate a pending check.
+                    // Only a fork identified during that check may use this.
+                    if (requesting && fromHook && _readBridge is not null)
+                        _stops.Remember(id, signal.TurnId, permission: signal.TimestampTicks);
+                    return;
+                }
+                if (signal.TimestampTicks > 0 && signal.TimestampTicks <= _sessionEnds.GetValueOrDefault(id) ||
+                    fromHook && _sideChats.Count != 0 && _sideChats.Any(pair =>
+                        pair.Key.Session == id && pair.Value.PredatesFirstSample(signal.TimestampTicks)))
                 {
                     return;
                 }
-                var requesting = signal.Kind == CodexActivitySignalKind.PermissionRequested;
                 if (requesting && signal.TimestampTicks > 0 && _bridge.Interactions.Any(w =>
                     w.SessionId == id && w.TurnId == signal.TurnId && !w.Approval &&
                     w.ApprovalSettledTicks > signal.TimestampTicks))
@@ -362,7 +457,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                  signal.Kind == CodexActivitySignalKind.SessionEnded &&
                  (signal.TimestampTicks == 0 || signal.TimestampTicks >= current.ProgressTicks)))
             {
-                _stops.Remember(id, current.Origin.TurnId!);
+                _stops.Remember(id, current.Origin.TurnId!, permission: current.ApprovalTicks);
                 if (_completionReader is not null)
                 {
                     SetTurn(id, current.AwaitResult(signal, live, _clock.GetUtcNow() + StopConfirmationWindow));
@@ -708,14 +803,14 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                     activity.ConfirmedEndTicks > reminder.TimestampTicks ||
                     _bridge.WasRead(id, reminder.TurnId, reminder.Status))
                 {
-                    if (current?.Origin.TurnId != reminder.TurnId) _stops.Remember(id, reminder.TurnId);
+                    if (current?.Origin.TurnId != reminder.TurnId) _stops.Remember(id, reminder.TurnId, confirmed: true);
                     _remindersChanged = true;
                     continue;
                 }
 
                 // Recheck read state before showing a restored result, even after
                 // a delayed load. A replay of its own Stop is not a receipt.
-                _stops.Remember(id, reminder.TurnId);
+                _stops.Remember(id, reminder.TurnId, confirmed: true);
                 var origin = new CodexActivitySignal(CodexActivitySignalKind.TurnStopped,
                     id, reminder.TurnId, reminder.TimestampTicks, Recovered: true);
                 _turns[id] = new(origin, ++_nextOrder, reminder.Status, Observed: false, FromHook: false,
@@ -803,7 +898,7 @@ public sealed class CodexActivityMonitor : IAsyncDisposable
                 return failure;
             }
 
-            _stops.Remember(start.SessionId, start.TurnId!);
+            _stops.Remember(start.SessionId, start.TurnId!, confirmed: true);
             if (observation.CompletedAt is { } end) _stops.AdvanceCutoff(start.SessionId, end.UtcTicks);
             SetTurn(start.SessionId, next is not null && !_bridge.WasRead(start.SessionId, start.TurnId!, next.Status)
                 ? next : null);

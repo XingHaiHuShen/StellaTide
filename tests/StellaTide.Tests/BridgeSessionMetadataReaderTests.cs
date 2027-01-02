@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using StellaTide.Application;
+using StellaTide.Infrastructure.Preview;
 using StellaTide.Infrastructure.Settings;
 
 namespace StellaTide.Tests;
@@ -25,6 +26,29 @@ public sealed class BridgeSessionMetadataReaderTests : IDisposable
     private readonly BridgeSessionMetadataReader _reader;
 
     public BridgeSessionMetadataReaderTests() => _reader = new(_codex, _directory.FullName);
+
+    [Fact]
+    public async Task SideChatUsesItsOwnKeyAndNeverReadsCodexOrAnEarlierParentLabel()
+    {
+        var vault = CreateVault();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var preview = new PreviewSessionActivity();
+        await using var runtime = new WindowsSessionActivityPlugin.Runtime(new(preview), preview, _reader);
+        var reader = Assert.IsAssignableFrom<ICodexSessionMetadataReader>(runtime.Titles);
+        _codex.Items[Claudian] = new("Ordinary title", "Claudian");
+        foreach (var title in new string?[] { "Parent tab", "Renamed tab", null })
+        {
+            await using var pipe = Listen(vault);
+            var reply = ReplyAsync(pipe, title, timeout.Token);
+            var result = await reader.ReadSideChatsAsync([Claudian, Claudian], timeout.Token);
+            await reply;
+            Assert.Single(result);
+            Assert.Equal(new CodexSessionMetadata(title, "Claudian"), result[Claudian]);
+        }
+        var offline = await reader.ReadSideChatsAsync([Claudian], timeout.Token);
+        Assert.Equal(new CodexSessionMetadata(null, "Claudian"), offline[Claudian]);
+        Assert.Equal(0, _codex.Reads);
+    }
 
     [Fact]
     public async Task EachHoverLooksUpOnlyTheRequestedClaudianThreadAndReflectsRenames()
@@ -78,15 +102,18 @@ public sealed class BridgeSessionMetadataReaderTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AStalledVaultFallsBackUnlessTheCallerCancelledTheHover(bool cancel)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AStalledVaultFallsBackUnlessTheCallerCancelledTheHover(bool cancel, bool sideChat)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var caller = new CancellationTokenSource();
         await using var pipe = Listen(CreateVault());
         var request = ReceiveAsync(pipe, timeout.Token);
-        var hover = _reader.ReadAsync([Claudian, Desktop], caller.Token);
+        var hover = sideChat ? _reader.ReadSideChatsAsync([Claudian], caller.Token)
+            : _reader.ReadAsync([Claudian, Desktop], caller.Token);
         await request;
         if (cancel)
         {
@@ -96,7 +123,8 @@ public sealed class BridgeSessionMetadataReaderTests : IDisposable
         }
         var result = await hover.WaitAsync(timeout.Token);
         Assert.Equal(_codex.Items[Claudian], result[Claudian]);
-        Assert.Equal(_codex.Items[Desktop], result[Desktop]);
+        if (sideChat) Assert.Single(result);
+        else Assert.Equal(_codex.Items[Desktop], result[Desktop]);
     }
 
     private string CreateVault()
@@ -155,6 +183,8 @@ public sealed class BridgeSessionMetadataReaderTests : IDisposable
 
     private sealed class Metadata : ICodexSessionMetadataReader
     {
+        public int Reads { get; private set; }
+
         public Dictionary<string, CodexSessionMetadata> Items { get; } = new(StringComparer.Ordinal)
         {
             [Claudian] = new(null, "Claudian"),
@@ -163,8 +193,11 @@ public sealed class BridgeSessionMetadataReaderTests : IDisposable
         };
 
         public Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ReadAsync(
-            IReadOnlyList<string> sessionIds, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<string, CodexSessionMetadata>>(Items);
+            IReadOnlyList<string> sessionIds, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return Task.FromResult<IReadOnlyDictionary<string, CodexSessionMetadata>>(Items);
+        }
     }
 
     public void Dispose() => _directory.Delete(recursive: true);

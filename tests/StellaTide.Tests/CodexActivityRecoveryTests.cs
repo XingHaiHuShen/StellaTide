@@ -138,6 +138,32 @@ public sealed class CodexActivityRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task WithdrawingASideChatRetiresOnlyItsOwnRecoveredStart()
+    {
+        var bridge = new ActivityBridgeSnapshot(
+            [new(_start.SessionId, _start.TurnId!, false, false, SideChat: true)], (_, _, _) => false);
+        var source = CreateSource();
+        await using (var monitor = new CodexActivityMonitor(source, readBridge: () => bridge))
+        {
+            await monitor.StartAsync();
+            var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.SignalReceived += signal =>
+            {
+                if (signal.TurnId == _start.TurnId) delivered.TrySetResult();
+            };
+            Save(_start);
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(Assert.Single(monitor.Sessions).SideChat);
+            bridge = ActivityBridgeSnapshot.Empty;
+            monitor.RefreshBridge();
+            Assert.Empty(monitor.Sessions);
+        }
+        await using var restarted = CreateSource();
+        Assert.Equal(_start with { Kind = CodexActivitySignalKind.TurnStopped, Recovered = true },
+            await ReadFirstSignalAsync(restarted));
+    }
+
+    [Fact]
     public async Task RestartRetiresAnInterruptedStartWithNewerHistoryWithoutReplayingResults()
     {
         var old = _start with { TimestampTicks = DateTimeOffset.FromUnixTimeSeconds(1700000000).UtcTicks };

@@ -179,6 +179,10 @@ internal sealed class WindowsSessionActivityPlugin(
             IReadOnlyList<string> sessionIds, CancellationToken cancellationToken) =>
             ReadAsync(token => titles!.ReadAsync(sessionIds, token), cancellationToken);
 
+        Task<IReadOnlyDictionary<string, CodexSessionMetadata>> ICodexSessionMetadataReader.ReadSideChatsAsync(
+            IReadOnlyList<string> sessionIds, CancellationToken cancellationToken) =>
+            ReadAsync(token => titles!.ReadSideChatsAsync(sessionIds, token), cancellationToken);
+
         private async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken token)
         {
             CancellationTokenSource linked;
